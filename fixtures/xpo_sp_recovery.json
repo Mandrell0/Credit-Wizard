@@ -1,0 +1,33 @@
+{
+  "company": "XPO, Inc.",
+  "units": "$ thousands",
+  "source": {
+    "document": "S&P Global Ratings, Research Update: XPO Inc., Dec. 5, 2023",
+    "url": "https://www.spglobal.com/ratings/en/regulatory/article/-/view/sourceId/12935497",
+    "criteria": "Recovery Rating Criteria For Speculative-Grade Corporate Issuers, Dec. 7, 2016",
+    "date": "2023-12-05"
+  },
+  "assumptions": {
+    "default_year": 2028,
+    "default_scenario": "Cyclical downturn",
+    "ebitda_at_emergence": 408000,
+    "ebitda_multiple": 5.0,
+    "discrete_asset_value": 587000,
+    "discrete_asset_note": "Acquired Yellow terminals. $587mm is the value after S&P's 67.5% realization rate.",
+    "admin_cost_pct": 0.05,
+    "priority_claims": 367000,
+    "revolver_draw_at_default": 0.85,
+    "obligor_share": 0.88,
+    "non_obligor_share": 0.12
+  },
+  "published": {
+    "net_enterprise_value": 2500000,
+    "first_lien_claims": 2080000,
+    "first_lien_recovery_grade": "1",
+    "first_lien_recovery_pct": 90,
+    "unsecured_claims": 1390000,
+    "unsecured_recovery_grade": "6",
+    "unsecured_recovery_pct": 0,
+    "issuer_rating": "BB+"
+  }
+}

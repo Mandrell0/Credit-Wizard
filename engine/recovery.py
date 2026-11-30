@@ -1,0 +1,205 @@
+"""Recovery estimate following S&P's method (labelled as an ESTIMATE).
+
+Steps (BUILD_PLAN section 9):
+ 1. EBITDA at default x multiple (default 5.0x; editable)
+ 2. + discrete asset value
+ 3. - admin costs (5%)
+ 4. - priority claims
+ 5. - secured claims (revolver assumed 85% drawn at default)
+ 6. what is left is shared pro rata by unsecured claims
+ 7. recovery % mapped to S&P's recovery grade
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Optional
+
+from .explain import Explanation, Source, money, pct
+from .terms import CapitalStructure
+
+# S&P recovery scale: (grade, lowest recovery % for the grade, notches vs. issuer rating)
+# Grade 1+ needs full (100%) recovery. NOTE: notching for grades 3-6 still to be
+# verified against S&P's current criteria (open item).
+SP_SCALE = [
+    ("1+", 100.0, +3),
+    ("1", 90.0, +2),
+    ("2", 70.0, +1),
+    ("3", 50.0, 0),
+    ("4", 30.0, 0),
+    ("5", 10.0, -1),
+    ("6", 0.0, -2),
+]
+
+RATING_LADDER = ["CCC-", "CCC", "CCC+", "B-", "B", "B+", "BB-", "BB", "BB+",
+                 "BBB-", "BBB", "BBB+", "A-", "A", "A+", "AA-", "AA", "AA+", "AAA"]
+
+
+def sp_grade(recovery_pct: float) -> tuple:
+    """Recovery % (0-100) -> (grade, notches). Band edges belong to the higher grade
+    (e.g. exactly 90% is '1', exactly 70% is '2')."""
+    for grade, floor, notch in SP_SCALE:
+        if recovery_pct >= floor:
+            return grade, notch
+    return "6", -2
+
+
+def grade_range(grade: str) -> str:
+    """S&P's recovery % band for a grade, e.g. '2' -> '70-90%'."""
+    for k, (g, floor, _) in enumerate(SP_SCALE):
+        if g == grade:
+            return "100%" if k == 0 else f"{floor:.0f}-{SP_SCALE[k - 1][1]:.0f}%"
+    return ""
+
+
+def notch_rating(issuer_rating: str, notches: int) -> Optional[str]:
+    if issuer_rating not in RATING_LADDER:
+        return None
+    i = max(0, min(len(RATING_LADDER) - 1, RATING_LADDER.index(issuer_rating) + notches))
+    return RATING_LADDER[i]
+
+
+@dataclass
+class RecoveryResult:
+    case: str
+    net_ev: float
+    secured_claims: float
+    unsecured_claims: float
+    left_for_unsecured: float
+    recovery_pct: float
+    grade: str
+    notches: int
+    issue_rating: Optional[str]
+    explanation: Explanation
+
+
+def _is_lease(i) -> bool:
+    return "lease" in i.name.lower()
+
+
+def run_recovery(cap: CapitalStructure, sp: dict, case: str = "today", extra_secured: float = 0.0,
+                 ebitda_at_default: Optional[float] = None, multiple: Optional[float] = None) -> RecoveryResult:
+    a = sp["assumptions"]
+    ebitda = a["ebitda_at_emergence"] if ebitda_at_default is None else ebitda_at_default
+    mult = a["ebitda_multiple"] if multiple is None else multiple
+
+    gross = ebitda * mult
+    with_assets = gross + a.get("discrete_asset_value", 0)
+    admin = with_assets * a["admin_cost_pct"]
+    net_ev = with_assets - admin
+    after_priority = max(0.0, net_ev - a["priority_claims"])
+
+    draw = a.get("revolver_draw_at_default", 0.85)
+    secured_parts = []
+    for i in cap.instruments:
+        if not i.secured:
+            continue
+        amount = i.commitment * draw if i.is_revolver else i.principal
+        secured_parts.append((i.name + (f" ({pct(draw, 0)} of {money(i.commitment)} commitment)" if i.is_revolver else ""), amount))
+    if extra_secured:
+        secured_parts.append(("Extra secured debt the liens test allows (max-secured case)", extra_secured))
+    secured = sum(v for _, v in secured_parts)
+    left = max(0.0, after_priority - secured)
+
+    unsecured_parts, unknown = [], []
+    for i in cap.instruments:
+        if i.secured or (i.secured is None and _is_lease(i)):
+            continue                      # secured: paid above; leases: inside the priority claims
+        if i.secured is None:
+            unknown.append(i.name)
+        if i.is_revolver:
+            unsecured_parts.append((f"{i.name} ({pct(draw, 0)} of {money(i.commitment)} commitment)",
+                                    i.commitment * draw))
+        else:
+            unsecured_parts.append((i.name + (" (security not stated: treated as unsecured)"
+                                              if i.secured is None else ""), i.principal))
+    unsecured = sum(v for _, v in unsecured_parts)
+    recovery = min(100.0, 100.0 * left / unsecured) if unsecured else 0.0
+    grade, notches = sp_grade(recovery)
+    pub = sp["published"]
+    issue_rating = notch_rating(pub.get("issuer_rating", ""), notches)
+
+    steps = [
+        f"EBITDA at default {money(ebitda)} x {mult:.1f}x = {money(gross)}.",
+        f"+ discrete asset value {money(a.get('discrete_asset_value', 0))} = {money(with_assets)}. "
+        f"{a.get('discrete_asset_note', '')}",
+        f"- admin costs {pct(a['admin_cost_pct'], 0)} ({money(admin)}) = net enterprise value {money(net_ev)}.",
+        f"- priority claims {money(a['priority_claims'])} = {money(after_priority)}.",
+        "- secured claims: " + ("; ".join(f"{n} {money(v)}" for n, v in secured_parts) or "none") +
+        f" = {money(secured)} -> {money(left)} left for unsecured.",
+        "Unsecured claims sharing pro rata: " + "; ".join(f"{n} {money(v)}" for n, v in unsecured_parts) +
+        f" = {money(unsecured)}.",
+        f"Recovery = {money(left)} / {money(unsecured)} = {recovery:.1f}% -> S&P grade '{grade}' "
+        f"({notches:+d} notches vs. issuer {pub.get('issuer_rating', '?')} = {issue_rating or 'n.a.'}).",
+    ]
+    if pub.get("net_enterprise_value"):
+        steps.append(
+            f"S&P's published view ({sp['source']['date']}): unsecured '{pub['unsecured_recovery_grade']}' "
+            f"({pub['unsecured_recovery_pct']}%), net EV {money(pub['net_enterprise_value'])}, first-lien claims "
+            f"{money(pub['first_lien_claims'])}. Secured debt is now about {money(cap.secured_debt)} (10-Q); "
+            f"this estimate points to about '{grade}'.")
+    exp = Explanation(
+        title=f"Recovery estimate ({case})",
+        inputs={"EBITDA at default": money(ebitda), "Multiple": f"{mult:.1f}x",
+                "Default year (S&P)": a.get("default_year"), "Scenario": a.get("default_scenario")},
+        steps=steps,
+        assumptions=["S&P's own assumptions are used as defaults; EBITDA and multiple are editable.",
+                     "Finance leases are treated as part of S&P's priority claims, not as unsecured claims.",
+                     "No pre-petition interest is added to claims; secured deficiency claims are ignored.",
+                     f"S&P splits value {pct(a.get('obligor_share', 1), 0)} obligor / "
+                     f"{pct(a.get('non_obligor_share', 0), 0)} non-obligor; this simple version does not.",
+                     "Unsecured claims without a guarantee are pooled with the other unsecured claims.",
+                     "Grade notching for '3'-'6' is still to be verified against S&P's criteria.",
+                     f"Revolvers are assumed {pct(draw, 0)} drawn at default, secured or not."]
+        + ([f"The documents do not say whether these are secured, so they are treated as unsecured "
+            f"(the usual case for senior notes): {', '.join(unknown)}."] if unknown else []),
+        sources=[Source(sp["source"]["document"], None, sp["source"]["criteria"], sp["source"]["url"])],
+        is_estimate=True,
+    )
+    return RecoveryResult(case, net_ev, secured, unsecured, left, recovery, grade, notches, issue_rating, exp)
+
+
+# ------------------------------------------------- expected loss and yield
+
+@dataclass
+class ExpectedLoss:
+    default_prob: float        # 1-year probability of default (e.g. Bloomberg DRSK), 0.02 = 2%
+    recovery_pct: float        # our recovery estimate, 0-100
+    loss_given_default: float  # 1 - recovery
+    expected_loss_rate: float  # default_prob x loss given default (per year)
+    position: float            # $ face amount we hold
+    expected_loss_dollars: float
+    bond_yield: float
+    expected_yield: float      # bond yield - expected loss rate
+    expected_income_dollars: float
+    explanation: Explanation
+    yield_label: str = "coupon"     # what bond_yield is: "yield to worst" (Bloomberg) or "coupon"
+
+
+def expected_loss(default_prob: float, recovery_pct: float, bond_yield: float,
+                  position: float = 100000.0, yield_label: str = "coupon") -> ExpectedLoss:
+    """Expected loss = chance of default x share we lose if it happens.
+    Expected yield = what the bond pays - expected loss."""
+    lgd = 1 - recovery_pct / 100.0
+    el = default_prob * lgd
+    exp_yield = bond_yield - el
+    steps = [
+        f"Chance of default in a year (Bloomberg DRSK): {default_prob * 100:.2f}%.",
+        f"If it defaults, we lose {lgd * 100:.1f}% of the bond (100% - {recovery_pct:.1f}% recovery).",
+        f"Expected loss = {default_prob * 100:.2f}% x {lgd * 100:.1f}% = {el * 100:.3f}% a year "
+        f"= ${position * el:,.0f} a year on a ${position:,.0f} position.",
+        f"Expected yield = {bond_yield * 100:.3f}% ({yield_label}) - {el * 100:.3f}% = {exp_yield * 100:.3f}% "
+        f"= ${position * exp_yield:,.0f} a year.",
+    ]
+    exp = Explanation(
+        title="Expected loss and expected yield",
+        inputs={"Default probability (1 year)": f"{default_prob * 100:.2f}%", "Recovery": f"{recovery_pct:.1f}%",
+                "Position": f"${position:,.0f}"},
+        steps=steps,
+        assumptions=[("Uses the bond's yield to worst from Bloomberg." if yield_label == "yield to worst" else
+                      f"Uses the bond's {yield_label} as its yield; enter the yield to worst for a market view."),
+                     "One-year view; the recovery is the 'today' estimate."],
+        is_estimate=True,
+    )
+    return ExpectedLoss(default_prob, recovery_pct, lgd, el, position, position * el, bond_yield, exp_yield,
+                        position * exp_yield, exp, yield_label)

@@ -1,0 +1,691 @@
+"""Reads a CREDIT team model (.xlsx) by row LABEL, never by cell address.
+
+Row positions move between model versions (EBITDA was row 32 in the old XPO
+file and is row 35 now), so every number is found by searching for its label
+text. If a required label is missing, loading stops with a clear message.
+
+Units are $ thousands, as in the team models. Signs are normalised so that
+interest, capex, buybacks and dividends are POSITIVE numbers here.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Optional
+
+import openpyxl
+
+FMI = "Financial model input"
+ADJ = "Adjusted EBITDA"
+OUT = "Output"
+
+# Every line item the engine reads, found by its row LABEL. Team models name rows a little differently,
+# so each item has, in order:
+#   names     the usual names, matched as in the original team model ("exact" = whole label, "prefix" = start)
+#   aliases   other names seen in other team models, matched after tidying (case, punctuation, "(enter as -)",
+#             short forms such as "Adj." and "Mang.")
+#   keywords  if no name matches: a row whose tidied label has ALL the words of one keyword group (and none of
+#             the excluded words), inside the right part of the tab (income statement, balance sheet, ...)
+# need: "core"  -> the results cannot run without it (loading stops with a clear message)
+#       "main"  -> results that use it show n.a. and say which row is missing
+#       "extra" -> only some extra results use it
+# sign: -1 flips "enter as -" lines to positive. Rows found by alias or keyword for outflows (interest, capex,
+#       buybacks, dividends) are made positive whatever their sign in the model.
+IS, BS, CF = "income statement", "balance sheet", "cash flow"
+
+
+@dataclass(frozen=True)
+class Item:
+    sheet: str
+    title: str                       # shown in "How your model was read"
+    names: tuple                     # ((name, "exact" | "prefix"), ...)
+    need: str = "extra"
+    aliases: tuple = ()
+    keywords: tuple = ()             # (("adjusted", "ebitda"), ...)
+    exclude: tuple = ()
+    section: str = ""                # part of the tab the row must be in ("" = anywhere)
+    occurrence: str = "first"
+    sign: int = 1
+    outflow: bool = False
+
+
+NOT_RATIOS = ("margin", "%", "growth", "as a", "per share", "/", "ratio", "days")
+
+ITEMS = {
+    "revenue": Item(FMI, "Revenue", (("Revenue", "exact"),), "main",
+                    ("Revenues", "Total revenue", "Total revenues", "Net revenue", "Net sales", "Sales"),
+                    (("revenue",), ("revenues",), ("sales",)), NOT_RATIOS + ("cost", "deferred"), IS),
+    "ebitda": Item(FMI, "EBITDA", (("EBITDA", "exact"),), "core", ("Reported EBITDA",),
+                   (("ebitda",),), NOT_RATIOS + ("adjusted", "addbacks", "add backs", "management", "credit"), IS),
+    "ebitda_addbacks": Item(FMI, "EBITDA add-backs", (("EBITDA addbacks", "exact"),), "main",
+                            ("EBITDA add backs", "EBITDA adjustments", "Add-backs", "Addbacks"),
+                            (("addbacks",), ("add", "backs"), ("ebitda", "adjustments")), NOT_RATIOS, IS),
+    "adj_ebitda": Item(FMI, "Adjusted EBITDA", (("Adj. EBITDA", "exact"),), "main",
+                       ("Adjusted EBITDA", "Management adjusted EBITDA", "Mang. Adj. EBITDA",
+                        "Management Adj. EBITDA", "CREDIT Adj. EBITDA"),
+                       (("adjusted", "ebitda"),), NOT_RATIOS, IS),
+    "interest": Item(FMI, "Interest expense", (("Interest expense", "prefix"),), "core",
+                     ("Interest", "Net interest expense", "Interest expense net"),
+                     (("interest", "expense"),), NOT_RATIOS + ("income", "rate", "total"), IS, sign=-1,
+                     outflow=True),
+    "net_income": Item(FMI, "Net income", (("Net income", "exact"),), "main",
+                       ("Net earnings", "Net income loss"), (("net", "income"), ("net", "earnings")),
+                       NOT_RATIOS + ("plus", "less", "before"), IS),
+    "cash": Item(FMI, "Cash", (("Cash & equivalents", "prefix"),), "main",
+                 ("Cash", "Cash and cash equivalents", "Cash and equivalents"), (("cash",),),
+                 NOT_RATIOS + ("flow", "from", "change", "interest", "tax", "paid", "beginning", "minimum",
+                               "available", "restricted"), BS),
+    "current_debt": Item(FMI, "Current debt", (("Current portion of debt", "prefix"),), "main",
+                         ("Short term debt (current portion)", "Short term debt", "Current debt",
+                          "Current portion of long term debt"),
+                         (("current", "debt"), ("short", "term", "debt"), ("current", "portion")), NOT_RATIOS, BS),
+    "revolver": Item(FMI, "Revolver", (("Commercial paper / revolver", "exact"),), "main",
+                     ("Revolver", "Revolving credit facility", "Commercial paper"),
+                     (("revolver",), ("revolving",), ("commercial", "paper")), NOT_RATIOS, BS),
+    "long_term_debt": Item(FMI, "Long-term debt", (("Long term debt (excluding current portion)", "exact"),),
+                           "core", ("Long term debt", "Long term debt net", "Total long term debt"),
+                           (("long", "term", "debt"),), NOT_RATIOS + ("current portion of",), BS),
+    "capex": Item(FMI, "Capital expenditures", (("Plus: Capital expenditures", "exact"),), "main",
+                  ("Capital expenditures", "Capex", "Purchases of property and equipment"),
+                  (("capital", "expenditures"),), NOT_RATIOS + ("accrual",), sign=1, outflow=True),
+    "buybacks": Item(FMI, "Share repurchases", (("Share repurchases", "exact"),), "main",
+                     ("Share buybacks", "Buybacks", "Repurchase of common stock", "Stock repurchases",
+                      "Repurchases of common stock"),
+                     (("share", "repurchases"), ("buybacks",), ("stock", "repurchases"),
+                      ("repurchase", "common", "stock")), NOT_RATIOS + ("program", "total"), CF, sign=-1,
+                     outflow=True),
+    "dividends": Item(FMI, "Dividends", (("Common dividends", "prefix"),), "main",
+                      ("Dividends", "Dividends paid", "Cash dividends"), (("dividends",),),
+                      NOT_RATIOS + ("payout", "less", "preferred"), CF, sign=-1, outflow=True),
+    "wtd_avg_rate": Item(FMI, "Interest rate on debt", (("Weighted average interest rate", "prefix"),), "main",
+                         ("Interest rate", "Average interest rate"), (("interest", "rate"),),
+                         ("cash", "sofr", "%"), occurrence="last"),
+    "sofr": Item(FMI, "SOFR", (("SOFR", "prefix"),)),
+    "free_cash_flow": Item(OUT, "Free cash flow (Output tab)", (("Free Cash Flow", "exact"),), "main",
+                           ("FCF", "Free cash flow"), (("free", "cash", "flow"),),
+                           NOT_RATIOS + ("recurring", "total debt")),
+    # Balance sheet and EBIT, for the Altman Z-score (the score shows n.a. without them)
+    "ebit": Item(FMI, "EBIT", (("Operating profit (EBIT)", "exact"),), aliases=("EBIT", "Operating income",
+                 "Operating profit"), keywords=(("ebit",), ("operating", "income"), ("operating", "profit")),
+                 exclude=NOT_RATIOS + ("ebitda",), section=IS),
+    "receivables": Item(FMI, "Receivables", (("Accounts receivable", "exact"),), aliases=("Receivables",
+                        "Trade receivables"), keywords=(("receivable",), ("receivables",)), exclude=NOT_RATIOS,
+                        section=BS),
+    "other_current_assets": Item(FMI, "Other current assets", (("Other current assets", "exact"),),
+                                 aliases=("Prepaid expenses and other",), section=BS),
+    "derivative_assets": Item(FMI, "Derivative assets", (("Derivative assets", "exact"),), section=BS),
+    "total_assets": Item(FMI, "Total assets", (("Total assets", "exact"),), section=BS),
+    "payables": Item(FMI, "Accounts payable", (("Accounts payable", "exact"),),
+                     aliases=("Accounts payable and accrued expenses", "Payables", "Trade payables"),
+                     keywords=(("payable",),), exclude=NOT_RATIOS, section=BS),
+    "st_lease": Item(FMI, "Short-term leases", (("Short-term operating lease liabilities", "exact"),), section=BS),
+    "accrued": Item(FMI, "Accrued / other current liabilities",
+                    (("Accrued expenses & other current liabilities", "exact"),),
+                    aliases=("Other current liabilities", "Accrued expenses", "Accrued liabilities"), section=BS),
+    "deferred_revenue": Item(FMI, "Deferred revenue", (("Deferred revenue", "prefix"),),
+                             aliases=("Deferred revenues", "Unearned revenue", "Contract liabilities"),
+                             keywords=(("deferred", "revenue"), ("deferred", "revenues"), ("unearned", "revenue")),
+                             exclude=NOT_RATIOS, section=BS),
+    "total_liabilities": Item(FMI, "Total liabilities", (("Total liabilities", "exact"),), section=BS),
+    "retained_earnings": Item(FMI, "Retained earnings", (("Retained earnings", "prefix"),), section=BS),
+    "total_equity": Item(FMI, "Total equity", (("Total equity", "exact"),),
+                         aliases=("Total stockholders equity", "Total shareholders equity"), section=BS),
+    "balance_check": Item(FMI, "Balance check", (("Balance check", "exact"),)),
+    "dna": Item(FMI, "Depreciation & amortization", (("Depreciation & amortization", "exact"),),
+                aliases=("Depletion depreciation & amortization", "Depreciation and amortization", "D&A"),
+                section=IS, outflow=True),
+    # Cash flow statement, for "where the free cash flow goes"
+    "cfo": Item(FMI, "Cash from operations", (("Cash from operating activities", "exact"),),
+                aliases=("Net cash provided by operating activities",), section=CF),
+    "cfi": Item(FMI, "Cash from investing", (("Cash from investing activities", "exact"),),
+                aliases=("Net cash used in investing activities",), section=CF),
+    "debt_flow": Item(FMI, "Debt issued / repaid", (("Long term debt", "exact"),), section=CF),
+    "revolver_flow": Item(FMI, "Revolver drawn / repaid", (("Revolver", "exact"),), section=CF),
+    "net_change_cash": Item(FMI, "Change in cash", (("Net change in cash during period", "exact"),),
+                            aliases=("Net change in cash",), section=CF),
+    "sbc": Item(FMI, "Stock-based compensation", (("Stock-based compensation", "prefix"),),
+                aliases=("Stock based compensation",), section=CF),
+    # equity roll-forward row; it also covers past years, which the cash flow forecast leaves blank
+    "buybacks_equity": Item(FMI, "Share repurchases (equity roll-forward)", (("Share repurchases (retired", "prefix"),),
+                            sign=-1),
+}
+CORE = [k for k, i in ITEMS.items() if i.need == "core"]
+
+# How a line item was found, for "How your model was read"
+EXACT, CLOSE, CHOSEN, MISSING = "exact", "close", "chosen", "missing"
+
+
+@dataclass
+class ReadLine:
+    key: str
+    title: str
+    sheet: str
+    need: str
+    status: str                 # EXACT, CLOSE, CHOSEN or MISSING
+    row: Optional[int] = None
+    label: str = ""
+
+
+# Single-value inputs at the top of the model (value sits to the right of the label).
+SCALAR_SPECS = {
+    "share_price": "Latest closing share price",
+    "share_price_date": "Latest closing share price date",
+    "shares_outstanding_mm": "Shares outstanding (millions)",
+}
+
+# Output-tab rows kept for checking our numbers against the team's.
+OUTPUT_CHECK_ROWS = {
+    "FCCR": True,                               # required
+    "(Adj. EBITDA - Capex) / Interest": False,
+    "Adj. EBITDA": False,
+    "Net Debt / Adj. EBITDA": False,
+    "Debt / Adj. EBITDA": False,
+}
+
+
+class ModelFormatError(ValueError):
+    """The team model does not have a label or layout the engine needs."""
+
+
+@dataclass
+class Period:
+    key: str            # "2025A", "LTM", "2026P"
+    year: int
+    kind: str           # "A" (actual), "LTM", "P" (projected)
+    extended: bool = False   # True if the engine added it (model too short)
+
+    @property
+    def is_projected(self) -> bool:
+        return self.kind == "P"
+
+
+@dataclass
+class AddbackLine:
+    name: str
+    amounts: dict              # period key -> amount
+    team_pct: Optional[float]  # the team's "% of application" (LTM)
+    credit_value: Optional[float]
+
+
+@dataclass
+class AdjustedEbitdaTab:
+    reported: dict                       # period key -> reported EBITDA
+    items: list                          # AddbackLine
+    team_total: dict                     # "Adj EBITDA" row (all items at 100%)
+    credit_period: Optional[str]         # period the CREDIT column applies to (LTM)
+    credit_total: Optional[float]        # CREDIT Adjusted EBITDA
+    issuer_reported: dict                # issuer's own reported Adj. EBITDA, by period
+    issuer_label: str = ""
+
+
+@dataclass
+class TeamModel:
+    path: str
+    scenario_name: str
+    company: str
+    last_fiscal_year: int
+    periods: list
+    lines: dict                          # key -> {period key: value}
+    adj_tab: Optional[AdjustedEbitdaTab]
+    output_rows: dict                    # Output label -> {period key: value}
+    output_debt_table: list = field(default_factory=list)
+    output_debt_title: str = ""
+    output_debt_total: Optional[float] = None
+    warnings: list = field(default_factory=list)
+    scalars: dict = field(default_factory=dict)         # e.g. share price, shares outstanding
+    read: list = field(default_factory=list)            # ReadLine: how each line item was found
+    row_labels: dict = field(default_factory=dict)      # tab -> [(row, label)], for picking another row
+
+    def current_assets(self, period: str) -> Optional[float]:
+        """Cash + receivables + other current assets (+ current derivative assets, if the model has that row).
+        The model has no total row."""
+        return self._sum(period, ("cash", "receivables", "other_current_assets"), ("derivative_assets",))
+
+    def current_liabilities(self, period: str) -> Optional[float]:
+        """Payables + current debt + accrued / other current liabilities + short-term leases + deferred revenue
+        + revolver. Short-term leases and deferred revenue count only if the model has those rows."""
+        total = self._sum(period, ("payables", "current_debt", "accrued"), ("st_lease", "deferred_revenue"))
+        return None if total is None else total + (self.lines.get("revolver", {}).get(period) or 0.0)
+
+    def _sum(self, period: str, needed: tuple, if_present: tuple) -> Optional[float]:
+        """Sum of rows for one period. A needed row with no value -> None. A row in if_present that the
+        model does not have at all is skipped; one it has but left blank -> None."""
+        total = 0.0
+        for k in needed + if_present:
+            series = self.lines.get(k, {})
+            if k in if_present and not series:
+                continue
+            v = series.get(period)
+            if v is None:
+                return None
+            total += v
+        return total
+
+    @property
+    def market_cap(self) -> Optional[float]:
+        """Today's market value of equity in $ thousands (price x shares in millions x 1000)."""
+        price, shares = self.scalars.get("share_price"), self.scalars.get("shares_outstanding_mm")
+        return price * shares * 1000.0 if price and shares else None
+
+    def value(self, key: str, period: str) -> Optional[float]:
+        return self.lines[key].get(period)
+
+    def period(self, key: str) -> Period:
+        for p in self.periods:
+            if p.key == key:
+                return p
+        raise KeyError(key)
+
+    @property
+    def period_keys(self) -> list:
+        return [p.key for p in self.periods]
+
+    @property
+    def projected(self) -> list:
+        return [p for p in self.periods if p.kind == "P"]
+
+    @property
+    def last_year(self) -> int:
+        return max(p.year for p in self.periods if p.kind in ("A", "P"))
+
+    def total_debt(self, period: str) -> Optional[float]:
+        parts = [self.value(k, period) for k in ("current_debt", "long_term_debt", "revolver")]
+        if parts[0] is None and parts[1] is None:
+            return None
+        return sum(p or 0.0 for p in parts)
+
+    @property
+    def scenario_kind(self) -> str:
+        """'downside' or 'base' - picks the CREDIT FCCR colour bands."""
+        name = self.scenario_name.lower()
+        return "downside" if any(w in name for w in ("downside", "weak", "stress")) else "base"
+
+
+# ----------------------------------------------------------------- helpers
+
+def _norm(v) -> str:
+    return " ".join(str(v).split()).lower() if v is not None else ""
+
+
+def _is_year(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and 1900 <= v <= 2100 and float(v).is_integer()
+
+
+def _num(v) -> Optional[float]:
+    if isinstance(v, bool) or v is None:
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    return None
+
+
+def _label_rows(ws, label: str, match: str, label_cols=range(1, 6)) -> list:
+    target = _norm(label)
+    rows = []
+    for row in ws.iter_rows(min_col=1, max_col=max(label_cols)):
+        for cell in row:
+            if cell.column not in label_cols or not isinstance(cell.value, str):
+                continue
+            text = _norm(cell.value)
+            if (match == "exact" and text == target) or (match == "prefix" and text.startswith(target)):
+                rows.append(cell.row)
+                break
+    return rows
+
+
+# ------------------------------------------------------- finding a line item's row (names, aliases, keywords)
+
+SHORT_FORMS = {"adj": "adjusted", "mang": "management", "manag": "management", "mgmt": "management",
+               "mgt": "management", "capex": "capital expenditures", "exp": "expense", "amort": "amortization",
+               "dep": "depreciation", "lt": "long term", "st": "short term", "incl": "including",
+               "excl": "excluding", "co": "company"}
+
+
+def _tidy(text) -> str:
+    """Lower case, no '(enter as -)' notes, no punctuation, short forms written out, '&' as 'and'."""
+    t = str(text or "").lower()
+    t = re.sub(r"\((?:enter|input)[^)]*\)", " ", t)
+    t = t.replace("d&a", "depreciation and amortization").replace("&", " and ")
+    t = re.sub(r"[^a-z0-9%/ ]+", " ", t.replace("-", " "))
+    return " ".join(SHORT_FORMS.get(w, w) for w in t.split())
+
+
+def _row_labels(ws, label_cols=range(1, 6)) -> list:
+    """[(row, label)]: the first text in the label columns of each row."""
+    out = []
+    for row in ws.iter_rows(min_col=1, max_col=max(label_cols)):
+        text = next((c.value for c in row if c.column in label_cols and isinstance(c.value, str)
+                     and c.value.strip()), None)
+        if text:
+            out.append((row[0].row, text.strip()))
+    return out
+
+
+def _sections(labels: list) -> list:
+    """[(row, section name)]: headings written in capitals, e.g. 'BALANCE SHEET'."""
+    return [(r, t.lower()) for r, t in labels
+            if t.upper() == t and len(re.findall(r"[A-Za-z]{2,}", t)) >= 2 and len(re.sub(r"[^A-Za-z]", "", t)) >= 8]
+
+
+def _section_of(row: int, sections: list) -> str:
+    name = ""
+    for r, t in sections:
+        if r > row:
+            break
+        name = t
+    return name
+
+
+def _excluded(label: str, item: "Item") -> bool:
+    raw, tidy = label.lower(), " " + _tidy(label) + " "
+    return any((x in raw) if x in ("%", "/") else (" " + x + " ") in tidy for x in item.exclude)
+
+
+def _find_row(ws, item: "Item", labels: list, sections: list, chosen: Optional[int], cols: dict) -> tuple:
+    """(row number or None, how it was found). When several rows fit equally, the one with numbers in the
+    most years wins (e.g. a capex row that also has the past years)."""
+    if chosen and any(r == chosen for r, _ in labels):
+        return chosen, CHOSEN
+    for nm, mode in item.names:                       # the usual name, exactly as before
+        rows = _label_rows(ws, nm, mode)
+        if rows:
+            return (rows[0] if item.occurrence == "first" else rows[-1]), EXACT
+    use_section = item.section and any(item.section in t for _, t in sections)
+    pool = [(r, t) for r, t in labels if not use_section or item.section in _section_of(r, sections)]
+    headings = {r for r, _ in sections}
+    pool = [(r, t) for r, t in pool if r not in headings]
+
+    def pick(rows):
+        if not rows:
+            return None
+        rows = rows if item.occurrence == "first" else rows[::-1]
+        filled = [sum(_num(ws.cell(row=r, column=c).value) is not None for c in cols) for r in rows]
+        return rows[filled.index(max(filled))]
+
+    aliases = {_tidy(a) for a in item.aliases}
+    hit = pick([r for r, t in pool if _tidy(t) in aliases])
+    if hit:
+        return hit, CLOSE
+    for group in item.keywords:
+        hit = pick([r for r, t in pool if set(group) <= set(_tidy(t).split()) and not _excluded(t, item)])
+        if hit:
+            return hit, CLOSE
+    return None, MISSING
+
+
+def _sheet(wb, name: str, path: str):
+    if name not in wb.sheetnames:
+        raise ModelFormatError(f"{Path(path).name}: tab '{name}' not found. Tabs present: {wb.sheetnames}")
+    return wb[name]
+
+
+def _year_columns(ws, header_row: int, last_fy: int) -> dict:
+    """column number -> period key, for the years and the LTM column near a header row."""
+    cols = {}
+    for cell in ws[header_row]:
+        if _is_year(cell.value):
+            y = int(cell.value)
+            cols[cell.column] = f"{y}{'A' if y <= last_fy else 'P'}"
+    for r in range(header_row, header_row + 4):
+        for cell in ws[r]:
+            if _norm(cell.value) == "ltm":
+                cols[cell.column] = "LTM"
+    return cols
+
+
+# ------------------------------------------------------------------ loader
+
+def load_team_model(source, name: Optional[str] = None, overrides: Optional[dict] = None) -> TeamModel:
+    """`source` is a file path, or an uploaded file / bytes buffer (then pass `name`).
+    overrides: {line item key: row number} for rows the person picked under "How your model was read"."""
+    if isinstance(source, (str, Path)):
+        path = str(source)
+        name = name or Path(path).name
+    else:
+        name = name or getattr(source, "name", "uploaded model")
+        path = name
+    wb = openpyxl.load_workbook(source, data_only=True)
+    fmi = _sheet(wb, FMI, name)
+    out = _sheet(wb, OUT, name)
+
+    # Scenario name and company
+    scen_rows = _label_rows(fmi, "Select an operating scenario", "prefix")
+    scenario = None
+    if scen_rows:
+        scenario = next((c.value for c in fmi[scen_rows[0]] if isinstance(c.value, str)
+                         and not _norm(c.value).startswith("select")), None)
+    if not scenario:
+        raise ModelFormatError(f"{name}: could not find the scenario name (label 'Select an operating scenario:').")
+    comp_rows = _label_rows(fmi, "Company name", "exact")
+    company = next((c.value for c in fmi[comp_rows[0]] if isinstance(c.value, str)
+                    and _norm(c.value) != "company name"), "") if comp_rows else ""
+
+    # Which years are actual vs projected
+    fy_rows = _label_rows(fmi, "Latest fiscal year end date", "exact")
+    if not fy_rows:
+        raise ModelFormatError(f"{name}: label 'Latest fiscal year end date' not found in '{FMI}'.")
+    fy_val = next((c.value for c in fmi[fy_rows[0]] if isinstance(c.value, (dt.datetime, dt.date))), None)
+    if fy_val is None:
+        raise ModelFormatError(f"{name}: 'Latest fiscal year end date' has no date next to it.")
+    last_fy = fy_val.year
+
+    # Fiscal year header row in Financial model input
+    header_rows = _label_rows(fmi, "Fiscal year", "exact")
+    if not header_rows:
+        raise ModelFormatError(f"{name}: label 'Fiscal year' (the year header row) not found in '{FMI}'.")
+    fmi_cols = _year_columns(fmi, header_rows[0], last_fy)
+    if not any(v.endswith("P") for v in fmi_cols.values()):
+        raise ModelFormatError(f"{name}: no projected years found after {last_fy} in the 'Fiscal year' row.")
+
+    # Output tab header row (the first row that has both years and 'LTM')
+    out_cols = None
+    for row in out.iter_rows():
+        if any(_norm(c.value) == "ltm" for c in row) and any(_is_year(c.value) for c in row):
+            out_cols = _year_columns(out, row[0].row, last_fy)
+            break
+    if out_cols is None:
+        raise ModelFormatError(f"{name}: could not find the year/LTM header row in the '{OUT}' tab.")
+
+    sheets = {FMI: (fmi, fmi_cols), OUT: (out, out_cols)}
+    lines, warnings, read = {}, [], []
+    labels = {FMI: _row_labels(fmi), OUT: _row_labels(out)}
+    sections = {FMI: _sections(labels[FMI]), OUT: _sections(labels[OUT])}
+    overrides = overrides or {}
+    for key, item in ITEMS.items():
+        ws, cols = sheets[item.sheet]
+        row, status = _find_row(ws, item, labels[item.sheet], sections[item.sheet], overrides.get(key), cols)
+        label = dict(labels[item.sheet]).get(row, "") if row else ""
+        read.append(ReadLine(key, item.title, item.sheet, item.need, status, row, label))
+        if row is None:
+            if item.need == "core":
+                raise ModelFormatError(
+                    f"{name}: could not find the '{item.title}' row in the '{item.sheet}' tab (looked for "
+                    f"'{item.names[0][0]}' or a similar label). The results cannot run without it: rename that "
+                    f"row in the model to '{item.names[0][0]}' and upload it again.")
+            if item.need == "main":       # extra rows that are missing are only listed in the read box
+                warnings.append(f"No '{item.title}' row found in '{item.sheet}': results that use it show n.a. "
+                                "Pick the row under 'How your model was read' in the sidebar if it is there.")
+            lines[key] = {}
+            continue
+        series = {}
+        for col, pkey in cols.items():
+            v = _num(ws.cell(row=row, column=col).value)
+            if v is None:
+                series[pkey] = None
+            elif status == EXACT:
+                series[pkey] = item.sign * v
+            else:
+                series[pkey] = abs(v) if item.outflow else item.sign * v if item.sign > 0 else v
+        lines[key] = series
+
+    if all(v is None for v in lines["ebitda"].values()):
+        raise ModelFormatError(
+            f"{name}: the EBITDA row has no values. If the file was saved by a program other than Excel, "
+            "open it in Excel and save it once so the formula results are stored.")
+
+    # Ordered periods: actual years, LTM, projected years
+    keys = set(fmi_cols.values())
+    periods = [Period(k, int(k[:-1]), "A") for k in sorted(k for k in keys if k.endswith("A"))]
+    if "LTM" in keys:
+        periods.append(Period("LTM", last_fy + 1, "LTM"))
+    else:
+        warnings.append("No LTM column found in the model.")
+    periods += [Period(k, int(k[:-1]), "P") for k in sorted(k for k in keys if k.endswith("P"))]
+
+    output_rows = {}
+    for label, required in OUTPUT_CHECK_ROWS.items():
+        rows = _label_rows(out, label, "exact")
+        if not rows:
+            if required:
+                raise ModelFormatError(f"{name}: required row '{label}' not found in the '{OUT}' tab.")
+            continue
+        output_rows[label] = {pk: out.cell(row=rows[0], column=c).value for c, pk in out_cols.items()}
+
+    scalars = {}
+    for key, label in SCALAR_SPECS.items():
+        rows = _label_rows(fmi, label, "exact")
+        if rows:
+            row = [c.value for c in fmi[rows[0]]]
+            if key.endswith("_date"):
+                scalars[key] = next((v for v in row if isinstance(v, (dt.datetime, dt.date))), None)
+            else:
+                scalars[key] = next((_num(v) for v in row if _num(v) is not None), None)
+
+    model = TeamModel(
+        path=path, scenario_name=str(scenario).strip(), company=str(company or "").strip(),
+        last_fiscal_year=last_fy, periods=periods, lines=lines,
+        adj_tab=_read_adjusted_ebitda_tab(wb, name, last_fy),
+        output_rows=output_rows, warnings=warnings, scalars=scalars, read=read,
+        row_labels={k: [(r, t) for r, t in v] for k, v in labels.items()},
+    )
+    _read_output_debt_table(out, model)
+    return model
+
+
+def _read_adjusted_ebitda_tab(wb, name: str, last_fy: int) -> Optional[AdjustedEbitdaTab]:
+    if ADJ not in wb.sheetnames:
+        return None
+    ws = wb[ADJ]
+    header = None
+    for row in ws.iter_rows():
+        if any("% of application" in _norm(c.value) for c in row):
+            header = row[0].row
+            break
+    if header is None:
+        raise ModelFormatError(f"{name}: '{ADJ}' tab has no '% of application' header.")
+
+    period_cols, pct_col, credit_col, credit_period = {}, None, None, None
+    for cell in ws[header]:
+        text = _norm(cell.value)
+        if _is_year(cell.value):
+            y = int(cell.value)
+            period_cols[cell.column] = f"{y}{'A' if y <= last_fy else 'P'}"
+        elif "% of application" in text:
+            pct_col = cell.column
+        elif "credit" in text:
+            credit_col = cell.column
+            credit_period = "LTM" if "ltm" in text else None
+        elif "ltm" in text and "9m" not in text:
+            period_cols[cell.column] = "LTM"
+
+    start = _label_rows(ws, "Reported EBITDA", "exact")
+    end = next((r for r in (_label_rows(ws, n, "exact") for n in
+                            ("Adj EBITDA", "Adj. EBITDA", "Management Adj. EBITDA", "Mang. Adj. EBITDA")) if r), [])
+    if not start or not end:
+        raise ModelFormatError(f"{name}: '{ADJ}' tab needs a 'Reported EBITDA' row and an 'Adj EBITDA' total row.")
+    start, end = start[0], end[0]
+
+    def label_of(r):
+        return next((c.value for c in ws[r] if isinstance(c.value, str) and c.column <= 3), None)
+
+    def row_values(r):
+        return {pk: _num(ws.cell(row=r, column=c).value) for c, pk in period_cols.items()}
+
+    items = []
+    for r in range(start + 1, end):
+        label = label_of(r)
+        if not label:
+            continue
+        items.append(AddbackLine(
+            name=label.strip(), amounts=row_values(r),
+            team_pct=_num(ws.cell(row=r, column=pct_col).value) if pct_col else None,
+            credit_value=_num(ws.cell(row=r, column=credit_col).value) if credit_col else None,
+        ))
+
+    issuer_rows = [r for r in range(end + 1, ws.max_row + 1) if "reported adj" in _norm(label_of(r))]
+    issuer = row_values(issuer_rows[0]) if issuer_rows else {}
+    credit_total = _num(ws.cell(row=end, column=credit_col).value) if credit_col else None
+    if credit_col is None:          # some models put CREDIT's total in its own row instead of a column
+        credit_rows = [r for r in range(end + 1, min(end + 6, ws.max_row + 1))
+                       if _norm(label_of(r)).startswith("credit adj")]
+        if credit_rows:
+            values = row_values(credit_rows[0])
+            credit_period = "LTM" if values.get("LTM") is not None else None
+            credit_total = values.get("LTM")
+    return AdjustedEbitdaTab(
+        reported=row_values(start), items=items, team_total=row_values(end),
+        credit_period=credit_period,
+        credit_total=credit_total,
+        issuer_reported=issuer, issuer_label=label_of(issuer_rows[0]).strip() if issuer_rows else "",
+    )
+
+
+def _read_output_debt_table(ws, model: TeamModel) -> None:
+    """Reads the small debt table in the Output tab (the one headed 'Instrument')."""
+    for row in ws.iter_rows():
+        for cell in row:
+            if _norm(cell.value) == "instrument":
+                col, r = cell.column, cell.row
+                title_cell = ws.cell(row=r - 1, column=col).value
+                model.output_debt_title = str(title_cell or "")
+                rr = r + 1
+                while rr <= ws.max_row and ws.cell(row=rr, column=col).value:
+                    label = str(ws.cell(row=rr, column=col).value)
+                    principal = _num(ws.cell(row=rr, column=col + 1).value)
+                    if _norm(label).startswith("total"):
+                        model.output_debt_total = principal
+                        break
+                    model.output_debt_table.append({"name": label, "principal": principal,
+                                                    "rate": _num(ws.cell(row=rr, column=col + 2).value)})
+                    rr += 1
+                return
+
+
+# --------------------------------------------------- extend to bond maturity
+
+def extend_to_year(model: TeamModel, target_year: int) -> list:
+    """If the model stops before `target_year`, add the missing years by growing
+    every line at its last projected year's growth rate. Returns the warnings."""
+    projected = model.projected
+    if not projected or projected[-1].year >= target_year:
+        return []
+    last, prev = projected[-1], (projected[-2] if len(projected) > 1 else None)
+    added = list(range(last.year + 1, target_year + 1))
+    flat_lines = []
+    for key, series in model.lines.items():
+        lv = series.get(last.key)
+        pv = series.get(prev.key) if prev else None
+        if lv is None:
+            continue
+        if pv in (None, 0):
+            growth = 0.0
+            if lv != 0:
+                flat_lines.append(key)
+        else:
+            growth = lv / pv - 1.0
+        v = lv
+        for y in added:
+            v = v * (1.0 + growth)
+            series[f"{y}P"] = v
+    for y in added:
+        model.periods.append(Period(f"{y}P", y, "P", extended=True))
+    msg = (f"WARNING: the {model.scenario_name} model ends in {last.year}, before the bond matures in "
+           f"{target_year}. The engine added {', '.join(str(y) for y in added)} by growing each line at its "
+           f"{last.year} growth rate. Treat those years as rough.")
+    if flat_lines:
+        msg += f" Lines held flat (no prior-year base to grow from): {', '.join(flat_lines)}."
+    model.warnings.insert(0, msg)
+    return [msg]

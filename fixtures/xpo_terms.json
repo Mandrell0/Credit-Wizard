@@ -1,0 +1,436 @@
+{
+  "company": "XPO, Inc.",
+  "units": "All dollar amounts are in $ thousands, to match the team model. Ratios are in x (times).",
+  "documents": {
+    "indenture": {
+      "file": "XPO - 7.125% Bond Indenture.pdf",
+      "short_name": "7.125% 2031 notes indenture",
+      "label": "the 7.125% 2031 notes",
+      "type": "indenture"
+    },
+    "revolver": {
+      "file": "XPO Revolver CA.pdf",
+      "short_name": "Revolving credit agreement",
+      "label": "the revolver",
+      "type": "revolver"
+    },
+    "tla": {
+      "file": "XPO term loan a CA.pdf",
+      "short_name": "Term Loan A credit agreement",
+      "label": "Term Loan A",
+      "type": "term_loan"
+    },
+    "10q": {
+      "file": "XPO 2026 Q3 10Q.pdf",
+      "short_name": "Q3 2026 10-Q",
+      "label": "the Q3 2026 10-Q",
+      "type": "10q"
+    }
+  },
+  "our_bond": {
+    "name": "7.125% Senior Notes due 2031",
+    "short_name": "7.125% 2031 notes",
+    "coupon": 0.07125,
+    "principal": 450000,
+    "maturity_date": "2031-06-01",
+    "secured": false,
+    "source": {
+      "document": "indenture",
+      "page": 1,
+      "section": "Cover page / Section 2.01",
+      "quote": "$450,000,000 7.125% Senior Notes due 2031"
+    }
+  },
+  "covenants": [
+    {
+      "id": "bank_secured_net_leverage",
+      "name": "Secured net leverage ratio",
+      "document": "revolver",
+      "also_in": [
+        "tla"
+      ],
+      "family": "secured_leverage",
+      "direction": "max",
+      "limit": 3.0,
+      "kind": "maintenance",
+      "frequency": "quarterly",
+      "active": true,
+      "detail": "3.50x for the quarter of a Qualifying Acquisition (at least $400mm) and the next three quarters; at most two step-ups.",
+      "source": {
+        "document": "revolver",
+        "page": 131,
+        "section": "7.13(a) (TLA: 7.12(a), p.122)",
+        "quote": "Consolidated Secured Net Leverage Ratio to be greater than 3.00:1.00 on and as of the last day of any Fiscal Quarter"
+      }
+    },
+    {
+      "id": "bank_interest_coverage",
+      "name": "Interest coverage ratio",
+      "document": "revolver",
+      "also_in": [
+        "tla"
+      ],
+      "family": "coverage",
+      "direction": "min",
+      "limit": 2.0,
+      "kind": "maintenance",
+      "frequency": "quarterly",
+      "active": true,
+      "detail": "EBITDA / Consolidated Interest Expense (excluding amortization of deferred financing costs).",
+      "source": {
+        "document": "revolver",
+        "page": 131,
+        "section": "7.13(c) (TLA: 7.12(c), p.122)",
+        "quote": "Borrower shall not permit the Interest Coverage Ratio to be less than 2.00:1.00"
+      }
+    },
+    {
+      "id": "bank_total_net_leverage_after_fall_away",
+      "name": "Total net leverage ratio (only after investment grade)",
+      "document": "revolver",
+      "also_in": [
+        "tla"
+      ],
+      "family": "total_leverage",
+      "direction": "max",
+      "limit": 4.0,
+      "kind": "maintenance",
+      "frequency": "quarterly",
+      "active": false,
+      "inactive_reason": "Only applies after a Fall-Away Event (investment grade ratings). It replaces the 3.00x secured test at that point.",
+      "source": {
+        "document": "revolver",
+        "page": 131,
+        "section": "7.13(b) (TLA: 7.12(b), p.122)",
+        "quote": "Consolidated Total Net Leverage Ratio to be greater than 4.00:1.00 on and as of the last day of any Fiscal Quarter"
+      }
+    },
+    {
+      "id": "bond_ratio_debt_fccr",
+      "name": "Fixed charge coverage ratio (ratio debt test)",
+      "document": "indenture",
+      "family": "coverage",
+      "direction": "min",
+      "limit": 2.0,
+      "kind": "incurrence",
+      "active": true,
+      "is_our_bond": true,
+      "detail": "Incurrence test: below 2.00x the company cannot add debt under the ratio, but it is not a default.",
+      "source": {
+        "document": "indenture",
+        "page": 59,
+        "section": "4.03(a)",
+        "quote": "would have been at least 2.00 to 1.00 determined on a pro forma basis"
+      }
+    },
+    {
+      "id": "bond_liens_secured_leverage",
+      "name": "Extra secured debt (liens test)",
+      "document": "indenture",
+      "family": "secured_leverage",
+      "direction": "max",
+      "limit": 3.5,
+      "kind": "permission",
+      "active": true,
+      "is_our_bond": true,
+      "permission_text": "XPO may add extra secured debt",
+      "source": {
+        "document": "indenture",
+        "page": 36,
+        "section": "Permitted Liens (6)(B)",
+        "quote": "the Consolidated Secured Net Leverage Ratio of the Company does not exceed 3.50 to 1.00"
+      }
+    },
+    {
+      "id": "bond_unlimited_rp",
+      "name": "Unlimited restricted payments (dividends and buybacks)",
+      "document": "indenture",
+      "family": "total_leverage",
+      "direction": "max",
+      "strict": true,
+      "limit": 3.5,
+      "kind": "permission",
+      "active": true,
+      "is_our_bond": true,
+      "permission_text": "XPO may pay unlimited dividends and buybacks",
+      "source": {
+        "document": "indenture",
+        "page": 70,
+        "section": "4.04(b)(xviii)",
+        "quote": "Consolidated Total Net Leverage Ratio ... is less than 3.50 to 1.00"
+      }
+    }
+  ],
+  "baskets": [
+    {
+      "id": "credit_facilities",
+      "name": "Credit facilities debt basket",
+      "greater_of_amount": 1250000,
+      "ebitda_pct": null,
+      "add_on": 2500000,
+      "formula_text": "greater of $1,250mm and the Borrowing Base, plus $2,500mm (Borrowing Base not modelled, so the $1,250mm floor is used)",
+      "can_be_secured": true,
+      "source": {
+        "document": "indenture",
+        "page": 59,
+        "section": "4.03(b)(i)",
+        "quote": "the greater of (x) $1,250 million and (y) the Borrowing Base plus (II) an amount equal to $2,500 million"
+      }
+    },
+    {
+      "id": "general_debt",
+      "name": "General debt basket",
+      "greater_of_amount": 1025000,
+      "ebitda_pct": 0.75,
+      "add_on": 0,
+      "formula_text": "greater of $1,025mm and 75% of Consolidated EBITDA",
+      "can_be_secured": false,
+      "source": {
+        "document": "indenture",
+        "page": 61,
+        "section": "4.03(b)(xii)",
+        "quote": "the greater of $1,025 million and 75% of Consolidated EBITDA"
+      }
+    },
+    {
+      "id": "general_liens",
+      "name": "General lien basket",
+      "greater_of_amount": 150000,
+      "ebitda_pct": null,
+      "add_on": 0,
+      "formula_text": "$150mm of other secured debt, plus more if secured net leverage is 3.50x or less",
+      "can_be_secured": true,
+      "source": {
+        "document": "indenture",
+        "page": 36,
+        "section": "Permitted Liens (6)(B)",
+        "quote": "any other Indebtedness up to (i) $150 million, plus (ii) additional amounts"
+      }
+    },
+    {
+      "id": "general_rp",
+      "name": "General restricted payments basket",
+      "greater_of_amount": 750000,
+      "ebitda_pct": 0.55,
+      "add_on": 0,
+      "formula_text": "greater of $750mm and 55% of Consolidated EBITDA",
+      "source": {
+        "document": "indenture",
+        "page": 69,
+        "section": "4.04(b)(ix)",
+        "quote": "not to exceed the greater of $750 million and 55% of Consolidated"
+      }
+    },
+    {
+      "id": "jv_unrestricted_investments",
+      "name": "Joint venture / unrestricted subsidiary investments",
+      "greater_of_amount": 275000,
+      "ebitda_pct": 0.2,
+      "add_on": 0,
+      "formula_text": "greater of $275mm and 20% of Consolidated EBITDA",
+      "source": {
+        "document": "indenture",
+        "page": 69,
+        "section": "4.04(b)(vii)",
+        "quote": "the greater of $275 million and 20% of Consolidated EBITDA"
+      }
+    }
+  ],
+  "basket_usage": {
+    "credit_facilities": {
+      "source_note": "Counted from the 10-Q debt table: every instrument tagged with basket 'credit_facilities' (revolver at full commitment)."
+    },
+    "general_debt": {
+      "used": 0,
+      "source_note": "Assumed unused; the 10-Q does not say which basket each instrument uses."
+    }
+  },
+  "definitions": [
+    {
+      "id": "fccr_definition",
+      "text": "Fixed Charge Coverage Ratio = EBITDA / Fixed Charges",
+      "source": {
+        "document": "indenture",
+        "page": 26,
+        "section": "Definitions: Fixed Charge Coverage Ratio",
+        "quote": "the ratio of EBITDA of such Person for such period to the Fixed Charges"
+      }
+    },
+    {
+      "id": "fixed_charges_definition",
+      "text": "Fixed Charges = interest expense (excluding deferred financing cost amortization) plus preferred dividends",
+      "source": {
+        "document": "indenture",
+        "page": 27,
+        "section": "Definitions: Fixed Charges",
+        "quote": "Consolidated Interest Expense (excluding amortization or write-off of deferred financing costs)"
+      }
+    },
+    {
+      "id": "rp_builder",
+      "text": "RP builder (Cumulative Credit): 50% of Consolidated Net Income since April 1, 2023 (minus 100% of any deficit)",
+      "source": {
+        "document": "indenture",
+        "page": 21,
+        "section": "Definitions: Cumulative Credit",
+        "quote": "50% of the Consolidated Net Income of the Company for the period"
+      }
+    },
+    {
+      "id": "bank_secured_leverage_definition",
+      "text": "Secured debt less unrestricted cash, divided by last four quarters' EBITDA",
+      "source": {
+        "document": "revolver",
+        "page": 24,
+        "section": "Definitions: Consolidated Secured Net Leverage Ratio",
+        "quote": "Secured Indebtedness of such Person ... less the amount of cash and Cash Equivalents"
+      }
+    }
+  ],
+  "other_terms": [
+    {
+      "id": "cross_acceleration",
+      "name": "Cross-acceleration (not cross-default)",
+      "amount": 140000,
+      "text": "An event of default on our notes only if other debt above $140mm is unpaid at maturity or actually accelerated.",
+      "source": {
+        "document": "indenture",
+        "page": 85,
+        "section": "6.01(e)",
+        "quote": "if the total amount of such Indebtedness unpaid or accelerated exceeds $140 million"
+      }
+    },
+    {
+      "id": "change_of_control",
+      "name": "Change of control put at 101% (only with a Rating Event)",
+      "text": "Holders can sell the notes back at 101% only if a change of control AND a rating downgrade both happen.",
+      "source": {
+        "document": "indenture",
+        "page": 79,
+        "section": "4.08",
+        "quote": "a repurchase price in cash equal to 101% of the aggregate principal amount"
+      }
+    },
+    {
+      "id": "asset_sales",
+      "name": "Asset sale proceeds threshold",
+      "amount": 200000,
+      "text": "Asset sale proceeds only start counting as Excess Proceeds once they pass $200mm in a fiscal year (an offer to holders is needed once Excess Proceeds pass $100mm).",
+      "source": {
+        "document": "indenture",
+        "page": 75,
+        "section": "4.06",
+        "quote": "until the aggregate amount of all such Net Proceeds in such fiscal year shall exceed $200 million"
+      }
+    },
+    {
+      "id": "fall_away",
+      "name": "Covenant fall-away at investment grade",
+      "text": "Most covenants stop applying if 2 of 3 agencies rate XPO investment grade.",
+      "source": {
+        "document": "indenture",
+        "page": 82,
+        "section": "4.16",
+        "quote": "Investment Grade Rating from at least two of the Rating Agencies"
+      }
+    },
+    {
+      "id": "tla_springing_maturity",
+      "name": "Term Loan A springing maturity",
+      "text": "TLA matures 91 days before the 2028 notes mature unless the 2028 notes are $350mm or less, or Liquidity (cash plus undrawn revolver) is at least the 2028 notes outstanding.",
+      "source": {
+        "document": "tla",
+        "page": 42,
+        "section": "Definitions: Maturity Date",
+        "quote": "on the 91st day prior to the maturity date of the 2028 Notes"
+      }
+    },
+    {
+      "id": "equity_cure",
+      "name": "Equity cure right (banks)",
+      "text": "If XPO misses a bank maintenance test, investors can inject equity that counts as EBITDA to cure it.",
+      "source": {
+        "document": "revolver",
+        "page": 131,
+        "section": "7.13(d) (TLA: 7.12(d))",
+        "quote": "one or more investors shall have the right to make a Specified Equity Contribution"
+      }
+    }
+  ],
+  "tiered_notes": [
+    {
+      "tier": 1,
+      "text": "Bank maintenance tests are the earliest trigger: secured net leverage of at most {secured_limit} (LTM {ltm_secured_net_leverage}) and interest coverage of at least {icr_limit} (LTM {ltm_interest_coverage}), tested every quarter. The bond itself has no maintenance test.",
+      "source_ids": [
+        "bank_secured_net_leverage",
+        "bank_interest_coverage"
+      ]
+    },
+    {
+      "tier": 1,
+      "text": "Cross-acceleration, not cross-default, above $140mm: a bank covenant breach only hits our notes if the banks actually accelerate.",
+      "source_ids": [
+        "cross_acceleration"
+      ]
+    },
+    {
+      "tier": 1,
+      "text": "Unlimited restricted payments are already open: LTM total net leverage is {ltm_total_net_leverage} vs. the {rp_limit} threshold.",
+      "source_ids": [
+        "bond_unlimited_rp"
+      ]
+    },
+    {
+      "tier": 1,
+      "text": "We rank behind about {secured_debt} of secured debt, and the liens test lets XPO add more while secured net leverage is at most {liens_limit} (LTM {ltm_secured_net_leverage}). S&P recovery rating on our notes: '{sp_recovery_grade}'.",
+      "source_ids": [
+        "bond_liens_secured_leverage",
+        "general_liens"
+      ]
+    },
+    {
+      "tier": 2,
+      "text": "Covenants fall away at investment grade from 2 of 3 agencies.",
+      "source_ids": [
+        "fall_away"
+      ]
+    },
+    {
+      "tier": 2,
+      "text": "Change of control put at 101% only with a Rating Event.",
+      "source_ids": [
+        "change_of_control"
+      ]
+    },
+    {
+      "tier": 2,
+      "text": "Term Loan A springing maturity is tied to the 2028 notes: it moves to 91 days before Jun 1, 2028 unless the 2028 notes are $350mm or less or liquidity covers them.",
+      "source_ids": [
+        "tla_springing_maturity"
+      ]
+    },
+    {
+      "tier": 3,
+      "text": "Asset-sale proceeds only count above $200mm a year.",
+      "source_ids": [
+        "asset_sales"
+      ]
+    },
+    {
+      "tier": 3,
+      "text": "Banks have an equity cure right.",
+      "source_ids": [
+        "equity_cure"
+      ]
+    },
+    {
+      "tier": 3,
+      "text": "General baskets: debt {general_debt_basket}, restricted payments {general_rp_basket}, JV / unrestricted subsidiary investments {jv_basket} (LTM).",
+      "source_ids": [
+        "general_debt",
+        "general_rp",
+        "jv_unrestricted_investments"
+      ]
+    }
+  ]
+}

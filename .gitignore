@@ -1,0 +1,14 @@
+.env
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+~$*.xlsx
+desktop.ini
+document_cache/
+extraction_cache/
+model_row_choices.json
+
+# personal, not part of the app
+Project Plan*.pdf

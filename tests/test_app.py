@@ -1,0 +1,595 @@
+"""Screen tests: run app.py headless with Streamlit's test runner.
+
+The results tables are drawn as HTML (so they can show hover tips), so these tests
+read the HTML text of each table.
+"""
+
+import os
+import re
+import tempfile
+
+import pytest
+
+from conftest import ROOT
+
+streamlit_testing = pytest.importorskip("streamlit.testing.v1")
+AppTest = streamlit_testing.AppTest
+APP = str(ROOT / "app.py")
+os.environ.setdefault("CREDIT_EXTRACT_CACHE", tempfile.mkdtemp(prefix="credit_runs_"))   # never the real runs
+
+
+def run_app():
+    at = AppTest.from_file(APP, default_timeout=90)
+    at.run()
+    return at
+
+
+def html_blocks(at) -> list:
+    return [str(m.value) for m in at.markdown]
+
+
+def tables(at) -> list:
+    return [b for b in html_blocks(at) if b.startswith("<table class='ct'>")]
+
+
+def row_cells(table_html: str, label: str) -> list:
+    """Cell texts (tags stripped, hover text dropped) of the first row whose name starts with label."""
+    for tr in re.findall(r"<tr class='[^']*'>(.*?)</tr>", table_html):
+        tds = re.findall(r"<td[^>]*>(.*?)</td>", tr)
+        name = re.sub(r"<span class='(tt|fx)'>.*?</span>", "", tds[0])
+        name = re.sub(r"<[^>]+>", "", name).replace("▸", "").strip()
+        if name.startswith(label):
+            out = []
+            for td in tds[1:]:
+                td = re.sub(r"<span class='(tt|fx)'>.*?</span>", "", td)
+                out.append(re.sub(r"<[^>]+>", "", td).replace("&#36;", "$").strip())
+            return out
+    raise AssertionError(f"row '{label}' not found")
+
+
+def find_table(at, label: str) -> str:
+    return next(t for t in tables(at) if f">{label}" in t or f"<b>{label}" in t)
+
+
+def all_text(at) -> str:
+    return "\n".join(html_blocks(at) + [str(e.value) for e in at.subheader]).replace("&#36;", "$")
+
+
+def test_app_opens_with_xpo_samples():
+    at = run_app()
+    assert not at.exception, at.exception
+    assert not at.error, [e.value for e in at.error]
+    text = all_text(at)
+    assert "Base case" not in [t.label for t in at.tabs]                # a switch on each table, not tabs
+    assert at.radio(key="scn_fccr").options == ["Base case", "Downside case"]
+    assert "Covenant terms" not in [t.label for t in at.tabs]          # item 27: tab removed
+    assert "<h4>Model issues</h4>" in text and "<h4>Anomalies in the results</h4>" in text
+    assert "Check (should be 0)&#x27; is off by -$83.5mm (2024)" in text
+    assert "placeholder label" not in text and "#REF!" not in text      # details are left out
+    assert "1st lien" in text and "$125mm bought back" in text
+    assert "Revenue jumps" not in text and "CREDIT accepts only" not in text   # projections are the team's call
+    assert "Base case and Downside case:" not in text                  # same in every scenario: no prefix
+    assert "3. Options" not in [h.value for h in at.sidebar.header]   # round 4: options removed
+    assert "Missing or assumed information" not in text
+    assert "2023A: capex ($1,533mm) exceeds CREDIT" in text          # the one odd number in the XPO models
+    assert "Show the full working" not in [e.label for e in at.expander]
+    assert "How rates on new debt are built" not in text
+    assert "class='tip g'" in text                                    # glossary hover words
+
+
+def test_fccr_rows_and_nothing_due():
+    at = run_app()
+    fccr = find_table(at, "CREDIT FCCR")
+    cells = row_cells(fccr, "CREDIT FCCR")
+    assert cells[0] == "-3.20x" and cells[3] == "4.58x"                # 2023A, LTM
+    assert "reported EBITDA)" not in fccr                             # item 9: row removed
+    assert "(CREDIT Adj. EBITDA − capex) ÷ interest expense" in fccr  # formula under the name
+    liq = find_table(at, "Liquidity going into the year")
+    assert row_cells(liq, "Liquidity ÷ maturities")[0] == "nothing due"
+    assert "Cash $260mm + undrawn revolver $600mm" in liq.replace("&#36;", "$")   # hover breakdown
+
+
+def test_screen_numbers_match_the_engine(result):
+    at = run_app()
+    cap = find_table(at, "Total new debt capacity")
+    base = result.scenarios[0]
+    ltm = base.periods.index("LTM")
+    parts = [row_cells(cap, lab)[ltm] for lab in ("(1) Ratio debt", "(2) Bank-loan basket", "(3) General debt")]
+    total = row_cells(cap, "Total new debt capacity")[ltm]
+    to_num = lambda s: float(s.replace("$", "").replace("mm", "").replace(",", ""))
+    assert abs(sum(map(to_num, parts)) - to_num(total)) <= 2      # (1)+(2)+(3) = total, within rounding
+    liq = find_table(at, "Liquidity going into the year")
+    assert row_cells(liq, "Liquidity ÷ maturities")[-1] == "1.09x"   # 2031: revolver assumed extended
+
+
+def test_colours_are_applied():
+    at = run_app()
+    fccr = find_table(at, "CREDIT FCCR")
+    assert "background-color:#f5c6cb" in fccr       # 2023A -3.20x red
+    assert "background-color:#ffeeba" in fccr       # 2024A 1.76x yellow
+    assert "background-color:#c3e6cb" in fccr       # later years green
+
+
+def test_each_table_has_its_own_scenario_switch(result):
+    at = run_app()
+    keys = [r.key for r in at.radio if r.key and r.key.startswith("scn_")]
+    assert keys == ["scn_fccr", "scn_covenant tests", "scn_permissions", "scn_capacity", "scn_liquidity",
+                    "scn_payout"]
+    base_fccr = row_cells(find_table(at, "CREDIT FCCR"), "CREDIT FCCR")
+    base_cap = row_cells(find_table(at, "Total new debt capacity"), "Total new debt capacity")
+    at.radio(key="scn_fccr").set_value("Downside case").run()
+    assert not at.exception, at.exception
+    down = result.scenarios[1]
+    fccr = row_cells(find_table(at, "CREDIT FCCR"), "CREDIT FCCR")
+    assert fccr != base_fccr and len(fccr) == len(down.periods)
+    assert row_cells(find_table(at, "Total new debt capacity"), "Total new debt capacity") == base_cap   # others stay
+
+
+def test_rate_change_under_the_fccr_table():
+    at = run_app()
+    before = row_cells(find_table(at, "CREDIT FCCR"), "CREDIT FCCR")[3]
+    at.number_input(key="s0_fccr_bp").set_value(200).run()
+    fccr = find_table(at, "CREDIT FCCR")
+    assert row_cells(fccr, "CREDIT FCCR")[3] != before
+    assert "Extra interest from the rate change" in fccr
+    assert f"before the rate change: {before}" in fccr
+
+
+def test_choosing_suggested_ebitda_changes_capacity():
+    at = run_app()
+    cap = lambda a: row_cells(find_table(a, "Total new debt capacity"), "Total new debt capacity")[3]
+    before = cap(at)
+    at.radio(key="ebitda_choice").set_value("suggested").run()
+    assert not at.exception
+    assert cap(at) != before
+
+
+def test_drsk_gives_expected_loss():
+    at = run_app()
+    assert "<div class='cl'>Expected yield</div>" not in all_text(at)
+    at.number_input(key="drsk").set_value(2.0).run()
+    assert not at.exception, at.exception
+    text = all_text(at)
+    assert "Expected yield" in text and "$100,000" in text
+
+
+def test_ebitda_choice_changes_every_ratio():
+    at = run_app()
+    fccr = lambda a: row_cells(find_table(a, "CREDIT FCCR"), "CREDIT FCCR")
+    sec = lambda a: next(t for t in tables(a) if "(Secured debt − cash) ÷ CREDIT" in t or
+                         "(Secured debt − cash) ÷ Reported" in t)
+    before_f, before_s = fccr(at), row_cells(sec(at), "Secured net leverage ratio")
+    assert row_cells(sec(at), "Secured net leverage ratio") and "Suggested Adj. EBITDA ▸" not in sec(at)   # one ratio row only
+    at.radio(key="ebitda_choice").set_value("reported").run()
+    assert fccr(at)[4] != before_f[4]                                 # projected year moves too
+    assert row_cells(sec(at), "Secured net leverage ratio")[3] != before_s[3]
+
+
+def test_dividends_table_and_zscore():
+    at = run_app()
+    div = find_table(at, "Total paid to shareholders")
+    assert row_cells(div, "Share buybacks")[0] == "$0mm"              # 2023A: past years shown too
+    assert row_cells(div, "Share buybacks")[3] == "$400mm"            # 2026P
+    z = find_table(at, "Base case")
+    assert row_cells(z, "Base case")[3] == "4.79"                    # LTM Z" score
+    assert "BB+" in z
+    assert len(at.get("vega_lite_chart")) >= 1
+
+
+def test_fair_price_matches_the_worked_example():
+    at = run_app()
+    for key, v in (("px_clean", 94.0), ("px_accrued", 2.47), ("px_duration", 3.43), ("px_oas", 450.0),
+                   ("px_fair", 400.0)):
+        at.number_input(key=key).set_value(v)
+    at.run()
+    t = find_table(at, "6. Mispricing")
+    assert row_cells(t, "5. Fair clean price")[-1] == "95.65"
+    assert row_cells(t, "6. Mispricing")[-1] == "+1.65 points"
+
+
+def test_documents_checklist_in_sidebar():
+    at = run_app()
+    side = "\n".join(str(m.value) for m in at.sidebar.markdown if str(m.value).startswith("<div class='docs'>"))
+    assert "Bond indenture" in side and "Most recent 10-Q" in side and "only if the company has one" in side
+    for gone in ("10-K", "Investor presentation", "earnings", "Industry", "Recommended"):
+        assert gone not in side, gone
+    assert "<li class='have'" in side
+    assert "Missing required" not in "\n".join(str(c.value) for c in at.sidebar.caption)
+
+
+def lead_money(cell: str) -> float:
+    """$275mm38% of cash -> 275 ; -$38mm -> -38"""
+    m = re.match(r"(-?)\$([\d,]+)mm", cell)
+    return float(m.group(1) + m.group(2).replace(",", ""))
+
+
+def test_where_the_cash_goes():
+    at = run_app()
+    t = find_table(at, "Cash generated")
+    assert row_cells(t, "Cash generated")[0] == "-$718mm"             # 2023A from the Output tab
+    gen = row_cells(t, "Cash generated")[3]
+    debt, pay, cash = (row_cells(t, lab)[3] for lab in ("Paid down debt", "Paid to shareholders", "Added to cash"))
+    assert gen == "$732mm" and debt.startswith("$275mm")
+    raw = t.replace("&#36;", "$")
+    assert "Debt $3,313mm → $3,038mm" in raw and "Cash $310mm → $367mm" in raw     # balance changes underneath
+    assert abs(lead_money(debt) + lead_money(pay) + lead_money(cash) - lead_money(gen)) <= 2
+
+
+def test_zscore_grey_zone_is_grey():
+    at = run_app()
+    z = find_table(at, "Base case")
+    assert "background-color:#c6cacf" in z                        # LTM 4.79 is in the grey zone
+    assert "Between the BBB- median (5.05) and the BB+ median (4.65)" in z
+    assert "actual issuer rating is BB+" in all_text(at)
+
+
+def test_bloomberg_ytw_in_refinancing():
+    at = run_app()
+    at.number_input(key="ytw").set_value(5.8).run()
+    assert not at.exception, at.exception
+    assert "Bloomberg yield to worst you entered" in all_text(at)
+
+
+# ------------------------------------------------------------ Milestone 4: documents in the sidebar, read by Claude
+
+TYPE_OF = {"Bond indenture": "indenture", "Revolver credit agreement": "revolver",
+           "Term loan credit agreement": "term_loan", "10-Q": "10q"}
+
+
+def ai_app(monkeypatch, tmp_path, online=False, samples=False):
+    monkeypatch.setenv("CREDIT_EXTRACT_CACHE", str(tmp_path))
+    if online:
+        monkeypatch.setenv("CREDIT_ONLINE", "1")
+    else:
+        monkeypatch.delenv("CREDIT_ONLINE", raising=False)
+    at = run_app()
+    if samples:
+        at.sidebar.checkbox(key="use_sample_docs").check().run()
+    return at
+
+
+def free_rows(at) -> list:
+    """[(document type, its reply box key)] for every document still to read, in screen order."""
+    labels = [m.value for m in at.markdown if re.match(r"\*\*\d+\. .+:\*\* ", str(m.value))]
+    boxes = [t.key for t in at.text_area if t.key.startswith("free_paste_")]
+    return [(TYPE_OF[re.match(r"\*\*\d+\. (.+?):\*\*", l).group(1)], b) for l, b in zip(labels, boxes)]
+
+
+def answers_by_type() -> dict:
+    from extraction_helpers import _all_sources, perfect_answer, per_document
+    return {_all_sources(a)[0]["document"]: a for a in per_document(perfect_answer())}
+
+
+def test_no_documents_tab_and_the_sidebar_steps():
+    at = run_app()
+    assert not at.exception, at.exception
+    labels = [t.label for t in at.tabs]
+    assert "Documents" not in labels and labels == ["Results", "Slides"]          # no separate debt tab
+    assert any(e.label.startswith("Change the debt table") for e in at.expander)
+    assert any(e.label.startswith("Change the recovery assumptions") for e in at.expander)
+    heads = [h.value for h in at.sidebar.header]
+    assert heads == ["1. Team models", "2. Company documents", "3. Read them with Claude (free)"]   # one company:
+    assert not [s for s in at.selectbox if s.key == "company_choice"]                            # no picker
+    assert any(e.label == "Save or load terms (.json)" for e in at.sidebar.expander)
+    assert any("Terms and sources" in e.label for e in at.expander)
+
+
+def test_free_route_has_one_row_per_document(monkeypatch, tmp_path):
+    from engine.extraction import PASTE_MESSAGE
+    at = ai_app(monkeypatch, tmp_path, samples=True)
+    assert not at.exception, at.exception
+    assert "Read your documents with claude.ai (free)" in [s.value for s in at.subheader]
+    assert [c.value for c in at.code].count(PASTE_MESSAGE) == 1          # the same message for every document
+    assert len([b for b in at.get("download_button") if b.label == "(1) Download this document's file"]) == 4
+    assert sorted(t for t, _ in free_rows(at)) == ["10q", "indenture", "revolver", "term_loan"]
+    ups = [u for u in at.get("file_uploader") if str(u.proto.id).find("free_up_") >= 0 or
+           "Claude's reply" in u.proto.label]
+    assert len(ups) == 4                                                  # a reply upload box for each document
+    copies = [c for c in at.code if c.value.startswith("INSTRUCTIONS FOR CLAUDE")]
+    assert len(copies) == 4                                               # and the text to copy, if attaching fails
+    text = all_text(at)
+    assert "33 quotes, 33 on the cited page" in " ".join(e.label for e in at.expander)   # saved terms checked
+    assert "Secured net leverage" in text                                 # results still show meanwhile
+
+
+def test_pasting_each_reply_reads_the_company_and_runs_the_results(monkeypatch, tmp_path):
+    import json
+    answers = answers_by_type()
+    at = ai_app(monkeypatch, tmp_path, samples=True)
+    rows = free_rows(at)
+    for kind, box in rows[:3]:
+        at.text_area(key=box).set_value("```json\n" + json.dumps(answers[kind]) + "\n```").run()
+    assert at.button(key="free_run").disabled                            # not ready: one box still empty
+    assert "3 of 4 replies pasted" in " ".join(c.value for c in at.caption)
+    kind, box = rows[3]
+    at.text_area(key=box).set_value(json.dumps(answers[kind])).run()
+    assert not at.button(key="free_run").disabled
+    at.button(key="free_run").click().run()
+    assert not at.exception, at.exception
+    assert not free_rows(at)
+    assert at.selectbox(key="company_choice").value == "XPO, Inc. (from your documents)"
+    assert "4. Company" in [h.value for h in at.sidebar.header]                # two to choose from: shown
+    assert not at.error, [e.value for e in at.error]
+    assert any(e.label == "Terms and sources: 33 quotes, 33 on the cited page" for e in at.expander)
+    text = all_text(at)
+    assert "Comparison with the saved XPO, Inc. terms: 26 of 26 match" in text
+    t = next(t for t in tables(at) if "Check" in t and "quote on p.131" in t)
+    assert "≤ 3.00x maintenance, quarterly" in t
+    assert row_cells(find_table(at, "Secured net leverage"), "Secured net leverage")   # results run on them
+    at.selectbox(key="company_choice").set_value("XPO (saved terms)").run()
+    assert not at.exception, at.exception
+
+
+def test_the_message_pasted_back_is_recognised(monkeypatch, tmp_path):
+    from engine.extraction import PASTE_MESSAGE
+    at = ai_app(monkeypatch, tmp_path, samples=True)
+    for _, box in free_rows(at):
+        at.text_area(key=box).set_value(PASTE_MESSAGE)
+    at.run()
+    at.button(key="free_run").click().run()
+    assert any("This is the message to send to Claude, not Claude's reply" in e.value for e in at.error)
+
+
+def test_a_broken_reply_gives_a_message_to_send_claude(monkeypatch, tmp_path):
+    at = ai_app(monkeypatch, tmp_path, samples=True)
+    for _, box in free_rows(at):
+        at.text_area(key=box).set_value('{"company": "X", "covenants": [')
+    at.run()
+    at.button(key="free_run").click().run()
+    assert any("could not be used yet" in e.value for e in at.error)
+    assert any("continue the JSON" in c.value for c in at.code)
+
+
+def test_everything_is_free_no_key_box_and_an_online_copy_has_no_folder_option(monkeypatch, tmp_path):
+    at = ai_app(monkeypatch, tmp_path, online=True, samples=True)
+    assert not at.exception, at.exception
+    assert not [t for t in at.text_input if t.key in ("ai_typed_key", "doc_folder")]
+    assert "3. Read them with Claude (free)" in [h.value for h in at.sidebar.header]
+    side = " ".join(str(m.value) for m in at.sidebar.markdown)
+    assert "4 documents to read with your own claude.ai account" in side and "API" not in side
+
+
+def test_folder_option_reads_every_pdf(monkeypatch, tmp_path):
+    import shutil
+    folder = tmp_path / "deal docs"
+    folder.mkdir()
+    shutil.copy(ROOT / "XPO 2026 Q3 10Q.pdf", folder)
+    at = ai_app(monkeypatch, tmp_path / "runs")
+    at.sidebar.text_input(key="doc_folder").set_value(str(folder)).run()
+    assert not at.exception, at.exception
+    assert [t for t, _ in free_rows(at)] == ["10q"]
+
+
+# ------------------------------------------------------------ Milestone 5: the Review tab
+
+def read_xpo_with_two_open_items(monkeypatch, tmp_path):
+    import json
+    from extraction_helpers import _all_sources
+    from test_review import xpo_answers
+    answers = {_all_sources(a)[0]["document"]: a for a in xpo_answers()}
+    at = ai_app(monkeypatch, tmp_path, samples=True)
+    for kind, box in free_rows(at):
+        at.text_area(key=box).set_value(json.dumps(answers[kind]))
+    at.run()
+    at.button(key="free_run").click().run()
+    assert not at.exception, at.exception
+    return at
+
+
+def review_radio(at, option: str):
+    return next(r for r in at.radio if r.key.startswith("rv_choice_") and option in r.options)
+
+
+def review_header(at) -> str:
+    return next((h.value for h in at.header if h.value.startswith("Review")), "")
+
+
+def test_saved_terms_have_no_review_box():
+    at = run_app()
+    assert "Review" not in [t.label for t in at.tabs] and review_header(at) == ""
+
+
+def test_review_tab_lists_only_the_open_items_and_decisions_change_the_results(monkeypatch, tmp_path):
+    at = read_xpo_with_two_open_items(monkeypatch, tmp_path)
+    assert "Review" not in [t.label for t in at.tabs]                          # a box, not a tab
+    assert review_header(at) == "Review (2)" and at.main.header[-1].value == "Review (2)"   # at the end of Results
+    assert any("2 items to review: see Review at the bottom" in i.value for i in at.info)
+    assert len([r for r in at.radio if r.key.startswith("rv_choice_")]) == 2      # nothing else is repeated
+    lien = lambda a: next(b for b in a.session_state["base_bundle"]["terms"]["baskets"] if b["id"] == "general_liens")
+    assert lien(at)["greater_of_amount"] == 480000
+    radio = review_radio(at, "Use the saved value")
+    radio.set_value("Use the saved value").run()
+    at.button(key=radio.key.replace("rv_choice_", "rv_save_")).click().run()
+    assert not at.exception, at.exception
+    assert review_header(at) == "Review (1)"
+    assert lien(at)["greater_of_amount"] == 150000                                  # the results use it at once
+    assert row_cells(find_table(at, "Secured net leverage"), "Secured net leverage")
+
+
+def test_a_typed_value_needs_a_quote_that_is_on_the_page(monkeypatch, tmp_path):
+    import datetime as dt
+    at = read_xpo_with_two_open_items(monkeypatch, tmp_path)
+    radio = review_radio(at, "Type the exact maturity date")
+    radio.set_value("Type the exact maturity date").run()
+    tag = radio.key.replace("rv_choice_", "")
+    at.date_input(key=f"rv_date_{tag}").set_value(dt.date(2031, 6, 1))
+    at.number_input(key=f"rv_page_{tag}").set_value(129)
+    at.text_input(key=f"rv_quote_{tag}").set_value("a sentence that is not in the indenture")
+    at.run()
+    at.button(key=f"rv_save_{tag}").click().run()
+    assert any("That quote is not in the document" in e.value for e in at.error)
+    assert review_header(at) == "Review (2)"
+    at.text_input(key=f"rv_quote_{tag}").set_value("Global Note attached hereto on June 1, 2031").run()
+    at.button(key=f"rv_save_{tag}").click().run()
+    assert not at.exception, at.exception
+    assert review_header(at) == "Review (1)"
+    bond = at.session_state["base_bundle"]["terms"]["our_bond"]
+    assert bond["maturity_date"] == "2031-06-01" and bond["source"]["page"] == 129
+    at2 = ai_app(monkeypatch, tmp_path, samples=True)                                # reopening keeps the decision
+    at2.selectbox(key="company_choice").set_value("XPO, Inc. (from your documents)").run()
+    assert review_header(at2) == "Review (1)"
+
+
+# ---------------------------------------------------------------- Milestone 6: covenant terms and export
+
+def covenant_terms_table(at) -> str:
+    return next(t for t in tables(at) if "What it means for us" in t)
+
+
+def test_covenant_terms_at_the_end_of_results():
+    at = run_app()
+    t = covenant_terms_table(at)
+    for name in ("Bank maintenance tests", "Cross-acceleration", "Unlimited restricted payments",
+                 "Ranking and new secured debt"):
+        assert row_cells(t, name), name                              # tier 1: in the table
+    assert "p.85" in row_cells(t, "Cross-acceleration")[1]           # with its page and quote
+    text = all_text(at)
+    assert "Blocker" not in text and "J.Crew" not in text and "Important covenant notes" not in text
+    other = text[text.rindex("**Other terms**"):]
+    assert "Change of control put at 101%" in other and "Banks have an equity cure right" in other   # tiers 2-3
+    assert "p.79)" in other and "Springing" in other
+    assert at.get("download_button")
+
+
+def test_the_excel_download_matches_the_screen(result):
+    from engine import export as XL
+    at = run_app()
+    data = at.session_state["export_xlsx_bytes"]
+    book = XL.read_back(data)
+    assert list(book) == ["Terms and sources", "EBITDA", "Base case", "Downside case", "Company-wide",
+                          "Covenant terms"]
+    for sheet, s in zip(("Base case", "Downside case"), result.scenarios):
+        row = next(r for r in book[sheet] if r[0][0] == "CREDIT FCCR")
+        values = [v for v, _ in row[2:2 + len(s.periods)]]
+        assert values == [round(s.fccr[k]["credit"].value, 2) for k in s.periods]   # real numbers, every scenario
+    assert row[2][1] == "00F5C6CB"                                   # 2023A red, as on screen
+    cross = next(r for r in book["Covenant terms"] if r[0][0] == "Cross-acceleration")
+    assert "p.85" in cross[2][0]
+    assert any(r[0][0] and r[0][0].startswith("Change of control put") for r in book["Covenant terms"])
+    assert at.download_button(key="export_xlsx").label == "Download the results (Excel)"
+
+
+# ---------------------------------------------------------------- the company and bond at the top; reading models
+
+def test_the_company_and_bond_are_at_the_top():
+    at = run_app()
+    heads = [str(m.value) for m in at.markdown if str(m.value).startswith("### ")]
+    assert heads and "XPO" in heads[0] and "7.125%" in heads[0] and "matures Jun 1, 2031" in heads[0]
+    assert any(str(s.value).startswith("What the bond lets XPO, Inc. do") for s in at.subheader)
+
+
+def test_how_the_model_was_read_and_picking_a_row(monkeypatch, tmp_path):
+    monkeypatch.setenv("CREDIT_MODEL_CHOICES", str(tmp_path / "choices.json"))
+    import streamlit as st
+    st.cache_data.clear()
+    at = run_app()
+    box = next(e for e in at.sidebar.expander if e.label == "How your model was read")
+    text = " ".join(str(m.value) for m in box.markdown)
+    assert "Adjusted EBITDA" in text and "found" in text
+    name = "XPO_CREDIT_Underwriting_Model Base.xlsx"
+    at.selectbox(key=f"rowkey_{name}").set_value("adj_ebitda").run()
+    revenue_row = next(r for r in at.selectbox(key=f"rowpick_{name}").options if "Revenue" in r)
+    row = int(revenue_row.split(":")[0].replace("Row ", ""))
+    at.selectbox(key=f"rowpick_{name}").set_value(row).run()
+    at.button(key=f"rowsave_{name}").click().run()
+    assert not at.exception, at.exception
+    import json
+    assert json.loads((tmp_path / "choices.json").read_text())[name] == {"adj_ebitda": row}   # saved per file
+    box = next(e for e in at.sidebar.expander if e.label == "How your model was read")
+    assert "picked by you" in " ".join(str(m.value) for m in box.markdown)
+    st.cache_data.clear()
+
+
+def test_sp_boxes_in_the_recovery_section(tmp_path):
+    at = run_app()
+    box = lambda label: next(w for w in list(at.selectbox) + list(at.number_input) if w.label == label)
+    assert box("S&P issuer rating").value == "BB+" and box("S&P recovery grade").value == "6"   # XPO's saved
+    md = " ".join(str(m.value) for m in at.markdown)
+    assert "spglobal.com/ratings" in md and "google.com/search" in md
+    captions = " ".join(str(c.value) for c in at.caption)
+    assert "Either box is enough" in captions and "works out the grade" in captions
+    # only a %: the grade is worked out
+    box("S&P recovery grade").set_value("None published")
+    box("S&P recovery %").set_value(75)
+    box("S&P issuer rating").set_value("BBB-")
+    at.run()
+    assert not at.exception, at.exception
+    text = all_text(at).replace("&#x27;", "'")
+    assert "75%" in text and "grade '2'" in text and "BBB-" in text
+    # only a grade: its % range is shown
+    box("S&P recovery %").set_value(None)
+    box("S&P recovery grade").set_value("3")
+    at.run()
+    text = all_text(at).replace("&#x27;", "'")
+    assert "50-70%" in text and "grade '3'" in text
+    from engine.recovery import grade_range
+    assert [grade_range(g) for g in ("1+", "1", "2", "3", "6")] == ["100%", "90-100%", "70-90%", "50-70%", "0-10%"]
+
+
+def test_slides_tab_makes_a_deck():
+    import io
+    from pptx import Presentation
+    at = run_app()
+    assert any(t.label == "Slides" for t in at.tabs)
+    assert any(r.value == "CREDIT standard format" for r in at.radio)
+    captions = " ".join(str(c.value) for c in at.caption)
+    assert "Headings only" in captions and "Full detail" in captions
+    next(b for b in at.button if b.key == "make_slides").click()
+    at.run()
+    assert not at.exception, at.exception
+    data = at.session_state["slides_bytes"]
+    prs = Presentation(io.BytesIO(data))
+    assert len(prs.slides) > 5
+    first = " ".join(sh.text_frame.text for sh in prs.slides[0].shapes if sh.has_text_frame)
+    assert "XPO" in first and "7.125%" in first
+    notes = [sh.text_frame.text for s in prs.slides for sh in s.shapes if sh.name == "Commentary"]
+    assert len(notes) >= 5 and any("25% cushion" in n for n in notes)      # pitch-guide commentary
+    assert any(b.label == "Download the slides (.pptx)" for b in at.get("download_button"))
+
+
+def test_graph_switch_draws_base_and_downside_and_goes_on_the_slide():
+    import io
+    from pptx import Presentation
+    at = run_app()
+    key = next(t.key for t in at.toggle if t.key.startswith("graph_fccr"))
+    at.toggle(key=key).set_value(True).run()
+    assert not at.exception, at.exception
+    pick = next(m for m in at.multiselect if m.key.startswith("graph_lines_fccr"))
+    assert pick.value == ["CREDIT FCCR (base)", "CREDIT FCCR (downside)"]
+    assert "Indenture FCCR (downside)" in pick.options
+    pick.set_value(["CREDIT FCCR (downside)"]).run()
+    next(b for b in at.button if b.key == "make_slides").click()
+    at.run()
+    prs = Presentation(io.BytesIO(at.session_state["slides_bytes"]))
+    fccr = next(s for s in prs.slides if any(sh.name == "Title" and sh.text_frame.text.startswith("FCCR")
+                                             for sh in s.shapes))
+    chart = next(sh.chart for sh in fccr.shapes if sh.has_chart)
+    assert [sr.name for sr in chart.plots[0].series] == ["CREDIT FCCR (downside)"]
+
+
+def test_a_change_in_the_recovery_box_reruns_the_results():
+    at = run_app()
+    box = next(n for n in at.number_input if (n.key or "").startswith("r2_"))      # EBITDA multiple
+    before = html_blocks(at)
+    box.set_value(9.0).run()
+    assert not at.exception, at.exception
+    assert html_blocks(at) != before                              # the recovery used the new multiple
+
+
+def test_share_page_has_every_section_and_the_commentary():
+    at = run_app()
+    assert not at.exception, at.exception
+    btn = next(b for b in at.get("download_button") if b.proto.label.startswith("Share: download a web page"))
+    assert btn.proto.label
+    from engine import share
+    page = share.html_report(
+        [{"sheet": "Base case", "title": "FCCR", "first": "", "columns": ["2024A", "2025A", "LTM"],
+          "rows": [{"label": "FCCR", "formula": "", "cls": "", "cells": [
+              {"text": "1.50x", "color": "green", "under": ""}, {"text": "1.20x", "color": "red", "under": ""},
+              {"text": "1.30x", "color": "", "under": ""}]}]}],
+        {"Base case | FCCR": ["FCCR falls to 1.20x."]},
+        {"FCCR": {"categories": ["2024A", "2025A", "LTM"], "series": [("FCCR", [1.5, 1.2, 1.3])]}},
+        {"green": ("#c3e6cb", "#155724"), "red": ("#f5c6cb", "#721c24")}, "Acme", "5% Notes", "Nov 2026")
+    assert page.startswith("<!doctype html>") and "<h3>FCCR</h3>" in page
+    assert "background:#f5c6cb" in page and "FCCR falls to 1.20x." in page and "<svg" in page
+    assert "<script" not in page                                     # nothing that runs: safe to email

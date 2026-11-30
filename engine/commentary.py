@@ -1,0 +1,524 @@
+"""Slide commentary: 4-5 short bullets per section, written from the analysis numbers.
+
+The rules follow the CREDIT pitch guide's main sections: every bullet carries a number, the first bullet
+that uses a ratio says what it means, covenants are judged on headroom (about 25% is the usual design
+cushion) and on whether the downside case breaks them, FCCR is judged against the BUY thresholds (1.5x
+base, 1.25x downside), and recovery against the ~40% norm for senior unsecured bonds.
+
+Nothing here is written for one company: every name and number comes from the inputs.
+"""
+
+import re
+from typing import Optional
+
+from engine import flags
+from engine.explain import money, pct, times
+
+MAX_BULLETS = 5
+DESIGN_CUSHION = 0.25          # pitch guide: covenants are usually set with ~25% headroom
+UNSECURED_NORM = 40.0          # pitch guide: senior unsecured recovers about 40% in a default
+FCCR_BUY = {"base": 1.50, "downside": 1.25}
+
+
+def _clip(lines: list) -> list:
+    return [x for x in lines if x][:MAX_BULLETS]
+
+
+def _projected(keys: list) -> list:
+    return [k for k in keys if k.endswith("P")]
+
+
+def _ltm(keys: list) -> Optional[str]:
+    if "LTM" in keys:
+        return "LTM"
+    past = [k for k in keys if not k.endswith("P")]
+    return past[-1] if past else (keys[0] if keys else None)
+
+
+def _others(result, s) -> list:
+    return [o for o in result.scenarios if o is not s]
+
+
+def _lowest(values: dict) -> tuple:
+    """(period, value) of the lowest number, or (None, None)."""
+    have = {k: v for k, v in values.items() if v is not None}
+    if not have:
+        return None, None
+    k = min(have, key=have.get)
+    return k, have[k]
+
+
+# ---------------------------------------------------------------- what moves a ratio
+
+def _move(a: Optional[float], b: Optional[float]) -> Optional[float]:
+    if a is None or b is None or not a:
+        return None
+    return (b - a) / abs(a)
+
+
+def _drivers(s, k1: str, k2: str, items: list, ratio_up: bool) -> str:
+    """Why a ratio moved: the biggest changes that push it the way it went ('EBITDA rises 73% and interest
+    falls 30%'), plus the biggest one pulling the other way ('partly offset by capex rising 140%').
+    items: (name, getter(pdata) -> value, +1 if a rise in it lifts the ratio, else -1)."""
+    push, pull = [], []
+    for name, get, sign in items:
+        a, b = get(s.pdata[k1]), get(s.pdata[k2])
+        m = _move(a, b)
+        if m is None or abs(m) < 0.03:
+            continue
+        lifts = (m > 0) == (sign > 0)
+        (push if lifts == ratio_up else pull).append(
+            (abs(m), name, m, f"{money(a)} → {money(b)}"))
+    push.sort(reverse=True)
+    pull.sort(reverse=True)
+    text = " and ".join(f"{n} {'rises' if m > 0 else 'falls'} {pct(abs(m), 0)} ({ab})" for _, n, m, ab in push[:2])
+    if pull:
+        _, n, m, ab = pull[0]
+        off = f"{n} {'rising' if m > 0 else 'falling'} {pct(abs(m), 0)}"
+        text = (text + f", partly offset by {off}") if text else f"of the other inputs, despite {off}"
+    return text or "the inputs barely change"
+
+
+def _ebitda_of(s, k):
+    return s.pdata[k].ebitda.get(s.bases[k])
+
+
+def _items(s, names: list) -> list:
+    """names: [(name, +1 if a rise lifts the ratio else -1)]."""
+    getters = {"EBITDA": lambda q: q.ebitda.get(s.bases.get(q.period, next(iter(q.ebitda), None))),
+               "interest": lambda q: q.interest, "capex": lambda q: q.capex, "cash": lambda q: q.cash,
+               "secured debt": lambda q: q.secured_debt, "total debt": lambda q: q.total_debt}
+    return [(n, getters[n], sign) for n, sign in names]
+
+
+def _path(s, ratio: dict, better_if_up: bool, names: list, label: str) -> Optional[str]:
+    """'Base case: X rises from 4.58x (LTM) to 9.04x (2031P) because ...; credit is improving.'"""
+    ks = [k for k in s.periods if ratio.get(k) is not None]
+    start = _ltm(ks)
+    proj = [k for k in _projected(ks)]
+    if not start or not proj or proj[-1] == start:
+        return None
+    end = proj[-1]
+    a, b = ratio[start], ratio[end]
+    up = b > a
+    good = up == better_if_up
+    flat = abs(b - a) < 0.05
+    verdict = "credit is broadly unchanged" if flat else ("credit is improving" if good else "credit is weakening")
+    return (f"{s.name}: {label} {'rises' if up else 'falls'} from {times(a)} ({start}) to {times(b)} ({end}) "
+            f"because {_drivers(s, start, end, _items(s, names), up)}; {verdict}.")
+
+
+# ---------------------------------------------------------------- EBITDA
+
+def ebitda(result) -> list:
+    s = result.scenarios[0]
+    hist = [k for k in s.periods if s.ebitda[k].suggested is not None]
+    if not hist:
+        return []
+    k = hist[-1]
+    c = s.ebitda[k]
+    q = s.pdata.get(k)
+    out = []
+    if c.issuer is not None and c.credit is not None:
+        gap = c.issuer - c.credit
+        share = gap / c.issuer if c.issuer else 0
+        out.append(f"Management's Adj. EBITDA is {money(c.issuer)} ({k}); ours, from the team model, is "
+                   f"{money(c.credit)}: " + ("the same." if abs(gap) < 1 else
+                                             f"{money(abs(gap))} ({pct(abs(share), 0)}) "
+                                             f"{'lower' if gap > 0 else 'higher'}."))
+        if q and q.total_debt and c.credit and c.issuer and abs(gap) >= 1:
+            ours, theirs = q.total_debt / c.credit, q.total_debt / c.issuer
+            cov = (f" and interest coverage {times(c.credit / q.interest, 1)} vs. {times(c.issuer / q.interest, 1)}"
+                   if q.interest else "")
+            out.append(f"Our number is {'worse' if gap > 0 else 'better'} for the credit ratios: leverage (total "
+                       f"debt ÷ EBITDA) {times(ours, 1)} vs. {times(theirs, 1)} on management's "
+                       f"({abs(ours - theirs):.2f}x {'higher' if gap > 0 else 'lower'}){cov}.")
+    if c.reported and c.issuer is not None:
+        adds = c.issuer - c.reported
+        share = adds / c.reported
+        out.append(f"Add-backs are {money(adds)}, {pct(share, 0)} of reported EBITDA ({money(c.reported)}): "
+                   + ("a large share, so each needs to be truly one-time." if share > 0.20 else
+                      "a modest share of earnings."))
+    cuts = sorted([i for i in c.items if i.amount and i.team_value is not None],
+                  key=lambda i: i.amount - i.team_value, reverse=True)
+    if cuts and cuts[0].amount - cuts[0].team_value > 0:
+        i = cuts[0]
+        out.append(f"Largest haircut: {i.name}, where we keep {pct(i.team_pct, 0)} of {money(i.amount)}, "
+                   "because it is unlikely to be one-time.")
+    if c.difference_suggested_vs_credit:
+        d = c.difference_suggested_vs_credit
+        out.append(f"The engine's suggested Adj. EBITDA is {money(abs(d))} {'above' if d > 0 else 'below'} ours "
+                   f"({money(c.suggested)}), a check on how strict our add-back calls are.")
+    return _clip(out)
+
+
+# ---------------------------------------------------------------- FCCR
+
+def fccr(s, result, terms, bond_cov) -> list:
+    """Written once for all scenarios (they share one slide)."""
+    out = ["FCCR = how many times earnings cover interest; CREDIT's version takes capex out first, "
+           "(EBITDA − capex) ÷ interest, so it is the stricter one."]
+    scns = [s] + _others(result, s)
+    for o in scns:
+        ratio = {k: o.fccr[k]["credit"].value for k in o.periods}
+        line = _path(o, ratio, True, [("EBITDA", 1), ("capex", -1), ("interest", -1)], "CREDIT FCCR")
+        if line:
+            out.append(line)
+    for o in scns:
+        bar = FCCR_BUY.get(o.kind, 1.5)
+        lk, lv = _lowest({k: o.fccr[k]["credit"].value for k in _projected(o.periods)})
+        if lk:
+            out.append(f"{o.name} low point {times(lv)} in {lk}, {'below' if lv < bar else 'above'} the "
+                       f"{times(bar)} a BUY needs in that case.")
+    if bond_cov:
+        ik, iv = _lowest({k: s.fccr[k]["indenture"].value for k in s.periods})
+        if ik and iv < bond_cov.limit:
+            out.append(f"Indenture FCCR dips to {times(iv)} in {ik}, under the bond's {times(bond_cov.limit)} test, "
+                       f"so {terms.company} could not add ratio debt that year.")
+    return _clip(out)
+
+
+# ---------------------------------------------------------------- covenant tests
+
+def _test_values(s, i: int) -> tuple:
+    ratio, cushion = {}, {}
+    for k in s.periods:
+        t = s.covenant_tests[k][i] if i < len(s.covenant_tests[k]) else None
+        if t is None:
+            continue
+        b = s.bases[k]
+        m, cu = t.results.get(b), t.cushions.get(b)
+        ratio[k] = m.value if m else None
+        cushion[k] = cu.value if cu else None
+    return ratio, cushion
+
+
+RATIO_WORDS = {"coverage": "EBITDA ÷ interest expense", "secured_leverage": "(secured debt − cash) ÷ EBITDA",
+               "total_leverage": "(total debt − cash) ÷ EBITDA", "gross_leverage": "total debt ÷ EBITDA"}
+RATIO_DRIVERS = {"coverage": [("EBITDA", 1), ("interest", -1)],
+                 "secured_leverage": [("secured debt", 1), ("cash", -1), ("EBITDA", -1)],
+                 "total_leverage": [("total debt", 1), ("cash", -1), ("EBITDA", -1)],
+                 "gross_leverage": [("total debt", 1), ("EBITDA", -1)]}
+
+
+def covenant_test(s, result, i: int) -> list:
+    """Written once for all scenarios (they share one slide)."""
+    t0 = s.covenant_tests[s.periods[0]][i]
+    c = t0.covenant
+    op = "at least" if c.direction == "min" else "at most"
+    kind = {"maintenance": "maintenance test: failing it is a default",
+            "incurrence": "incurrence test: failing it only blocks new debt",
+            "springing": "springing test: only checked when the revolver is drawn"}.get(c.kind, "test")
+    out = [f"{c.name} = {RATIO_WORDS.get(c.family, 'the ratio')}; it must be {op} {times(c.limit)} ({kind})."]
+    ratio, cushion = _test_values(s, i)
+    k0 = _ltm(s.periods)
+    if k0 and ratio.get(k0) is not None and cushion.get(k0) is not None:
+        cu = cushion[k0]
+        out.append(f"{k0}: {times(ratio[k0])}, so EBITDA could fall {pct(cu, 0)} before it fails, "
+                   f"{'more' if cu >= DESIGN_CUSHION else 'less'} than the ~25% cushion covenants are usually set with.")
+    for o in [s] + _others(result, s):
+        try:
+            j = next(n for n, x in enumerate(o.covenant_tests[o.periods[0]]) if x.covenant.name == c.name)
+        except (StopIteration, IndexError, KeyError):
+            continue
+        r, cu = _test_values(o, j)
+        line = _path(o, r, c.direction == "min", RATIO_DRIVERS.get(c.family, [("EBITDA", 1)]), c.name.lower())
+        breach = [k for k in _projected(o.periods) if cu.get(k) is not None and cu[k] < 0]
+        lk, lv = _lowest({k: cu[k] for k in _projected(o.periods) if k in cu})
+        tail = (f" It breaks the covenant in {breach[0]}." if breach else
+                f" Headroom is never below {pct(lv, 0)} ({lk})." if lk else "")
+        if line:
+            out.append(line + tail)
+    return _clip(out)
+
+
+# ---------------------------------------------------------------- permissions and capacity
+
+PERMISSION_WHAT = {
+    "secured_leverage": "lets the company add debt secured on its assets, which is repaid before us in a default",
+    "total_leverage": "lets the company pay unlimited dividends and buybacks, cash that leaves the business",
+    "coverage": "lets the company take on more debt",
+}
+
+
+def permission_note(c) -> str:
+    """Under each line item: what it is and which ratio decides it."""
+    op = "below" if c.strict else "at or below"
+    what = PERMISSION_WHAT.get(c.family, "allows the action")
+    return (f"What it is: {what}. Ratio: {RATIO_WORDS.get(c.family, 'the ratio')}; allowed while {op} "
+            f"{times(c.limit)}.")
+
+
+def permissions(s, terms) -> list:
+    ks = s.periods
+    if not ks:
+        return []
+    k = _ltm(ks)
+    by_name = {c.name: c for c in terms.covenants}
+    perms = [m for m in s.permissions[k] if m.display != "Not in force" and m.value is not None]
+    if not perms:
+        return []
+    out = ["These tests never cause a default; they decide what the company may do that can hurt us. "
+           "'Allowed' is the riskier result for bondholders."]
+    last = (_projected(ks) or [ks[-1]])[-1]
+    for m in perms:
+        c = by_name.get(m.label)
+        if c is None:
+            continue
+        mk = next((x for x in s.permissions[last] if x.label == m.label), None)
+        room = c.limit - m.value
+        line = (f"{m.label}: {times(m.value)} in {k} vs. the {times(c.limit)} limit, so it is "
+                f"{'allowed' if m.color == flags.AVAILABLE else 'not allowed'}"
+                + (f" ({times(abs(room))} {'of room' if room >= 0 else 'over'})" if room is not None else ""))
+        if mk and mk.value is not None:
+            line += (f"; by {last} {times(mk.value)}, "
+                     + ("still allowed." if mk.color == flags.AVAILABLE and m.color == flags.AVAILABLE else
+                        "becomes allowed." if mk.color == flags.AVAILABLE else
+                        "no longer allowed." if m.color == flags.AVAILABLE else "still not allowed."))
+        out.append(line)
+    return _clip(out)
+
+
+def _payout_share(s) -> tuple:
+    """(share of projected cash to shareholders, share to debt paydown), or (None, None)."""
+    proj = [y for y in s.payout_rows if not y.period.endswith("A")]
+    gen = sum(y.cash_generated or 0 for y in proj)
+    if not proj or gen <= 0:
+        return None, None
+    return sum(y.total or 0 for y in proj) / gen, sum(y.debt_repaid or 0 for y in proj) / gen
+
+
+def capacity(s, terms) -> list:
+    ks = s.periods
+    k = _ltm(ks)
+    if not k:
+        return []
+    c = s.capacity[k]
+    e = s.pdata[k].ebitda.get(s.bases[k])
+    out = []
+    turns = c.value / e if c.value is not None and e else None
+    if c.value is not None:
+        out.append(f"{terms.company} could add up to {money(c.value)} of new debt in {k}"
+                   + (f", about {times(turns, 1)} of EBITDA" if turns else "")
+                   + f": ratio debt {money(c.ratio_debt)} + bank-loan basket {money(c.credit_facilities_left)} "
+                     f"+ general basket {money(c.general_basket_left)}.")
+    proj = _projected(ks)
+    if proj and s.capacity[proj[-1]].value is not None and c.value is not None:
+        v = s.capacity[proj[-1]].value
+        out.append(f"It {'grows' if v > c.value else 'shrinks'} to {money(v)} by {proj[-1]} as EBITDA "
+                   f"{'rises' if v > c.value else 'falls'}. For bondholders more room is worse: it is debt that "
+                   "could rank beside or ahead of us" + (", and the room is getting wider." if v > c.value else
+                                                         ", though the room is narrowing."))
+    if c.secured is not None:
+        bank = (f"; the banks' tighter secured test allows {money(c.bank_secured_room)}, the practical limit"
+                if c.bank_secured_room is not None else "")
+        out.append(f"Up to {money(c.secured)} could be secured and repaid before us{bank}.")
+    to_holders, to_debt = _payout_share(s)
+    if turns is not None and to_holders is not None:
+        if turns >= 1.0 and to_holders > to_debt:
+            out.append(f"Realistic take: management sends {pct(to_holders, 0)} of cash to shareholders, so expect "
+                       "it to use some of this room for buybacks or acquisitions rather than leave it unused. "
+                       "Do not count on leverage staying where it is.")
+        elif to_debt >= to_holders:
+            out.append(f"Realistic take: management puts {pct(to_debt, 0)} of cash into paying down debt, so the room "
+                       "looks more like a cushion than a plan to borrow, unless a large acquisition comes along.")
+        else:
+            out.append("Realistic take: the room is small next to EBITDA, so it limits how much management could "
+                       "re-lever even if it wanted to.")
+    return _clip(out)
+
+
+# ---------------------------------------------------------------- liquidity, payouts, refinancing
+
+def liquidity(s, terms) -> list:
+    yrs = s.liquidity
+    if not yrs:
+        return []
+    ours = terms.bond_maturity.year
+    out = ["Liquidity ÷ maturities = (cash + undrawn revolver) ÷ debt due that year; below 1.0x the company must "
+           "refinance."]
+    before = [y for y in yrs if y.year < ours and y.maturing]
+    if before:
+        out.append(f"{money(sum(y.maturing for y in before))} matures before our bond ({ours}): "
+                   + ", ".join(f"{money(y.maturing)} in {y.year}" for y in before[:3]) + ".")
+    else:
+        out.append(f"Nothing matures before our bond ({ours}), so no other lender is repaid ahead of us in time.")
+    first, last = yrs[0], yrs[-1]
+    if first.liquidity and last.liquidity is not None:
+        m = _move(first.liquidity, last.liquidity)
+        out.append(f"Liquidity {'builds' if (m or 0) > 0 else 'shrinks'} from {money(first.liquidity)} ({first.year}) "
+                   f"to {money(last.liquidity)} ({last.year}): "
+                   + ("good for credit, more cash to meet maturities." if (m or 0) > 0 else
+                      "weaker for credit, less to meet maturities."))
+    due = [y for y in yrs if y.coverage is not None]
+    if due:
+        w = min(due, key=lambda y: y.coverage)
+        short = [y.year for y in due if y.coverage < 1.0]
+        tight = w.coverage < 1.5
+        out.append(f"Tightest year {w.year}: {times(w.coverage)} ({money(w.liquidity)} for {money(w.maturing)}). "
+                   + (f"Below 1.0x in {', '.join(map(str, short[:3]))}: expect management to refinance ahead of "
+                      "time, so market access and rates matter." if short else
+                      "Covered, but thin: management is likely to refinance early rather than drain cash and the "
+                      "revolver." if tight else
+                      "Comfortably covered: management can repay from cash, or refinance by choice."))
+    return _clip(out)
+
+
+def payout(s, terms=None) -> list:
+    rows = s.payout_rows
+    if not rows:
+        return []
+    rp = next((c for c in terms.covenants if c.kind == "permission" and c.family == "total_leverage"), None) \
+        if terms is not None else None
+    out = []
+    if rp:
+        out.append(f"Unlimited payouts depend on total net leverage = (total debt − cash) ÷ EBITDA: at or below "
+                   f"{times(rp.limit)} the bond places no cap on dividends and buybacks.")
+    proj = [y for y in rows if not y.period.endswith("A")]
+    gen = sum(y.cash_generated or 0 for y in proj)
+    if proj and gen > 0:
+        debt = sum(y.debt_repaid or 0 for y in proj)
+        pay = sum(y.total or 0 for y in proj)
+        cash = sum(y.added_to_cash or 0 for y in proj)
+        out.append(f"{proj[0].period}–{proj[-1].period}: of {money(gen)} of cash generated, {pct(pay / gen, 0)} goes "
+                   f"to shareholders and {pct(debt / gen, 0)} to paying down debt"
+                   + (f"; {money(cash)} is added to cash." if cash >= 0 else
+                      f"; the {money(-cash)} gap comes out of cash on hand."))
+    lev = [y for y in rows if y.total_net_leverage is not None]
+    if len(lev) >= 2:
+        a, b = lev[0], lev[-1]
+        out.append(f"Total net leverage {'falls' if b.total_net_leverage < a.total_net_leverage else 'rises'} from "
+                   f"{times(a.total_net_leverage)} ({a.period}) to {times(b.total_net_leverage)} ({b.period}), "
+                   + ("so payouts are unlimited throughout." if all(y.rp_status == flags.AVAILABLE for y in lev) else
+                      "so payouts are capped in some years."))
+    short = [y.period for y in rows if y.left_after is not None and y.left_after < 0]
+    if proj and gen > 0:
+        pay = sum(y.total or 0 for y in proj)
+        debt = sum(y.debt_repaid or 0 for y in proj)
+        falling = len(lev) >= 2 and lev[-1].total_net_leverage < lev[0].total_net_leverage
+        out.append("Credit impact: " + (
+            "payouts take more cash than debt paydown, but leverage still falls, so they look affordable; "
+            "the risk is that they rise if earnings disappoint." if pay > debt and falling else
+            "payouts come ahead of debt paydown and leverage is not falling, so they are at bondholders' expense."
+            if pay > debt else "most cash goes to paying down debt, which supports bondholders."))
+    if short:
+        out.append(f"Payouts exceed free cash flow in {', '.join(short[:3])}, funded from cash or new debt.")
+    return _clip(out)
+
+
+def refinancing(result) -> list:
+    r = result.refinancing
+    if not r:
+        return []
+    i = r.instrument
+    when = f"{i.maturity_date:%b %Y}" if i.maturity_date else "its maturity"
+    out = [f"Next large maturity: {i.name}, {money(i.principal)} due {when} at {pct(i.rate, 3)}.",
+           f"Refinancing at {pct(r.used_rate, 2)} ({'Bloomberg yield to worst' if 'Bloomberg' in r.used_source else 'engine estimate'}) "
+           f"{'adds' if r.change > 0 else 'saves'} {money(abs(r.change), 1)} of interest a year "
+           f"({money(r.current_interest, 1)} → {money(r.new_interest, 1)})."]
+    out.append("Higher refinancing costs lower interest coverage, so this feeds the FCCR and covenant slides."
+               if r.change > 0 else "Cheaper refinancing would lift interest coverage.")
+    return _clip(out)
+
+
+# ---------------------------------------------------------------- company-wide
+
+def zscore(result, formula, safe: float, distress: float, sp: Optional[dict] = None) -> list:
+    from engine.recovery import RATING_LADDER
+    base = result.scenarios[0]
+    zs = base.zscores.get(formula, {})
+    ks = [k for k in base.periods if zs.get(k) and zs[k].value is not None]
+    if not ks:
+        return []
+    out = [f"The Altman Z-score combines liquidity, profits and leverage; above {safe:.2f} is safe, below "
+           f"{distress:.2f} is distress."]
+    k0 = _ltm(ks)
+    z0 = zs[k0]
+    out.append(f"{k0} score {z0.value:.2f}: {z0.zone.lower()}, closest to an S&P rating of {z0.rating}.")
+    actual = ((sp or {}).get("published") or {}).get("issuer_rating")
+    if actual and z0.rating in RATING_LADDER and actual in RATING_LADDER:
+        gap = RATING_LADDER.index(z0.rating) - RATING_LADDER.index(actual)
+        out.append(f"As expected? " + ("Yes: S&P's actual rating is also " + actual + "." if gap == 0 else
+                   f"Close: S&P rates it {actual}, {abs(gap)} notch away." if abs(gap) == 1 else
+                   f"No: S&P rates it {actual}, {abs(gap)} notches {'below' if gap > 0 else 'above'} what the score "
+                   "suggests, so " + ("S&P sees risks the balance sheet does not show (e.g. business or "
+                                      "industry risk)." if gap > 0 else
+                                      "the balance sheet looks weaker than the rating.")))
+    first, last = zs[ks[0]], zs[ks[-1]]
+    trend = "improving" if last.value > first.value + 0.1 else ("weakening" if last.value < first.value - 0.1
+                                                                else "stable")
+    lev = {k: (base.pdata[k].total_debt / _ebitda_of(base, k)) if base.pdata[k].total_debt and _ebitda_of(base, k)
+           else None for k in ks}
+    l0, l1 = lev.get(k0), lev.get(ks[-1])
+    fit = ""
+    if l0 is not None and l1 is not None and ks[-1] != k0:
+        agrees = (l1 < l0) == (trend == "improving") or trend == "stable"
+        fit = (f"; leverage goes {times(l0, 1)} → {times(l1, 1)}, "
+               + ("consistent with the score." if agrees else "which does not match the score's direction."))
+    out.append(f"Trend {ks[0]}–{ks[-1]}: {first.value:.2f} → {last.value:.2f} ({trend}){fit}")
+    for o in _others(result, base):
+        oz = o.zscores.get(formula, {})
+        ok_ = [k for k in o.periods if oz.get(k) and oz[k].value is not None]
+        if ok_:
+            z = oz[ok_[-1]]
+            out.append(f"{o.name}: {z.value:.2f} by {ok_[-1]} ({z.zone.lower()}, about {z.rating})"
+                       + (": still out of distress." if z.zone != "Distress" else ": in distress."))
+    return _clip(out)
+
+
+def recovery(result, sp: dict) -> list:
+    rec = result.scenarios[0].recovery
+    if not rec:
+        return []
+    today = rec[0]
+    out = [f"Our bond ranks with the unsecured claims: secured claims ({money(today.secured_claims)}) are paid first from a "
+           f"{money(today.net_ev)} post-cost value."]
+    out.append(f"Estimated recovery {today.recovery_pct:.1f}% (S&P grade '{today.grade}'), "
+               f"{'above' if today.recovery_pct >= UNSECURED_NORM else 'below'} the ~40% typical for senior "
+               "unsecured bonds.")
+    if len(rec) > 1:
+        worst = rec[-1]
+        out.append(f"If the company first adds all the secured debt the liens test allows, recovery falls to "
+                   f"{worst.recovery_pct:.1f}% (grade '{worst.grade}').")
+    pub = (sp or {}).get("published") or {}
+    g = pub.get("unsecured_recovery_grade")
+    if g not in (None, "", "n.a."):
+        p = pub.get("unsecured_recovery_pct")
+        out.append(f"S&P publishes grade '{g}'" + (f" ({p:.0f}%)" if p is not None else "")
+                   + (", in line with our estimate." if g == today.grade else
+                      f", vs. our '{today.grade}'; debt may have changed since its report."))
+    if today.issue_rating:
+        out.append(f"The grade notches the issue rating to {today.issue_rating}.")
+    return _clip(out)
+
+
+def pricing(f) -> list:
+    if f is None:
+        return []
+    return _clip([
+        f"Price change ≈ −modified duration × spread change: {f.mod_duration:.2f} × {f.spread_change_bp:+.0f}bp "
+        f"= {f.price_change_pct * 100:+.2f}%.",
+        f"Spread {f.current_spread_bp:.0f}bp today vs. a fair {f.fair_spread_bp:.0f}bp from comparable bonds.",
+        f"Fair clean price {f.fair_clean:.2f} vs. {f.clean_price:.2f} today: {f.mispricing:+.2f} points, so the bond "
+        f"looks {f.verdict}.",
+        "Ignores convexity, so it is most reliable for small spread moves.",
+    ])
+
+
+def expected_loss(el, market=None, years: Optional[float] = None) -> list:
+    if el is None:
+        return []
+    out = [f"Expected loss = chance of default × loss if default: {pct(el.default_prob, 2)} × "
+           f"{pct(el.loss_given_default, 1)} = {pct(el.expected_loss_rate, 2)} a year.",
+           f"Loss-adjusted yield = {el.yield_label} {pct(el.bond_yield, 2)} − expected loss = "
+           f"{pct(el.expected_yield, 2)} (${el.expected_income_dollars:,.0f} a year on ${el.position:,.0f})."]
+    if years and years > 0:
+        cum = 1 - (1 - el.default_prob) ** years
+        out.append(f"Over the {years:.0f} years to maturity the cumulative default chance is {pct(cum, 1)} "
+                   "(1 − (1 − annual)^years).")
+    if market is not None and market.implied_pd is not None:
+        higher = market.implied_pd > el.default_prob
+        out.append(f"The spread implies {pct(market.implied_pd, 2)} a year (OAS ÷ (1 − recovery)) vs. Bloomberg's "
+                   f"{pct(el.default_prob, 2)}: " + ("the market may be overpricing the risk, which supports a buy."
+                                                     if higher else "the spread does not overpay for the risk."))
+    return _clip(out)
