@@ -48,6 +48,7 @@ from engine import protections as prot
 from engine import review as rv
 from engine import slides as deck
 from engine import share
+from engine import bonds
 from engine import commentary as cm
 from engine import model_checks
 from engine import zscore as zs
@@ -411,6 +412,26 @@ def load_model_bytes(name: str, data: bytes, chosen: tuple = ()):
 CHOICES_FILE = Path(os.environ.get("CREDIT_MODEL_CHOICES") or ROOT / "model_row_choices.json")
 
 
+# The bond picked at the top of Results, saved per company
+BOND_CHOICES_FILE = Path(os.environ.get("CREDIT_BOND_CHOICES") or ROOT / "bond_choices.json")
+
+
+def load_bond_choices() -> dict:
+    try:
+        return json.loads(BOND_CHOICES_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_bond_choice(company: str, key: str) -> None:
+    choices = load_bond_choices()
+    choices[ai.company_key(company) or company] = key
+    try:
+        BOND_CHOICES_FILE.write_text(json.dumps(choices, indent=2), encoding="utf-8")
+    except OSError:
+        pass
+
+
 def load_row_choices() -> dict:
     try:
         return json.loads(CHOICES_FILE.read_text(encoding="utf-8"))
@@ -670,11 +691,10 @@ def debt_inputs(base: dict, draw: str = "") -> tuple:
         "rate_pct": to_pct(i.get("rate")), "rate_type": i.get("rate_type", "fixed"),
         "sofr_margin_pct": to_pct(i.get("sofr_margin")), "secured": yn[i.get("secured")],
         "basket": i.get("basket"), "is_revolver": i.get("is_revolver", False),
-        "is_our_bond": i.get("is_our_bond", False),
         "is_latest_secured_borrowing": i.get("is_latest_secured_borrowing", False),
         "note": i.get("note", ""), **src_cols(i.get("source"))} for i in c.get("instruments", [])],
         columns=["id", "name", "principal_mm", "commitment_mm", "maturity_date", "rate_pct", "rate_type",
-                 "sofr_margin_pct", "secured", "basket", "is_revolver", "is_our_bond",
+                 "sofr_margin_pct", "secured", "basket", "is_revolver",
                  "is_latest_secured_borrowing", "note", "source_doc", "page", "section", "quote"])
     doc_keys = list(base["terms"].get("documents", {})) + ["10q"]
     rows = editor(df, "debt", {
@@ -689,7 +709,6 @@ def debt_inputs(base: dict, draw: str = "") -> tuple:
         "secured": st.column_config.SelectboxColumn("Secured", options=["Yes", "No", "Unknown"]),
         "basket": st.column_config.SelectboxColumn("Uses basket", options=["credit_facilities"]),
         "is_revolver": st.column_config.CheckboxColumn("Revolver"),
-        "is_our_bond": st.column_config.CheckboxColumn("Ours"),
         "is_latest_secured_borrowing": st.column_config.CheckboxColumn("Latest secured borrowing"),
         "note": st.column_config.TextColumn("Note"),
         **source_config(sorted(set(doc_keys)))} if ui is st else {}, ui)
@@ -707,7 +726,6 @@ def debt_inputs(base: dict, draw: str = "") -> tuple:
             "rate": from_pct(row.get("rate_pct")), "rate_type": row.get("rate_type") or "fixed",
             "sofr_margin": from_pct(row.get("sofr_margin_pct")), "secured": back.get(row.get("secured")),
             "basket": row.get("basket"), "is_revolver": bool(row.get("is_revolver")),
-            "is_our_bond": bool(row.get("is_our_bond")),
             "is_latest_secured_borrowing": bool(row.get("is_latest_secured_borrowing")),
             "note": row.get("note") or "", "source": src_from(row, "10q")})
 
@@ -2308,8 +2326,17 @@ review_open = rv.open_items(ss.review["items"], ss.review["decisions"]) if ss.ge
 tab_results, tab_slides = st.tabs(["Results", "Slides"])
 edited_cap, edited_recovery = debt_inputs(ss.base_bundle)      # the boxes are drawn inside Results
 
-base_terms = ss.base_bundle["terms"]
-current_bundle = {**ss.base_bundle, "capital_structure": edited_cap, "recovery": edited_recovery}
+# which bond we are analyzing: picked at the top of Results (read here first, since everything depends on it)
+BOND_KEY = f"bond_pick_{slug(ss.base_bundle['terms'].get('company') or 'company')}"
+bond_opts = bonds.options(ss.base_bundle["terms"], edited_cap)
+BOND_BY_LABEL = {o.label: o.key for o in bond_opts}
+if ss.get(BOND_KEY) not in BOND_BY_LABEL:
+    ss.pop(BOND_KEY, None)
+saved_bond = load_bond_choices().get(ai.company_key(ss.base_bundle["terms"].get("company") or "") or "")
+bond_choice = bonds.apply(ss.base_bundle["terms"], edited_cap, BOND_BY_LABEL.get(ss.get(BOND_KEY)) or saved_bond)
+base_terms, edited_cap = bond_choice.terms, bond_choice.capital_structure
+current_bundle = {**ss.base_bundle, "terms": base_terms, "capital_structure": edited_cap,
+                  "recovery": edited_recovery}
 download_slot.download_button("Download these terms (.json)", json.dumps(current_bundle, indent=2, default=str),
                               file_name=f"{slug(base_terms.get('company', 'terms'))}_terms_bundle.json",
                               mime="application/json")
@@ -2325,6 +2352,38 @@ def debt_box(open_: bool = False) -> None:
 def recovery_box() -> None:
     with st.expander("Change the recovery assumptions (S&P method)"):
         debt_inputs(ss.base_bundle, "recovery")
+
+
+def show_bond_picker() -> None:
+    """'Bond we're analyzing': every bond in the 10-Q (and any bond an indenture names), with warnings when
+    the choice is not clear-cut. The choice is remembered for the company."""
+    opts, opt = bond_opts, bond_choice.option
+    if not opts or opt is None:
+        return
+    company = base_terms.get("company") or ""
+    labels = {o.key: o.label for o in opts}
+    saved = load_bond_choices().get(ai.company_key(company) or company) in labels
+    if len(opts) > 1:
+        st.selectbox("Bond we're analyzing", list(labels.values()), index=list(labels).index(opt.key),
+                     key=BOND_KEY, on_change=lambda: save_bond_choice(company, BOND_BY_LABEL[ss[BOND_KEY]]),
+                     help="Every result follows this choice: the title, coupon and maturity, pricing, expected "
+                          "loss, refinancing, the slides and the downloads. The bond covenants come from the "
+                          "bond's own indenture, when it has been uploaded.")
+        if not saved:
+            c1, c2 = st.columns([4, 1])
+            c1.info(md(f"The 10-Q lists {len(opts)} bonds. The app picked {opt.label.split(' · ')[0]} because "
+                       f"{'its indenture was uploaded' if opt.indenture_bond else 'it was the first one'}. Pick "
+                       "the bond you're pitching; your choice is remembered."))
+            if c2.button("Confirm", key="bond_ok", help="This is the right bond: keep it and stop asking."):
+                save_bond_choice(company, opt.key)
+                st.rerun()
+    else:
+        st.caption(md(f"Bond we're analyzing: {opt.label}"))
+    if opt.document:
+        doc = (base_terms.get("documents") or {}).get(opt.document) or {}
+        st.caption(md(f"Bond covenants from: {doc.get('file') or doc.get('short_name') or opt.document}"))
+    for w in bond_choice.warnings:
+        st.warning(md(w))
 
 
 def show_covenant_terms(result, terms) -> None:
@@ -2357,7 +2416,8 @@ def bond_title(terms: dict) -> str:
         parts.append(f"{bond['coupon'] * 100:.3f}% coupon")
     try:
         d = dt.date.fromisoformat(str(bond.get("maturity_date"))[:10])
-        parts.append(f"matures {d.strftime('%b')} {d.day}, {d.year}")
+        parts.append(f"matures {d.year}" if bond.get("maturity_year_only") else
+                     f"matures {d.strftime('%b')} {d.day}, {d.year}")
     except ValueError:
         pass
     name = bond.get("name") or bond.get("short_name") or "our bond"
@@ -2478,6 +2538,7 @@ def stop_results() -> None:
 with tab_results:
     st.title("Credit Wizard")
     st.markdown(f"### {esc(bond_title(base_terms))}")
+    show_bond_picker()
     mismatch = [m.company for m in models if m.company and not ai.same_company(m.company,
                                                                                base_terms.get("company", ""))]
     if mismatch:

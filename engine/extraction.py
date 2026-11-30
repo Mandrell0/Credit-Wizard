@@ -561,11 +561,15 @@ def parse_answer(parts) -> dict:
 
 def merge(answers: list) -> dict:
     """Combine answers (one per document or per piece of a document) into one."""
-    out = {"company": "", "our_bond": None, "covenants": [], "baskets": [], "definitions": [], "other_terms": [],
-           "debt": None, "not_found": []}
+    out = {"company": "", "our_bond": None, "bonds": [], "covenants": [], "baskets": [], "definitions": [],
+           "other_terms": [], "debt": None, "not_found": []}
     for a in answers:
         out["company"] = out["company"] or a.get("company") or ""
         out["our_bond"] = out["our_bond"] or a.get("our_bond")
+        for b in a.get("bonds") or ([a["our_bond"]] if a.get("our_bond") else []):   # every indenture's bond
+            if not any(x.get("coupon") == b.get("coupon") and x.get("maturity_date") == b.get("maturity_date")
+                       for x in out["bonds"]):
+                out["bonds"].append(b)
         if a.get("debt") and (not out["debt"] or not out["debt"].get("instruments")):
             out["debt"] = a["debt"]
         for c in a.get("covenants", []):
@@ -699,7 +703,11 @@ def to_bundle(answer: dict, keyed: dict) -> dict:
                                     group(answer.get("other_terms", [])))
     terms = {"company": answer.get("company") or "Unknown company",
              "units": "All dollar amounts are in $ thousands, to match the team model. Ratios are in x (times).",
-             "extracted": True, "documents": docs, "our_bond": answer.get("our_bond"), "covenants": covenants,
+             "extracted": True, "documents": docs, "our_bond": answer.get("our_bond"),
+             "other_bonds": [x for x in answer.get("bonds") or [] if (x.get("coupon"), x.get("maturity_date")) !=
+                             ((answer.get("our_bond") or {}).get("coupon"),
+                              (answer.get("our_bond") or {}).get("maturity_date"))],
+             "covenants": covenants,
              "baskets": baskets, "basket_usage": {}, "definitions": definitions, "other_terms": others,
              "not_found": answer.get("not_found", [])}
     if any(b["id"] == "general_debt" for b in baskets):

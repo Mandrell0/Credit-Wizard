@@ -593,3 +593,18 @@ def test_share_page_has_every_section_and_the_commentary():
     assert page.startswith("<!doctype html>") and "<h3>FCCR</h3>" in page
     assert "background:#f5c6cb" in page and "FCCR falls to 1.20x." in page and "<svg" in page
     assert "<script" not in page                                     # nothing that runs: safe to email
+
+
+def test_bond_picker_choice_changes_the_title_and_is_remembered(tmp_path, monkeypatch):
+    monkeypatch.setenv("CREDIT_BOND_CHOICES", str(tmp_path / "bonds.json"))
+    at = run_app()
+    assert not at.exception, at.exception
+    title = lambda: next(m.value for m in at.markdown if m.value.startswith("### "))
+    pick = next(s for s in at.selectbox if s.label == "Bond we're analyzing")
+    assert "7.125%" in title() and "indenture uploaded" in pick.options[pick.index]
+    other = next(j for j, o in enumerate(pick.options) if "7.125%" not in o and "no indenture" in o)
+    pick.select_index(other).run()
+    assert not at.exception, at.exception
+    assert "7.125%" not in title()
+    assert any("No indenture for" in w.value for w in at.warning)
+    assert (tmp_path / "bonds.json").exists()                        # remembered for next time

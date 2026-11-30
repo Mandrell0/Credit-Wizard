@@ -9,6 +9,7 @@ desktop.ini
 document_cache/
 extraction_cache/
 model_row_choices.json
+bond_choices.json
 
 # personal, not part of the app
 Project Plan*.pdf

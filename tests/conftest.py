@@ -9,6 +9,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 # rows picked by hand in the app are saved here during the tests, not in the project folder
 os.environ.setdefault("CREDIT_MODEL_CHOICES", str(Path(tempfile.mkdtemp()) / "model_row_choices.json"))
+os.environ.setdefault("CREDIT_BOND_CHOICES", str(Path(tempfile.mkdtemp()) / "bond_choices.json"))
 sys.path.insert(0, str(ROOT))
 
 from engine.analysis import Options, analyze  # noqa: E402
