@@ -22,7 +22,7 @@ SUGGESTED = "suggested"    # reported EBITDA + add-backs at the engine's suggest
 REPORTED = "reported"      # plain reported EBITDA, no add-backs
 ISSUER = "issuer"          # the company's own Adjusted EBITDA
 BASIS_LABELS = {
-    CREDIT: "CREDIT Adj. EBITDA (team model)",
+    CREDIT: "Your Adj. EBITDA (your model)",
     SUGGESTED: "Suggested Adj. EBITDA",
     REPORTED: "Reported EBITDA",
     ISSUER: "Issuer Adj. EBITDA",
@@ -107,7 +107,7 @@ def build_comparison(model: TeamModel, period: str) -> EbitdaComparison:
 
     if p.is_projected or model.adj_tab is None or period not in model.adj_tab.reported:
         credit = model.value("adj_ebitda", period)
-        why = ("Projected year: only the team model's own figures are used. No issuer Covenant EBITDA is "
+        why = ("Projected year: only your model's own figures are used. No issuer Covenant EBITDA is "
                "projected, and no suggested % is applied." if p.is_projected else
                "The 'Adjusted EBITDA' tab has no column for this year, so only the model's own figures are used.")
         exp = Explanation(
@@ -136,15 +136,15 @@ def build_comparison(model: TeamModel, period: str) -> EbitdaComparison:
 
     steps = [f"Start from reported EBITDA: {money(reported)}."]
     steps += [f"{i.name}: {money(i.amount)} x {pct(i.suggested_pct, 0)} = {money(i.suggested_value)} "
-              f"(team: {pct(i.team_pct, 0)}). {i.reason}" for i in items if i.amount]
-    steps.append(f"Suggested Adj. EBITDA = {money(suggested_total)} vs. CREDIT {money(credit)} "
+              f"(yours: {pct(i.team_pct, 0)}). {i.reason}" for i in items if i.amount]
+    steps.append(f"Suggested Adj. EBITDA = {money(suggested_total)} vs. yours {money(credit)} "
                  f"(difference {money(suggested_total - (credit or 0))}).")
     if issuer is not None:
-        steps.append(f"The issuer's own Adj. EBITDA is {money(issuer)}, {money(issuer - (credit or 0))} above CREDIT's.")
+        steps.append(f"The issuer's own Adj. EBITDA is {money(issuer)}, {money(issuer - (credit or 0))} above yours.")
     exp = Explanation(
         title=f"EBITDA comparison and suggested add-backs, {period}",
         inputs={"Reported EBITDA": money(reported), "Issuer Adj. EBITDA": money(issuer),
-                "CREDIT Adj. EBITDA": money(credit)},
+                "Your Adj. EBITDA": money(credit)},
         steps=steps,
         assumptions=["An add-back is 'recurring' if it appears in two or more full fiscal years on the tab.",
                      "Suggested % are only applied if you choose 'Suggested Adj. EBITDA'."],

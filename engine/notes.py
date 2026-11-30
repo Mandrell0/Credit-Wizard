@@ -39,7 +39,7 @@ def payout_note(model, cap: CapitalStructure, rp_status: dict, total_net_leverag
         title=f"Dividends and buybacks ({model.scenario_name})",
         inputs={"Summary": s1 + " " + s2},
         steps=steps,
-        assumptions=["Free cash flow is the team model's Output-tab Free Cash Flow (before debt repayment).",
+        assumptions=["Free cash flow is your model's Output-tab Free Cash Flow (before debt repayment).",
                      "Payouts = share repurchases + common dividends from the model's cash flow statement."],
         sources=[Source(cap.source.document, cap.buybacks.get("source", {}).get("page"),
                         cap.buybacks.get("source", {}).get("section", ""),

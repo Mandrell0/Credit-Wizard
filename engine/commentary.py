@@ -122,7 +122,7 @@ def ebitda(result) -> list:
     if c.issuer is not None and c.credit is not None:
         gap = c.issuer - c.credit
         share = gap / c.issuer if c.issuer else 0
-        out.append(f"Management's Adj. EBITDA is {money(c.issuer)} ({k}); ours, from the team model, is "
+        out.append(f"Management's Adj. EBITDA is {money(c.issuer)} ({k}); yours, from your model, is "
                    f"{money(c.credit)}: " + ("the same." if abs(gap) < 1 else
                                              f"{money(abs(gap))} ({pct(abs(share), 0)}) "
                                              f"{'lower' if gap > 0 else 'higher'}."))
@@ -156,12 +156,12 @@ def ebitda(result) -> list:
 
 def fccr(s, result, terms, bond_cov) -> list:
     """Written once for all scenarios (they share one slide)."""
-    out = ["FCCR = how many times earnings cover interest; CREDIT's version takes capex out first, "
+    out = ["FCCR = how many times earnings cover interest; your FCCR takes capex out first, "
            "(EBITDA − capex) ÷ interest, so it is the stricter one."]
     scns = [s] + _others(result, s)
     for o in scns:
         ratio = {k: o.fccr[k]["credit"].value for k in o.periods}
-        line = _path(o, ratio, True, [("EBITDA", 1), ("capex", -1), ("interest", -1)], "CREDIT FCCR")
+        line = _path(o, ratio, True, [("EBITDA", 1), ("capex", -1), ("interest", -1)], "Your FCCR")
         if line:
             out.append(line)
     for o in scns:

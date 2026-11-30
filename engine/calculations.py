@@ -88,13 +88,13 @@ def credit_fccr(pdata: PeriodData, scenario_kind: str, extra_interest: float = 0
     if value is None:
         steps.append("Interest is zero or missing, so the ratio cannot be computed (n.a.). This is not a failed test.")
     exp = Explanation(
-        title=f"CREDIT FCCR, {pdata.period} ({BASIS_LABELS[basis]})",
+        title=f"Your FCCR, {pdata.period} ({BASIS_LABELS[basis]})",
         inputs={"Adj. EBITDA": money(adj), "Capex": money(pdata.capex), "Interest": money(interest)},
         steps=steps,
         assumptions=[f"{scenario_kind.title()} colour bands: red below {red:.2f}x, yellow below {yellow:.2f}x.",
-                     "Formula is unchanged from the team model's Output tab."],
+                     "Formula is unchanged from your model's Output tab."],
     )
-    return Metric("CREDIT FCCR", value, times(value), flags.credit_fccr_color(value, scenario_kind), exp)
+    return Metric("Your FCCR", value, times(value), flags.credit_fccr_color(value, scenario_kind), exp)
 
 
 def bond_coverage_covenant(terms: CovenantTerms) -> Optional[Covenant]:

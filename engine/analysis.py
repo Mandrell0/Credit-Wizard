@@ -171,7 +171,7 @@ def analyze(models_or_paths: list, terms: CovenantTerms, cap: CapitalStructure, 
     opts = opts or Options()
     models = [m if isinstance(m, TeamModel) else load_team_model(m) for m in models_or_paths]
     if not models:
-        raise ValueError("At least one team model is needed.")
+        raise ValueError("At least one of your models is needed.")
 
     first = models[0]
     sofr = opts.sofr
@@ -179,7 +179,7 @@ def analyze(models_or_paths: list, terms: CovenantTerms, cap: CapitalStructure, 
     if sofr is None:
         p0 = first.projected[0].key
         sofr = first.value("sofr", p0) if first.lines.get("sofr") else None
-        sofr_text = f"team model's SOFR for {p0}"
+        sofr_text = f"your model's SOFR for {p0}"
         if sofr is None:
             raise ValueError("No SOFR given and none found in the model; please enter SOFR.")
     rates = new_debt_rates(cap, sofr, opts.market_adjustment, opts.leverage_spread)

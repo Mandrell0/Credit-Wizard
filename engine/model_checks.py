@@ -295,7 +295,7 @@ def addback_treatment(model) -> list:
     lo, hi = min(proj.values()), max(proj.values())
     cut_lo, cut_hi = lo * (1 - share), hi * (1 - share)
     return [Finding(APP, f"Projected Adj. EBITDA adds back 100% of the model's add-backs ({money(lo)}–{money(hi)} a "
-                         f"year), but CREDIT accepts only {pct(share, 0)} of the {k} add-backs. On CREDIT's own rule, "
+                         f"year), but your model accepts only {pct(share, 0)} of the {k} add-backs. On your own rule, "
                          f"projected EBITDA would be about {money(cut_lo)}–{money(cut_hi)} a year lower.", ADJ)]
 
 

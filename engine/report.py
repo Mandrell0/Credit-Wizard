@@ -11,7 +11,7 @@ def _row(label, values, width=10):
 
 
 def to_text(result, show_explanations: bool = False) -> str:
-    out = [f"COVENANT ANALYSIS: {result.company}", "=" * 100]
+    out = [f"CREDIT WIZARD: {result.company}", "=" * 100]
     for n in result.data_notes:
         out.append("DATA NOTE: " + n)
 
@@ -24,21 +24,21 @@ def to_text(result, show_explanations: bool = False) -> str:
         out += ["", "1. EBITDA comparison (LTM)"]
         c = s.ebitda.get("LTM")
         if c:
-            out.append(f"   Reported {money(c.reported)} | Issuer {money(c.issuer)} | CREDIT {money(c.credit)} | "
-                       f"Suggested {money(c.suggested)} (vs CREDIT {money(c.difference_suggested_vs_credit)})")
+            out.append(f"   Reported {money(c.reported)} | Issuer {money(c.issuer)} | Yours {money(c.credit)} | "
+                       f"Suggested {money(c.suggested)} (vs yours {money(c.difference_suggested_vs_credit)})")
             for i in c.items:
                 if i.amount:
                     out.append(f"   - {i.name:<44} {money(i.amount):>8}  team {pct(i.team_pct, 0):>5}  "
                                f"suggested {pct(i.suggested_pct, 0):>5}  {i.reason}")
 
         out += ["", "2. FCCR block", _row("Period", ks)]
-        out.append(_row("CREDIT FCCR", [f"{s.fccr[k]['credit'].display} {s.fccr[k]['credit'].color[0].upper()}" for k in ks]))
+        out.append(_row("Your FCCR", [f"{s.fccr[k]['credit'].display} {s.fccr[k]['credit'].color[0].upper()}" for k in ks]))
         out.append(_row("Indenture FCCR", [f"{s.fccr[k]['indenture'].display} {s.fccr[k]['indenture'].color[0].upper()}" for k in ks]))
         out.append(_row("Indenture FCCR (reported EBITDA)", [s.fccr[k]['indenture_reported'].display for k in ks]))
 
         sr = s.sensitivity[ks[-1]]
         out += ["", f"3. Rate sensitivity ({sr.bp:+.0f}bp, {sr.mode})",
-                _row("CREDIT FCCR after shock", [s.sensitivity[k].credit_fccr_after.display for k in ks]),
+                _row("Your FCCR after shock", [s.sensitivity[k].credit_fccr_after.display for k in ks]),
                 _row("Indenture FCCR after shock", [s.sensitivity[k].indenture_fccr_after.display for k in ks])]
 
         out += ["", "4. Covenant tests (main = strictest) and 5. EBITDA cushion"]
@@ -55,7 +55,7 @@ def to_text(result, show_explanations: bool = False) -> str:
                 out.append(_row(f"     {BASIS_LABELS[basis]}", vals))
             cvals = [s.covenant_tests[k][i].cushions.get("credit").display
                      if s.covenant_tests[k][i].cushions.get("credit") else "-" for k in ks]
-            out.append(_row("     EBITDA cushion (CREDIT)", cvals))
+            out.append(_row("     EBITDA cushion (yours)", cvals))
         out.append("   Permissions:")
         for j, m in enumerate(s.permissions[ks[0]]):
             out.append(_row(f"     {m.label[:40]}", [s.permissions[k][j].display.split(' -> ')[-1][:9] for k in ks]))

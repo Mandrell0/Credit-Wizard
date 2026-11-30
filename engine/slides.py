@@ -33,7 +33,7 @@ FULL, HEADINGS = "Full detail", "Headings only"
 DETAILS = [FULL, HEADINGS]
 TITLE_SLIDE = "Title slide"
 FIXED_SHEETS = ("Terms and sources", "EBITDA", "Company-wide", "Covenant terms")
-SOURCE_TEXT = "Source: company filings, team model, CREDIT covenant analysis"
+SOURCE_TEXT = "Source: company filings, your model, Credit Wizard"
 
 
 # ---------------------------------------------------------------- what is copied from the template

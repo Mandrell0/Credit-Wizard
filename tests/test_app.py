@@ -67,11 +67,11 @@ def test_app_opens_with_xpo_samples():
     assert "Check (should be 0)&#x27; is off by -$83.5mm (2024)" in text
     assert "placeholder label" not in text and "#REF!" not in text      # details are left out
     assert "1st lien" in text and "$125mm bought back" in text
-    assert "Revenue jumps" not in text and "CREDIT accepts only" not in text   # projections are the team's call
+    assert "Revenue jumps" not in text and "your model accepts only" not in text   # projections are the team's call
     assert "Base case and Downside case:" not in text                  # same in every scenario: no prefix
     assert "3. Options" not in [h.value for h in at.sidebar.header]   # round 4: options removed
     assert "Missing or assumed information" not in text
-    assert "2023A: capex ($1,533mm) exceeds CREDIT" in text          # the one odd number in the XPO models
+    assert "2023A: capex ($1,533mm) exceeds your" in text          # the one odd number in the XPO models
     assert "Show the full working" not in [e.label for e in at.expander]
     assert "How rates on new debt are built" not in text
     assert "class='tip g'" in text                                    # glossary hover words
@@ -79,11 +79,11 @@ def test_app_opens_with_xpo_samples():
 
 def test_fccr_rows_and_nothing_due():
     at = run_app()
-    fccr = find_table(at, "CREDIT FCCR")
-    cells = row_cells(fccr, "CREDIT FCCR")
+    fccr = find_table(at, "Your FCCR")
+    cells = row_cells(fccr, "Your FCCR")
     assert cells[0] == "-3.20x" and cells[3] == "4.58x"                # 2023A, LTM
     assert "reported EBITDA)" not in fccr                             # item 9: row removed
-    assert "(CREDIT Adj. EBITDA − capex) ÷ interest expense" in fccr  # formula under the name
+    assert "(Your Adj. EBITDA − capex) ÷ interest expense" in fccr  # formula under the name
     liq = find_table(at, "Liquidity going into the year")
     assert row_cells(liq, "Liquidity ÷ maturities")[0] == "nothing due"
     assert "Cash $260mm + undrawn revolver $600mm" in liq.replace("&#36;", "$")   # hover breakdown
@@ -104,7 +104,7 @@ def test_screen_numbers_match_the_engine(result):
 
 def test_colours_are_applied():
     at = run_app()
-    fccr = find_table(at, "CREDIT FCCR")
+    fccr = find_table(at, "Your FCCR")
     assert "background-color:#f5c6cb" in fccr       # 2023A -3.20x red
     assert "background-color:#ffeeba" in fccr       # 2024A 1.76x yellow
     assert "background-color:#c3e6cb" in fccr       # later years green
@@ -115,22 +115,22 @@ def test_each_table_has_its_own_scenario_switch(result):
     keys = [r.key for r in at.radio if r.key and r.key.startswith("scn_")]
     assert keys == ["scn_fccr", "scn_covenant tests", "scn_permissions", "scn_capacity", "scn_liquidity",
                     "scn_payout"]
-    base_fccr = row_cells(find_table(at, "CREDIT FCCR"), "CREDIT FCCR")
+    base_fccr = row_cells(find_table(at, "Your FCCR"), "Your FCCR")
     base_cap = row_cells(find_table(at, "Total new debt capacity"), "Total new debt capacity")
     at.radio(key="scn_fccr").set_value("Downside case").run()
     assert not at.exception, at.exception
     down = result.scenarios[1]
-    fccr = row_cells(find_table(at, "CREDIT FCCR"), "CREDIT FCCR")
+    fccr = row_cells(find_table(at, "Your FCCR"), "Your FCCR")
     assert fccr != base_fccr and len(fccr) == len(down.periods)
     assert row_cells(find_table(at, "Total new debt capacity"), "Total new debt capacity") == base_cap   # others stay
 
 
 def test_rate_change_under_the_fccr_table():
     at = run_app()
-    before = row_cells(find_table(at, "CREDIT FCCR"), "CREDIT FCCR")[3]
+    before = row_cells(find_table(at, "Your FCCR"), "Your FCCR")[3]
     at.number_input(key="s0_fccr_bp").set_value(200).run()
-    fccr = find_table(at, "CREDIT FCCR")
-    assert row_cells(fccr, "CREDIT FCCR")[3] != before
+    fccr = find_table(at, "Your FCCR")
+    assert row_cells(fccr, "Your FCCR")[3] != before
     assert "Extra interest from the rate change" in fccr
     assert f"before the rate change: {before}" in fccr
 
@@ -155,8 +155,8 @@ def test_drsk_gives_expected_loss():
 
 def test_ebitda_choice_changes_every_ratio():
     at = run_app()
-    fccr = lambda a: row_cells(find_table(a, "CREDIT FCCR"), "CREDIT FCCR")
-    sec = lambda a: next(t for t in tables(a) if "(Secured debt − cash) ÷ CREDIT" in t or
+    fccr = lambda a: row_cells(find_table(a, "Your FCCR"), "Your FCCR")
+    sec = lambda a: next(t for t in tables(a) if "(Secured debt − cash) ÷ Your" in t or
                          "(Secured debt − cash) ÷ Reported" in t)
     before_f, before_s = fccr(at), row_cells(sec(at), "Secured net leverage ratio")
     assert row_cells(sec(at), "Secured net leverage ratio") and "Suggested Adj. EBITDA ▸" not in sec(at)   # one ratio row only
@@ -268,7 +268,7 @@ def test_no_documents_tab_and_the_sidebar_steps():
     assert any(e.label.startswith("Change the debt table") for e in at.expander)
     assert any(e.label.startswith("Change the recovery assumptions") for e in at.expander)
     heads = [h.value for h in at.sidebar.header]
-    assert heads == ["1. Team models", "2. Company documents", "3. Read them with Claude (free)"]   # one company:
+    assert heads == ["1. Your models", "2. Company documents", "3. Read them with Claude (free)"]   # one company:
     assert not [s for s in at.selectbox if s.key == "company_choice"]                            # no picker
     assert any(e.label == "Save or load terms (.json)" for e in at.sidebar.expander)
     assert any("Terms and sources" in e.label for e in at.expander)
@@ -459,7 +459,7 @@ def test_the_excel_download_matches_the_screen(result):
     assert list(book) == ["Terms and sources", "EBITDA", "Base case", "Downside case", "Company-wide",
                           "Covenant terms"]
     for sheet, s in zip(("Base case", "Downside case"), result.scenarios):
-        row = next(r for r in book[sheet] if r[0][0] == "CREDIT FCCR")
+        row = next(r for r in book[sheet] if r[0][0] == "Your FCCR")
         values = [v for v, _ in row[2:2 + len(s.periods)]]
         assert values == [round(s.fccr[k]["credit"].value, 2) for k in s.periods]   # real numbers, every scenario
     assert row[2][1] == "00F5C6CB"                                   # 2023A red, as on screen
@@ -531,7 +531,7 @@ def test_slides_tab_makes_a_deck():
     from pptx import Presentation
     at = run_app()
     assert any(t.label == "Slides" for t in at.tabs)
-    assert any(r.value == "CREDIT standard format" for r in at.radio)
+    assert any(r.value == "Standard format" for r in at.radio)
     captions = " ".join(str(c.value) for c in at.caption)
     assert "Headings only" in captions and "Full detail" in captions
     next(b for b in at.button if b.key == "make_slides").click()
@@ -555,16 +555,16 @@ def test_graph_switch_draws_base_and_downside_and_goes_on_the_slide():
     at.toggle(key=key).set_value(True).run()
     assert not at.exception, at.exception
     pick = next(m for m in at.multiselect if m.key.startswith("graph_lines_fccr"))
-    assert pick.value == ["CREDIT FCCR (base)", "CREDIT FCCR (downside)"]
+    assert pick.value == ["Your FCCR (base)", "Your FCCR (downside)"]
     assert "Indenture FCCR (downside)" in pick.options
-    pick.set_value(["CREDIT FCCR (downside)"]).run()
+    pick.set_value(["Your FCCR (downside)"]).run()
     next(b for b in at.button if b.key == "make_slides").click()
     at.run()
     prs = Presentation(io.BytesIO(at.session_state["slides_bytes"]))
     fccr = next(s for s in prs.slides if any(sh.name == "Title" and sh.text_frame.text.startswith("FCCR")
                                              for sh in s.shapes))
     chart = next(sh.chart for sh in fccr.shapes if sh.has_chart)
-    assert [sr.name for sr in chart.plots[0].series] == ["CREDIT FCCR (downside)"]
+    assert [sr.name for sr in chart.plots[0].series] == ["Your FCCR (downside)"]
 
 
 def test_a_change_in_the_recovery_box_reruns_the_results():

@@ -46,7 +46,7 @@ def rate_shock(pdata: PeriodData, terms: CovenantTerms, cap: CapitalStructure, s
         title=f"Rate sensitivity, {pdata.period}: {bp:+.0f}bp on {MODE_LABELS[mode]}",
         inputs={"Change": f"{bp:+.0f}bp", "Debt affected": money(debt)},
         steps=[f"Extra interest = {money(debt)} x {bp:+.0f}bp = {money(extra)}.",
-               f"CREDIT FCCR: {before_c.display} -> {after_c.display}.",
+               f"Your FCCR: {before_c.display} -> {after_c.display}.",
                f"Indenture FCCR: {before_i.display} -> {after_i.display}."],
         assumptions=[debt_mix_assumption(cap) if mode == FLOATING else
                      "All debt (model total debt) reprices by the same amount.",

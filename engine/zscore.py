@@ -26,7 +26,7 @@ Z_DOUBLE_PRIME = "z_double_prime"
 Z_ORIGINAL = "z_original"
 FORMULA_LABELS = {Z_DOUBLE_PRIME: 'Z"-score (non-manufacturers)', Z_ORIGINAL: "Z-score (public manufacturers)"}
 
-GUIDE = "CREDIT Altman Z Score guide"
+GUIDE = "Altman Z-Score guide"
 SOURCES = {
     Z_DOUBLE_PRIME: [Source(GUIDE, 3, 'Z"-Score Model', 'Z" = 3.25 + 6.56X1 + 3.26X2 + 6.72X3 + 1.05X4'),
                      Source(GUIDE, 4, 'US Bond Rating Equivalents Based on Z"-Score Model',

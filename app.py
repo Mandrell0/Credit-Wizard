@@ -1,4 +1,4 @@
-"""CREDIT Covenant Analysis - results screen.
+"""Credit Wizard - covenant analysis results screen.
 
 Run with:   .venv\\Scripts\\streamlit run app.py
 
@@ -76,7 +76,7 @@ PALETTE = {
     "Available": ("#bee5eb", "#0c5460"),
     "Not available": ("#d6d8db", "#1b1e21"),
 }
-SHORT = {CREDIT: "CREDIT Adj. EBITDA", SUGGESTED: "Suggested Adj. EBITDA", ISSUER: "Issuer Adj. EBITDA",
+SHORT = {CREDIT: "Your Adj. EBITDA", SUGGESTED: "Suggested Adj. EBITDA", ISSUER: "Issuer Adj. EBITDA",
          REPORTED: "Reported EBITDA"}
 BASIS_ORDER = [CREDIT, SUGGESTED, ISSUER, REPORTED]
 FORMULA = {"secured_leverage": "(Secured debt − cash) ÷ {e}",
@@ -92,7 +92,7 @@ GLOSSARY = {
     "Adj. EBITDA": "EBITDA after 'add-backs': one-off costs added back so the number shows the normal, "
                    "ongoing business.",
     "add-backs": "Costs added back to EBITDA because they are seen as one-off (e.g. restructuring). "
-                 "Companies like to add back a lot; CREDIT decides how much to accept.",
+                 "Companies like to add back a lot; you decide how much to accept.",
     "add-back": "A cost added back to EBITDA because it is seen as one-off (e.g. restructuring).",
     "FCCR": "Fixed charge coverage ratio: how many times earnings cover the fixed costs of debt (mainly "
             "interest). Higher is safer.",
@@ -140,7 +140,7 @@ GLOSSARY = {
     "default": "When a company breaks its loan terms or misses a payment; lenders can then demand repayment.",
 }
 
-st.set_page_config(page_title="CREDIT Covenant Analysis", layout="wide")
+st.set_page_config(page_title="Credit Wizard", layout="wide")
 ss = st.session_state
 
 CSS = """
@@ -432,8 +432,8 @@ def save_row_choice(model_name: str, key: str, row) -> None:
 
 
 with st.sidebar:
-    st.header("1. Team models")
-    uploads = st.file_uploader("Upload team model files (.xlsx), one per scenario", type=["xlsx"],
+    st.header("1. Your models")
+    uploads = st.file_uploader("Upload your model files (.xlsx), one per scenario", type=["xlsx"],
                                accept_multiple_files=True)
     use_samples = st.checkbox("Use the XPO sample models (Base + Downside)", value=not uploads,
                               disabled=bool(uploads), help="Ignored when you upload your own files.")
@@ -860,7 +860,7 @@ def section(title: str, explanations: list, estimate: bool = False, intro: str =
 def legend() -> None:
     chips = " ".join(f"<span class='chip' style='{colour_css(c)}'>{label}</span>"
                      for c, label in [("green", "OK"), ("yellow", "Close to the limit"),
-                                      ("red", "Breaks the limit / CREDIT red band"),
+                                      ("red", "Breaks the limit / in the red FCCR band"),
                                       ("Available", "Allowed (permission open)"), ("n.a.", "Cannot be computed")])
     st.markdown(f"<div style='margin:0 0 6px 0'>{chips}</div>", unsafe_allow_html=True)
 
@@ -955,7 +955,7 @@ def show_fccr(s, terms, p, choice) -> None:
     bond_cov = calc.bond_coverage_covenant(terms)
     limit = f"{bond_cov.limit:.2f}x" if bond_cov else "its limit"
     section("FCCR (fixed charge coverage)", [s.fccr[k]["indenture"].explanation for k in ks],
-            intro=f"How many times earnings cover the interest bill. CREDIT's version takes capex out first. "
+            intro=f"How many times earnings cover the interest bill. Your FCCR takes capex out first. "
                   f"The indenture's version is the bond's ratio debt test: below {limit} {terms.company} cannot "
                   "borrow more under it, but it is not a default.")
     key = f"{p}_fccr"
@@ -977,7 +977,7 @@ def show_fccr(s, terms, p, choice) -> None:
     if bp:
         rows.append(R("Extra interest from the rate change", extra_cells, cls="dim"))
     rows += [
-        R("CREDIT FCCR", credit_cells, f"(EBITDA − capex) ÷ interest expense · using {SHORT[choice]}",
+        R("Your FCCR", credit_cells, f"(EBITDA − capex) ÷ interest expense · using {SHORT[choice]}",
           f"({SHORT[choice]} − capex) ÷ interest expense. Capex is taken out because it is cash the business "
           "must spend to keep running, so it is not available to pay interest."),
         R("Indenture FCCR", ind_cells, f"EBITDA ÷ fixed charges · using {SHORT[choice]}",
@@ -1419,7 +1419,7 @@ def build_alerts(result, terms, cap) -> tuple:
         off = [k for k in s.periods if isinstance(out.get(k), (int, float)) and s.fccr[k]["credit_team"].value
                is not None and abs(out[k] - s.fccr[k]["credit_team"].value) > 0.01]
         if off:
-            add(errors, s.name, "The engine's CREDIT FCCR does not match the model's Output tab in "
+            add(errors, s.name, "The app's FCCR does not match the model's Output tab in "
                                 + ", ".join(off) + ". Check the model's labels.")
         bad = [k for k, v in m.lines.get("balance_check", {}).items() if v and abs(v) > 1]
         if bad:
@@ -1428,10 +1428,10 @@ def build_alerts(result, terms, cap) -> tuple:
             q = s.pdata[k]
             e = q.ebitda.get(CREDIT)
             if e is not None and e <= 0:
-                add(app_issues, s.name, f"CREDIT Adj. EBITDA is zero or negative in {k}.")
+                add(app_issues, s.name, f"Your Adj. EBITDA is zero or negative in {k}.")
             if e and q.capex and q.capex > e:
-                add(app_issues, s.name, f"{k}: capex ({money(q.capex)}) exceeds CREDIT Adj. EBITDA ({money(e)}), "
-                                        f"so CREDIT FCCR is {s.fccr[k]['credit_team'].display}.")
+                add(app_issues, s.name, f"{k}: capex ({money(q.capex)}) exceeds your Adj. EBITDA ({money(e)}), "
+                                        f"so your FCCR is {s.fccr[k]['credit_team'].display}.")
         breaks = {}
         for k in s.periods:
             b = s.bases[k]
@@ -1483,32 +1483,32 @@ def show_alerts(slot, errors, model_issues, app_issues) -> None:
 def show_ebitda(result) -> None:
     first = result.scenarios[0]
     hist = [k for k in first.periods if first.ebitda[k].suggested is not None]
-    section("EBITDA: issuer vs. CREDIT", [first.ebitda[k].explanation for k in hist])
+    section("EBITDA: issuer vs. yours", [first.ebitda[k].explanation for k in hist])
     comment(cm.ebitda(result))
     if hist:
         ltm = hist[-1]
         c = first.ebitda[ltm]
         diff = c.difference_suggested_vs_credit
-        diff_txt = "same as CREDIT" if not diff else f"{'+' if diff > 0 else ''}{money(diff)} vs. CREDIT"
+        diff_txt = "same as yours" if not diff else f"{'+' if diff > 0 else ''}{money(diff)} vs. yours"
         st.markdown(
             "<div class='cards'>"
             + card(f"Reported EBITDA ({ltm})", money(c.reported), "Before any add-backs", "rep")
             + f"<div class='grp'><div class='gl'>Adjusted EBITDA ({esc(ltm)})</div><div class='row'>"
             + card("Issuer Adj. EBITDA", money(c.issuer), "The company's own number", "plain",
                    "The company adds back every cost it calls one-off.")
-            + card("CREDIT Adj. EBITDA", money(c.credit), "Our team model", "main",
-                   "Our team accepts only part of some add-backs (the CREDIT % column below).")
+            + card("Your Adj. EBITDA", money(c.credit), "Your model", "main",
+                   "Your model accepts only part of some add-backs (the 'Your %' column below).")
             + card("Suggested Adj. EBITDA", money(c.suggested), diff_txt, "plain",
                    "The engine's view, using the rules in the 'Why' column below.")
             + "</div></div></div>", unsafe_allow_html=True)
-        note(f"Add-backs for {ltm}: how much of each one CREDIT accepts, and what the engine suggests.", small=True)
+        note(f"Add-backs for {ltm}: how much of each one your model accepts, and what the app suggests.", small=True)
         items = [i for i in c.items if i.amount]
-        table(["Amount", "CREDIT %", "CREDIT value", "Suggested %", "Suggested value", "Difference", "Why"],
+        table(["Amount", "Your %", "Your value", "Suggested %", "Suggested value", "Difference", "Why"],
               [R(i.name, [money(i.amount, 1), pct(i.team_pct, 0),
                           C(money(i.team_value, 1), "", f"{money(i.amount, 1)} × {pct(i.team_pct, 0)}"),
                           pct(i.suggested_pct, 0),
                           C(money(i.suggested_value, 1), "", f"{money(i.amount, 1)} × {pct(i.suggested_pct, 0)}"),
-                          C(money(i.difference, 1), "", "Suggested value − CREDIT value"), i.reason]) for i in items],
+                          C(money(i.difference, 1), "", "Suggested value − your value"), i.reason]) for i in items],
               first="Add-back", col_cls=["", "pc", "st", "pc", "st", "df", "why"], slide_drop=["Why"])
         by_year = []
         for b in (REPORTED, ISSUER, CREDIT, SUGGESTED):
@@ -1522,7 +1522,7 @@ def show_ebitda(result) -> None:
     st.radio("EBITDA to use for every ratio below", [CREDIT, SUGGESTED, ISSUER, REPORTED], format_func=SHORT.get,
              key="ebitda_choice", horizontal=True)
     note("Changes every ratio, test and capacity number below. Issuer and Suggested Adj. EBITDA only exist for past "
-         "years and LTM, so projected years stay on CREDIT Adj. EBITDA. Reported EBITDA changes every year.",
+         "years and LTM, so projected years stay on your Adj. EBITDA. Reported EBITDA changes every year.",
          small=True)
 
 
@@ -2382,7 +2382,7 @@ DETAIL_HELP = ("Full detail: the tables and number cards as on the Results tab. 
 
 def slide_template_bytes() -> tuple:
     """(template bytes, label). The person's own format if they uploaded one, else the CREDIT standard."""
-    fmt = st.radio("Slide format", ["CREDIT standard format", "Upload my own format (.pptx)"], key="slide_fmt",
+    fmt = st.radio("Slide format", ["Standard format", "Upload my own format (.pptx)"], key="slide_fmt",
                    horizontal=True)
     st.caption("The app copies the format's logo, lines, fonts, colours, title, subtitle, 'Source:' footer, "
                "page numbers and table style. Its slides themselves are not copied.")
@@ -2392,10 +2392,10 @@ def slide_template_bytes() -> tuple:
                                    "table. A .potx template: open it in PowerPoint and save it as .pptx first.")
         if up is not None:
             return up.getvalue(), up.name
-        st.info("Upload a .pptx to use your own format. Until then the CREDIT standard format is used.")
+        st.info("Upload a .pptx to use your own format. Until then the standard format is used.")
     if not SLIDE_TEMPLATE.exists():
         return None, ""
-    return SLIDE_TEMPLATE.read_bytes(), "CREDIT standard format"
+    return SLIDE_TEMPLATE.read_bytes(), "Standard format"
 
 
 COMMENTARY_HELP = ("Commentary: the app writes 4-5 short bullets for each slide from the numbers, following the "
@@ -2412,7 +2412,7 @@ def show_slides_tab(tables: list, notes: dict, charts: dict, company: str, bond:
          "slides'. Long tables carry on to a second slide by themselves.", small=True)
     data, label = slide_template_bytes()
     if data is None:
-        st.error("The CREDIT standard format file is missing (templates/credit_slide_template.pptx). "
+        st.error("The standard format file is missing (templates/credit_slide_template.pptx). "
                  "Upload your own format instead.")
         return
     try:
@@ -2438,7 +2438,7 @@ def show_slides_tab(tables: list, notes: dict, charts: dict, company: str, bond:
             "Include": st.column_config.CheckboxColumn("Include", help="Tick to make this a slide."),
             "Commentary": st.column_config.CheckboxColumn(
                 "Commentary", help="Add 4-5 bullets on what the numbers mean, written from the results in the "
-                                   "style of the CREDIT pitch guide. Unticked by default where there is nothing to "
+                                   "style of the pitch guide. Unticked by default where there is nothing to "
                                    "say (e.g. the title slide)."),
             "Slide": st.column_config.TextColumn("Slide", help="One section of the Results tab. Scenario tables "
                                                                "show the scenario in brackets."),
@@ -2476,7 +2476,7 @@ def stop_results() -> None:
 
 
 with tab_results:
-    st.title("CREDIT Covenant Analysis")
+    st.title("Credit Wizard")
     st.markdown(f"### {esc(bond_title(base_terms))}")
     mismatch = [m.company for m in models if m.company and not ai.same_company(m.company,
                                                                                base_terms.get("company", ""))]
@@ -2497,7 +2497,7 @@ with tab_results:
     if not models:
         for e in model_errors:
             st.error(e)
-        st.info("Upload at least one team model, or tick 'Use the XPO sample models' in the sidebar.")
+        st.info("Upload at least one of your models, or tick 'Use the XPO sample models' in the sidebar.")
         stop_results()
     try:
         terms = terms_from_dict(base_terms)
@@ -2548,8 +2548,8 @@ with tab_results:
     e1, e2, _ = export_slot.columns([2, 2, 3])
     page = share.html_report(EXPORT["tables"], EXPORT["notes"], EXPORT["charts"], PALETTE, terms.company,
                              bond_title(base_terms).split(": ", 1)[-1], dt.date.today().strftime("%B %d, %Y"),
-                             "Dollar amounts in $ millions. Colours as in the app. Made with the CREDIT covenant "
-                             "analysis app.")
+                             "Dollar amounts in $ millions. Colours as in the app. Made with Credit Wizard."
+                             "")
     e2.download_button(
         "Share: download a web page (.html)", key="export_html", data=page.encode("utf-8"),
         file_name=f"{slug(terms.company)}_covenant_results.html", mime="text/html",
