@@ -2330,6 +2330,33 @@ with checklist_slot:
 review_open = rv.open_items(ss.review["items"], ss.review["decisions"]) if ss.get("review") else []
 tab_results, tab_slides = st.tabs(["Results", "Slides"])
 
+START_PURPOSE = """**What this app is for**
+
+A bond is a loan to a company. Before you buy one, you want to know two things: will the company keep paying, and
+are you protected if things go wrong? Credit Wizard answers both. You give it your model of the company's finances
+and the company's legal documents (the bond's indenture, its bank loan agreements and its latest quarterly
+report). It reads the rules the company agreed to with its lenders, then checks your numbers against those rules,
+year by year, in your normal case and your bad case.
+
+**What it finds**
+
+- **Earnings:** your adjusted EBITDA next to the company's own figure, and which add-backs you accept.
+- **Interest cover (FCCR):** how many times earnings, after capital spending, pay the interest bill.
+- **Covenant tests:** every limit the lenders set (such as maximum debt to earnings), whether the company passes
+  each year, and how far earnings could fall before it fails.
+- **What the bond lets the company do:** how much more debt, secured debt, dividends and buybacks it is allowed.
+- **New debt capacity:** how much more the company could borrow under its rules.
+- **Liquidity vs. maturities:** whether cash and the credit line cover the debt coming due each year.
+- **Dividends and buybacks:** how much cash goes back to shareholders, and whether the rules allow it.
+- **Refinancing:** what replacing the next large maturity would cost at today's rates.
+- **Altman Z-score:** a standard early warning of financial distress.
+- **Recovery:** how much bondholders would get back if the company defaulted (S&P's method).
+- **Fair price and expected loss:** what the bond is worth to you, and its yield after expected losses.
+- **Covenant terms:** the terms that matter most for your bond, each with its page and a quote from the document.
+
+Each result has a "how" box with the inputs, the math and the source. You can turn the results into slides with
+commentary, an Excel file, or a web page to share."""
+
 START_STEPS = """**Follow the steps on the left-hand side:**
 
 1. **Your models:** upload your model files (.xlsx), one per scenario (for example Base and Downside).
@@ -2351,6 +2378,8 @@ if NOTHING_LOADED:
         if LOGO.exists():
             head_l.image(str(LOGO), width=110)
         head_r.title("Credit Wizard")
+        st.markdown(START_PURPOSE)
+        st.divider()
         st.markdown(START_STEPS)
     with tab_slides:
         st.info("Slides can be made once the Results tab shows results.")
