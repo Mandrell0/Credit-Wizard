@@ -141,7 +141,11 @@ GLOSSARY = {
     "default": "When a company breaks its loan terms or misses a payment; lenders can then demand repayment.",
 }
 
-st.set_page_config(page_title="Credit Wizard", layout="wide")
+LOGO = ROOT / "assets" / "wizard.png"
+ICON = ROOT / "assets" / "wizard_icon.png"
+st.set_page_config(page_title="Credit Wizard", page_icon=str(ICON) if ICON.exists() else None, layout="wide")
+if LOGO.exists():
+    st.sidebar.image(str(LOGO), width=120)
 ss = st.session_state
 
 CSS = """
@@ -2536,7 +2540,10 @@ def stop_results() -> None:
 
 
 with tab_results:
-    st.title("Credit Wizard")
+    head_l, head_r = st.columns([1, 6], vertical_alignment="center")
+    if LOGO.exists():
+        head_l.image(str(LOGO), width=110)
+    head_r.title("Credit Wizard")
     st.markdown(f"### {esc(bond_title(base_terms))}")
     show_bond_picker()
     mismatch = [m.company for m in models if m.company and not ai.same_company(m.company,
