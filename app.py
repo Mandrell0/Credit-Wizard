@@ -458,8 +458,9 @@ with st.sidebar:
     st.header("1. Your models")
     uploads = st.file_uploader("Upload your model files (.xlsx), one per scenario", type=["xlsx"],
                                accept_multiple_files=True)
-    use_samples = st.checkbox("Use the XPO sample models (Base + Downside)", value=not uploads,
-                              disabled=bool(uploads), help="Ignored when you upload your own files.")
+    ss.setdefault("use_samples", False)      # off at the start: nothing is shown until you load something
+    use_samples = st.checkbox("Use the XPO sample models (Base + Downside)", key="use_samples",
+                              disabled=bool(uploads), help="To try the app. Ignored when you upload your own files.")
     models_box = st.container()     # how each model was read (filled once the models are loaded)
 
     docs_box = st.container()       # 2. company documents   (filled below, once that code is defined)
@@ -2319,13 +2320,41 @@ with read_box:
     companies_read, unread_docs = sidebar_reading(read_docs)
 with company_box:
     download_slot = sidebar_company(companies_read, read_docs)
+# nothing loaded yet (no models, no documents, no terms file): show the steps instead of any company
+NOTHING_LOADED = not sources and not read_docs and ss.get("terms_file") is None
 with checklist_slot:
     st.markdown("**Documents**")
-    documents_checklist(ss.base_bundle, {d.doc_type for d in read_docs})
+    documents_checklist({} if NOTHING_LOADED else ss.base_bundle, {d.doc_type for d in read_docs})
 
 
 review_open = rv.open_items(ss.review["items"], ss.review["decisions"]) if ss.get("review") else []
 tab_results, tab_slides = st.tabs(["Results", "Slides"])
+
+START_STEPS = """**Follow the steps on the left-hand side:**
+
+1. **Your models:** upload your model files (.xlsx), one per scenario (for example Base and Downside).
+2. **Company documents:** upload the bond's indenture, the credit agreements (revolver, term loan) and the
+   latest 10-Q (.pdf). You can select all of them at once, or paste the path of a folder that holds them.
+3. **Read them with Claude (free):** the steps then appear at the top of this tab. For each document, download
+   its file, attach it in a new claude.ai conversation with the message shown, paste Claude's reply back into
+   its box, and press Run. Each document is read once and saved.
+4. **Company:** if the documents are for more than one company, pick which one to show.
+
+The results, slides and downloads appear here once your models and documents are in.
+
+To try the app first, tick **Use the XPO sample models** and **Read the sample documents behind the saved
+terms**."""
+
+if NOTHING_LOADED:
+    with tab_results:
+        head_l, head_r = st.columns([1, 6], vertical_alignment="center")
+        if LOGO.exists():
+            head_l.image(str(LOGO), width=110)
+        head_r.title("Credit Wizard")
+        st.markdown(START_STEPS)
+    with tab_slides:
+        st.info("Slides can be made once the Results tab shows results.")
+    st.stop()
 edited_cap, edited_recovery = debt_inputs(ss.base_bundle)      # the boxes are drawn inside Results
 
 # which bond we are analyzing: picked at the top of Results (read here first, since everything depends on it)

@@ -18,8 +18,11 @@ APP = str(ROOT / "app.py")
 os.environ.setdefault("CREDIT_EXTRACT_CACHE", tempfile.mkdtemp(prefix="credit_runs_"))   # never the real runs
 
 
-def run_app():
+def run_app(xpo: bool = True):
+    """The app as it opens. xpo=True ticks 'Use the XPO sample models' first (most tests use XPO)."""
     at = AppTest.from_file(APP, default_timeout=90)
+    if xpo:
+        at.session_state["use_samples"] = True
     at.run()
     return at
 
@@ -608,3 +611,15 @@ def test_bond_picker_choice_changes_the_title_and_is_remembered(tmp_path, monkey
     assert "7.125%" not in title()
     assert any("No indenture for" in w.value for w in at.warning)
     assert (tmp_path / "bonds.json").exists()                        # remembered for next time
+
+
+def test_nothing_loaded_shows_the_steps_and_no_company():
+    at = run_app(xpo=False)
+    assert not at.exception, at.exception
+    assert not at.sidebar.checkbox(key="use_samples").value                 # XPO is not ticked at the start
+    text = " ".join(m.value for m in at.markdown)
+    assert "Follow the steps on the left-hand side" in text and "Read them with Claude (free)" in text
+    assert "XPO, Inc." not in text and "7.125%" not in text                  # no bond is named
+    assert not [s for s in at.selectbox if s.label == "Bond we're analyzing"]
+    at.sidebar.checkbox(key="use_samples").check().run()                     # ticking XPO brings the results
+    assert any(m.value.startswith("### XPO") for m in at.markdown)
