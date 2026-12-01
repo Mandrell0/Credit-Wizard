@@ -144,8 +144,6 @@ GLOSSARY = {
 LOGO = ROOT / "assets" / "wizard.png"
 ICON = ROOT / "assets" / "wizard_icon.png"
 st.set_page_config(page_title="Credit Wizard", page_icon=str(ICON) if ICON.exists() else None, layout="wide")
-if LOGO.exists():
-    st.sidebar.image(str(LOGO), width=120)
 ss = st.session_state
 
 CSS = """
