@@ -46,6 +46,7 @@ from engine import export as xl
 from engine import pricing
 from engine import protections as prot
 from engine import review as rv
+from engine import slide_wishes as wishes
 from engine import slides as deck
 from engine import share
 from engine import bonds
@@ -2528,6 +2529,43 @@ COMMENTARY_HELP = ("Commentary: the app writes 4-5 short bullets for each slide 
                    "wording in PowerPoint before presenting.")
 
 
+WISH_HELP = ("Optional. Say in your own words what the slides should show or focus on, e.g. 'only the covenant "
+             "tests, liquidity and recovery, recovery first, no commentary on the tables' or 'keep it to 8 slides "
+             "and focus the commentary on refinancing risk'. Leave it empty to use the ticks above.")
+
+
+def slide_wishes_box(secs: list, company: str, bond: str):
+    """The optional instructions box. Returns the plan from Claude's pasted reply, or None (use the ticks)."""
+    with st.expander("Tell the app what you want in the slides (optional)", expanded=bool(ss.get("slide_wish"))):
+        wish = st.text_area("What should the slides show or focus on?", key="slide_wish", help=WISH_HELP,
+                            placeholder="e.g. Only covenants, liquidity and recovery. Put recovery first. "
+                                        "Focus the commentary on refinancing risk.")
+        if not (wish or "").strip():
+            st.caption(WISH_HELP)
+            return None
+        st.markdown("**Step 1.** Copy this (the copy button is at its top right) and paste it into Claude.")
+        st.code(wishes.build_prompt(wish, secs, company, bond), language=None, wrap_lines=True, height=160)
+        reply = st.text_area("**Step 2.** Paste Claude's reply here", key="slide_wish_reply", height=120)
+        if not (reply or "").strip():
+            st.info("Until a reply is pasted, the ticks above are used.")
+            return None
+        plan = wishes.read_reply(reply, secs)
+        if plan is None:
+            st.error("The reply could not be read. Paste Claude's whole reply (it should be one block starting "
+                     "with { and ending with }).")
+            return None
+        if not wishes.same_request(wish, plan.request_echo):
+            st.warning("This reply was for a different request. Copy the prompt again (step 1), paste it into "
+                       "Claude and paste the new reply.")
+            return None
+        st.markdown("**What the app will make, in this order:**")
+        bullets(plan.understood or ["Nothing"])
+        if plan.problems:
+            st.markdown("**Left out or not possible:**")
+            bullets(plan.problems)
+        return plan if plan.requests else None
+
+
 def show_slides_tab(tables: list, notes: dict, charts: dict, company: str, bond: str) -> None:
     st.subheader("Make slides from the results")
     note("Tick the results you want as slides, choose how much detail each one shows, then press 'Make the "
@@ -2573,8 +2611,14 @@ def show_slides_tab(tables: list, notes: dict, charts: dict, company: str, bond:
     for i in chosen:
         detail = picked.loc[i, "Detail"] or deck.FULL
         requests.append(deck.SlideRequest(None if i == 0 else secs[i - 1], detail, bool(picked.loc[i, "Commentary"])))
-    st.caption(f"{len(requests)} slide{'s' if len(requests) != 1 else ''} ticked "
-               "(long sections may add a continuation slide).")
+    plan = slide_wishes_box(secs, company, bond)
+    if plan is not None:
+        requests = plan.requests
+        st.caption(f"{len(requests)} slide{'s' if len(requests) != 1 else ''} from your instructions "
+                   "(long sections may add a continuation slide). Clear the instructions to use the ticks again.")
+    else:
+        st.caption(f"{len(requests)} slide{'s' if len(requests) != 1 else ''} ticked "
+                   "(long sections may add a continuation slide).")
     if st.button("Make the slides", type="primary", disabled=not requests, key="make_slides"):
         when = dt.date.today().strftime("%B %Y")
         palette = {k: (v[0], v[1]) for k, v in PALETTE.items()}

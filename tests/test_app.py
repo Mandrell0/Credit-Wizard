@@ -550,6 +550,29 @@ def test_slides_tab_makes_a_deck():
     assert any(b.label == "Download the slides (.pptx)" for b in at.get("download_button"))
 
 
+def test_slide_instructions_pick_the_slides_from_the_pasted_reply():
+    import io
+    import json
+    from pptx import Presentation
+    at = run_app()
+    wish = "Only the title slide and the first section, retitled"
+    at.session_state["slide_wish"] = wish
+    at.run()
+    prompt = next(str(c.value) for c in at.code if "ANALYST'S REQUEST" in str(c.value))
+    assert wish in prompt and "[s1]" in prompt
+    at.session_state["slide_wish_reply"] = json.dumps({"request": wish, "slides": [
+        {"id": "title"}, {"id": "s1", "title": "My chosen slide", "commentary": False}]})
+    at.run()
+    assert not at.exception, at.exception
+    assert "from your instructions" in " ".join(str(c.value) for c in at.caption)
+    next(b for b in at.button if b.key == "make_slides").click()
+    at.run()
+    prs = Presentation(io.BytesIO(at.session_state["slides_bytes"]))
+    titles = [sh.text_frame.text for s in prs.slides for sh in s.shapes if sh.name == "Title"]
+    assert titles and all(t.startswith("My chosen slide") for t in titles)
+    assert not any(sh.name == "Commentary" for s in prs.slides for sh in s.shapes)
+
+
 def test_graph_switch_draws_base_and_downside_and_goes_on_the_slide():
     import io
     from pptx import Presentation
