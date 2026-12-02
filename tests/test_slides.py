@@ -188,3 +188,114 @@ def test_terms_four_per_slide_with_their_own_commentary(template):
     assert len(tbl.rows) == 5 and len(tbl.columns) == 2                # 4 terms, no page and quote
     box = next(sh for sh in first.shapes if sh.name == "Commentary").text_frame.text
     assert "Point 3" in box and "Point 4" not in box
+
+
+# ---------------------------------------------------------------- other decks: theme, dark backgrounds, title slide
+
+from pptx.dml.color import RGBColor                                   # noqa: E402
+from pptx.util import Inches, Pt                                      # noqa: E402
+
+from engine import deck_look as look                                  # noqa: E402
+
+
+def dark_deck() -> bytes:
+    """A deck with a navy background on every slide and white titles."""
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
+    for i, t in enumerate(["Navy Corp", "Overview", "Leverage"]):
+        sl = prs.slides.add_slide(prs.slide_layouts[0 if i == 0 else 5])
+        sl.background.fill.solid()
+        sl.background.fill.fore_color.rgb = RGBColor(0x10, 0x1B, 0x33)
+        sl.shapes.title.text = t
+        sl.shapes.title.text_frame.paragraphs[0].runs[0].font.color.rgb = RGBColor(0xFF, 0xFF, 0xFF)
+    out = io.BytesIO()
+    prs.save(out)
+    return out.getvalue()
+
+
+def test_contrast_rule():
+    assert look.readable("FFFFFF", "FFFFFF") != "FFFFFF"                      # white on white is changed...
+    assert look.contrast(look.readable("FFFFFF", "FFFFFF"), "FFFFFF") >= 4.5   # ...to something that reads
+    assert look.contrast(look.readable("262626", "101B33"), "101B33") >= 4.5   # dark text on navy is lightened
+    assert look.readable("262626", "FFFFFF") == "262626"                      # already fine: left alone
+    assert look.is_dark("101B33") and not look.is_dark("F2F2F2")
+
+
+def test_a_dark_deck_gets_light_text_everywhere():
+    data = dark_deck()
+    style = deck.read_template(data)
+    assert style.background == "101B33" and look.is_dark(style.background)
+    secs = deck.sections(TABLES, {"EBITDA | EBITDA: issuer vs. CREDIT": ["Ours is lower."]})
+    report = []
+    out = deck.build_deck(data, style, [deck.SlideRequest(None)] + [deck.SlideRequest(x) for x in secs], PALETTE,
+                          "Acme Corp", "5.0% Notes due 2030", "November 2026", report)
+    prs = Presentation(io.BytesIO(out))
+    theme = look.read_theme(prs)
+    checked = 0
+    for slide in prs.slides:
+        shapes = list(slide.shapes)
+        for sh in shapes:
+            cells = [(c, c._tc) for row in sh.table.rows for c in row.cells] if sh.has_table else \
+                [(sh, sh.text_frame._txBody)] if sh.has_text_frame else []
+            for owner, el in cells:
+                behind = deck._fill_rgb(owner) or (deck._behind(sh, shapes, style) if not sh.has_table
+                                                   else style.background)
+                for r in el.iter(deck.qn("a:r")):
+                    if not (r.findtext(deck.qn("a:t")) or "").strip():
+                        continue
+                    fg = deck._explicit(r.find(deck.qn("a:rPr"))) or \
+                        look.run_style(r, r.getparent(), sh._element, slide, prs, theme)["colour"]
+                    assert look.contrast(fg, behind) >= 3.0, (sh.name, r.findtext(deck.qn("a:t")), fg, behind)
+                    checked += 1
+    assert checked > 40
+    assert report[0].startswith("Checked") and any("Nothing runs off" in x for x in report)
+
+
+def test_styles_set_in_the_theme_and_master_are_read():
+    prs = Presentation()                                  # titles take their size and font from the master
+    for t in ("Cover", "One", "Two"):
+        prs.slides.add_slide(prs.slide_layouts[5]).shapes.title.text = t
+    buf = io.BytesIO()
+    prs.save(buf)
+    style = deck.read_template(buf.getvalue())
+    assert style.title_size == 44 and style.font == look.read_theme(prs).major       # the theme heading font
+    assert "title" in style.clones
+    sec = deck.sections(TABLES)[1]
+    slide = Presentation(io.BytesIO(deck.build_deck(buf.getvalue(), style, [deck.SlideRequest(sec)], PALETTE,
+                                                    "A", "", ""))).slides[0]
+    title = next(sh for sh in slide.shapes if sh.name == "Title")
+    assert title.is_placeholder and title.text_frame.text == sec.title       # the deck's own title box
+
+
+def test_the_deck_title_slide_is_reused_for_another_company(template):
+    style = deck.read_template(template)
+    assert style.title_index == 0 and deck.same_company(style.deck_company, "XPO, Inc.")
+    report = []
+    out = deck.build_deck(template, style, [deck.SlideRequest(None)], PALETTE, "Acme Corp", "5.0% Notes due 2030",
+                          "November 2026", report)
+    slide = Presentation(io.BytesIO(out)).slides[0]
+    text = " | ".join(sh.text_frame.text for sh in slide.shapes if sh.has_text_frame)
+    assert "Acme Corp" in text and "5.0% Notes due 2030" in text and "November 2026" in text
+    assert "XPO" not in text and "101.13" not in text                         # the other company's numbers go
+    assert "Ben Woltman" in text                                              # the team's names are reused
+    assert "BUY / HOLD / SELL" in text
+    assert any("Dropped from the title slide" in x for x in report)
+    assert any("Removed a picture" in x for x in report)
+    same = Presentation(io.BytesIO(deck.build_deck(template, style, [deck.SlideRequest(None)], PALETTE, "XPO, Inc.",
+                                                   "7.125% Notes", "November 2026"))).slides[0]
+    kept = " | ".join(sh.text_frame.text for sh in same.shapes if sh.has_text_frame)
+    assert "101.13" in kept                                                   # same company: its numbers stay
+
+
+def test_the_check_moves_things_back_onto_the_slide_and_reports(template):
+    style = deck.read_template(template)
+    prs = Presentation(io.BytesIO(template))
+    deck._clear(prs)
+    slide = prs.slides.add_slide(prs.slide_layouts[0])
+    tb = slide.shapes.add_textbox(Inches(12.5), Inches(3), Inches(3), Inches(1))
+    tb.name = "Main points"
+    tb.text_frame.text = "Off the edge"
+    s = deck.copy.copy(style)
+    s.tally = deck.Counter()
+    deck.check_deck(prs, s)
+    assert deck._inches(tb)[0] + deck._inches(tb)[2] <= s.slide_w + 0.01 and s.tally["moved"] == 1

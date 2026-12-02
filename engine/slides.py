@@ -1,10 +1,15 @@
 """Results as PowerPoint slides, in the format of a template deck.
 
-The template is any .pptx in the team's format. Its slides are NOT copied. What is copied:
+The template is any .pptx in the team's format. Its content slides are NOT copied. What is copied:
   - the frame that repeats on most slides (logo, lines and other shapes without text)
-  - the title style (font, size, colour, position), the subtitle, the "Source:" footer and the page number
-  - the body text style, the panel colour and the table style (header fill, banded rows)
-Anything the template does not show falls back to a plain default (the CREDIT colours).
+  - the title shape itself (its font, size, colour, position and any badge behind it), the subtitle, the
+    "Source:" footer and the page number, the slide background
+  - the body text style, the panel colour, the table style (header fill, banded rows) and the chart colours
+  - the deck's title slide, with the company, bond and date replaced and its other text reused
+Colours, fonts and sizes the deck sets in its theme, master or layouts count too (engine/deck_look.py).
+Every piece of text is checked against what is behind it, so it is never dark on dark or light on light,
+and a last check moves, shrinks or reports anything that spills off the slide or into the title, footer
+or logo. Anything the template does not show falls back to a plain default (the CREDIT colours).
 
 Slides are built from the tables recorded on the Results tab (the same ones as the Excel download), so every
 section of the results can become a slide, with no company-specific code.
@@ -29,6 +34,8 @@ from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.oxml.ns import qn
 from pptx.util import Emu, Inches, Pt
 
+from . import deck_look as look
+
 FULL, HEADINGS = "Full detail", "Headings only"
 DETAILS = [FULL, HEADINGS]
 TITLE_SLIDE = "Title slide"
@@ -41,7 +48,7 @@ SOURCE_TEXT = "Source: company filings, your model, Credit Wizard"
 @dataclass
 class Style:
     font: str = "Calibri"
-    accent: str = "861F41"          # titles, table headers, big numbers
+    accent: str = "861F41"          # table headers, big numbers, bullets, chart lines
     text: str = "262626"
     muted: str = "7F7F7F"
     panel: str = "F2F2F2"           # stat tiles, banded rows
@@ -50,6 +57,7 @@ class Style:
     title_box: tuple = (1.05, 0.20, 9.30, 0.58)      # inches: x, y, w, h
     subtitle_size: float = 14.0
     subtitle_y: float = 1.00
+    subtitle_h: float = 0.30
     body_size: float = 13.0
     table_size: float = 11.0
     footer_box: tuple = (1.05, 6.66, 8.00, 0.20)
@@ -62,8 +70,19 @@ class Style:
     slide_w: float = 13.333
     slide_h: float = 7.5
     layout_name: str = ""
-    frame: list = field(default_factory=list)          # ("picture", blob, box) or ("shape", xml element)
+    frame: list = field(default_factory=list)          # ("picture", blob, box) or ("shape", xml element, box)
     found: list = field(default_factory=list)          # plain words: what was copied
+    title_colour: Optional[str] = None                 # the title text (accent when None)
+    background: str = "FFFFFF"                         # the colour behind the content
+    title_bg: Optional[str] = None                     # the colour behind the title text (its badge, or the slide)
+    chart_colours: list = field(default_factory=list)   # the deck's own chart lines
+    theme_accents: list = field(default_factory=list)
+    clones: dict = field(default_factory=dict)         # "title" / "subtitle" / "source" / "page": (element, pictures)
+    slide_bg: Optional[tuple] = None                   # the content slides' own background: (element, pictures)
+    title_index: Optional[int] = None                  # the deck's title slide (kept, with its text updated)
+    deck_company: str = ""                             # the company the deck's title slide names
+    title_layout: str = ""                             # a layout made for title slides
+    tally: Counter = field(default_factory=Counter)    # what the checks changed while building
 
 
 def _rgb(font_or_fill) -> Optional[str]:
@@ -106,25 +125,134 @@ def _has_rel(el) -> bool:
                for node in el.iter() for a in node.attrib)
 
 
+def _only_pictures(el) -> bool:
+    """True when every link inside an element is a picture (so a copy can carry them)."""
+    for node in el.iter():
+        for a in node.attrib:
+            if a.startswith("{http://schemas.openxmlformats.org/officeDocument/2006/relationships}") and \
+                    not a.endswith("}embed"):
+                return False
+    return True
+
+
 def _most(counter: Counter, default):
     return counter.most_common(1)[0][0] if counter else default
 
 
+def _ph_type(sh) -> str:
+    try:
+        return str(sh.placeholder_format.type).split()[0].lower() if sh.is_placeholder else ""
+    except (AttributeError, ValueError):
+        return ""
+
+
+def _is_title_ph(sh) -> bool:
+    return _ph_type(sh) in ("title", "center_title")
+
+
+def _overlap(a: tuple, b: tuple) -> float:
+    w = min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0])
+    h = min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1])
+    return max(0.0, w) * max(0.0, h)
+
+
+def _touches(a: tuple, b: tuple) -> bool:
+    """Boxes that cross (a line, with no height, counts when it runs through the other box)."""
+    return (min(a[0] + a[2], b[0] + b[2]) > max(a[0], b[0]) and
+            min(a[1] + a[3], b[1] + b[3]) >= max(a[1], b[1]))
+
+
+def _title_slide_index(slides: list, prs, theme) -> Optional[int]:
+    """The deck's title slide: the first slide made on a title layout, or a first slide with big type and no
+    'Source:' footer."""
+    for i, sl in enumerate(slides[:2]):
+        if any(_ph_type(sh) == "center_title" for sh in sl.placeholders) or \
+                "title slide" in (sl.slide_layout.name or "").lower():
+            return i
+    if len(slides) < 2:
+        return None
+    sl = slides[0]
+    styles = [look.first_run_style(sh, sl, prs, theme) for sh in sl.shapes]
+    big = max((st["size"] for st in styles if st), default=0)
+    source = any(sh.has_text_frame and sh.text_frame.text.strip().lower().startswith("source") for sh in sl.shapes)
+    return 0 if big >= 30 and not source else None
+
+
+_SUFFIX = re.compile(r"\b(inc|corp|corporation|co|company|ltd|plc|llc|lp|holdings?|group|sa|nv|ag)\b\.?", re.I)
+
+
+def _company_key(name: str) -> str:
+    words = re.sub(r"[^a-z0-9 ]", " ", _SUFFIX.sub(" ", (name or "").lower())).split()
+    return words[0] if words else ""
+
+
+def same_company(a: str, b: str) -> bool:
+    ka, kb = _company_key(a), _company_key(b)
+    return bool(ka) and ka == kb
+
+
+def _chart_colours(slides: list, theme) -> list:
+    out = []
+    for sl in slides:
+        for sh in sl.shapes:
+            if not getattr(sh, "has_chart", False):
+                continue
+            space = sh.chart._chartSpace
+            for ser in space.iter(qn("c:ser")):
+                sp = ser.find(qn("c:spPr"))
+                if sp is None:
+                    continue
+                c = look._fill_colour(sp, theme, None, None) or \
+                    look._fill_colour(sp.find(qn("a:ln")), theme, None, None)
+                if c and c not in out:
+                    out.append(c)
+    return out
+
+
+def _brand_colour(slides: list, theme) -> Optional[str]:
+    """The deck's own colour: the colour (not black, white or grey) its lines and shapes use most."""
+    seen = Counter()
+    for sl in slides:
+        cm = look.slide_clrmap(sl)
+        for sh in sl.shapes:
+            ln = sh._element.find(f"{qn('p:spPr')}/{qn('a:ln')}")
+            for c in (theme.resolve(ln, cm) if ln is not None else None,
+                      look.shape_fill(sh._element, theme, None, cm)):
+                if c and look.colourful(c):
+                    seen[c] += 1
+    return _most(seen, None)
+
+
 def read_template(data: bytes) -> Style:
-    """Work out the format of a template deck (bytes of a .pptx)."""
+    """Work out the format of a template deck (bytes of a .pptx), the way PowerPoint shows it: the colours,
+    fonts and sizes a slide inherits from the deck's theme, master and layouts count too."""
     prs = Presentation(io.BytesIO(data))
+    theme = look.read_theme(prs)
     s = Style()
     s.slide_w, s.slide_h = Emu(prs.slide_width).inches, Emu(prs.slide_height).inches
+    s.footer_box = (s.left, s.slide_h - 0.84, min(8.0, s.slide_w - 2.5), 0.2)
+    s.page_box = (s.slide_w - s.left - 1.0, s.slide_h - 0.84, 1.0, 0.3)
+    s.title_layout = next((l.name for l in prs.slide_layouts
+                           if any(_ph_type(sh) == "center_title" for sh in l.placeholders)), "")
     slides = list(prs.slides)
     if not slides:
         s.layout_name = prs.slide_layouts[0].name if len(prs.slide_layouts) else ""
         s.found.append("The template has no slides, so only its slide size and master are used.")
         return s
     s.layout_name = _most(Counter(sl.slide_layout.name for sl in slides), "")
+    s.title_index = _title_slide_index(slides, prs, theme)
+    content = [sl for i, sl in enumerate(slides) if i != s.title_index] or slides
+    if s.title_index is not None:
+        sl = slides[s.title_index]
+        named = [(look.first_run_style(sh, sl, prs, theme), sh) for sh in sl.shapes]
+        named = [(st["size"], sh.text_frame.text.strip()) for st, sh in named if st]
+        s.deck_company = max(named, key=lambda x: x[0])[1].split("\n")[0] if named else ""
+        s.found.append(f"Title slide: slide {s.title_index + 1} is kept as the title slide; its company, bond "
+                       "and date are replaced and its other text is reused")
 
-    # 1. the frame: shapes without text in the same place on most slides
+    # 1. the frame: shapes without text in the same place on most content slides
     seen, first = Counter(), {}
-    for sl in slides:
+    for sl in content:
         sigs = set()
         for sh in sl.shapes:
             if sh.has_text_frame and sh.text_frame.text.strip():
@@ -138,7 +266,7 @@ def read_template(data: bytes) -> Style:
             sigs.add(sig)
             seen[sig] += 1
             first.setdefault(sig, sh)
-    need = max(2, math.ceil(0.5 * len(slides))) if len(slides) > 1 else 1
+    need = max(2, math.ceil(0.5 * len(content))) if len(content) > 1 else 1
     for sig, n in seen.items():
         if n < need:
             continue
@@ -146,104 +274,218 @@ def read_template(data: bytes) -> Style:
         if sh.shape_type == MSO_SHAPE_TYPE.PICTURE:
             try:
                 s.frame.append(("picture", sh.image.blob, _inches(sh)))
-                s.found.append(f"Picture '{sh.name}' (on {n} of {len(slides)} slides)")
+                s.found.append(f"Picture '{sh.name}' (on {n} of {len(content)} slides)")
             except (AttributeError, ValueError, KeyError):
                 pass
         elif not _has_rel(sh._element):
             s.frame.append(("shape", copy.deepcopy(sh._element), _inches(sh)))
-            s.found.append(f"Shape '{sh.name}' (on {n} of {len(slides)} slides)")
+            s.found.append(f"Shape '{sh.name}' (on {n} of {len(content)} slides)")
 
-    # 2. title, subtitle, footer, page number, body text
-    titles, subs, foots, pages, body, colours = Counter(), Counter(), Counter(), Counter(), Counter(), Counter()
-    for i, sl in enumerate(slides, 1):
+    # 2. title, subtitle, footer, page number, body text (as shown, inherited styles included)
+    titles, subs, foots, pages, body, lefts = Counter(), Counter(), Counter(), Counter(), Counter(), Counter()
+    src = {}
+    for sl in content:
+        i = slides.index(sl) + 1
         texts = [sh for sh in sl.shapes if sh.has_text_frame and sh.text_frame.text.strip()]
-        top = [sh for sh in texts if Emu(sh.top or 0).inches < 0.2 * s.slide_h and _size(_first_run(sh))]
-        title = max(top, key=lambda sh: _size(_first_run(sh)), default=None)
+        sty = {id(sh): look.first_run_style(sh, sl, prs, theme) for sh in texts}
+        texts = [sh for sh in texts if sty[id(sh)]]
+        top = [sh for sh in texts if Emu(sh.top or 0).inches < 0.2 * s.slide_h]
+        title = next((sh for sh in texts if _is_title_ph(sh)), None) or \
+            max(top, key=lambda sh: (sty[id(sh)]["size"], -(sh.top or 0)), default=None)
         if title is not None:
-            r = _first_run(title)
-            titles[(r.font.name, _size(r), _rgb(r.font), _inches(title))] += 1
+            st = sty[id(title)]
+            key = (st["font"], st["size"], st["colour"], _inches(title))
+            titles[key] += 1
+            src.setdefault(("title", key), (sl, title))
         for sh in texts:
-            r, (x, y, w, h) = _first_run(sh), _inches(sh)
-            if r is None or sh is title:
+            st, (x, y, w, h) = sty[id(sh)], _inches(sh)
+            if sh is title:
                 continue
             txt = sh.text_frame.text.strip()
             if y > 0.85 * s.slide_h and txt.lower().startswith("source"):
-                foots[((x, y, w, max(h, 0.2)), _size(r), _rgb(r.font))] += 1
+                key = ((x, y, w, max(h, 0.2)), st["size"], st["colour"])
+                foots[key] += 1
+                src.setdefault(("source", key), (sl, sh))
             elif y > 0.85 * s.slide_h and txt == str(i):
-                pages[(x, y, w, max(h, 0.25))] += 1
-            elif title is not None and 0 < y - Emu(title.top).inches < 1.1 and not r.font.bold:
-                subs[(y, _size(r), _rgb(r.font))] += 1
+                key = (x, y, w, max(h, 0.25))
+                pages[key] += 1
+                src.setdefault(("page", key), (sl, sh))
+            elif title is not None and 0 < y - Emu(title.top).inches < 1.1 and not st["bold"] and \
+                    w > 0.5 * s.slide_w:
+                key = (y, st["size"], st["colour"])
+                subs[key] += 1
+                src.setdefault(("subtitle", key), (sl, sh))
             else:
+                if w > 3.0:
+                    lefts[x] += 1
                 for p in sh.text_frame.paragraphs:
-                    for run in p.runs:
-                        if run.text.strip() and _size(run):
-                            body[(_size(run), _rgb(run.font))] += len(run.text)
-                            if run.font.name:
-                                colours["font:" + run.font.name] += len(run.text)
+                    for r in p._p.findall(qn("a:r")):
+                        t = r.findtext(qn("a:t")) or ""
+                        if t.strip():
+                            rs = look.run_style(r, p._p, sh._element, sl, prs, theme)
+                            body[(rs["size"], rs["colour"])] += len(t)
+
+    def keep_clone(kind, key):
+        sl, sh = src[(kind, key)]
+        if _only_pictures(sh._element):
+            s.clones[kind] = (copy.deepcopy(sh._element), look.related_blobs(sh._element, sl.part))
+        return sl, sh
+
+    rep = content[0]
     if titles:
-        name, size, colour, box = _most(titles, None)
-        s.font = name or s.font
-        s.title_size, s.title_box = size or s.title_size, box
-        s.accent = colour or s.accent
-        s.found.append(f"Title: {s.font} {s.title_size:.0f}pt, colour #{s.accent}")
+        key = _most(titles, None)
+        name, size, colour, box = key
+        rep, sh = keep_clone("title", key)
+        s.font = name or theme.minor or s.font
+        s.title_size, s.title_box, s.title_colour = size, box, colour
+        s.layout_name = rep.slide_layout.name
+        fill = look.shape_fill(sh._element, theme, rep.part, look.slide_clrmap(rep))
+        s.title_bg = fill or look.colour_behind(rep, box, theme, [x for x in rep.shapes if x is not sh])
+        s.accent = fill if fill and look.contrast(fill, "FFFFFF") > 1.6 else colour
+        s.found.append(f"Title: {s.font} {s.title_size:.0f}pt, colour #{colour}" +
+                       (f", on a #{fill} shape" if fill else ""))
+    elif theme.minor:
+        s.font = theme.minor
     if subs:
-        y, size, colour = _most(subs, None)
-        s.subtitle_y, s.subtitle_size = y, size or s.subtitle_size
-        s.muted = colour or s.muted
+        key = _most(subs, None)
+        s.subtitle_h = _inches(keep_clone("subtitle", key)[1])[3]
+        y, size, colour = key
+        s.subtitle_y, s.subtitle_size, s.muted = y, size or s.subtitle_size, colour or s.muted
         s.found.append(f"Subtitle: {s.subtitle_size:.0f}pt, colour #{s.muted}")
     if foots:
-        box, size, colour = _most(foots, None)
+        key = _most(foots, None)
+        keep_clone("source", key)
+        box, size, colour = key
         s.footer_box, s.footer_size = box, size or s.footer_size
         s.found.append(f"'Source:' footer: {s.footer_size:.0f}pt")
     if pages:
-        s.page_box = _most(pages, None)
+        key = _most(pages, None)
+        keep_clone("page", key)
+        s.page_box = key
         s.found.append("Page number")
     if body:
         sized = Counter({k: v for k, v in body.items() if 11 <= k[0] <= 18})
         size, colour = _most(sized or body, (s.body_size, None))
         s.body_size, s.text = size, colour or s.text
         s.found.append(f"Body text: {s.body_size:.0f}pt, colour #{s.text}")
+    bg_el = rep._element.find(f"{qn('p:cSld')}/{qn('p:bg')}")
+    if bg_el is not None and _only_pictures(bg_el):
+        s.slide_bg = (copy.deepcopy(bg_el), look.related_blobs(bg_el, rep.part))
 
-    # 3. panel colour and table style
+    # 3. panel colour, table style and chart colours
     fills = Counter()
-    for sl in slides:
+    for sl in content:
         for sh in sl.shapes:
-            if sh.shape_type == MSO_SHAPE_TYPE.AUTO_SHAPE:
-                f, (x, y, w, h) = _fill_rgb(sh), _inches(sh)
+            if sh.shape_type == MSO_SHAPE_TYPE.AUTO_SHAPE and not (sh.has_text_frame and sh.text_frame.text.strip()):
+                f, (x, y, w, h) = look.shape_fill(sh._element, theme, sl.part, look.slide_clrmap(sl)), _inches(sh)
                 if f and f.upper() not in ("FFFFFF", s.accent.upper()) and w * h > 1.0:
                     fills[f] += 1
+    panel_found = bool(fills)
     if fills:
         s.panel = _most(fills, s.panel)
         s.found.append(f"Panel colour #{s.panel}")
-    for sl in slides:
+    for sl in content:
         tbl = next((sh.table for sh in sl.shapes if sh.has_table), None)
         if tbl is None or len(tbl.rows) < 2:
             continue
-        head = tbl.cell(0, 0)
-        hf = _fill_rgb(head)
-        bf = next((f for f in (_fill_rgb(tbl.cell(i, 0)) for i in range(1, min(5, len(tbl.rows))))
+        cm = look.slide_clrmap(sl)
+        cell_fill = lambda c: look._fill_colour(c._tc.tcPr, theme, sl.part, cm)    # noqa: E731
+        hf = cell_fill(tbl.cell(0, 0))
+        bf = next((f for f in (cell_fill(tbl.cell(i, 0)) for i in range(1, min(5, len(tbl.rows))))
                    if f and f.upper() != "FFFFFF"), None)
-        hr = _first_run(head)
+        if hf is None and tbl._tbl.find(f"{qn('a:tblPr')}/{qn('a:tableStyleId')}") is not None and theme.accents():
+            hf = theme.accents()[0]                      # a built-in table style: header in the first theme colour
+            bf = bf or look.mix(hf, "FFFFFF", 0.8)
         if hf:
             s.found.append(f"Table header #{hf}" + (f", banded rows #{bf}" if bf else ""))
             s.accent_table = hf
         if bf:
             s.panel_table = bf
+        hr = _first_run(tbl.cell(0, 0))
         if hr is not None and _rgb(hr.font):
             s.header_text = _rgb(hr.font)
         br = _first_run(tbl.cell(1, 0))
         if _size(br):
             s.table_size = min(_size(br), 12.0)
         break
+    s.chart_colours, s.theme_accents = _chart_colours(content, theme), theme.accents()
+    if s.chart_colours:
+        s.found.append("Chart colours from the deck's own charts")
+    elif s.theme_accents:
+        s.found.append("Chart colours: the title colour, then the deck's theme colours")
 
     # 4. where content goes
-    s.left = s.title_box[0]
+    title_left = s.title_box[0] < 0.2 * s.slide_w
+    s.left = s.title_box[0] if title_left or not lefts else max(0.3, _most(lefts, s.title_box[0]))
     s.width = s.slide_w - 2 * s.left
-    s.content_top = max(s.subtitle_y + 0.45, s.title_box[1] + s.title_box[3] + 0.5)
+    title_bottom = s.title_box[1] + s.title_box[3]
+    if not subs:
+        s.subtitle_y, s.subtitle_h = title_bottom + 0.08, 0.3
+    s.subtitle_h = min(s.subtitle_h, s.subtitle_size * 1.2 / 72 + 0.1)     # our subtitle is one short line
+    s.content_top = max(title_bottom + 0.5, s.subtitle_y + s.subtitle_h + 0.15)
     s.content_bottom = s.footer_box[1] - 0.2
+    _avoid_frame(s)
+    if not foots or not pages:
+        _place_footer(s, footer=not foots, page=not pages)
+    s.background = look.colour_behind(rep, (s.left, s.content_top, s.width, s.content_bottom - s.content_top),
+                                      theme, [x for x in rep.shapes if not (x.has_text_frame and x.text_frame.text.strip())])
+    s.title_bg = s.title_bg or s.background
+    dark = look.is_dark(s.background)
+    s.found.append(f"Background: #{s.background} ({'dark' if dark else 'light'}), so text is kept "
+                   f"{'light' if dark else 'dark'} where it sits on it")
+    if not body:
+        s.text = "F2F2F2" if dark else s.text
+    if not subs:
+        s.muted = look.mix(s.text, s.background, 0.35)
+    if not panel_found:
+        s.panel = look.mix(s.background, "FFFFFF", 0.12) if dark else s.panel
+    if not look.colourful(s.accent) or not titles:      # a black or grey title: use the deck's own colour
+        brand = _brand_colour(content, theme) or (theme.accents()[0] if theme.accents() else None)
+        if brand:
+            s.accent = brand
+            s.found.append(f"Highlight colour #{brand} (the colour the deck uses most)")
+    if look.contrast(s.accent, s.background) < look.GRAPHIC_NEED:
+        s.accent = look.readable(s.accent, s.background, look.GRAPHIC_NEED)
     if not s.found:
         s.found.append("Nothing could be read from the template; a plain default format is used.")
     return s
+
+
+def _place_footer(s: Style, footer: bool = True, page: bool = True) -> None:
+    """Our own 'Source:' footer and page number (where the deck has none): under the content, clear of the
+    frame's lines and logo at the bottom of the slide."""
+    low = [item[2] for item in s.frame if item[2][1] > s.content_bottom - 0.3]
+    if not low:
+        return
+    y = max(b[1] + b[3] for b in low) + 0.06
+    if y + 0.22 > s.slide_h:                               # no room under them: just above
+        y = min(b[1] for b in low) - 0.28
+    x0, x1 = s.left, s.slide_w - s.left
+    for b in low:                                          # stop short of a logo on the same line
+        if b[3] > 0.05 and b[1] < y + 0.22 and b[1] + b[3] > y and b[0] > s.slide_w / 2:
+            x1 = min(x1, b[0] - 0.15)
+    if footer:
+        s.footer_box = (x0, y, max(2.0, min(8.0, x1 - x0 - 1.2)), 0.2)
+        s.content_bottom = min(s.content_bottom, min(b[1] for b in low) - 0.15, y - 0.2)
+    if page:
+        s.page_box = (x1 - 1.0, y, 1.0, 0.25)
+
+
+def _avoid_frame(s: Style) -> None:
+    """Keep the content area clear of the logo, lines and other frame shapes that reach into it."""
+    for item in s.frame:
+        x, y, w, h = item[2]
+        area = (s.left, s.content_top, s.width, s.content_bottom - s.content_top)
+        if not _touches((x, y, w, h), area):
+            continue
+        mid = s.content_top + (s.content_bottom - s.content_top) / 2
+        if w >= 0.6 * s.width or y + h <= s.content_top + 0.35 * area[3] or y >= s.content_bottom - 0.35 * area[3]:
+            if y + h / 2 < mid and s.content_bottom - (y + h + 0.12) >= 3.0:
+                s.content_top = y + h + 0.12
+            elif y + h / 2 >= mid and (y - 0.12) - s.content_top >= 3.0:
+                s.content_bottom = y - 0.12
+        elif x >= s.left + 0.6 * s.width and x - 0.15 - s.left >= 7.0:
+            s.width = x - 0.15 - s.left
 
 
 # ---------------------------------------------------------------- sections of the results
@@ -441,16 +683,27 @@ def _chart_data(t: dict) -> Optional[dict]:
 
 # ---------------------------------------------------------------- drawing
 
-def _font(run, style: Style, size: float, colour: str, bold: bool = False, italic: bool = False):
+def _need(size: float, bold: bool) -> float:
+    return look.LARGE_NEED if size >= 18 or (bold and size >= 14) else look.TEXT_NEED
+
+
+def _font(run, style: Style, size: float, colour: str, bold: bool = False, italic: bool = False,
+          bg: Optional[str] = None):
+    """Set a run's font. The colour is checked against what is behind the text (bg, else the slide
+    background) and made darker or lighter just enough to read."""
     run.font.name = style.font
     run.font.size = Pt(size)
     run.font.bold = bold
     run.font.italic = italic
-    run.font.color.rgb = RGBColor.from_string(colour)
+    want = colour.lstrip("#").upper()
+    got = look.readable(want, bg or style.background, _need(size, bold))
+    if got != want and look.contrast(want, bg or style.background) < look.LARGE_NEED:
+        style.tally["contrast"] += 1                    # counted when it was really hard to read
+    run.font.color.rgb = RGBColor.from_string(got)
 
 
 def _textbox(slide, box, text, style: Style, size, colour, bold=False, align=PP_ALIGN.LEFT,
-             anchor=MSO_ANCHOR.TOP, name=None):
+             anchor=MSO_ANCHOR.TOP, name=None, bg=None):
     x, y, w, h = box
     tb = slide.shapes.add_textbox(Inches(x), Inches(y), Inches(w), Inches(h))
     if name:
@@ -466,7 +719,7 @@ def _textbox(slide, box, text, style: Style, size, colour, bold=False, align=PP_
         p.alignment = align
         r = p.add_run()
         r.text = line
-        _font(r, style, size, colour, bold)
+        _font(r, style, size, colour, bold, bg=bg)
     return tb
 
 
@@ -484,6 +737,24 @@ def _bullet(p, colour: str):
     pPr.append(pPr.makeelement(qn("a:buChar"), {"char": "•"}))
 
 
+def _paste(slide, el, pictures: dict, name: Optional[str] = None):
+    """Put a copy of a shape element (from the template) on a slide, with the pictures it points to."""
+    el = copy.deepcopy(el)
+    for node in el.iter():
+        rid = node.get(f"{{{look.R}}}embed")
+        if rid and rid in pictures:
+            _, new = slide.part.get_or_add_image_part(io.BytesIO(pictures[rid]))
+            node.set(f"{{{look.R}}}embed", new)
+    for c in el.iter(qn("p:cNvPr")):
+        c.set("id", str(slide.shapes._next_shape_id))
+        if name:
+            c.set("name", name)
+        for h in list(c):
+            c.remove(h)                                  # hyperlinks point to the template's own parts
+    slide.shapes._spTree.append(el)
+    return slide.shapes[-1]
+
+
 def _frame(slide, style: Style):
     for item in style.frame:
         if item[0] == "picture":
@@ -496,20 +767,156 @@ def _frame(slide, style: Style):
             slide.shapes._spTree.append(el)
 
 
+def _background(slide, style: Style):
+    """The content slides' own background (when the deck sets one on each slide rather than in the master)."""
+    if not style.slide_bg:
+        return
+    el, pictures = style.slide_bg
+    el = copy.deepcopy(el)
+    for node in el.iter():
+        rid = node.get(f"{{{look.R}}}embed")
+        if rid and rid in pictures:
+            _, new = slide.part.get_or_add_image_part(io.BytesIO(pictures[rid]))
+            node.set(f"{{{look.R}}}embed", new)
+    csld = slide._element.find(qn("p:cSld"))
+    old = csld.find(qn("p:bg"))
+    if old is not None:
+        csld.remove(old)
+    csld.insert(0, el)
+
+
+def set_text(shape, text: str) -> list:
+    """Replace a shape's text, keeping the look of its first run (font, size, colour, field). Returns the
+    run property elements now in the shape."""
+    tf = shape.text_frame
+    paras = list(tf.paragraphs)
+    p0 = paras[0]._p
+    for p in paras[1:]:
+        p._p.getparent().remove(p._p)
+    keep = next((c for c in p0 if look.local(c) in ("r", "fld")), None)
+    for c in list(p0):
+        if look.local(c) in ("r", "fld", "br") and c is not keep:
+            p0.remove(c)
+    if keep is None:
+        end = p0.find(qn("a:endParaRPr"))
+        keep = p0.makeelement(qn("a:r"), {})
+        if end is not None:
+            rpr = copy.deepcopy(end)
+            rpr.tag = qn("a:rPr")
+            keep.append(rpr)
+            p0.insert(list(p0).index(end), keep)
+        else:
+            p0.append(keep)
+        keep.append(keep.makeelement(qn("a:t"), {}))
+    t = keep.find(qn("a:t"))
+    if t is None:
+        t = keep.makeelement(qn("a:t"), {})
+        keep.append(t)
+    t.text = text
+    rpr = keep.find(qn("a:rPr"))
+    return [rpr] if rpr is not None else []
+
+
+def set_text_p(p, text: str):
+    """Replace one paragraph's text, keeping the look of its first run."""
+    keep = next((c for c in p._p if look.local(c) in ("r", "fld")), None)
+    for c in list(p._p):
+        if look.local(c) in ("r", "fld", "br") and c is not keep:
+            p._p.remove(c)
+    if keep is None:
+        p.add_run().text = text
+    else:
+        keep.find(qn("a:t")).text = text
+
+
+def _set_runs(shape, size: Optional[float] = None, colour: Optional[str] = None):
+    for p in shape.text_frame.paragraphs:
+        for r in p._p:
+            if look.local(r) in ("r", "fld"):
+                rpr = r.find(qn("a:rPr"))
+                if rpr is None:
+                    rpr = r.makeelement(qn("a:rPr"), {})
+                    r.insert(0, rpr)
+                if size:
+                    rpr.set("sz", str(int(round(size * 100))))
+                if colour:
+                    for old in [c for c in rpr if look.local(c) in ("solidFill", "gradFill", "noFill")]:
+                        rpr.remove(old)
+                    fill = rpr.makeelement(qn("a:solidFill"), {})
+                    fill.append(fill.makeelement(qn("a:srgbClr"), {"val": colour}))
+                    rpr.insert(0, fill)
+
+
+def _insets(shape) -> tuple:
+    tf = shape.text_frame
+    return (Emu(tf.margin_left).inches + Emu(tf.margin_right).inches,
+            Emu(tf.margin_top).inches + Emu(tf.margin_bottom).inches)
+
+
+def _fit_size(text: str, w: float, h: float, size: float, low: float) -> float:
+    """The largest size (from `size` down to `low`) at which the text fits the box."""
+    while size > low:
+        lines = sum(_wrapped_lines(part, w, size) for part in str(text).split("\n"))
+        if lines * size * 1.2 / 72 <= h + 0.02:
+            break
+        size -= 0.5
+    return max(size, low)
+
+
+def _put_copy(slide, style: Style, kind: str, text: str, name: str, size: float, colour: Optional[str],
+              bg: Optional[str], low: float):
+    """The template's own title / subtitle / footer / page number shape, with new text."""
+    el, pictures = style.clones[kind]
+    sh = _paste(slide, el, pictures, name)
+    set_text(sh, text)
+    sh.text_frame.word_wrap = True
+    x, y, w, h = _inches(sh)
+    dw, dh = _insets(sh)
+    fit = _fit_size(text, w - dw, h - dh, size, low)
+    want = (colour or "").upper()
+    got = look.readable(want, bg or style.background, _need(fit, kind == "title")) if want else None
+    if got and got != want and look.contrast(want, bg or style.background) < look.LARGE_NEED:
+        style.tally["contrast"] += 1
+    _set_runs(sh, fit if fit < size else None, got if got and got != want else None)
+    if fit < size:
+        style.tally["shrunk"] += 1
+    return sh
+
+
 def _new_slide(prs, style: Style, layout, title: str, subtitle: str, page: int):
     slide = prs.slides.add_slide(layout)
     for ph in list(slide.placeholders):
         ph._element.getparent().remove(ph._element)
+    _background(slide, style)
     _frame(slide, style)
-    x, y, w, h = style.title_box
-    _textbox(slide, (x, y, max(w, style.width - 1.2), h), title, style, style.title_size, style.accent, bold=True,
-             anchor=MSO_ANCHOR.BOTTOM, name="Title")
+    title_colour = style.title_colour or style.accent
+    if "title" in style.clones:
+        _put_copy(slide, style, "title", title, "Title", style.title_size, title_colour, style.title_bg,
+                  max(14.0, style.title_size * 0.6))
+    else:
+        x, y, w, h = style.title_box
+        w = max(w, style.width - 1.2)
+        size = _fit_size(title, w, h, style.title_size, max(14.0, style.title_size * 0.6))
+        _textbox(slide, (x, y, w, h), title, style, size, title_colour, bold=True,
+                 anchor=MSO_ANCHOR.BOTTOM, name="Title", bg=style.title_bg)
     if subtitle:
-        _textbox(slide, (style.left, style.subtitle_y, style.width, 0.3), subtitle, style, style.subtitle_size,
-                 style.muted, name="Subtitle")
-    fx, fy, fw, fh = style.footer_box
-    _textbox(slide, (fx, fy, fw, fh), SOURCE_TEXT, style, style.footer_size, style.muted, name="Source")
-    if style.page_box:
+        if "subtitle" in style.clones:
+            sh = _put_copy(slide, style, "subtitle", subtitle, "Subtitle", style.subtitle_size, style.muted,
+                           None, 9.0)
+            sh.text_frame.vertical_anchor = MSO_ANCHOR.TOP
+            sh.height = Inches(style.subtitle_h)
+        else:
+            _textbox(slide, (style.left, style.subtitle_y, style.width, style.subtitle_h), subtitle, style,
+                     style.subtitle_size,
+                     style.muted, name="Subtitle")
+    if "source" in style.clones:
+        _put_copy(slide, style, "source", SOURCE_TEXT, "Source", style.footer_size, style.muted, None, 7.0)
+    else:
+        fx, fy, fw, fh = style.footer_box
+        _textbox(slide, (fx, fy, fw, fh), SOURCE_TEXT, style, style.footer_size, style.muted, name="Source")
+    if "page" in style.clones:
+        _put_copy(slide, style, "page", str(page), "Page number", style.footer_size, None, None, 7.0)
+    elif style.page_box:
         _textbox(slide, style.page_box, str(page), style, style.footer_size, style.muted, align=PP_ALIGN.RIGHT,
                  name="Page number")
     return slide
@@ -651,7 +1058,7 @@ def _draw_table(slide, style: Style, top: float, b: Block, rows_idx: list, palet
             r.text = part
             small = k > 0
             _font(r, style, sz - 1.5 if small else sz, style.muted if small else colour, bold and not small,
-                  italic=small)
+                  italic=small, bg=fill)
         if fill:
             cell.fill.solid()
             cell.fill.fore_color.rgb = RGBColor.from_string(fill)
@@ -688,6 +1095,7 @@ def _draw_tiles(slide, style: Style, top: float, tiles: list) -> float:
         box.fill.fore_color.rgb = RGBColor.from_string(style.panel)
         box.line.fill.background()
         box.shadow.inherit = False
+        box.text_frame.text = ""
         tf = box.text_frame
         tf.word_wrap = True
         tf.vertical_anchor = MSO_ANCHOR.MIDDLE
@@ -702,7 +1110,7 @@ def _draw_tiles(slide, style: Style, top: float, tiles: list) -> float:
             p.alignment = PP_ALIGN.CENTER
             r = p.add_run()
             r.text = t
-            _font(r, style, sz, col, bold)
+            _font(r, style, sz, col, bold, bg=style.panel)
     return h
 
 
@@ -715,7 +1123,7 @@ def _draw_bullets(slide, style: Style, top: float, items: list, height: float):
         setattr(tf, side, 0)
     for k, (label, value) in enumerate(items):
         p = tf.paragraphs[0] if k == 0 else tf.add_paragraph()
-        _bullet(p, style.accent)
+        _bullet(p, look.readable(style.accent, style.background, look.GRAPHIC_NEED))
         p.space_after = Pt(6)
         r = p.add_run()
         r.text = label + (": " if value else "")
@@ -740,21 +1148,29 @@ def _draw_chart(slide, style: Style, top: float, data: dict, height: float):
         ch.legend.position = XL_LEGEND_POSITION.TOP
         ch.legend.include_in_layout = False
         ch.legend.font.size = Pt(10)
-        ch.legend.font.color.rgb = RGBColor.from_string(style.muted)
-    colours = [style.accent, style.muted, style.text, "BF9000"]
+        ch.legend.font.color.rgb = RGBColor.from_string(look.readable(style.muted, style.background))
+    bg = style.background
+    picks = list(style.chart_colours) or [style.accent] + list(style.theme_accents)
+    picks += [style.accent, style.muted, style.text, "BF9000"]
+    colours = []
+    for c in picks:                                      # lines that show on the background, none twice
+        c = look.readable(c, bg, look.GRAPHIC_NEED)
+        if all(look.contrast(c, o) > 1.25 for o in colours):
+            colours.append(c)
     for k, s in enumerate(ch.series):
-        s.format.line.color.rgb = RGBColor.from_string(colours[k % len(colours)])
+        col = colours[k % len(colours)]
+        s.format.line.color.rgb = RGBColor.from_string(col)
         s.format.line.width = Pt(2.25)
         s.smooth = False
         s.marker.format.fill.solid()
-        s.marker.format.fill.fore_color.rgb = RGBColor.from_string(colours[k % len(colours)])
-        s.marker.format.line.color.rgb = RGBColor.from_string(colours[k % len(colours)])
+        s.marker.format.fill.fore_color.rgb = RGBColor.from_string(col)
+        s.marker.format.line.color.rgb = RGBColor.from_string(col)
     for ax in (ch.category_axis, ch.value_axis):
         ax.tick_labels.font.size = Pt(10)
-        ax.tick_labels.font.color.rgb = RGBColor.from_string(style.muted)
-        ax.format.line.color.rgb = RGBColor.from_string("D9D9D9")
+        ax.tick_labels.font.color.rgb = RGBColor.from_string(look.readable(style.muted, bg))
+        ax.format.line.color.rgb = RGBColor.from_string(look.mix(bg, style.text, 0.25))
     ch.value_axis.has_major_gridlines = True
-    ch.value_axis.major_gridlines.format.line.color.rgb = RGBColor.from_string("E7E6E6")
+    ch.value_axis.major_gridlines.format.line.color.rgb = RGBColor.from_string(look.mix(bg, style.text, 0.12))
     ch.category_axis.has_major_gridlines = False
 
 
@@ -819,15 +1235,15 @@ def _draw_commentary(slide, style: Style, box: tuple, lines: list, size: float):
     p = tf.paragraphs[0]
     r = p.add_run()
     r.text = "Commentary"
-    _font(r, style, size + 1.5, style.accent, bold=True)
+    _font(r, style, size + 1.5, style.accent, bold=True, bg=style.panel)
     p.space_after = Pt(4)
     for t in lines:
         p = tf.add_paragraph()
-        _bullet(p, style.accent)
+        _bullet(p, look.readable(style.accent, style.panel, look.GRAPHIC_NEED))
         p.space_after = Pt(size * 0.5)
         r = p.add_run()
         r.text = t
-        _font(r, style, size, style.text)
+        _font(r, style, size, style.text, bg=style.panel)
 
 
 def _narrow(style: Style) -> Style:
@@ -840,17 +1256,54 @@ def _layout(prs, style: Style):
     return next((l for l in prs.slide_layouts if l.name == style.layout_name), prs.slide_layouts[0])
 
 
-def _clear(prs):
+def _clear(prs, keep=None):
+    """Remove the template's slides (all but `keep`)."""
     ids = prs.slides._sldIdLst
     for sid in list(ids):
+        if keep is not None and prs.part.related_part(sid.rId) is keep.part:
+            continue
         prs.part.drop_rel(sid.rId)
         ids.remove(sid)
 
 
 def _title_slide(prs, style: Style, layout, company: str, bond: str, when: str):
+    """A title slide drawn from scratch, on the deck's title layout when it has one."""
+    tl = next((l for l in prs.slide_layouts if l.name == style.title_layout), None) if style.title_layout else None
+    if tl is not None:
+        slide = prs.slides.add_slide(tl)
+        filled = set()
+        for ph in list(slide.placeholders):
+            kind = _ph_type(ph)
+            if kind == "center_title":
+                ph.text_frame.text = company
+                ph.name = "Company"
+                filled.add(kind)
+            elif kind == "subtitle":
+                ph.text_frame.text = bond
+                p = ph.text_frame.add_paragraph()
+                p.text = when
+                ph.name = "Bond"
+                filled.add(kind)
+            else:
+                ph._element.getparent().remove(ph._element)
+        if "center_title" in filled:
+            theme = look.read_theme(prs)
+            low = max((_inches(sh)[1] + _inches(sh)[3] for sh in slide.placeholders), default=0.68 * style.slide_h)
+            y = min(low + 0.25, style.slide_h - 0.8)
+            bg = look.colour_behind(slide, (style.left, y, style.width, 0.4), theme)
+            _textbox(slide, (style.left, y, style.width, 0.4), RECOMMENDATION, style,
+                     max(11.0, style.subtitle_size - 2), style.text, name="Recommendation", bg=bg)
+            if "subtitle" not in filled:
+                _textbox(slide, (style.left, y - 0.45, style.width, 0.35), f"{bond}  ·  {when}", style,
+                         style.subtitle_size, style.muted, name="Bond", bg=bg)
+            return slide
+        last = prs.slides._sldIdLst[-1]
+        prs.part.drop_rel(last.rId)
+        prs.slides._sldIdLst.remove(last)
     slide = prs.slides.add_slide(layout)
     for ph in list(slide.placeholders):
         ph._element.getparent().remove(ph._element)
+    _background(slide, style)
     _frame(slide, style)
     _textbox(slide, (style.left, 0.28 * style.slide_h, style.width - 1.5, 0.9), company, style,
              max(40.0, style.title_size * 1.6), style.accent, bold=True, anchor=MSO_ANCHOR.BOTTOM, name="Company")
@@ -860,21 +1313,378 @@ def _title_slide(prs, style: Style, layout, company: str, bond: str, when: str):
              style.subtitle_size, style.muted, name="Date")
     _textbox(slide, (style.left, 0.68 * style.slide_h + 0.45, style.width - 0.5, 0.3), RECOMMENDATION, style,
              max(11.0, style.subtitle_size - 2), style.text, name="Recommendation")
+    return slide
+
+
+# ---------------------------------------------------------------- the deck's own title slide, reused
+
+_MONTHS = r"(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sep(t(ember)?)?|oct(ober)?|" \
+          r"nov(ember)?|dec(ember)?)"
+DATE = re.compile(rf"\b{_MONTHS}\.?\s+(\d{{1,2}},?\s+)?\d{{4}}\b|\b\d{{1,2}}[./-]\d{{1,2}}[./-]\d{{2,4}}\b|"
+                  rf"\b(19|20)\d{{2}}-\d{{2}}-\d{{2}}\b|\b\d{{1,2}}/\d{{2}}\b", re.I)
+BOND_WORDS = re.compile(r"%|\bnotes?\b|\bbonds?\b|\bdue\b|\bsenior\b|\bsecured\b", re.I)
+VIEW = re.compile(r"\b(recommend\w*|buy|hold|sell|outlook|overweight|underweight|market\s*weight)\b", re.I)
+
+
+def _lines(p):
+    """A paragraph's runs, split into the lines that line breaks make."""
+    out, cur = [], []
+    for c in list(p):
+        n = look.local(c)
+        if n == "br":
+            out.append((cur, c))
+            cur = []
+        elif n in ("r", "fld"):
+            cur.append(c)
+    out.append((cur, None))
+    return out
+
+
+def _line_text(runs) -> str:
+    return "".join(r.findtext(qn("a:t")) or "" for r in runs)
+
+
+def _put_line(runs, text: str):
+    first = runs[0]
+    first.find(qn("a:t")).text = text
+    for r in runs[1:]:
+        r.getparent().remove(r)
+
+
+def _reuse_text(sh, same: bool, company: str, deck_company: str, when: str) -> dict:
+    """Update one text shape of the deck's title slide, line by line: dates become today's month, the
+    deck's company name becomes ours, and, when the deck was about another company, its view (BUY/HOLD/
+    SELL...) becomes the blank recommendation line and lines with that company's numbers are dropped."""
+    seen = {"date": False, "view": False, "dropped": [], "kept": []}
+    for p in list(sh.text_frame.paragraphs):
+        for runs, br in _lines(p._p):
+            text = _line_text(runs)
+            if not runs or not text.strip():
+                continue
+            new = text
+            if deck_company and not same:
+                new = re.sub(re.escape(deck_company), company, new, flags=re.I)
+            if DATE.search(new):
+                new = DATE.sub(when, new, count=1)
+                seen["date"] = True
+            if VIEW.search(new):
+                seen["view"] = True
+                if not same:
+                    new = RECOMMENDATION
+            elif not same and re.search(r"\d", DATE.sub("", new)):
+                for r in runs:
+                    r.getparent().remove(r)
+                if br is not None:
+                    br.getparent().remove(br)
+                seen["dropped"].append(text.strip())
+                continue
+            if new != text:
+                _put_line(runs, new)
+            seen["kept"].append(new.strip())
+        if not "".join(c.findtext(qn("a:t")) or "" for c in p._p if look.local(c) in ("r", "fld")).strip() \
+                and len(sh.text_frame.paragraphs) > 1:
+            p._p.getparent().remove(p._p)
+    return seen
+
+
+def _fill_title_slide(prs, slide, style: Style, company: str, bond: str, when: str) -> list:
+    """The deck's own title slide with our company, bond and date; the rest of its text reused. Returns plain
+    notes on what was kept and changed."""
+    theme = look.read_theme(prs)
+    texts = [(sh, look.first_run_style(sh, slide, prs, theme)) for sh in slide.shapes]
+    texts = [(sh, st) for sh, st in texts if st]
+    notes = []
+    if not texts:
+        return notes
+    same = same_company(style.deck_company, company)
+    comp, cst = max(texts, key=lambda x: (x[1]["size"], -(x[0].top or 0)))
+    set_text(comp, company)
+    comp.name = "Company"
+    x, y, w, h = _inches(comp)
+    dw, dh = _insets(comp)
+    fit = _fit_size(company, w - dw, h - dh, cst["size"], max(18.0, cst["size"] * 0.55))
+    if fit < cst["size"]:
+        _set_runs(comp, fit)
+    seen = {"date": False, "view": False}
+    below = sorted([t for t in texts if t[0] is not comp and (t[0].top or 0) >= (comp.top or 0) and
+                    t[1]["size"] >= 12 and not VIEW.search(t[0].text_frame.text)], key=lambda t: t[0].top or 0)
+    bond_sh = next((sh for sh, _ in below if BOND_WORDS.search(sh.text_frame.text)), None) or \
+        next((sh for sh, _ in below if not DATE.search(sh.text_frame.text) and "," not in sh.text_frame.text), None)
+    bond_done = not bond
+    for sh, st in [t for t in texts if t[0] is not comp]:
+        if not bond_done and sh is bond_sh:
+            set_text(sh, bond)
+            sh.name = "Bond"
+            bond_done = True
+            continue
+        got = _reuse_text(sh, same, company, style.deck_company, when)
+        seen["date"] |= got["date"]
+        seen["view"] |= got["view"]
+        if got["view"] and not same:
+            sh.name = "Recommendation"
+        notes += [f"Dropped from the title slide (it was about {style.deck_company}): '{d}'" for d in got["dropped"]]
+        if not same:
+            notes += [f"Reused from the title slide: '{k}'" for k in got["kept"] if k != RECOMMENDATION]
+        if not sh.text_frame.text.strip():
+            sh._element.getparent().remove(sh._element)
+    if not bond_done:                    # a second line under the company name, in the same style
+        src_p = comp.text_frame.paragraphs[0]._p
+        new_p = copy.deepcopy(src_p)
+        src_p.addnext(new_p)
+        p = comp.text_frame.paragraphs[1]
+        set_text_p(p, bond)
+        b_size = max(14.0, round(fit * 0.45))
+        for r in p.runs:
+            r.font.size = Pt(b_size)
+            r.font.bold = False
+        need = dh + (_wrapped_lines(company, w - dw, fit) * fit + _wrapped_lines(bond, w - dw, b_size) * b_size)             * 1.2 / 72
+        extra = need - h
+        if extra > 0.02:                 # make room: the box grows and the text under it moves down
+            bottom = y + h
+            comp.height = Inches(need)
+            for sh in slide.shapes:
+                if sh is not comp and _inches(sh)[1] >= bottom - 0.1 and _inches(sh)[1] + extra + 0.3 < style.slide_h:
+                    sh.top = Inches(_inches(sh)[1] + extra)
+    if not same:                    # pictures that are not the deck's logo belong to the other company
+        logos = {item[1] for item in style.frame if item[0] == "picture"}
+        for sh in list(slide.shapes):
+            if sh.shape_type == MSO_SHAPE_TYPE.PICTURE:
+                try:
+                    mine = sh.image.blob in logos
+                except (AttributeError, ValueError, KeyError):
+                    mine = False
+                if not mine and _inches(sh)[2] * _inches(sh)[3] > 0.8:
+                    notes.append(f"Removed a picture from the title slide (it showed {style.deck_company})")
+                    sh._element.getparent().remove(sh._element)
+    for ph in list(slide.placeholders):                 # empty boxes would show "Click to add text"
+        if ph.has_text_frame and not ph.text_frame.text.strip():
+            ph._element.getparent().remove(ph._element)
+    low = max((_inches(sh)[1] + _inches(sh)[3] for sh in slide.shapes if sh.has_text_frame and
+               sh.text_frame.text.strip()), default=0.6 * style.slide_h)
+    align = comp.text_frame.paragraphs[0].alignment
+    if align is None and (_ph_type(comp) == "center_title" or abs(x + w / 2 - style.slide_w / 2) < 0.3):
+        align = PP_ALIGN.CENTER
+    adds = ([("Date", when)] if not seen["date"] else []) + \
+        ([("Recommendation", RECOMMENDATION)] if not seen["view"] else [])
+    font_from = next((st for sh, st in texts if sh is not comp and sh.name != "Bond"), cst)
+    for name, text in adds:
+        y = min(low + 0.15, style.slide_h - 0.45)
+        box = (x, y, w, 0.3) if align == PP_ALIGN.CENTER else             (x + Emu(comp.text_frame.margin_left).inches, y,
+             style.slide_w - x - Emu(comp.text_frame.margin_left).inches - 0.5, 0.3)
+        bg = look.colour_behind(slide, box, theme)
+        size = max(11.0, min(16.0, font_from["size"]))
+        _textbox(slide, box, text, style, size, font_from["colour"], name=name, bg=bg,
+                 align=PP_ALIGN.CENTER if align == PP_ALIGN.CENTER else PP_ALIGN.LEFT)
+        low = y + 0.35
+    if same:
+        notes.append(f"The deck is about {company}, so its title slide text is kept as it is")
+    return notes
+
+
+# ---------------------------------------------------------------- the check after building
+
+OURS = ("Title", "Subtitle", "Source", "Page number", "Results table", "Stat tile", "Main points", "Trend chart",
+        "Commentary", "Company", "Bond", "Date", "Recommendation")
+CONTENT = ("Results table", "Stat tile", "Main points", "Trend chart", "Commentary panel")
+PROTECTED = ("Title", "Subtitle", "Source", "Page number")
+WHAT = {"Results table": "the table", "Stat tile": "a number box", "Main points": "the main points",
+        "Trend chart": "the chart", "Commentary panel": "the commentary", "Title": "the title",
+        "Subtitle": "the subtitle", "Source": "the 'Source:' footer", "Page number": "the page number"}
+
+
+def _what(name: str) -> str:
+    return next((v for k, v in WHAT.items() if name.startswith(k)), "the logo or a frame shape")
+
+
+def _text_need(sh) -> float:
+    """Inches of height the text of a shape needs, wrapped to its width."""
+    x, y, w, h = _inches(sh)
+    dw, dh = _insets(sh)
+    need = dh
+    paras = list(sh.text_frame.paragraphs)
+    for p in paras:
+        size = next((r.font.size.pt for r in p.runs if r.font.size), 12.0)
+        text = "".join(r.text for r in p.runs)
+        need += _wrapped_lines(text or " ", max(0.3, w - dw - (0.22 if p._p.find(f"{qn('a:pPr')}/{qn('a:buChar')}")
+                                                             is not None else 0)), size) * size * 1.2 / 72
+        if p.space_after is not None and p is not paras[-1]:
+            need += p.space_after.pt / 72
+    return need
+
+
+def _room(sh) -> float:
+    """The height text can use: the box, but never less than one line (a one-line footer always fits)."""
+    size = next((r.font.size.pt for p in sh.text_frame.paragraphs for r in p.runs if r.font.size), 12.0)
+    return max(_inches(sh)[3], _insets(sh)[1] + size * 1.2 / 72)
+
+
+def _shrink(sh, low: float = 8.0) -> bool:
+    """Make the text smaller, half a point at a time, until it fits its box (not below `low`)."""
+    h = _room(sh)
+    for _ in range(40):
+        if _text_need(sh) <= h + 0.03:
+            return True
+        sizes = [r.font.size.pt for p in sh.text_frame.paragraphs for r in p.runs if r.font.size]
+        if not sizes or min(sizes) - 0.5 < low:
+            return False
+        for p in sh.text_frame.paragraphs:
+            for r in p.runs:
+                if r.font.size:
+                    r.font.size = Pt(r.font.size.pt - 0.5)
+    return _text_need(sh) <= h + 0.03
+
+
+def _explicit(rpr) -> Optional[str]:
+    if rpr is None:
+        return None
+    c = rpr.find(f"{qn('a:solidFill')}/{qn('a:srgbClr')}")
+    return c.get("val") if c is not None else None
+
+
+def _recolour(runs_parent, bg: str, style: Style, shape_el=None, slide=None, prs=None, theme=None):
+    """Every run readable on bg. A run with no colour of its own is checked with the colour it inherits from
+    the deck (when shape_el, slide, prs and theme are given)."""
+    for r in runs_parent.iter(qn("a:r")):
+        if not (r.findtext(qn("a:t")) or "").strip():
+            continue
+        rpr = r.find(qn("a:rPr"))
+        fg = _explicit(rpr)
+        size = int(rpr.get("sz", "0")) / 100 if rpr is not None and rpr.get("sz") else None
+        bold = rpr is not None and rpr.get("b") == "1"
+        if (not fg or not size) and shape_el is not None and theme is not None:
+            st = look.run_style(r, r.getparent(), shape_el, slide, prs, theme)
+            fg, size, bold = fg or st["colour"], size or st["size"], bold or st["bold"]
+        if not fg:
+            continue
+        size = size or 12.0
+        good = look.readable(fg, bg, _need(size, bold))
+        if good == fg.upper():
+            continue
+        if rpr is None:
+            rpr = r.makeelement(qn("a:rPr"), {})
+            r.insert(0, rpr)
+        for old in [c for c in rpr if look.local(c) in ("solidFill", "gradFill", "noFill")]:
+            rpr.remove(old)
+        fill = rpr.makeelement(qn("a:solidFill"), {})
+        fill.append(fill.makeelement(qn("a:srgbClr"), {"val": good}))
+        rpr.insert(0, fill)
+        if look.contrast(fg, bg) < look.LARGE_NEED:
+            style.tally["contrast"] += 1
+
+
+def _behind(sh, shapes: list, style: Style) -> str:
+    """The colour behind a shape's text: its own fill, else the last filled shape under it, else the slide."""
+    own = _fill_rgb(sh)
+    if own:
+        return own
+    if sh.name == "Title" and style.title_bg:
+        return style.title_bg
+    box = _inches(sh)
+    area = max(box[2] * box[3], 1e-6)
+    colour = style.background
+    for other in shapes:
+        if other is sh:
+            break
+        f = _fill_rgb(other)
+        if f and _overlap(_inches(other), box) >= 0.5 * area:
+            colour = f
+    return colour
+
+
+def check_deck(prs, style: Style, title_slides=()) -> list:
+    """Look over every slide made: move anything off the edge back on, shrink text that spills out of its
+    box, re-check every text colour against what is behind it, and list anything that runs into the
+    title, the footer or the logo. Returns plain notes; what was fixed is counted in style.tally."""
+    warn = []
+    W, H = style.slide_w, style.slide_h
+    theme = look.read_theme(prs)
+    for n, slide in enumerate(prs.slides, 1):
+        shapes = list(slide.shapes)
+        if any(slide.part is t.part for t in title_slides):        # title slides: the deck's own text
+            for sh in shapes:
+                if sh.has_text_frame and sh.text_frame.text.strip():
+                    bg = look.colour_behind(slide, _inches(sh), theme, [x for x in shapes if x is not sh])
+                    _recolour(sh.text_frame._txBody, bg, style, sh._element, slide, prs, theme)
+            continue
+        ours = [sh for sh in shapes if sh.name.startswith(OURS)]
+        for sh in ours:                                          # 1. on the slide
+            x, y, w, h = _inches(sh)
+            nx, ny = min(max(0.0, x), max(0.0, W - w)), min(max(0.0, y), max(0.0, H - h))
+            if (nx, ny) != (x, y):
+                sh.left, sh.top = Inches(nx), Inches(ny)
+                style.tally["moved"] += 1
+        for sh in ours:                                          # 2. text fits its box
+            if not sh.has_text_frame or not sh.text_frame.text.strip() or sh.name.startswith(("Stat tile",)):
+                continue
+            if _text_need(sh) > _room(sh) + 0.03:
+                if _shrink(sh, 9.0 if not sh.name.startswith(("Source", "Page")) else 7.0):
+                    style.tally["shrunk"] += 1
+                else:
+                    warn.append(f"Slide {n}: the text in {_what(sh.name)} may not fit its box. "
+                                "Check it in PowerPoint.")
+        for sh in ours:                                          # 3. readable on what is behind it
+            if sh.has_text_frame:
+                _recolour(sh.text_frame._txBody, _behind(sh, shapes, style), style, sh._element, slide, prs,
+                          theme)
+            elif getattr(sh, "has_table", False):
+                for row in sh.table.rows:
+                    for cell in row.cells:
+                        _recolour(cell._tc, _fill_rgb(cell) or style.background, style)
+        guards = [sh for sh in shapes if sh.name.startswith(PROTECTED)] + \
+            [sh for sh in shapes if sh.shape_type == MSO_SHAPE_TYPE.PICTURE and not sh.name.startswith(OURS)]
+        for c in (sh for sh in ours if sh.name.startswith(CONTENT)):     # 4. clear of the title, footer, logo
+            for g in guards:
+                if g is not c and _overlap(_inches(c), _inches(g)) > 0.04:
+                    warn.append(f"Slide {n}: {_what(c.name)} runs into {_what(g.name)}.")
+                    break
+    return list(dict.fromkeys(warn))
 
 
 def build_deck(template: bytes, style: Style, requests: list, palette: dict, company: str, bond: str,
-               when: str) -> bytes:
-    """One .pptx: the requested slides, in order, in the template's format."""
+               when: str, report: Optional[list] = None) -> bytes:
+    """One .pptx: the requested slides, in order, in the template's format. `report` (a list) gets plain
+    notes: what was reused from the deck, what the check fixed and what to look at."""
     prs = Presentation(io.BytesIO(template))
-    _clear(prs)
+    style = copy.copy(style)
+    style.tally = Counter()
+    keep = None
+    if any(r.section is None for r in requests) and style.title_index is not None and \
+            style.title_index < len(prs.slides):
+        keep = prs.slides[style.title_index]
+    _clear(prs, keep)
     layout = _layout(prs, style)
-    page = 0
+    page, title_at, notes, made = 0, None, [], []
     for req in requests:
         page += 1
         if req.section is None:
-            _title_slide(prs, style, layout, company, bond, when)
+            if keep is not None and title_at is None:
+                title_at = len(prs.slides) - 1           # slides made so far (the kept slide is first)
+                notes += _fill_title_slide(prs, keep, style, company, bond, when)
+            else:
+                made.append(_title_slide(prs, style, layout, company, bond, when))
             continue
         page = _section_slides(prs, style, layout, req.section, req.detail, palette, page, req.commentary)
+    if keep is not None:
+        ids = prs.slides._sldIdLst
+        el = ids[0]
+        ids.remove(el)
+        ids.insert(title_at or 0, el)
+    warn = check_deck(prs, style, made + ([keep] if keep is not None else []))
+    if report is not None:
+        t = style.tally
+        report.append(f"Checked {len(prs.slides)} slide{'s' if len(prs.slides) != 1 else ''}.")
+        if t["contrast"]:
+            report.append(f"Changed {t['contrast']} text colour{'s' if t['contrast'] != 1 else ''} that would have "
+                          "been hard to read on what is behind them.")
+        if t["shrunk"]:
+            report.append(f"Made the text smaller in {t['shrunk']} place{'s' if t['shrunk'] != 1 else ''} so it "
+                          "fits its box.")
+        if t["moved"]:
+            report.append(f"Moved {t['moved']} item{'s' if t['moved'] != 1 else ''} back onto the slide.")
+        report.extend(notes)
+        report.extend(warn)
+        if not warn:
+            report.append("Nothing runs off the slide or into the title, the footer or the logo.")
     out = io.BytesIO()
     prs.save(out)
     return out.getvalue()

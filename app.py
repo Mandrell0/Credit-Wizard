@@ -2504,8 +2504,10 @@ def slide_template_bytes() -> tuple:
     """(template bytes, label). The person's own format if they uploaded one, else the CREDIT standard."""
     fmt = st.radio("Slide format", ["Standard format", "Upload my own format (.pptx)"], key="slide_fmt",
                    horizontal=True)
-    st.caption("The app copies the format's logo, lines, fonts, colours, title, subtitle, 'Source:' footer, "
-               "page numbers and table style. Its slides themselves are not copied.")
+    st.caption("The app copies the format's logo, lines, background, fonts, colours (also the ones set in its "
+               "theme and master), title, subtitle, 'Source:' footer, page numbers, table style and chart colours. "
+               "Its title slide is reused with your company, bond and date; its other slides are not copied. "
+               "Text is always kept readable: dark on light colours, light on dark ones.")
     if fmt.startswith("Upload"):
         up = st.file_uploader("Your slide format (.pptx)", type=["pptx"], key="slide_tpl",
                               help="Any deck in your format, ideally with a few normal content slides and a "
@@ -2577,15 +2579,22 @@ def show_slides_tab(tables: list, notes: dict, charts: dict, company: str, bond:
         when = dt.date.today().strftime("%B %Y")
         palette = {k: (v[0], v[1]) for k, v in PALETTE.items()}
         try:
-            ss.slides_bytes = deck.build_deck(data, style, requests, palette, company, bond, when)
+            report = []
+            ss.slides_bytes = deck.build_deck(data, style, requests, palette, company, bond, when, report)
             ss.slides_name = f"{slug(company)}_slides.pptx"
+            ss.slides_report = report
         except Exception as e:
             ss.pop("slides_bytes", None)
+            ss.pop("slides_report", None)
             st.error(md(f"The slides could not be made ({type(e).__name__}: {e})."))
     if ss.get("slides_bytes"):
         st.download_button("Download the slides (.pptx)", data=ss.slides_bytes, key="slides_download",
                            file_name=ss.get("slides_name", "slides.pptx"),
                            mime="application/vnd.openxmlformats-officedocument.presentationml.presentation")
+        rep = ss.get("slides_report") or []
+        if rep:
+            with st.expander("Format check: what the app checked and fixed", expanded=any("Slide " in x for x in rep)):
+                bullets(rep)
 
 
 def stop_results() -> None:
