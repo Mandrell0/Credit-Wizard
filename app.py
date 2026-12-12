@@ -43,6 +43,28 @@ import openpyxl
 import pandas as pd
 import streamlit as st
 
+
+def _fresh_engine() -> str:
+    """An online copy that is updated (git push) reruns this file but keeps the engine modules it loaded before, and
+    results cached by the old code: the new page then calls the old code (AttributeError). When the engine files have
+    changed since they were loaded (or were loaded by a version without this check), load them again and clear the
+    caches. CREDIT_KEEP_ENGINE (the tests, which load the engine themselves) turns this off."""
+    import hashlib
+    import sys
+    if os.environ.get("CREDIT_KEEP_ENGINE"):
+        return ""
+    files = sorted((Path(__file__).parent / "engine").glob("*.py"))
+    version = hashlib.sha1(b"".join(f.read_bytes() for f in files)).hexdigest()
+    pkg = sys.modules.get("engine")
+    if pkg is not None and getattr(pkg, "_cw_version", None) != version:
+        for name in [m for m in sys.modules if m == "engine" or m.startswith("engine.")]:
+            del sys.modules[name]
+        st.cache_data.clear()
+    return version
+
+
+ENGINE_VERSION = _fresh_engine()
+
 from engine import calculations as calc
 from engine import documents as docs_engine
 from engine import extraction as ai
@@ -65,6 +87,10 @@ from engine import share
 from engine import bonds
 from engine import commentary as cm
 from engine import model_checks
+import engine as _engine_pkg
+
+if ENGINE_VERSION:
+    _engine_pkg._cw_version = ENGINE_VERSION     # the engine loaded now is this version
 from engine import zscore as zs
 from engine import default_history as dh, default_research as dres
 from engine import recovery as rec
