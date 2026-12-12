@@ -1,0 +1,536 @@
+"""Milestone 10 step d2: the cost build: each segment's costs, line by line as the 10-K reports them, projected the
+way CREDIT's XPO model does it, down to each segment's adjusted EBITDA and operating ratio.
+
+    build(history, revenue, guides, simple=False) -> Costs   the app's starting projections, with the reason for
+                                                             every input in every year
+    downside(base, revenue) -> Costs              the XPO model's downside: no productivity gain, labor flex, fixed-cost
+                                                  deleverage
+    compute(costs, revenue, edits=None) -> Costs  every row worked out again (after the user's changes, or after the
+                                                  revenue build changed)
+
+simple=True keeps the big lines as they are and adds the small ones (under 3% of revenue in every year) into one
+"Other costs" line; corporate becomes one line.
+
+How each line is projected:
+- salaries, when the revenue build has a volume (e.g. shipments): last year x (1 + wage inflation) x (volume growth)
+  x (1 - productivity gain), as the XPO model does for LTL salaries. Wage inflation starts at the history's growth of
+  salaries per unit of volume; management's margin or operating ratio guidance moves the productivity gain.
+- gains, pension and other (income) expense: held at the average of the years the 10-K gives (they swing).
+- every other cost: a share of the segment's revenue, the last year's share when the share has moved one way every
+  year (e.g. purchased transportation falling as work is brought in-house), otherwise the average share.
+- a segment with no revenue (corporate): every line held at last year, like the XPO model's flat corporate cost.
+The 10-K numbers keep their page and quote. Nothing here changes the team's model.
+"""
+from __future__ import annotations
+
+import copy
+import re
+from dataclasses import dataclass, field
+from typing import Optional
+
+from . import segment_build as B
+from . import segments as S
+
+SALARIES = re.compile(r"salar|wage|employee|compensation|labou?r|personnel", re.I)
+SWINGS = re.compile(r"gain|pension|other \(income\)|other income|other expense|\(income\) expense", re.I)
+DEPRECIATION = re.compile(r"depreciation|amortization", re.I)
+GUIDED = ("ebitda_growth", "ebitda", "ebitda_margin", "operating_ratio", "operating_ratio_change")
+SMALL = 0.03                                  # simple version: a line under 3% of revenue in every year is small
+LABOR_FLEX = 0.5                              # the XPO model: half of a volume decline is cut from staffing
+DELEVERAGE = (0.0, 0.005, 0.01, 0.0075, 0.0025)   # the XPO model's downside fixed-cost add-on, % of revenue
+DELEVERAGE_ITEM = "Fixed-cost deleverage"
+
+
+@dataclass
+class _Folded:
+    """Several small 10-K lines added together (simple version)."""
+    segment: str
+    item: str
+    kind: str
+    unit: str
+    values: dict
+    sources: dict
+    parts: list
+
+
+@dataclass
+class CostSegment:
+    name: str
+    how: str
+    inputs: list                              # [segment_build.Input]
+    lines: list                               # [(10-K line, method)] method: volume / share / average / flat
+    rows: list = field(default_factory=list)
+    revenue: dict = field(default_factory=dict)
+    costs: dict = field(default_factory=dict)  # {item: {year: value}}
+    ebitda: dict = field(default_factory=dict)
+    margin: dict = field(default_factory=dict)
+    da: dict = field(default_factory=dict)
+    operating_ratio: dict = field(default_factory=dict)
+    plan: dict = field(default_factory=dict)
+
+
+@dataclass
+class Costs:
+    units: str
+    actual: list
+    projected: list
+    segments: list
+    notes: list = field(default_factory=list)
+    checks: list = field(default_factory=list)    # [(guide, value, unit, met?, source)] after the aiming
+    reported: dict = field(default_factory=dict)  # {item: the 10-K's company total line} for the actual years
+    case: str = "base"
+    simple: bool = False
+
+    @property
+    def years(self) -> list:
+        return self.actual + self.projected
+
+    def total(self, item: str) -> dict:
+        """The line for the whole company: the 10-K's own total in actual years, the segments added up after."""
+        out = {}
+        for s in self.segments:
+            vals = s.ebitda if item == "Adjusted EBITDA" else s.costs.get(item, {})
+            for y, v in vals.items():
+                out[y] = out.get(y, 0.0) + v
+        rep = None if self.simple else self.reported.get(item)     # simple: corporate is one line, so add up
+        if rep:
+            out |= {y: v for y, v in rep.values.items() if y in self.actual}
+        return out
+
+    def source(self, item: str) -> str:
+        return B._src(self.reported.get(item))
+
+
+def _avg(vals) -> float:
+    vals = list(vals)
+    return sum(vals) / len(vals) if vals else 0.0
+
+
+def _one_way(shares: dict) -> bool:
+    ys = sorted(shares)
+    steps = [shares[b] - shares[a] for a, b in zip(ys, ys[1:])]
+    return len(steps) >= 2 and (all(s < 0 for s in steps) or all(s > 0 for s in steps))
+
+
+def _volume(rev_seg) -> Optional[tuple]:
+    """(input key, name, uses working days) of the count the revenue build grows (shipments per day, barrels)."""
+    if rev_seg is None:
+        return None
+    for pc in rev_seg.plan.get("pieces", []):
+        if pc["type"] != "vxp":
+            continue
+        keys = [k for k in pc["vol_keys"] if B._is_count(k.split("|", 1)[1])] or pc["vol_keys"][:1]
+        if keys:
+            days = next((i for i in rev_seg.inputs if i.key == pc["fkey"]), None)
+            return keys[0], keys[0].split("|", 1)[1], bool(days and days.unit == "days"), pc["fkey"]
+    return None
+
+
+def _volume_series(rev_seg, vol) -> dict:
+    """The volume in every year, from the revenue build's rows (x working days when the count is per day)."""
+    key, _, per_day, fkey = vol
+    count = next((r.values for r in rev_seg.rows if r.input_key == key), {})
+    days = next((r.values for r in rev_seg.rows if r.input_key == fkey), {}) if per_day else {}
+    return {y: v * (days.get(y, 1.0) if per_day else 1.0) for y, v in count.items() if v}
+
+
+def _share_input(key: str, seg: str, name: str, values: dict, revenue: dict, projected: list, src: str,
+                 lead: str = "") -> B.Input:
+    ys = sorted(values)
+    last = ys[-1]
+    share = {y: values[y] / revenue[y] for y in ys if revenue.get(y)}
+    each = ", ".join(f"{y}: {share[y] * 100:.1f}%" for y in sorted(share))
+    if _one_way(share):
+        start = share[last]
+        why = (f"Held at its {last} share of revenue ({start * 100:.1f}%): the share moved one way every year ({each}), "
+               "so the latest year is the best guide; going back to the average would undo the change.")
+    else:
+        start = _avg(share.values())
+        why = f"Held at its {min(share)}-{max(share)} average share of revenue ({start * 100:.1f}%; {each})."
+    return B.Input(key + "|share", seg, f"{name}, % of revenue", "", B.LEVEL, share, {y: start for y in projected},
+                   lead + why, src, pct=True)
+
+
+def _fold(seg: str, name: str, lines: list) -> _Folded:
+    years = set.intersection(*[set(x.values) for x in lines])
+    return _Folded(seg, name, "cost", lines[0].unit, {y: sum(x.values[y] for x in lines) for y in sorted(years)}, {},
+                   [x.item for x in lines])
+
+
+def _plan(h, seg: str, rev_seg, projected: list, simple: bool = False) -> Optional[CostSegment]:
+    lines = [x for x in h.lines if x.segment == seg and x.kind == "cost" and any(abs(v) > 1e-9 for v in x.values.values())]
+    if not lines:
+        return None
+    revenue = dict(rev_seg.revenue) if rev_seg else {}
+    has_rev = any(revenue.get(y) for y in h.years)
+    vol = _volume(rev_seg) if has_rev else None
+    vols = _volume_series(rev_seg, vol) if vol else {}
+    folded = None
+    if simple and has_rev:
+        small = [x for x in lines if all(abs(v) < SMALL * revenue[y] for y, v in x.values.items() if revenue.get(y))]
+        if len(small) >= 2:
+            folded = _fold(seg, "Other costs (smaller items)", small)
+            lines = [x for x in lines if x not in small] + [folded]
+    elif simple and len(lines) >= 2:
+        folded = _fold(seg, f"{seg} costs", lines)
+        lines = [folded]
+    inputs, plan = [], []
+    for ln in lines:
+        ys = sorted(ln.values)
+        last = ys[-1]
+        key = f"cost|{seg}|{ln.item}"
+        src = B._src(ln)
+        lead = (f"The smaller lines added together ({', '.join(ln.parts)}), each under {SMALL * 100:.0f}% of revenue. "
+                if isinstance(ln, _Folded) else "")
+        if not has_rev:
+            inputs.append(B.Input(key, seg, ln.item, "", B.LEVEL, dict(ln.values), {y: ln.values[last] for y in projected},
+                                  lead.replace("The smaller lines", "Every line") +
+                                  f"Held at its {last} level ({ln.values[last]:,.0f}): this part of the company has no "
+                                  "revenue to tie it to, and CREDIT's XPO model holds corporate costs flat.", src))
+            plan.append((ln, "flat"))
+        elif SWINGS.search(ln.item) and not isinstance(ln, _Folded):
+            avg = _avg(ln.values[y] for y in ys)
+            inputs.append(B.Input(key, seg, ln.item, "", B.LEVEL, dict(ln.values), {y: avg for y in projected},
+                                  f"Held at its {ys[0]}-{last} average ({avg:,.1f}): it swings from year to year "
+                                  f"({', '.join(f'{y}: {ln.values[y]:,.0f}' for y in ys)}), so no trend is assumed.",
+                                  src))
+            plan.append((ln, "average"))
+        elif SALARIES.search(ln.item) and vol and all(y in vols for y in ys):
+            per = {y: ln.values[y] / vols[y] for y in ys}
+            g = (per[last] / per[ys[0]]) ** (1 / (last - ys[0])) - 1 if len(ys) > 1 and per[ys[0]] > 0 else 0.0
+            vname = vol[1].lower() + (" × working days" if vol[2] else "")
+            growth = {b: per[b] / per[a] - 1 for a, b in zip(ys, ys[1:])}
+            inputs.append(B.Input(key + "|wage", seg, "Wage inflation", "", B.LEVEL, growth, {y: g for y in projected},
+                                  f"Salary cost per unit of volume ({vname}) grew {g * 100:.1f}% a year in "
+                                  f"{ys[0]}-{last} in the 10-K: the starting point for pay rises.", src, pct=True))
+            inputs.append(B.Input(key + "|prod", seg, "Productivity gain", "", B.LEVEL, {}, {y: 0.0 for y in projected},
+                                  "Fewer hours for the same volume. Starts at zero: the history's salary growth already "
+                                  "includes past productivity.", "", pct=True))
+            inputs.append(B.Input(key + "|flex", seg, "Labor flex", "", B.LEVEL, {},
+                                  {y: LABOR_FLEX for y in projected},
+                                  f"The share of a volume drop cut from staffing: {LABOR_FLEX * 100:.0f}%, as in the XPO "
+                                  "model (staff are kept for the recovery, and no one is hired back until volume passes "
+                                  "the staff kept). It only matters in years volume falls.", "", pct=True))
+            plan.append((ln, "volume"))
+        else:
+            inputs.append(_share_input(key, seg, ln.item, ln.values, revenue, projected, src, lead))
+            plan.append((ln, "share"))
+    if not has_rev:
+        how = ("No revenue, so " + ("its costs are one line held at last year." if folded else
+                                    "every line is held at last year."))
+    else:
+        how = ("Each cost the 10-K reports for this segment, projected on its own"
+               + (f": salaries from wage inflation × {vol[1].lower()} growth less productivity (as the XPO model does "
+                  "for LTL), " if vol and any(m == "volume" for _, m in plan) else ": ")
+               + "the other costs as a share of the segment's revenue"
+               + (", and the lines that swing (gains, pension) at their average." if not folded else
+                  f"; the smaller lines ({', '.join(folded.parts)}) are added into one line (simple version)."))
+    profit = next((x for x in h.lines if x.segment == seg and x.kind == "profit"), None)
+    da = next((x for x in h.lines if x.segment == seg and x.kind == "other" and DEPRECIATION.search(x.item)), None)
+    B._set_reasons(inputs, projected)
+    return CostSegment(seg, how, inputs, plan, plan={"profit": profit, "da": da, "vol": vol, "has_rev": has_rev})
+
+
+def _staffed(vols: dict, flex: Optional[dict], c: Costs) -> dict:
+    """The volume the staff is sized for, as the XPO model does it: when volume falls, only the labor-flex share of
+    the drop is cut; when it grows, no one is hired until volume passes the staff kept."""
+    last = c.actual[-1]
+    out = {last: vols.get(last)}
+    for y in c.projected:
+        v, vp, prev = vols.get(y), vols.get(y - 1), out.get(y - 1)
+        if v is None or vp is None or prev is None:
+            out[y] = v
+        elif v < vp:
+            out[y] = prev + (flex[y] if flex else 1.0) * (v - vp)
+        else:
+            out[y] = max(prev, v)
+    return out
+
+
+def compute(c: Costs, a, edits: dict = None) -> Costs:
+    """Work out every row. a: the revenue build (segment_build.Analysis) as it stands, edits included."""
+    edits = edits or {}
+    revs = {s.name: s for s in a.segments}
+    for s in c.segments:
+        by = {i.key: i for i in s.inputs}
+        val = {i.key: {**i.values, **edits.get(i.key, {})} for i in s.inputs}
+        rseg = revs.get(s.name)
+        s.revenue = dict(rseg.revenue) if rseg else {}
+        vols = _volume_series(rseg, s.plan["vol"]) if s.plan["vol"] and rseg else {}
+        s.rows, s.costs = [], {}
+        if s.plan["has_rev"]:
+            s.rows.append(B.Row(f"{s.name} revenue", c.units, s.revenue, "calc", note="from the Revenue build tab"))
+        for ln, method in s.lines:
+            key = f"cost|{s.name}|{ln.item}"
+            vals = {y: ln.values[y] for y in c.actual if y in ln.values}
+            if method in ("flat", "average"):
+                for y in c.projected:
+                    vals[y] = val[key][y]
+                s.rows.append(B.Row(ln.item, c.units, vals, "input", key, B._src(ln)))
+            elif method == "share":
+                k = key + "|share"
+                for y in c.projected:
+                    vals[y] = val[k][y] * s.revenue.get(y, 0.0)
+                share = {y: by[k].history[y] for y in by[k].history} | {y: val[k][y] for y in c.projected}
+                s.rows += [B.Row(by[k].name, "%", share, "input", k),
+                           B.Row(ln.item, c.units, vals, "calc", source=B._src(ln), note="revenue × the share above")]
+            else:
+                kw, kp, kf = key + "|wage", key + "|prod", key + "|flex"
+                staffed = _staffed(vols, val.get(kf), c)
+                prev = ln.values[max(ln.values)]
+                for y in c.projected:
+                    g = staffed[y] / staffed[y - 1] if staffed.get(y - 1) else 1.0
+                    prev = prev * (1 + val[kw][y]) * g * (1 - val[kp][y])
+                    vals[y] = prev
+                wage = dict(by[kw].history) | {y: val[kw][y] for y in c.projected}
+                vname = s.plan["vol"][1].lower()
+                s.rows += [B.Row("Wage inflation", "%", wage, "input", kw),
+                           B.Row("Productivity gain", "%", {y: val[kp][y] for y in c.projected}, "input", kp)]
+                if kf in val:
+                    s.rows.append(B.Row("Labor flex", "%", {y: val[kf][y] for y in c.projected}, "input", kf))
+                if any(abs(staffed[y] / vols[y] - 1) > 1e-9 for y in c.projected if vols.get(y)):
+                    s.rows.append(B.Row("Staffed volume vs actual volume", "%",
+                                        {y: staffed[y] / vols[y] - 1 for y in c.projected if vols.get(y)}, "calc",
+                                        note="staff kept above the volume after a drop (labor flex)"))
+                s.rows.append(B.Row(ln.item, c.units, vals, "calc", source=B._src(ln),
+                                    note=f"last year × (1 + wage inflation) × staffed {vname} growth × "
+                                         "(1 − productivity)"))
+            s.costs[ln.item] = vals
+        k = s.plan.get("delev")
+        if k in val:
+            vals = {y: val[k][y] * s.revenue.get(y, 0.0) for y in c.projected}
+            s.rows += [B.Row(by[k].name, "%", dict(val[k]), "input", k),
+                       B.Row(DELEVERAGE_ITEM, c.units, vals, "calc",
+                             note="costs that do not shrink with volume (terminals, equipment, overhead)")]
+            s.costs[DELEVERAGE_ITEM] = vals
+        cost_years = [y for y in c.actual if all(y in ln.values for ln, _ in s.lines)]
+        total = {y: sum(v.get(y, 0.0) for v in s.costs.values()) for y in cost_years + c.projected}
+        profit = s.plan["profit"]
+        reported = dict(profit.values) if profit else {}
+        # what the 10-K's EBITDA leaves out of revenue less these costs (other adjustments), projected at its average
+        other = {y: s.revenue.get(y, 0.0) - total[y] - reported[y] for y in cost_years if y in reported}
+        if other:
+            if s.plan["has_rev"]:
+                sh = _avg(other[y] / s.revenue[y] for y in other if s.revenue.get(y))
+                other |= {y: sh * s.revenue.get(y, 0.0) for y in c.projected}
+            else:
+                other |= {y: _avg(other[y] for y in cost_years if y in other) for y in c.projected}
+        s.ebitda = {y: reported[y] for y in c.actual if y in reported}
+        for y in c.projected:
+            s.ebitda[y] = s.revenue.get(y, 0.0) - total[y] - other.get(y, 0.0)
+        s.rows.append(B.Row("Total costs", c.units, total, "sub"))
+        if any(abs(v) > 0.5 for y, v in other.items() if y in c.actual):
+            s.rows.append(B.Row("Other adjustments", c.units, other, "calc",
+                                note="revenue less costs less the reported EBITDA; projected at its average"))
+        s.rows.append(B.Row("Adjusted EBITDA", c.units, s.ebitda, "total", source=B._src(profit)))
+        if s.plan["has_rev"]:
+            s.margin = {y: s.ebitda[y] / s.revenue[y] for y in s.ebitda if s.revenue.get(y)}
+            s.rows.append(B.Row("Adjusted EBITDA margin", "%", s.margin, "calc"))
+        da = s.plan["da"]
+        if da and s.plan["has_rev"]:
+            dl = max(da.values)
+            share = da.values[dl] / s.revenue[dl] if s.revenue.get(dl) else 0.0
+            s.da = {y: da.values[y] for y in c.actual if y in da.values} | {
+                y: share * s.revenue.get(y, 0.0) for y in c.projected}
+            s.operating_ratio = {y: 1 - (s.ebitda[y] - s.da[y]) / s.revenue[y] for y in s.ebitda
+                                 if y in s.da and s.revenue.get(y)}
+            s.rows += [B.Row(da.item, c.units, s.da, "calc", source=B._src(da),
+                             note=f"held at its {dl} share of revenue ({share * 100:.1f}%)"),
+                       B.Row("Adjusted operating ratio", "%", s.operating_ratio, "calc",
+                             note="1 − (EBITDA − D&A) ÷ revenue")]
+    return c
+
+
+# ------------------------------------------------------------------------------------------------ guidance
+
+def _guides_for(seg: str, guides: list, c: Costs) -> list:
+    out = []
+    for g in guides or []:
+        if (not g.checked or not g.has_numbers or g.metric not in GUIDED or g.basis in ("quarter", "long term")
+                or not g.to_year or g.to_year not in c.projected):
+            continue
+        a, b = S._key(g.segment or "Total"), S._key(seg)
+        if a == b or (a and b and (a in b or b in a)):
+            out.append(g)
+    return sorted(out, key=lambda g: g.to_year)
+
+
+def measure(g, s: CostSegment) -> Optional[float]:
+    """The guided number as the cost build gives it, in the guide's units."""
+    b = g.to_year
+    if g.metric in ("ebitda", "ebitda_growth", "ebitda_margin") and b not in s.ebitda:
+        return None
+    if g.metric == "ebitda":
+        return s.ebitda[b]
+    if g.metric == "ebitda_margin":
+        return s.margin.get(b, 0.0) * 100 if b in s.margin else None
+    if g.metric == "ebitda_growth":
+        a_ = g.from_year if g.basis in ("CAGR", "average", "change") and g.from_year else b - 1
+        if a_ not in s.ebitda or s.ebitda[a_] <= 0 or s.ebitda[b] <= 0:
+            return None
+        return ((s.ebitda[b] / s.ebitda[a_]) ** (1 / (b - a_)) - 1) * 100
+    if g.metric == "operating_ratio":
+        return s.operating_ratio[b] * 100 if b in s.operating_ratio else None
+    a_ = g.from_year or b - 1
+    if a_ not in s.operating_ratio or b not in s.operating_ratio:
+        return None
+    return (s.operating_ratio[a_] - s.operating_ratio[b]) * 1e4
+
+
+def _lever(s: CostSegment) -> list:
+    """The inputs guidance moves: the productivity gain, else the share of the biggest cost."""
+    prod = [i for i in s.inputs if i.key.endswith("|prod")]
+    if prod:
+        return prod
+    shares = [i for i in s.inputs if i.key.endswith("|share")]
+    return [max(shares, key=lambda i: max(i.history.values(), default=0))] if shares else []
+
+
+def _what(g, seg: str) -> str:
+    n = g.name
+    return f"{seg} {n[0].lower() + n[1:]} {g.period_text()}: {g.range_text()}"
+
+
+def _unit(g) -> str:
+    return {"%": "%", "bps": " bps"}.get(g.unit, "")
+
+
+def _years(ys: list) -> str:
+    return f"In {ys[0]}" if len(ys) == 1 else f"In {ys[0]}-{ys[-1]}"
+
+
+def _src_text(g) -> str:
+    return (g.sources[0]["document"] + ", p." + str(g.sources[0]["page"]) + ": \"" + g.sources[0]["quote"] + "\""
+            if g.sources else "")
+
+
+def _aim(c: Costs, a, s: CostSegment, guides: list) -> None:
+    done_to, aimed = c.actual[-1], []
+    for g in _guides_for(s.name, guides, c):
+        compute(c, a)
+        now = measure(g, s)
+        levers = _lever(s)
+        if now is None or not levers:
+            continue
+        what = _what(g, s.name)
+        aim = B._target(g, now)
+        if aim is None:
+            extra = f" Gives {now:,.1f}{_unit(g)} for {what}: inside management's guidance, so no change ({_src_text(g)})."
+            for i in levers:
+                i.why += extra
+                for y in c.projected:
+                    if y <= g.to_year:
+                        i.reasons[y] = i.reasons.get(y, "") + extra
+            continue
+        years = [y for y in c.projected if done_to < y <= g.to_year] or [g.to_year]   # earlier years are set
+        base = {i.key: dict(i.values) for i in levers}
+        cut = levers[0].key.endswith("|prod")          # productivity: more = lower costs; a share: more = higher
+        up = g.metric != "operating_ratio"             # a higher measure is better, except the operating ratio
+
+        def at(d):
+            for i in levers:
+                for y in years:
+                    i.values[y] = base[i.key][y] + (d if cut else -d)
+            compute(c, a)
+            return measure(g, s)
+
+        lo, hi = -0.3, 0.3
+        for _ in range(60):
+            mid = (lo + hi) / 2
+            v = at(mid)
+            if v is None:
+                break
+            if (v < aim) == up:
+                lo = mid
+            else:
+                hi = mid
+        d = (lo + hi) / 2
+        at(d)
+        moved = (f"{'raised' if (d > 0) == cut else 'lowered'} by {abs(d) * 100:.2f} points to meet management's "
+                 f"guidance: {what} ({_src_text(g)}). Before that it gave {now:,.1f}{_unit(g)}.")
+        for i in levers:
+            i.why += f" {_years(years)} it is {moved}"
+            for y in years:
+                i.reasons[y] = i.reasons.get(y, i.why) + " It is " + moved
+        aimed.append(what)
+        done_to = g.to_year
+    if aimed:
+        c.notes.append(f"{s.name}: costs aimed at management's guidance (" + "; ".join(
+            w[len(s.name) + 1:] for w in aimed) + ").")
+
+
+def build(h, a, guides: list = None, simple: bool = False) -> Costs:
+    """The app's starting cost build. a: the revenue build (segment_build.Analysis)."""
+    revs = {s.name: s for s in a.segments}
+    segs = [x for x in (h.segments or []) if S._key(x) != "total"]
+    if not any(S._key(x) == "corporate" for x in segs) and any(x.segment.lower() == "corporate" for x in h.lines):
+        segs.append(next(x.segment for x in h.lines if x.segment.lower() == "corporate"))
+    planned = [_plan(h, seg, revs.get(seg), a.projected, simple) for seg in segs]
+    c = Costs(a.units, a.actual, a.projected, [p for p in planned if p], simple=simple)
+    for x in h.lines:
+        if S._key(x.segment) == "total" and x.kind in ("cost", "profit"):
+            c.reported["Adjusted EBITDA" if x.kind == "profit" else x.item] = x
+    compute(c, a)
+    for s in c.segments:
+        _aim(c, a, s, guides)
+    compute(c, a)
+    c.checks = check(c, guides)
+    return c
+
+
+def check(c: Costs, guides: list) -> list:
+    """[(guidance, what the build gives, unit, met?, page and quote)] for the build as it stands."""
+    out = []
+    for s in c.segments:
+        for g in _guides_for(s.name, guides, c):
+            v = measure(g, s)
+            if v is not None:
+                out.append((_what(g, s.name), v, _unit(g), B._target(g, round(v, 6)) is None, _src_text(g)))
+    return out
+
+
+# ------------------------------------------------------------------------------------------------ the downside
+
+def downside(base: Costs, a) -> Costs:
+    """The XPO model's downside for costs, on the downside revenue (a): the first projected year as in the base case;
+    then no productivity gain (management's targets are not assumed in a downturn), labor flex (only half of a volume
+    drop is cut from staffing) and a fixed-cost deleverage add-on of 0.5 / 1.0 / 0.75 / 0.25 points of revenue."""
+    c = copy.deepcopy(base)
+    c.case, c.notes, c.checks = "downside", [], []
+    first, rest = c.projected[0], c.projected[1:]
+    steps = dict(zip(c.projected, DELEVERAGE))
+    for s in c.segments:
+        for i in s.inputs:
+            i.reasons[first] = "Same as the base case. " + i.reasons.get(first, i.why)
+            for y in rest:
+                if i.key.endswith("|prod"):
+                    i.values[y] = 0.0
+                    i.reasons[y] = ("Downside: no productivity gain. Management's productivity targets are not assumed "
+                                    "in a downturn; the cost cuts come only from labor flex.")
+                elif i.key.endswith("|flex"):
+                    r = i.reasons.get(y, i.why)
+                    i.reasons[y] = ("Downside: " + r[0].lower() + r[1:] + " Volume falls in the recession years, so "
+                                    "salaries fall by less than volume.")
+                else:
+                    i.reasons[y] = ("Same as the base case (as a share of the smaller downside revenue). " if i.pct
+                                    else "Same as the base case. ") + i.reasons.get(y, i.why)
+            i.why = "Downside case. " + B.summary(i)
+        if not s.plan["has_rev"]:
+            continue
+        k = f"cost|{s.name}|deleverage"
+        inp = B.Input(k, s.name, f"{DELEVERAGE_ITEM}, % of revenue", "", B.LEVEL, {},
+                      {y: steps.get(y, 0.0) for y in c.projected}, "", pct=True)
+        words = {0: "None in the first year: as in the base case.",
+                 1: "First recession year: costs that do not shrink with volume (terminals, equipment, overhead) "
+                    "add 0.5 points of revenue, the XPO model's downside step.",
+                 2: "The trough: 1.0 point of revenue, the XPO model's downside step.",
+                 3: "Last recession year: 0.75 points, the XPO model's downside step.",
+                 4: "Recovery: 0.25 points, the last of it (the XPO model's downside step)."}
+        for n, y in enumerate(c.projected):
+            inp.reasons[y] = words.get(n, "Gone by now: none.")
+        inp.why = "Downside case. " + B.summary(inp)
+        s.inputs.append(inp)
+        s.plan["delev"] = k
+    c.notes.append(f"Downside: {first} as in the base case; from {rest[0]} no productivity gain, labor flex and a "
+                   "fixed-cost deleverage add-on, like the XPO model's downside case.")
+    return compute(c, a)

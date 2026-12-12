@@ -17,6 +17,7 @@ from typing import Optional
 
 from . import model_compare as C
 from . import model_review as R
+from . import projection_ways as W
 from . import segments as S
 
 IS, BS = "income_statement", "balance_sheet"
@@ -95,6 +96,7 @@ class Statements:
     lines: list
     problems: list = field(default_factory=list)
     checks: list = field(default_factory=list)
+    segment_costs: list = field(default_factory=list)     # the costs the 10-K reports by segment (names)
 
     def of(self, statement: str) -> list:
         return sorted([x for x in self.lines if x.statement == statement], key=lambda x: x.order)
@@ -152,6 +154,8 @@ def collect(readings: list) -> Statements:
                 ln.sources[y] = (rd.document, src.get("page"), src.get("quote", ""))
     st = Statements(next((r.units for r in readings if r.units), ""), sorted({y for x in lines for y in x.values}),
                     lines, problems)
+    st.segment_costs = sorted({it.item for rd in readings for it in rd.items if it.kind == "cost" and it.checked
+                               and S._key(it.segment) not in (S._key(S.TOTAL), "corporate")})
     _add_up(st)
     return st
 
@@ -440,6 +444,10 @@ class Group:
     agrees: bool = True
     notes: dict = field(default_factory=dict)       # {item: what the model does with that line}, for the indented lines
     new_name: bool = False           # a name the 10-K does not use (e.g. "Special items")
+    row: Optional[tuple] = None      # (tab, row) of the model's row for this line
+    ways: Optional[W.Ways] = None    # the simple and the more accurate way, and which is recommended
+    read: Optional[W.Read] = None    # what the model does in its first projected year
+    fit: str = ""                    # "best": the model does the recommended thing; "other": the other way
 
     def values(self) -> dict:
         out = {}
@@ -463,7 +471,9 @@ def _method(role: str, name: str, st: Statements, section_current: bool) -> tupl
 def layout(st: Statements, source) -> list:
     """The income statement and balance sheet as the model should have them, each kept line with the lines to add
     into it, how to project it, and what the model does now."""
-    rows = _model_rows(source, set(st.years))
+    f, v = R._load(source)
+    rows = C._rows(f, v, set(st.years))
+    by_row = {(r.sheet, r.row): r for r in rows}
     matched = _match(st, rows)
     cs = {(c.statement, c.item): c for c in calls(st, source, matched)}
     labels = {(r.sheet, r.row): r.label for r in rows}
@@ -545,8 +555,34 @@ def layout(st: Statements, source) -> list:
                       "equity": "equity detail matters little to a lender: one line is enough"}.get(
                          g.role, "small lines that follow the business: one line is enough"))
             _model_status(g, state, labels, matched["__rows__"])
+            _ways(g, st, current(first), f, by_row)
         groups += out
     return groups
+
+
+def _ways(g: Group, st: Statements, current: bool, f, by_row: dict) -> None:
+    """How to project the line (simple, more accurate, recommended) and what the model does now."""
+    rev = next((x for x in st.of(IS) if x.role == "revenue"), None)
+    has_cogs = any(re.search(r"cost of (sales|goods|revenue)", x.item, re.I) for x in st.of(IS))
+    leases = [x for x in st.of(BS) if x.role == "lease_asset"] or [x for x in st.of(BS) if x.role == "lease_liability"]
+    total = {}
+    for x in leases:
+        for y, v in x.values.items():
+            total[y] = total.get(y, 0.0) + v
+    ctx = {"revenue": rev.values if rev else {}, "segment_costs": st.segment_costs, "has_cogs": has_cogs,
+           "current": current, "lease_growth": W._growth(total)}
+    g.ways = (W.Ways("zero", None, "simple", "The business is gone: project zero.") if g.kind == LEAVE else
+              W.ways_for(g.role, g.name, g.values(), ctx))
+    if g.ways:
+        g.method, g.how = W.WAY[g.ways.best][0], W.WAY[g.ways.best][1][0].upper() + W.WAY[g.ways.best][1][1:] + "."
+    r = by_row.get(g.row) if g.row else None
+    if r is None or g.kind == LEAVE:
+        return
+    later = sorted(y for y in r.cols if y > max(st.years))
+    if not later:
+        return
+    g.read = W.read_projection(f, r.sheet, r.row, r.cols[later[0]])
+    g.fit = W.matches(g.read, g.ways)
 
 
 def _model_status(g: Group, state: dict, labels: dict, rows: dict) -> None:
@@ -559,6 +595,7 @@ def _model_status(g: Group, state: dict, labels: dict, rows: dict) -> None:
     def where(rk):
         return f"'{rk[0]}' row {rk[1]}, {labels.get(rk, '')}"
 
+    g.row = first[3]
     if g.kind == LEAVE:
         g.agrees = first[0] == "none"
         g.model = ("Not in your model ✓" if g.agrees else
@@ -574,6 +611,7 @@ def _model_status(g: Group, state: dict, labels: dict, rows: dict) -> None:
         return
     whole = next((rk for rk, ks in rows.items() if set(ks) == mine), None)
     if whole:
+        g.row = whole
         g.agrees, g.model = True, f"Already one row ✓ ({where(whole)})"
         for k, (m, _) in zip(keys, g.members):
             if state[k][0] == "own" and state[k][3] != whole:

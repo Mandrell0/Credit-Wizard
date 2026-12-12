@@ -165,7 +165,7 @@ Balance sheet
 - Common stock / APIC: last year + stock comp - buybacks. Treasury stock: buybacks as % of net income.
 - Retained earnings: schedule (last year + net income - dividends at a payout ratio).
 
-### d1. "How to project each line", from those models
+### d1. "How to project each line", from those models (BUILT 2026-12-12: engine/projection_ways.py)
 - Every line gets a **Simple** way and a **More accurate** way, and one is **Recommended** (highlighted); hovering
   over the recommended one says why (what CREDIT's models do and when the simple way is good enough). Examples:
   receivables: simple = grow with revenue, accurate = days receivable (DSO) -> recommended accurate; inventory and
@@ -177,7 +177,7 @@ Balance sheet
   way.
 - The engine table replaces statements.METHODS; the keep/combine layout's projection column uses the recommended way.
 
-### d2. Cost build tab
+### d2. Cost build tab (BUILT 2026-12-12: engine/cost_build.py)
 - Tabs: "Check the model against the 10-Ks", "Revenue build" (today's "Segment analysis"), "Cost build".
 - For each segment, each cost line the 10-K reports for that segment (XPO: salaries, purchased transportation, fuel
   & supplies, operating taxes, insurance, gains on sales, pension, other), projected like the XPO model: salaries =
@@ -187,9 +187,72 @@ Balance sheet
   statement lines. Management's margin / operating-ratio guidance aims the starting projections like revenue
   guidance does. Editable inputs, reset, chart, hovers with the 10-K page and quote.
 
-### d3. Links
+### d3. Links (BUILT 2026-12-12: links in How to project each line and in captions open the tab by a click on it, no reload)
 - In the check tab, the Revenue line and the cost lines of "How to project each line" (and the keep/combine table)
   link to the Revenue build and Cost build tabs (a link that opens the tab; tabs only run when open, which also
   makes the page quicker).
 
 ### e. Excel download (unchanged): revenue and cost builds with live formulas, light-blue inputs, no notes.
+
+## Addendum 2 (2026-12-12): downside, reasons by year, simple versions, tabs split (f-i BUILT 2026-12-12)
+
+What the XPO model does for a downside ('Segment analysis' rows 111-124): "freight recession 2027-29, harsher than
+2023; recovery 2030". Shipments/day growth 4%, -3%, -5%, -1.5%, then 2%; weight per shipment falls; underlying price
+increase slows (3.25%, 2%, 0.5%, 2%, then 4%); Europe countries -1.5% to -3% in the trough; "fixed-cost deleverage"
+add-on of 0.5 / 1.0 / 0.75 / 0.25 points of revenue on LTL non-fuel costs and on Europe costs; "labor flex": only 50%
+of a shipment decline is cut from staffing; capex cut to maintenance. The first projected year stays near the base.
+
+### f. Tabs split and renamed
+- Tabs: "Model Check and Consolidations" | "Projections" | "Revenue build" | "Cost build".
+- Model Check and Consolidations: errors in the model, Against the 10-Ks, the income statement and balance sheet
+  (keep separate or combine).
+- Projections: How to project each line (income statement, balance sheet) and "Checks Against Management's
+  Guidance" (was "More checks" / "Against management's guidance").
+
+### g. "Why these numbers" by year
+- Under each segment in both build tabs, a drop-down that explains every input year by year; years with the same
+  reason are grouped: "2026: raised 1.2 points to meet management's 6-8% revenue CAGR (presentation p.5, quote).
+  2027-2030: its 2021-2025 average growth in the 10-Ks, 1.0% a year." The hovers stay.
+- Engine: each input keeps a reason per year instead of one sentence.
+
+### h. Downside switch (one switch for both build tabs, so revenue and costs are the same case)
+- Revenue: year 1 = base; years 2-4 = a recession like the XPO model's: each volume falls at its worst year in the
+  10-K history in year 2, 1.5x that in year 3 (the trough, harsher than anything in the 10-Ks, as the XPO model
+  assumes "harsher than 2023"), half of it in year 4; price grows at its slowest year in the 10-Ks, half that in the
+  trough; year 5 back to the base growth. Pieces grown by rate (e.g. countries): their worst year, the same way.
+  Management's guidance is not used in the downside.
+- Costs: productivity gain zero (management's targets are not assumed in a downturn); labor flex: only half of a
+  volume decline is cut from salaries (XPO's 50%); a "fixed-cost deleverage" row adds 0.5 / 1.0 / 0.75 / 0.25 points
+  of revenue in years 2-5 (XPO's steps); the other lines as in the base. Corporate flat.
+- Every downside input is editable, with its own reset, its own hovers and its own "Why these numbers" drop-down.
+- With the downside on, the All segments tables add the base case's revenue and EBITDA for comparison.
+
+### i. Simple version switch (one per build tab)
+- Revenue build, simple: each segment's revenue grows at one rate (its 10-K average, aimed at management's guidance)
+  instead of volume x price.
+- Cost build, simple: every cost line a share of the segment's revenue (salaries too), corporate flat; guidance
+  moves the biggest cost's share.
+- Works with the downside too (simple downside: growth at the worst year in the 10-Ks, etc.).
+
+Then d3 (links from the Projections tab to the build tabs) and e (Excel download: the version and case shown).
+User's changes on approval: simple revenue keeps volume x price with fewer inputs (one volume per segment, e.g.
+pounds per day; one growth rate for a segment built from pieces with no volumes); simple costs fold the small lines
+(under 3% of revenue in every year) into "Other costs (smaller items)", corporate one line.
+
+## Addendum 3 (2026-12-12): queued after d3 (links) and e (Excel export). APPROVED 2026-12-12
+
+j. Refinancing rate (Refinancing section). Today: low = latest secured loan rate, high = today's coupon,
+   estimate = low + 40bp; a Bloomberg yield to worst replaces it. New, in this order of preference:
+   1. Bloomberg yield to worst on the company's own bond, if typed in (stays, the most exact).
+   2. The company's own spread on today's rates: for each fixed-rate bond, spread = coupon - Treasury yield on the
+      day it was issued for the same term (US Treasury daily curve, FRED DGS5/DGS7/DGS10, free, no key); average
+      weighted by principal; new rate = today's Treasury for the new bond's term + that spread.
+   3. Check: the market yield for the company's rating today (ICE BofA BB / B US High Yield effective yield, FRED).
+   Shown as one table (rate, how it was built, source and date); the analyst can type any rate and all
+   numbers follow. If the internet is not reachable: the last saved rates, with their date.
+k. Clear section boundaries: every analysis in its own box with a bigger, numbered title band; one look in all tabs.
+l. Wording pass over the whole app: remove repeated sentences (e.g. "Hover over a line's name..." on every segment
+   becomes one line at the top), shorten intros and captions, keep one explanation per idea.
+m. Any company: run every function end to end on two other companies with different businesses (Cabot, CBT, a
+   CREDIT model exists; SM Energy, oil and gas, different units), with their 10-Ks and guidance from SEC EDGAR.
+   List what breaks or reads wrongly, fix it in a general way (no company names in the code), add tests.

@@ -1,0 +1,106 @@
+# Milestone 11: slide decks in CREDIT's two formats (APPROVED 2026-12-12)
+
+Comes before e (Excel export) and Addendum 3 of Milestone 10, which stay queued.
+
+## What the user asked
+- The segment analysis (Revenue build, Cost build) goes into the slides.
+- Rebuild the slide export on the team's real decks: Format 1 = the XPO deck, Format 2 = the SM Energy deck.
+- Two choices: (A) only the Credit Wizard slides; (B) the full presentation. For B the user still picks which Credit
+  Wizard slides go in and whether they get commentary.
+- A: as now, but the format must be exact. B: the whole deck, as close to the original as possible; blank boxes
+  where the user fills in.
+- Credit Wizard slides the originals do not have go where they fit best, in the closest slide style.
+- Once made: list what the app is unsure about, at the bottom of the screen and in appendix slides at the end.
+- The AI fills in everything to the best of its ability, with the most relevant facts for this bond (XPO had Yellow:
+  another company gets its own key event, an acquisition, or else something that happened or may happen that
+  changes the recommendation). Bond terms stay as the bond's terms.
+- Left for the user (boxes to fill or screenshot slots): the mispricing / fair spread, the scorecard (they have the
+  Moody's documents), the Output pages (screenshots), the peer comparison, relative value (screenshot and
+  commentary, the whole slide), the model's balance sheet and income statement in the appendix (screenshots).
+- Same fonts, spacing, colours, headings, boxes. Only change for Format 1: use the full slide width (the XPO
+  slides leave about an inch empty on each side).
+
+## The two formats (studied slide by slide, rendered through PowerPoint)
+Format 1 (XPO, 37 slides): Georgia; maroon titles (#861F41) 22pt top left; CREDIT logo top right; maroon kicker
+bar under the title; maroon-header tables with banded rows; maroon/orange charts; content between 1.04" and 12.27".
+Title; Executive Summary; Investment Thesis; Business; Pricing/Margins; Risks and Mitigants; Industry (2); Market
+factors; Key event (Yellow) and its financing; Capital Structure; Key Management; Management Execution; Key
+Covenants; Adjusted EBITDA; Segment Analysis; Output Base; What is a Downside?; Output Downside; Mispricing
+(spreads); Peer KPIs; Relative Value; Liquidity / maturities; Expected Loss + Altman Z; Scorecard; Appendix A-J
+(BS, IS, segment builds, cost build, YAS, financial snapshot, three picture slides).
+Format 2 (SM Energy, 36 slides): Georgia 36pt black titles with a rule under them; logo top right; "VT Confidential"
+and the Virginia Tech mark at the bottom; maroon box headers with orange table headers; "Key Takeaways" side panels.
+Title; Executive Summary; Business Overview; Business History (timeline); Operations; Footprint (map); Key Credit
+Risks (4 boxes); Key Covenants (4 boxes); Key event (cost synergies); Market / Macro / Industry; Share price;
+Management Team; Management Quality; Guidance vs Actual; Score Card (with the mispricing); Adjusted EBITDA;
+Capitalization; Pricing outlook; Segmented Revenue Outlook (one per segment); Hedging; Base and Weak case outputs;
+Ratio Analysis; Comparable Companies; Expected Loss & Yield; Debt Maturities; Relative Value; YAS; Appendix BS, IS.
+
+## How it is built
+The two decks are copied into templates/ and used themselves, so every font, size, colour, box and spacing comes
+from the original. Each slide is copied and each shape on it is mapped once (by hand, in engine/deck_formats.py):
+- title, kicker, bullets, side panel -> text written for the new company (the formatting of each run is kept)
+- tables -> refilled from the app's numbers (same cell styles; rows added or removed in the same style)
+- charts -> refilled from the app's numbers where the app has them; otherwise an empty chart frame to fill
+- pictures (headshots, logos, maps, Bloomberg screens) -> an empty box of the same size: "Paste ... here"
+- fixed parts (logo, rules, page number, VT Confidential) -> kept
+- Format 1 only: the content is spread to the full width (0.45" margins, like Format 2).
+
+Where the numbers come from: the team's model and documents (Home tab), the Credit Wizard results, the Revenue
+and Cost builds (10-Ks and guidance), the bond terms. The words come from the AI (through the AI chat, the way the
+app reads documents now): one prompt with the company's documents and the app's numbers; the reply gives the text
+of every slide, each fact with its document, page and quote (the rule for every AI-written fact). Facts it is not
+sure of, and slides whose topic does not fit the company (e.g. Hedging for a company with no commodities, LTL vs FTL
+for a non-trucker), are re-aimed at the nearest relevant topic and go on the "To verify" list.
+
+Credit Wizard slides placed where they fit (closest style):
+| Credit Wizard slide | Format 1 (XPO) | Format 2 (SM) |
+| Covenant tests / scorecard | Key Covenants | Key Covenants (4 boxes) |
+| Adjusted EBITDA | Adjusted EBITDA | Adjusted EBITDA |
+| Capital structure, debt capacity | Capital Structure | Pro Forma Capitalization |
+| Liquidity, maturities, refinancing | Liquidity Covers the ... Maturity | Debt Maturity Schedule |
+| Recovery, expected loss, Altman Z | Expected Loss + Altman Z | Expected Loss & Yield |
+| FCCR, cash flow, downside tests | after What is a Downside? | after Financial Model - Weak Case |
+| Revenue build (per segment) | Segment Analysis + Appendix segment builds | Segmented Revenue Outlook (one per segment) |
+| Cost build | Appendix Cost Segment Build | new "Segment Cost Outlook" after the revenue slides |
+| Defaults history | after Expected Loss | after Expected Loss & Yield |
+
+Left for the user, as boxes in the slide's own style: mispricing / fair spread, scorecard (Moody's factors and
+weights laid out, scores empty), Output Base / Downside (screenshot slots; the commentary beside them is filled
+from the model), peer comparison (the table, empty), relative value (whole slide), YAS, the appendix BS and IS
+(screenshot slots), headshots, maps and other pictures.
+
+"To verify": shown in a box at the bottom of the screen once the deck is made, and as "Appendix | To verify"
+slides at the end of the deck (each item: the slide, what to check, why).
+
+## Steps (one at a time, check in after each)
+1. (BUILT 2026-12-12: engine/deck_formats.py, engine/deck_catalog.py, tests/test_deck_formats.py) Formats: copy the two decks into templates/; map every shape of every slide; prove it by rebuilding each deck
+   with its own text (it must come out the same); Format 1 widened to the full slide.
+2. Choice A, Credit Wizard slides only, in Format 1 or 2, exact; the segment slides added. The bond function gets
+   the 10-K and guidance uploads (optional, for the segment slides; readings are shared with the modeling function).
+3. Choice B, the full deck: every slide in the chosen format, the app's numbers filled in, the user's slides as
+   boxes and slots, Credit Wizard slides placed, the To verify list (screen and appendix).
+4. The AI writing: the prompt and reading the reply (text per slide, document/page/quote per fact, the key event,
+   unsure items to To verify).
+5. Tests; generate both formats for XPO and check them side by side with the originals through PowerPoint.
+
+## To confirm with the user
+- The decks used: "XPO pitch deck.pptx" and "SM Energy Slide Deck Copy.pptx" (both saved 2026-12-12 in Downloads).
+
+## On approval (user, 2026-12-12)
+"Remember that there are 2 different formats that the user can choose from. Take your time to build this. Accuracy is
+more important than speed. Also, make sure that the AI building the slides based on the formats takes its time as
+well as much as needed. Give a time estimate with a scroll wheel when making the slides. Clarify the process in the
+directions in steps."
+-> the prompt tells the AI to take as long as it needs and check every fact; a spinner with a time estimate while the
+   deck is made; numbered steps in the slide tab's directions.
+
+## Step 1 notes (built 2026-12-12)
+- Every text shape (272 + 409) and table (16 + 20) is written back byte for byte; new text takes the shape's own
+  paragraph looks (bullets, bold lead-ins by run position); tables grow, shrink and add columns in their own style.
+- Slides are copied (charts get their own copy, pictures shared), dropped and reordered; PowerPoint opens the results.
+- Format 1 widened from 1.04"-12.28" to 0.45"-12.88": text, tables, charts and the frame rules stretch; the logo and
+  page number move to the right edge; slides already built full width (Output pages, appendix screenshots) move
+  only their title, logo, rules and page number.
+- Many charts in both decks are drawn with shapes (bars, labels), not chart objects (e.g. XPO slides 4, 5, 11, 21;
+  SM slides 16, 31). Step 3 must redraw those from the app's numbers.

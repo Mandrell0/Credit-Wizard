@@ -2,14 +2,22 @@
 volume and a price, otherwise from growth by piece (e.g. by country), with the app's own projections that the user
 can change.
 
-    build(history, guides, years=5) -> Analysis        the app's starting projections, each with the reason why
+    build(history, guides, years=5, simple=False) -> Analysis   the app's starting projections, with the reason for
+                                                                 every input in every year
+    downside(base) -> Analysis                         a recession like the XPO model's downside case
     compute(analysis, edits=None) -> Analysis          every row worked out again after the user changes inputs
+    explain(input, edits) -> [(years, value, reason)]  the reasons by year, years with the same reason together
+
+simple=True keeps volume x price but with fewer inputs: one volume (e.g. pounds per day) instead of the pieces that
+multiply to it (shipments per day x weight per shipment), and one growth rate for a segment built from pieces that have
+no volumes (e.g. countries).
 
 Every projected value is chained from the last actual year, so the first projected year continues the reported
 numbers: level(year) = level(year before) x (1 + growth). The 10-K numbers keep their page and quote.
 """
 from __future__ import annotations
 
+import copy
 import math
 import re
 from dataclasses import dataclass, field
@@ -20,6 +28,9 @@ from . import segments as S
 
 GROWTH, LEVEL = "growth", "level"           # an input is a yearly growth rate, or the value itself (days, a %)
 MAX_SPREAD = 0.03                           # a factor that moves less than this (spread / average) counts as steady
+RECESSION = (0.75, 1.25, 0.4)               # downside years 2-4: shares of the worst year in the 10-Ks (trough harsher)
+PRICE_RECESSION = (0.5, 0.25, 0.5)          # downside price growth: shares of its slowest year in the 10-Ks
+MIN_FALL = -0.01                            # a volume that never fell in the 10-Ks still falls 1% in a recession
 PRICE_WORDS = re.compile(r"\$|price|revenue per|yield|per hundredweight|per cwt|per unit|per barrel|per boe|"
                          r"per mcf|realized", re.I)
 SURCHARGE = re.compile(r"fuel surcharge|surcharge", re.I)
@@ -46,6 +57,7 @@ class Input:
     source: str = ""                         # the 10-K page and quote behind the latest year
     worked_out: bool = False                 # a value the 10-K does not give directly (e.g. working days)
     pct: bool = False                        # a LEVEL that is a share (shown as %)
+    reasons: dict = field(default_factory=dict)   # {projected year: why this year's number}
 
     def label(self) -> str:
         if self.mode == GROWTH:
@@ -86,10 +98,64 @@ class Analysis:
     other_share: Optional[float] = None              # projected "other" as a share of the segments' revenue
     total: dict = field(default_factory=dict)
     notes: list = field(default_factory=list)
+    case: str = "base"                               # "base" or "downside"
+    simple: bool = False
 
     @property
     def years(self) -> list:
         return self.actual + self.projected
+
+
+# ------------------------------------------------------------------------------------------------ reasons by year
+
+def pct_text(v: float) -> str:
+    """A share as %: one decimal, two when the second one counts (0.75 points stays 0.75%)."""
+    x = v * 100
+    exact_two = abs(x - round(x, 2)) < 1e-9 and abs(x - round(x, 1)) > 1e-9     # e.g. 0.75 set by the app
+    t = f"{x:.2f}%" if exact_two else f"{x:.1f}%"
+    return "0.0%" if t in ("-0.0%", "-0.00%") else t
+
+
+def fmt(i: Input, v: float) -> str:
+    if v is None:
+        return ""
+    if i.mode == GROWTH or i.pct:
+        return pct_text(v)
+    return f"{v:,.1f}" + (f" {i.unit}" if i.unit else "")
+
+
+def _span(ys: list) -> str:
+    return str(ys[0]) if len(ys) == 1 else f"{ys[0]}-{ys[-1]}"
+
+
+def explain(i: Input, edits: dict = None) -> list:
+    """[(years, value(s), reason)] for every projected year; following years with the same reason are put together
+    ("2027-2030"). A year the user changed says so."""
+    edits = edits or {}
+    groups = []
+    for y in sorted(i.values):
+        text = (f"you changed it (the app had {fmt(i, i.values[y])}: {i.reasons.get(y) or i.why})" if y in edits
+                else i.reasons.get(y) or i.why)
+        if groups and groups[-1][1] == text and groups[-1][0][-1] == y - 1:
+            groups[-1][0].append(y)
+        else:
+            groups.append(([y], text))
+    out = []
+    for ys, text in groups:
+        vals = [edits.get(y, i.values[y]) for y in ys]
+        same = all(abs(v - vals[0]) < 1e-9 for v in vals)
+        out.append((_span(ys), fmt(i, vals[0]) if same else ", ".join(fmt(i, v) for v in vals), text))
+    return out
+
+
+def summary(i: Input) -> str:
+    return " ".join(f"{ys}: {text}" for ys, _, text in explain(i))
+
+
+def _set_reasons(inputs: list, years: list) -> None:
+    for i in inputs:
+        for y in years:
+            i.reasons.setdefault(y, i.why)
 
 
 # ------------------------------------------------------------------------------------------------ helpers
@@ -199,7 +265,7 @@ def _factor_meaning(v, p, units: str, factors: dict) -> tuple:
     return "Revenue as a share of volume x price", "%", vals, conv
 
 
-def _plan_segment(h, seg: str, years_out: list) -> Segment:
+def _plan_segment(h, seg: str, years_out: list, simple: bool = False) -> Segment:
     lines = [x for x in h.lines if x.segment == seg]
     rev = next((x for x in lines if x.kind == "revenue"), None)
     parts = [x for x in lines if x.kind == "revenue_part"]
@@ -217,7 +283,7 @@ def _plan_segment(h, seg: str, years_out: list) -> Segment:
                 fits.append((f, target, sp))
     if fits:
         (spread, v, pr, factors), target, sp = min(fits, key=lambda t: t[0][0])
-        inputs, piece = _volume_price(h, seg, seg, rev, v, pr, factors, target, sp, vols, years_out)
+        inputs, piece = _volume_price(h, seg, seg, rev, v, pr, factors, target, sp, vols, years_out, simple)
         return Segment(seg, "volume x price", piece["how"], inputs, plan={"pieces": [piece], "rev": rev})
     # 2. pieces of revenue that add up to the segment (e.g. oil, gas, NGLs; or countries): each one built from
     #    volume x price where a pair fits it, otherwise grown at its own rate
@@ -234,12 +300,14 @@ def _plan_segment(h, seg: str, years_out: list) -> Segment:
                 spread, v, pr, factors = f
                 used |= {id(v), id(pr)}
                 ins, piece = _volume_price(h, seg, _piece_name(x), x, v, pr, factors, dict(x.values), None,
-                                           [v], years_out)
+                                           [v], years_out, simple)
             else:
                 ins, piece = _growth_piece(seg, x, h.units)
             inputs += ins
             pieces.append(piece)
         vxp = [pc for pc in pieces if pc["type"] == "vxp"]
+        if simple and not vxp:
+            break                                # simple: one growth rate instead of one per piece
         how = (("Each piece of revenue is built from its own volume × price: " + "; ".join(
             pc["how"].rstrip(".") for pc in vxp) + "." + (" The other pieces grow at their own rates." if len(vxp) <
                                                           len(pieces) else "")) if vxp else
@@ -271,12 +339,12 @@ def _grow_input(seg, x, name=None, units="") -> Input:
                  _src(x)), (g or 0.0)
 
 
-def _volume_price(h, seg, name, rev, v, p, factors, target, sp, vols, years_out) -> tuple:
+def _volume_price(h, seg, name, rev, v, p, factors, target, sp, vols, years_out, simple=False) -> tuple:
     """The inputs and the plan for one piece built as volume x price (x a steady factor) (+ a surcharge share)."""
     last = max(target)
     fname, funit, fvals, conv = _factor_meaning(v, p, h.units, factors)
     pct = funit == "%"
-    chain = _chain(vols)
+    chain = None if simple else _chain(vols)
     chain = chain if chain and chain[2] is v else None
     inputs, vol_keys = [], []
     for x in ((chain[0], chain[1]) if chain else (v,)):
@@ -474,8 +542,12 @@ def _apply_guidance(a: Analysis, s: Segment, guides: list) -> None:
         if aim is None:
             for i in s.inputs:
                 if i.key in keys:
-                    i.why += f" Gives {now:.1f}" + ("%" if g.metric != "revenue" else "") + \
-                             f", inside management's guidance ({what}), so no change. From {src}."
+                    extra = (f" Gives {now:.1f}" + ("%" if g.metric != "revenue" else "") +
+                             f", inside management's guidance ({what}), so no change. From {src}.")
+                    i.why += extra
+                    for y in a.projected:
+                        if y <= g.to_year:
+                            i.reasons[y] = i.reasons.get(y, "") + extra
             continue
         years = [y for y in a.projected if y <= g.to_year]
         base = {k: {y: next(i for i in s.inputs if i.key == k).values[y] for y in years} for k in keys}
@@ -502,25 +574,29 @@ def _apply_guidance(a: Analysis, s: Segment, guides: list) -> None:
         for k in keys:
             inp = next(i for i in s.inputs if i.key == k)
             u = "%" if g.metric != "revenue" else ""
-            inp.why += (f" In {years[0]}-{years[-1]} it is {'raised' if d > 0 else 'lowered'} by {abs(d) * 100:.1f} "
-                        f"points a year to meet management's guidance at its {side} end: {what} ({src}). That gives "
-                        f"{aim:.1f}{u}; history alone gave {now:.1f}{u}. Later years go back to the history.")
+            moved = (f"{'raised' if d > 0 else 'lowered'} by {abs(d) * 100:.1f} points a year to meet management's "
+                     f"guidance at its {side} end: {what} ({src}). That gives {aim:.1f}{u}; history alone gave "
+                     f"{now:.1f}{u}.")
+            inp.why += f" In {_span(years)} it is {moved} Later years go back to the history."
+            for y in years:
+                inp.reasons[y] = inp.reasons.get(y, inp.why) + " It is " + moved
         a.notes.append(f"{s.name}: projections moved to meet management's guidance ({what}).")
 
 
 # ------------------------------------------------------------------------------------------------ the analysis
 
-def build(h, guides: list = None, n_years: int = 5) -> Analysis:
+def build(h, guides: list = None, n_years: int = 5, simple: bool = False) -> Analysis:
     """The app's starting segment analysis from the 10-K history (and management's guidance, when read)."""
     actual = sorted(h.years)
     last = actual[-1]
     projected = [last + i for i in range(1, n_years + 1)]
     segs = [x for x in (h.segments or []) if S._key(x) not in ("total", "corporate")]
-    a = Analysis(h.units, actual, projected, [_plan_segment(h, s, projected) for s in segs])
+    a = Analysis(h.units, actual, projected, [_plan_segment(h, s, projected, simple) for s in segs], simple=simple)
     for s in a.segments:
         for i in s.inputs:
             if not i.values:                      # a growth input: its average growth in every projected year
                 i.values = {y: _cagr(i.history) or 0.0 for y in projected}
+        _set_reasons(s.inputs, projected)
     total = next((x for x in h.lines if x.segment == "Total" and x.kind == "revenue"), None)
     compute(a)
     if total:
@@ -537,4 +613,59 @@ def build(h, guides: list = None, n_years: int = 5) -> Analysis:
             a.other_share = share
     for s in a.segments:
         _apply_guidance(a, s, guides)
+    return compute(a)
+
+
+# ------------------------------------------------------------------------------------------------ the downside
+
+def _yoy(hist: dict) -> dict:
+    ys = sorted(y for y in hist if hist[y])
+    return {b: hist[b] / hist[a] - 1 for a, b in zip(ys, ys[1:]) if hist[a] > 0 and hist[b] > 0}
+
+
+def downside(base: Analysis) -> Analysis:
+    """A recession like the XPO model's downside ("freight recession 2027-29, harsher than 2023; recovery 2030"): the
+    first projected year as in the base case; the next three a recession sized from the company's own worst year in
+    the 10-Ks (75% of it, then 125% at the trough, then 40%); price growth at half its slowest year (a quarter at the
+    trough); from the fifth year back to the base case. Management's guidance is not used for the recession years."""
+    a = copy.deepcopy(base)
+    a.case = "downside"
+    a.notes = []
+    rec = a.projected[1:4]
+    after = a.projected[4:]
+    for s in a.segments:
+        prices = {f"{s.name}|{pc['p'].item}" for pc in s.plan["pieces"] if pc["type"] == "vxp"}
+        for i in s.inputs:
+            for y in a.projected:
+                if y not in rec:
+                    i.reasons[y] = ("Recovery: back to the base case. " if y in after else
+                                    "Same as the base case. ") + i.reasons.get(y, i.why)
+            yoy = _yoy(i.history) if i.mode == GROWTH else {}
+            if not yoy:
+                for y in rec:
+                    i.reasons[y] = "Same as the base case (the recession moves volumes and prices, not this). " + \
+                                   i.reasons.get(y, i.why)
+                continue
+            wy = min(yoy, key=yoy.get)
+            w = yoy[wy]
+            seen = f"its {'slowest' if w > 0 else 'worst'} year in the 10-Ks ({wy}: {_pct(w)})"
+            if i.key in prices and w > 0:
+                steps, words = PRICE_RECESSION, ("half of", "a quarter of", "half of")
+            else:
+                if w > MIN_FALL:
+                    seen += "; it never fell more than 1%, so a 1% fall is used instead"
+                    w = MIN_FALL
+                steps, words = RECESSION, ("75% of", "125% of", "40% of")
+            labels = ("first recession year", "the trough, harsher than anything in the 10-Ks", "last recession year")
+            for y, k, wd, lab in zip(rec, steps, words, labels):
+                i.values[y] = w * k
+                i.reasons[y] = (f"Downside, {lab}: {wd} {seen}, like the XPO model's downside case (a freight "
+                                "recession harsher than 2023).")
+            i.why = "Downside case. " + summary(i)
+        for i in s.inputs:
+            if not i.why.startswith("Downside case."):
+                i.why = "Downside case. " + summary(i)
+    a.notes.append(f"Downside: {a.projected[0]} as in the base case; {_span(rec)} a recession sized from each "
+                   f"segment's worst year in the 10-Ks (harsher at the trough, like the XPO model's downside); "
+                   f"{_span(after)} back to the base case.")
     return compute(a)

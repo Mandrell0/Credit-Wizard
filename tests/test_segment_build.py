@@ -124,3 +124,33 @@ def test_an_oil_and_gas_segment_is_built_product_by_product():
     assert len(days) == 2 and all(i.values[2026] == pytest.approx(365) for i in days)
     oil = row(s, "Oil revenue").values
     assert oil[2026] == pytest.approx(oil[2025] * (120 / 100) ** 0.5 * (66 / 78) ** 0.5)
+
+
+def test_the_downside_follows_the_worst_year_in_the_10ks():
+    a = B.build(xpo_history(), xpo_guides())
+    d = B.downside(a)
+    ltl = seg(d, "North American LTL")
+    ships = next(i for i in ltl.inputs if i.name == "Shipments per day")
+    worst = 49420 / 51508 - 1                                       # 2025, the worst year in the 10-Ks
+    assert ships.values[2026] == next(i for i in seg(a, ltl.name).inputs if i.name == "Shipments per day").values[2026]
+    assert [round(ships.values[y], 6) for y in (2027, 2028, 2029)] == [round(worst * k, 6) for k in B.RECESSION]
+    price = next(i for i in ltl.inputs if "hundredweight" in i.name)
+    assert 0 < price.values[2028] < price.values[2027] < price.history[2025] / price.history[2024] - 1
+    assert d.total[2026] == a.total[2026] and d.total[2028] < a.total[2028] * 0.9
+    uk = next(i for i in seg(d, "European Transportation").inputs if i.name == "United Kingdom")
+    assert uk.values[2027] == B.MIN_FALL * B.RECESSION[0]           # never fell 1% in the 10-Ks
+    assert "never fell more than 1%" in uk.reasons[2027]
+    years = [ys for ys, _, _ in B.explain(ships)]
+    assert years == ["2026", "2027", "2028", "2029", "2030"]
+
+
+def test_the_simple_revenue_build_keeps_volume_times_price_with_fewer_inputs():
+    a = B.build(xpo_history(), xpo_guides(), simple=True)
+    ltl = seg(a, "North American LTL")
+    assert ltl.method == "volume x price"
+    names = [i.name for i in ltl.inputs]
+    assert "Pounds per day (thousands)" in names and "Shipments per day" not in names
+    eu = seg(a, "European Transportation")
+    assert eu.method == "growth" and len(eu.inputs) == 1            # one rate instead of one per country
+    full = B.build(xpo_history(), xpo_guides())
+    assert all(abs(a.total[y] - full.total[y]) < 1e-6 for y in a.actual)

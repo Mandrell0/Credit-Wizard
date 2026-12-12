@@ -44,6 +44,13 @@ import pandas as pd
 import streamlit as st
 
 
+@st.cache_resource(show_spinner=False)
+def _engine_stamp() -> dict:
+    """The engine version the cached results were made with; kept for the life of the server process, even when
+    Streamlit reloads the engine modules itself."""
+    return {}
+
+
 def _fresh_engine() -> str:
     """An online copy that is updated (git push) reruns this file but keeps the engine modules it loaded before, and
     results cached by the old code: the new page then calls the old code (AttributeError). When the engine files have
@@ -55,6 +62,10 @@ def _fresh_engine() -> str:
         return ""
     files = sorted((Path(__file__).parent / "engine").glob("*.py"))
     version = hashlib.sha1(b"".join(f.read_bytes() for f in files)).hexdigest()
+    stamp = _engine_stamp()
+    if stamp.get("v") != version:     # cached results may come from older engine code (a new process has none)
+        st.cache_data.clear()
+    stamp["v"] = version
     pkg = sys.modules.get("engine")
     if pkg is not None and getattr(pkg, "_cw_version", None) != version:
         for name in [m for m in sys.modules if m == "engine" or m.startswith("engine.")]:
@@ -80,6 +91,7 @@ from engine import guidance as guide_engine
 from engine import statements as stmts
 from engine import line_help
 from engine import segment_build as sbuild
+from engine import cost_build as cbuild
 from engine import assumptions as assume
 from engine import slide_wishes as wishes
 from engine import slides as deck
@@ -197,6 +209,9 @@ CSS = """
 <style>
 [class*="st-key-exp_hidden"] {display:none}
 .st-key-tab_script {display:none}
+.st-key-model_tab_script {display:none}
+a.tablink {font-weight:600; text-decoration:none; color:#1c64b8; white-space:nowrap}
+a.tablink:hover {text-decoration:underline}
 .anchor {position:relative; top:-8.5rem; height:0; width:0}
 .wait {position:fixed; top:45%; left:50%; transform:translate(-50%,-50%); z-index:999990; max-width:460px;
        display:flex; align-items:center; gap:14px; padding:18px 22px; border-radius:10px; font-weight:600;
@@ -297,7 +312,17 @@ a.more {font-size:.85rem; white-space:nowrap}
 .chip.keep {background:rgba(46,160,67,.18)} .chip.into {background:rgba(230,160,40,.16)}
 .chip.gone {background:rgba(128,128,128,.16)}
 .ct.howto {width:100%} .ct.howto td, .ct.howto th {white-space:normal; text-align:left}
-.ct.howto th:nth-child(1) {width:32%} .ct.howto th:nth-child(2) {width:18%}
+.ct.howto th:nth-child(1) {width:22%} .ct.howto th:nth-child(2), .ct.howto th:nth-child(3) {width:25%}
+.ct.howto td {vertical-align:top}
+.ct.howto td.way .wd {display:block; font-size:.8em; opacity:.7; margin-top:2px}
+.ct.howto td.rec {background:rgba(46,160,67,.13)}
+.ct.howto .recb {display:inline-block; font-size:.68em; font-weight:700; letter-spacing:.3px; color:#1a7f37;
+  border:1px solid rgba(46,160,67,.6); border-radius:9px; padding:0 6px; margin-left:6px; vertical-align:1px}
+.ct.howto td.one {opacity:.55; font-style:italic}
+.ct.howto td.mdl .ok {color:#1a7f37; font-weight:700}
+.wyh {font-weight:600; margin:.6em 0 .1em} ul.wy {margin:0 0 .4em; font-size:.9em} ul.wy li {margin:.1em 0}
+.gchk .ok {color:#1a7f37; font-weight:600} .gchk .bad {color:#c62828; font-weight:600}
+.ct.howto td.mdl .small {display:block; font-size:.8em; opacity:.7; margin-top:2px}
 .ct.build {width:100%} .ct.build td.lab {min-width:260px}
 .ct.build th.proj, .ct.build td.proj {background:rgba(128,128,128,.06)}
 .ct.build tr.input td.proj {background:rgba(70,140,220,.14)}
@@ -626,8 +651,9 @@ def show_findings(res) -> None:
                   for g, _, fs in groups]
         note(f"{total} suggestion{'s' if total != 1 else ''}: " + "; ".join(counts) + ".")
     if any(f.group == mreview.LINE[0] for f in res.findings):
-        st.caption("Margins projected outside their past range are checked against management's guidance in "
-                   "\"Against management's guidance\" below, rather than flagged here on history alone.")
+        st.caption(tab_links("Margins projected outside their past range are checked against management's guidance in "
+                             "\"Checks Against Management's Guidance\" in the Projections tab, rather than flagged here "
+                             "on history alone."), unsafe_allow_html=True)
     for g, desc, fs in groups:
         with st.expander(f"{g} ({len(fs)})", expanded=True):
             st.caption(desc)
@@ -771,6 +797,17 @@ def guidance_readings(ups: list, sample: bool) -> tuple:
     elif sample:
         lists = [(d, guide_engine.check_reading(a, d)) for d, a in sample_guidance()]
     return lists, pending, docs
+
+
+def tenk_result(data: bytes, name: str, ups: list, sample: bool):
+    """(history, comparison, readings) as the 10-K section works them out, without showing anything; or None."""
+    readings, _, _ = tenk_readings(ups, sample)
+    if not readings:
+        return None
+    h = segs.combine(readings)
+    key = tuple(sorted((rd.document, len(rd.items)) for rd in readings))
+    res = compare_model(data, name, key, h)
+    return (h, res, readings) if not res.problems else None
 
 
 def show_tenk_section(data: bytes, name: str, ups: list, sample: bool):
@@ -926,19 +963,67 @@ def layout_table(groups: list, years: list) -> None:
                 unsafe_allow_html=True)
 
 
+def _way_cell(way: str, recommended: bool, why: str) -> str:
+    name, words = stmts.W.WAY[way]
+    inner = f"<b>{esc(name)}</b>" + ("<span class='recb'>RECOMMENDED</span>" if recommended else "")
+    if recommended:
+        inner = tip(f"<span class='g'>{inner}</span>", "Why: " + why, right=True)
+    return f"<td class='way{' rec' if recommended else ''}'>{inner}<span class='wd'>{tab_links(esc(words))}</span></td>"
+
+
+BUILD_TABS = ("Revenue build", "Cost build")
+MODEL_TABS = ("Model Check and Consolidations", "Projections", *BUILD_TABS)
+
+
+def tab_links(html_: str) -> str:
+    """'the Revenue build tab' becomes a link that opens that tab (MODEL_TAB_SCRIPT), with no reload."""
+    for t in MODEL_TABS:
+        html_ = html_.replace(f"the {t} tab", f"<a class='tablink' href='#tab-{t.replace(' ', '-')}' "
+                                              f"target='_self'>the {t} tab ↗</a>")
+    return html_
+
+
+def _your_model(g) -> str:
+    if g.kind == stmts.LEAVE:
+        return "<td class='mdl'>–</td>"
+    if g.read is None or not g.read.text:
+        return "<td class='mdl'><span class='small'>No projected years found for this row</span></td>"
+    m = re.match(r"(.*?) \(('[^']*' row \d+.*)\)$", g.read.text)
+    text = (f"{esc(m.group(1))}<span class='small'>{esc(m.group(2))}</span>" if m else esc(g.read.text))
+    mark = ("<span class='ok'> ✓</span>" if g.fit == "best" else
+            "<span class='small'>the other way: fine, the recommended one is better</span>" if g.fit == "other" and
+            g.ways.recommended == "accurate" else
+            "<span class='small'>the more detailed way: fine</span>" if g.fit == "other" else "")
+    return f"<td class='mdl'>{text}{mark}</td>"
+
+
 def howto_table(groups: list) -> None:
-    rows = "".join(f"<tr><td class='lab'>{_named(g.name, g.role)}</td><td><b>{esc(g.method)}</b></td>"
-                   f"<td>{esc(g.how)}</td></tr>" for g in groups)
-    st.markdown("<table class='ct howto'><thead><tr><th>Line in the model</th><th>How to project it</th>"
-                f"<th class='left'>In simple terms</th></tr></thead><tbody>{rows}</tbody></table>",
-                unsafe_allow_html=True)
+    """Each line's simple and more accurate way to project it (from CREDIT's models), the recommended one
+    highlighted with the reason on hover, and what the team's model does now."""
+    rows = []
+    for g in groups:
+        w = g.ways
+        if w is None:
+            continue
+        simple = _way_cell(w.simple, w.recommended == "simple", w.why)
+        accurate = (_way_cell(w.accurate, w.recommended == "accurate", w.why) if w.accurate else
+                    "<td class='one'>One way only</td>")
+        rows.append(f"<tr><td class='lab'>{_named(g.name, g.role)}</td>{simple}{accurate}{_your_model(g)}</tr>")
+    st.markdown("<table class='ct howto'><thead><tr><th>Line in the model</th><th>Simple</th>"
+                "<th>More accurate</th><th>Your model now</th></tr></thead>"
+                f"<tbody>{''.join(rows)}</tbody></table>", unsafe_allow_html=True)
 
 
-def show_statement_section(data: bytes, name: str, got) -> None:
-    st.subheader("Income statement and balance sheet: keep separate or combine")
+def show_statement_section(data: bytes, name: str, got, part: str = "layout") -> None:
+    """part "layout": which lines to keep separate or combine (Model Check and Consolidations tab); "howto": how to
+    project each line (Projections tab)."""
+    howto = part == "howto"
+    st.subheader("How to project each line" if howto else
+                 "Income statement and balance sheet: keep separate or combine")
     if got is None:
-        st.info("This needs the 10-K readings above first: the income statement and balance sheet are read from the "
-                "same 10-K files.")
+        st.info(("This needs the 10-K readings in the Model Check and Consolidations tab first" if howto else
+                 "This needs the 10-K readings above first") + ": the income statement and balance sheet are read "
+                "from the same 10-K files.")
         return
     readings = got[2]
     if not any(it.kind in segs.STATEMENT_KINDS and it.checked for rd in readings for it in rd.items):
@@ -948,6 +1033,19 @@ def show_statement_section(data: bytes, name: str, got) -> None:
     key = tuple(sorted((rd.document, len(rd.items)) for rd in readings))
     with st.spinner("Comparing the statements with the model..."):
         st_, groups = statement_layout(data, name, key, readings)
+    if howto:
+        st.caption("The ways CREDIT's models use (XPO, SM Energy and the 2026 template). Hover over RECOMMENDED for "
+                   "why. Your model now: what its formula does in its first projected year.")
+        for title, statement in (("Income statement", stmts.IS), ("Balance sheet", stmts.BS)):
+            gs = [g for g in groups if g.statement == statement]
+            if gs:
+                with st.container(border=True):
+                    judged = [g for g in gs if g.ways and g.read and g.read.text]
+                    best = sum(g.fit == "best" for g in judged)
+                    st.markdown(f"**{title}**")
+                    st.caption(f"Your model already projects {best} of {len(judged)} lines the recommended way.")
+                    howto_table(gs)
+        return
     for p in st_.problems:
         st.warning(md(p))
     todo = [g for g in groups if not g.agrees]
@@ -970,9 +1068,7 @@ def show_statement_section(data: bytes, name: str, got) -> None:
         with st.expander(f"{title} ({len(gs)} lines in the model" + (f", {n} to look at)" if n else ")"),
                          expanded=True):
             layout_table(gs, years)
-        with st.container(border=True):
-            st.markdown(f"**How to project each line of the {title.lower()}**")
-            howto_table(gs)
+    st.caption(tab_links("How to project each line is in the Projections tab."), unsafe_allow_html=True)
 
 
 SAMPLE_GUIDANCE = ROOT / "fixtures" / "guidance"
@@ -1052,11 +1148,12 @@ def verdict_table(vs: list) -> None:
 
 
 def show_guidance_section(data: bytes, name: str, got, review_res, ups: list, sample: bool) -> None:
-    st.subheader("Against management's guidance")
+    st.header("Checks Against Management's Guidance")
     st.caption("Every projection gets one verdict: in line with what management has said, more optimistic or more "
                "cautious than management, or no guidance (then it is compared with the company's own past years).")
     if got is None:
-        st.info("This needs the 10-K comparison above first: it tells the app which row of your model is which "
+        st.info("This needs the 10-K comparison in the Model Check and Consolidations tab first: it tells the app "
+                "which row of your model is which "
                 "line (revenue, costs, segment profit), so each projection is checked against the right guidance.")
         return
     h, comp = got[:2]
@@ -1114,17 +1211,64 @@ projections come from the company's history and management's guidance; change an
 segment."""
 
 
+SIMPLE_REV = ("Simple version: still volume × price, with fewer inputs: one volume per segment (e.g. pounds per day "
+              "instead of shipments per day × weight per shipment); a segment built from pieces with no volumes (e.g. "
+              "countries) grows at one rate.")
+SIMPLE_COST = ("Simple version: the big costs as in the detailed version; the lines under 3% of revenue in every year "
+               "are added into one \"Other costs (smaller items)\" line, and corporate is one line.")
+
+
 @st.cache_data(show_spinner=False)
-def segment_analysis(key: tuple, _history, _guides):
+def segment_analysis(key: tuple, _history, _guides, simple: bool = False, case: str = "base"):
     """key: the readings used. The app's starting projections (a fresh copy every time)."""
-    return sbuild.build(_history, _guides)
+    a = sbuild.build(_history, _guides, simple=simple)
+    return sbuild.downside(a) if case == "downside" else a
+
+
+@st.cache_data(show_spinner=False)
+def cost_analysis(key: tuple, _history, _guides, rsimple: bool = False, csimple: bool = False, case: str = "base"):
+    """key: the readings used. The app's starting cost build, on the starting revenue build of the same case."""
+    a = sbuild.build(_history, _guides, simple=rsimple)
+    c = cbuild.build(_history, a, _guides, simple=csimple)
+    return cbuild.downside(c, sbuild.downside(a)) if case == "downside" else c
+
+
+def _sync_case(src: str) -> None:
+    """One downside switch for both build tabs: turning it on in one turns it on in the other."""
+    ss["downside"] = ss[src]
+    for k in ("down_rev", "down_cost"):
+        ss[k] = ss[src]
+
+
+def build_switches(which: str) -> tuple:
+    """(case, simple) for a build tab, from its two switches."""
+    ss.setdefault(f"down_{which}", bool(ss.get("downside")))
+    c1, c2 = st.columns(2)
+    c1.toggle("Downside case", key=f"down_{which}", on_change=_sync_case, args=(f"down_{which}",),
+              help="A recession like the one in CREDIT's XPO model: the first year as in the base case, a three-year "
+                   "downturn sized from the company's worst year in the 10-Ks (harsher at the trough), then back to "
+                   "the base case. Turns on in both build tabs.")
+    c2.toggle("Simple version", key=f"simple_{which}",
+              help=SIMPLE_REV if which == "rev" else SIMPLE_COST)
+    return ("downside" if ss.get(f"down_{which}") else "base"), bool(ss.get(f"simple_{which}"))
+
+
+def why_numbers(s, edits: dict, case: str) -> None:
+    """Every input of a segment, year by year: why the app chose each number (years with the same reason together)."""
+    with st.expander("Why these numbers" + (" (downside case)" if case == "downside" else "")):
+        parts = []
+        for i in s.inputs:
+            items = "".join(f"<li><b>{esc(ys)}</b> ({esc(v)}): {esc(t)}</li>"
+                            for ys, v, t in sbuild.explain(i, edits.get(i.key)))
+            parts.append(f"<p class='wyh'>{esc(i.name)}</p><ul class='wy'>{items}</ul>")
+        st.markdown("".join(parts), unsafe_allow_html=True)
 
 
 def _fmt(v, unit: str, kind: str, money: str = "") -> str:
     if v is None:
         return ""
     if kind == "growth" or unit == "%":
-        return f"{v * 100:.1f}%"
+        return sbuild.pct_text(v)
     if unit == money:
         return "–" if abs(v) < 0.5 else f"{v:,.0f}"
     if abs(v) >= 100:
@@ -1169,10 +1313,10 @@ def reset_segment(tag: str) -> None:
     ss[f"sb_ver_{tag}"] = ss.get(f"sb_ver_{tag}", 0) + 1
 
 
-def segment_editor(a, s) -> dict:
+def segment_editor(a, s, prefix: str = "") -> dict:
     """The inputs of one segment, projected years only, as an editable table. Returns {input key: {year: value}} for
     the cells the user changed."""
-    tag = _seg_tag(s.name)
+    tag = prefix + _seg_tag(s.name)
     rows = {i.label(): {str(y): _show(i, i.values[y]) for y in a.projected} for i in s.inputs}
     df = pd.DataFrame.from_dict(rows, orient="index")
     cfg = {str(y): st.column_config.NumberColumn(f"{y}E", format="%.2f", step=0.1) for y in a.projected}
@@ -1210,31 +1354,46 @@ def revenue_chart(a) -> None:
     st.altair_chart(chart.properties(height=260), use_container_width=True)
 
 
-def show_segment_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -> None:
-    st.subheader("Segment analysis")
+def build_inputs(tenks: list, sample: bool, guide_ups: list, gd_sample: bool, what: str):
+    """(history, guides, guidance documents, key) for the revenue and cost builds, or None (with a message)."""
     readings, pending, _ = tenk_readings(tenks, sample)
     if not readings:
-        st.info("Upload the company's 10-Ks on the left (or tick the XPO sample) and read them in the first tab: the "
-                "segment analysis is built from them." if not pending else
-                "Read the 10-Ks through your AI chat in the first tab first: the segment analysis is built from them.")
-        return
+        st.info(f"Upload the company's 10-Ks on the left (or tick the XPO sample) and read them in the first tab: the "
+                f"{what} is built from them." if not pending else
+                f"Read the 10-Ks through your AI chat in the first tab first: the {what} is built from them.")
+        return None
     h = segs.combine(readings)
     if not [x for x in h.segments if segs._key(x) not in ("total", "corporate")]:
         st.info("The 10-Ks give no segment numbers to build from.")
-        return
+        return None
     lists, _, _ = guidance_readings(guide_ups, gd_sample)
     guides = [g for g in guide_engine.combine([items for _, items in lists]) if g.checked]
     key = tuple(sorted((rd.document, len(rd.items)) for rd in readings)) + tuple(
         sorted((d.name, len(items)) for d, items in lists))
-    a = segment_analysis(key, h, guides)
+    return h, guides, lists, key
+
+
+def show_segment_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -> None:
+    st.subheader("Revenue build")
+    got = build_inputs(tenks, sample, guide_ups, gd_sample, "revenue build")
+    if got is None:
+        return
+    h, guides, lists, key = got
+    case, simple = build_switches("rev")
+    a = segment_analysis(key, h, guides, simple, case)
     st.markdown(md(SEG_INTRO))
-    if guides:
+    if simple:
+        st.caption(SIMPLE_REV)
+    if case == "downside":
+        st.info(" ".join(a.notes))
+    elif guides:
         st.caption(f"Management's guidance used: {len(lists)} document{'s' if len(lists) != 1 else ''} read in the "
                    "first tab. " + " ".join(a.notes))
     else:
         st.caption("No guidance read yet, so the starting projections follow the history only. Add the earnings call, "
                    "investor presentation and 10-Q under 3. on the left to aim them at management's guidance. "
                    + " ".join(a.notes))
+    prefix = f"rev{case[0]}{int(simple)}"
     edits = {}
     for s in a.segments:
         with st.container(border=True):
@@ -1243,19 +1402,21 @@ def show_segment_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool
                        "over a line's name for how its projection was set and the 10-K's page and quote.")
             slot = st.empty()
             st.markdown("**Change the projections** (growth and shares in %; days as days)")
-            e = segment_editor(a, s)
-            tag = _seg_tag(s.name)
+            e = segment_editor(a, s, prefix)
+            tag = prefix + _seg_tag(s.name)
             c1, c2 = st.columns([1, 3], vertical_alignment="center")
             c1.button("Reset to the app's projections", key=f"sb_reset_{tag}", on_click=reset_segment, args=(tag,),
                       disabled=not e)
             if e:
-                c2.caption(f"{sum(len(v) for v in e.values())} input{'s' if sum(len(v) for v in e.values()) != 1 else ''}"
-                           " changed (marked in the table above).")
+                n = sum(len(v) for v in e.values())
+                c2.caption(f"{n} input{'s' if n != 1 else ''} changed (marked in the table above).")
             edits.update(e)
             sbuild.compute(a, edits)
             with slot.container():
                 build_table(a, s, edits)
+            why_numbers(s, e, case)
     sbuild.compute(a, edits)
+    ss[f"rev_edits_{case}_{int(simple)}"] = edits      # the Cost build tab works from the revenue as changed here
     st.markdown("#### All segments")
     tot = [sbuild.Row(s.name + " revenue", a.units, s.revenue, "calc") for s in a.segments]
     if any(abs(v or 0) > 1e-9 for v in a.other.values()):
@@ -1263,9 +1424,156 @@ def show_segment_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool
     tot.append(sbuild.Row("Total revenue", a.units, a.total, "total"))
     tot.append(sbuild.Row("Growth", "%", {y: a.total[y] / a.total[y - 1] - 1 for y in a.total
                                          if y - 1 in a.total and a.total[y - 1]}, "growth"))
+    if case == "downside":
+        base = segment_analysis(key, h, guides, simple, "base")
+        sbuild.compute(base, ss.get(f"rev_edits_base_{int(simple)}", {}))
+        tot.append(sbuild.Row("Base case total revenue", a.units, base.total, "calc", note="for comparison"))
     build_table(a, sbuild.Segment("All", "", "", [], rows=tot), {})
     revenue_chart(a)
-    st.caption("Costs, EBITDA and the Excel download come in the next steps.")
+    st.caption(tab_links("Costs and adjusted EBITDA are in the Cost build tab. The Excel download comes in the next "
+                         "step."), unsafe_allow_html=True)
+
+
+COST_INTRO = """Each segment's costs, **line by line as the 10-K reports them**, projected the way CREDIT's XPO model does
+it: **salaries** from wage inflation × volume growth (from the Revenue build) less a productivity gain where the
+revenue build has a volume; **the other costs as a share of the segment's revenue**; the lines that swing from year to
+year (gains on sales, pension) at their average; a part with no revenue (corporate) held flat. That gives each
+segment's **adjusted EBITDA** and **operating ratio**. **Light blue rows are inputs**: change any of them under each
+segment. Management's margin and operating ratio guidance sets the starting productivity gain."""
+
+
+def ebitda_chart(c) -> None:
+    rows = []
+    for s in c.segments:
+        for y in c.years:
+            if s.margin.get(y) is not None:
+                rows.append({"Year": f"{y}{'E' if y in c.projected else ''}", "Segment": s.name,
+                             "Margin": s.margin[y], "Kind": "Projected" if y in c.projected else "Actual"})
+    if not rows:
+        return
+    df = pd.DataFrame(rows)
+    base = alt.Chart(df).encode(
+        x=alt.X("Year:N", sort=None, title=None),
+        y=alt.Y("Margin:Q", title="Adjusted EBITDA margin", axis=alt.Axis(format=".0%")),
+        color=alt.Color("Segment:N", legend=alt.Legend(orient="top", title=None)),
+        tooltip=["Segment", "Year", alt.Tooltip("Margin:Q", format=".1%")])
+    line = base.mark_line(strokeWidth=2) + base.mark_point(filled=True, size=60).encode(
+        opacity=alt.condition(alt.datum.Kind == "Projected", alt.value(0.55), alt.value(1.0)))
+    st.altair_chart(line.properties(height=260), use_container_width=True)
+
+
+def guidance_checks(checks: list) -> None:
+    """Management's guidance for margins and the operating ratio, against the build as it stands."""
+    if not checks:
+        return
+    items = []
+    for what, v, unit, met, src in checks:
+        mark = "<span class='ok'>✓ meets it</span>" if met else "<span class='bad'>✗ misses it</span>"
+        name = tip(f"<span class='g'>{esc(what)}</span>", src)
+        items.append(f"<li>{name}: the build gives "
+                     f"<b>{v:,.1f}{esc(unit)}</b> {mark}</li>")
+    st.markdown("**Management's guidance**<ul class='gchk'>" + "".join(items) + "</ul>", unsafe_allow_html=True)
+
+
+def show_cost_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -> None:
+    st.subheader("Cost build")
+    got = build_inputs(tenks, sample, guide_ups, gd_sample, "cost build")
+    if got is None:
+        return
+    h, guides, lists, key = got
+    case, csimple = build_switches("cost")
+    rsimple = bool(ss.get("simple_rev"))
+    a = segment_analysis(key, h, guides, rsimple, case)
+    rev_edits = ss.get(f"rev_edits_{case}_{int(rsimple)}", {})
+    sbuild.compute(a, rev_edits)
+    c = cost_analysis(key, h, guides, rsimple, csimple, case)
+    if not c.segments:
+        st.info("The 10-Ks give no costs by segment, so there is nothing to build from: project costs as a share of "
+                "revenue (see How to project each line in the Projections tab).")
+        return
+    st.markdown(md(COST_INTRO))
+    if csimple:
+        st.caption(SIMPLE_COST)
+    if case == "downside":
+        st.info(" ".join(c.notes))
+    else:
+        st.caption((f"Management's guidance used: {len(lists)} document{'s' if len(lists) != 1 else ''} read in the "
+                    "first tab. " + " ".join(c.notes)) if guides else
+                   "No guidance read yet, so the starting projections follow the history only. Add the earnings call, "
+                   "investor presentation and 10-Q under 3. on the left to aim them at management's guidance.")
+    st.caption(tab_links(f"Revenue: the {'simple' if rsimple else 'detailed'} {case} case from the Revenue build tab"
+                         + (", as you changed it." if rev_edits else ".")), unsafe_allow_html=True)
+    prefix = f"cost{case[0]}{int(rsimple)}{int(csimple)}"
+    edits = {}
+    for s in c.segments:
+        with st.container(border=True):
+            st.markdown(f"#### {esc(s.name)}")
+            st.caption(f"{s.how} Hover over a line's name for how its projection was set and the 10-K's page and "
+                       "quote.")
+            slot = st.empty()
+            st.markdown(f"**Change the projections** (shares and rates in %; amounts in {esc(c.units)})")
+            e = segment_editor(c, s, prefix=prefix)
+            tag = prefix + _seg_tag(s.name)
+            c1, c2 = st.columns([1, 3], vertical_alignment="center")
+            c1.button("Reset to the app's projections", key=f"cb_reset_{tag}", on_click=reset_segment, args=(tag,),
+                      disabled=not e)
+            if e:
+                n = sum(len(v) for v in e.values())
+                c2.caption(f"{n} input{'s' if n != 1 else ''} changed (marked in the table above).")
+            edits.update(e)
+            cbuild.compute(c, a, edits)
+            with slot.container():
+                build_table(c, s, edits)
+            why_numbers(s, e, case)
+    cbuild.compute(c, a, edits)
+    ss[f"cost_edits_{case}_{int(rsimple)}{int(csimple)}"] = edits
+    st.markdown("#### All segments")
+    st.caption("The cost lines for the whole company, the lines of the income statement they feed: "
+               + ("the 10-K's totals for actual years, the segments added up for projected years." if not csimple else
+                  "the segments added up."))
+    items = list(dict.fromkeys(k for s in c.segments for k in s.costs))
+    tot = [sbuild.Row("Total revenue", c.units, a.total, "calc", note="from the Revenue build tab")]
+    tot += [sbuild.Row(item, c.units, c.total(item), "calc", source=c.source(item)) for item in items]
+    ebitda = c.total("Adjusted EBITDA")
+    tot.append(sbuild.Row("Adjusted EBITDA", c.units, ebitda, "total", source=c.source("Adjusted EBITDA")))
+    tot.append(sbuild.Row("Adjusted EBITDA margin", "%", {y: ebitda[y] / a.total[y] for y in ebitda
+                                                          if a.total.get(y)}, "calc"))
+    if case == "downside":
+        base_a = segment_analysis(key, h, guides, rsimple, "base")
+        sbuild.compute(base_a, ss.get(f"rev_edits_base_{int(rsimple)}", {}))
+        base_c = cost_analysis(key, h, guides, rsimple, csimple, "base")
+        cbuild.compute(base_c, base_a, ss.get(f"cost_edits_base_{int(rsimple)}{int(csimple)}", {}))
+        tot.append(sbuild.Row("Base case adjusted EBITDA", c.units, base_c.total("Adjusted EBITDA"), "calc",
+                              note="for comparison"))
+    build_table(c, sbuild.Segment("All", "", "", [], rows=tot), {})
+    if case == "downside" and guides:
+        st.caption("The downside is not meant to meet management's guidance: the list shows how far below it falls.")
+    guidance_checks(cbuild.check(c, guides))
+    ebitda_chart(c)
+
+
+MODEL_TAB_SCRIPT = """
+<script>
+// A link like <a class='tablink' href='#tab-Revenue-build'> opens that tab of the modeling function and scrolls to
+// its top. It clicks the tab itself, so nothing reloads and nothing typed is lost.
+const doc = window.parent.document;
+if (!doc.body.dataset.cwTabLinks) {
+  doc.body.dataset.cwTabLinks = '1';
+  doc.addEventListener('click', (e) => {
+    const a = e.target.closest('a.tablink');
+    if (!a) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const want = decodeURIComponent(a.getAttribute('href').replace('#tab-', '')).replace(/-/g, ' ');
+    const tab = [...doc.querySelectorAll('.st-key-model_tabs [role="tab"]')].find(b => b.innerText.trim() === want);
+    if (!tab) return;
+    tab.click();
+    const box = doc.querySelector('.st-key-model_tabs');
+    if (box) box.scrollIntoView({block: 'start'});
+  }, true);
+}
+</script>
+"""
 
 
 def show_modeling_function() -> None:
@@ -1300,26 +1608,35 @@ def show_modeling_function() -> None:
         st.info("Upload your model on the left to see the suggestions, or the company's 10-Ks for the segment "
                 "analysis.")
         return
-    check_tab, seg_tab = st.tabs(["Check the model against the 10-Ks", "Segment analysis"])
-    with seg_tab:
+    with st.container(key="model_tabs"):
+        check_tab, proj_tab, rev_tab, cost_tab = st.tabs(
+            list(MODEL_TABS))
+    with st.container(key="model_tab_script"):
+        st.iframe(MODEL_TAB_SCRIPT, height=1)
+    with rev_tab:
         show_segment_tab(tenks or [], bool(ss.get("seg_sample")), guides or [], bool(ss.get("gd_sample")))
+    with cost_tab:
+        show_cost_tab(tenks or [], bool(ss.get("seg_sample")), guides or [], bool(ss.get("gd_sample")))
+    if data is None:
+        for tab in (check_tab, proj_tab):
+            with tab:
+                st.info("Upload your model on the left to check it. The revenue and cost builds (the last two tabs) "
+                        "need only the 10-Ks.")
+        return
+    with st.spinner("Checking the model..."):
+        res = review_model(data, name)
     with check_tab:
-        if data is None:
-            st.info("Upload your model on the left to check it against the 10-Ks. The segment analysis (next tab) "
-                    "needs only the 10-Ks.")
-            return
-        with st.spinner("Checking the model..."):
-            res = review_model(data, name)
         show_findings(res)                    # errors in the model first
         st.divider()
         got = show_tenk_section(data, name, tenks or [], bool(ss.get("seg_sample")))
         st.divider()
-        show_statement_section(data, name, got)
-        st.divider()
-        st.header("More checks")
-        show_guidance_section(data, name, got, res, guides or [], bool(ss.get("gd_sample")))
+        show_statement_section(data, name, got, "layout")
         with st.expander("What this function checks"):
             st.markdown(MODEL_PURPOSE)
+    with proj_tab:
+        show_statement_section(data, name, got, "howto")
+        st.divider()
+        show_guidance_section(data, name, got, res, guides or [], bool(ss.get("gd_sample")))
 
 
 INTRO = ROOT / "assets" / "intro.html"
