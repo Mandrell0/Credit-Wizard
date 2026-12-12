@@ -76,7 +76,7 @@ slides at the end of the deck (each item: the slide, what to check, why).
 ## Steps (one at a time, check in after each)
 1. (BUILT 2026-12-12: engine/deck_formats.py, engine/deck_catalog.py, tests/test_deck_formats.py) Formats: copy the two decks into templates/; map every shape of every slide; prove it by rebuilding each deck
    with its own text (it must come out the same); Format 1 widened to the full slide.
-2. Choice A, Credit Wizard slides only, in Format 1 or 2, exact; the segment slides added. The bond function gets
+2. (BUILT 2026-12-12: engine/deck_cw.py, the Slides tab in app.py, tests/test_deck_cw.py) Choice A, Credit Wizard slides only, in Format 1 or 2, exact; the segment slides added. The bond function gets
    the 10-K and guidance uploads (optional, for the segment slides; readings are shared with the modeling function).
 3. Choice B, the full deck: every slide in the chosen format, the app's numbers filled in, the user's slides as
    boxes and slots, Credit Wizard slides placed, the To verify list (screen and appendix).
@@ -104,3 +104,24 @@ directions in steps."
   only their title, logo, rules and page number.
 - Many charts in both decks are drawn with shapes (bars, labels), not chart objects (e.g. XPO slides 4, 5, 11, 21;
   SM slides 16, 31). Step 3 must redraw those from the app's numbers.
+
+## Step 2 notes (built 2026-12-12)
+- engine/deck_cw.py builds every slide from copies of the format's own slides: the frame slide (title, lines,
+  logos, page number), its tables (header, body and total rows copied from the deck's own table), its number tiles,
+  chart and commentary boxes ("Key Takeaways": Format 1 a side panel, Format 2 a bar with boxes).
+- Each section is fitted on one slide where it can: the commentary gets smaller first, then the chart, then the
+  table (down to 9pt). Otherwise the table carries on to "(continued)" slides with its headings repeated, and
+  commentary with no room gets a slide of its own. Narrow tables have the commentary beside them, wide ones under.
+- Charts take the new numbers on their own scale (old fixed axis limits, steps, labels and % formats removed).
+- Title slide: company, bond and date filled in; Recommendation, Sector, Industry and Deal Team left "[fill in]";
+  the old company logo replaced by a dashed "Paste the company logo here" box.
+- A check after every build: nothing off the slide or over the footer (shown as "Format check").
+- Revenue and Cost builds as sections (engine/deck_cw.segment_sections): all segments and each segment, the reasons
+  for each input as commentary; downside versions and the cost of each segment are there to tick. The bond
+  function's Slides tab has its own optional 10-K and guidance uploads; readings are shared with the modeling
+  function, and edits made in the build tabs during the visit are used.
+- The Slides tab: numbered directions (6 steps), "What to make" (the full presentation marked as the next step),
+  the format (Format 1, Format 2, or an uploaded format on the older engine), and a progress bar with a time
+  estimate (a deck takes about 1 second).
+- Checked by rendering both formats through PowerPoint (title, results and build slides).
+

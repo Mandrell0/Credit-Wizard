@@ -123,6 +123,15 @@ An "Ask a question" box: the app bundles the question with the model and the fil
 into your AI chat (free). The answer comes back with pages and quotes. A chat built into the app would need a
 paid API key, so not now.
 
+**BUILT 2026-12-12** (the "Ask a question" tab, last of the model tabs; `engine/ask.py`, `tests/test_ask.py`):
+- The file holds the AI's instructions (take your time, use only this file, a source for every point), the
+  question, the whole model (every tab, value then formula; a very long tab keeps its first rows and the rows that
+  match the question) and the filing pages that mention the question's words (10-Ks and guidance documents).
+- Each point of the reply is checked: a quote must be on the page it names, a model value must match its cell.
+  Points that fail are marked, and the app writes the message to send back so the AI corrects them.
+- A reply to a different question, the app's own file pasted back, or a cut-off reply each get a plain message.
+- Earlier answers stay in a drop-down for the session.
+
 ## Tests
 
 - Each check in step b on a small made-up workbook, and on the two example models (the cases in section 0).

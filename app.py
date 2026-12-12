@@ -92,9 +92,12 @@ from engine import statements as stmts
 from engine import line_help
 from engine import segment_build as sbuild
 from engine import cost_build as cbuild
+from engine import ask as ask_engine
 from engine import assumptions as assume
 from engine import slide_wishes as wishes
 from engine import slides as deck
+from engine import deck_cw
+from engine import deck_formats as deck_fmt
 from engine import share
 from engine import bonds
 from engine import commentary as cm
@@ -321,6 +324,10 @@ a.more {font-size:.85rem; white-space:nowrap}
 .ct.howto td.one {opacity:.55; font-style:italic}
 .ct.howto td.mdl .ok {color:#1a7f37; font-weight:700}
 .wyh {font-weight:600; margin:.6em 0 .1em} ul.wy {margin:0 0 .4em; font-size:.9em} ul.wy li {margin:.1em 0}
+.ask-ans {border-left:4px solid #861F41; background:#faf6f7; padding:.7em 1em; margin:.3em 0 .8em; font-size:1.02em}
+ul.askp {margin:.2em 0 .6em; padding-left:1.2em} ul.askp li {margin:.35em 0}
+ul.askp .src {color:#555; font-size:.88em} ul.askp .ok {color:#1a7f37; font-weight:600}
+ul.askp .warn {color:#b26a00; font-weight:600} ul.askp .bad {color:#c62828; font-weight:600}
 .gchk .ok {color:#1a7f37; font-weight:600} .gchk .bad {color:#c62828; font-weight:600}
 .ct.howto td.mdl .small {display:block; font-size:.8em; opacity:.7; margin-top:2px}
 .ct.build {width:100%} .ct.build td.lab {min-width:260px}
@@ -601,9 +608,11 @@ a suggested fix. **It only reads your model; it never changes it.**
 3. **The assumptions** (ready): every projection against management's guidance from the earnings call, the
    investor presentation and the 10-Q (in line, more optimistic, more cautious, or no guidance), each with the
    page and quote.
-4. **Ask a question** about your model or the filings, answered through your AI chat (free)."""
+4. **Ask a question** (ready): about your model or the filings, answered through your AI chat (free), each point
+   with the page and quote or the model cell it comes from, checked by the app."""
 
-MODEL_NEEDS = """**Coming later:** an "Ask a question" box about your model or the filings."""
+MODEL_NEEDS = """**Ask a question** (last tab): about your model or the filings, answered through your AI chat
+(free), each point checked against its page or cell."""
 
 
 @st.cache_data(show_spinner=False)
@@ -972,7 +981,7 @@ def _way_cell(way: str, recommended: bool, why: str) -> str:
 
 
 BUILD_TABS = ("Revenue build", "Cost build")
-MODEL_TABS = ("Model Check and Consolidations", "Projections", *BUILD_TABS)
+MODEL_TABS = ("Model Check and Consolidations", "Projections", *BUILD_TABS, "Ask a question")
 
 
 def tab_links(html_: str) -> str:
@@ -1264,16 +1273,7 @@ def why_numbers(s, edits: dict, case: str) -> None:
         st.markdown("".join(parts), unsafe_allow_html=True)
 
 
-def _fmt(v, unit: str, kind: str, money: str = "") -> str:
-    if v is None:
-        return ""
-    if kind == "growth" or unit == "%":
-        return sbuild.pct_text(v)
-    if unit == money:
-        return "–" if abs(v) < 0.5 else f"{v:,.0f}"
-    if abs(v) >= 100:
-        return f"{v:,.0f}"
-    return f"{v:,.2f}"
+_fmt = sbuild.cell_text
 
 
 def build_table(a, s, edits: dict) -> None:
@@ -1286,9 +1286,7 @@ def build_table(a, s, edits: dict) -> None:
         i = by.get(r.input_key)
         hover = (i.why if i else "") + (f" 10-K: {r.source}" if r.source else "")
         name = tip(f"<span class='g'>{esc(r.name)}</span>", hover) if hover.strip() else esc(r.name)
-        first = (r.unit or "").lower().split(" ")[0].strip("()$")
-        unit = ("" if r.unit in ("%", a.units) or not r.unit or (first and first in r.name.lower())
-                else f" ({esc(r.unit)})")
+        unit = esc(sbuild.unit_label(r, a.units))
         note_ = f"<span class='nt'>{esc(r.note)}</span>" if r.note else ""
         cells = "".join(f"<td>{_fmt(r.values.get(y), r.unit, r.kind, a.units)}</td>" for y in a.actual)
         for y in a.projected:
@@ -1552,6 +1550,130 @@ def show_cost_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -
     ebitda_chart(c)
 
 
+ASK_STEPS = """Ask anything about your model or the company's filings. The answer comes from your own AI chat (free),
+and the app checks every point before showing it.
+
+1. **Type your question** below.
+2. **Download the file**: your question, your whole model and the pages of the filings that matter most to it.
+3. **Attach it in a new conversation** with your AI (Claude preferred) and send the message shown. Let it take as
+   long as it needs.
+4. **Paste the AI's reply** (it starts with {) and press **Check the answer**. Every quote is looked up on its page
+   and every model cell is read, so you can see which points are backed up."""
+
+ASK_TOKEN_WARNING = 120_000      # above this a free AI plan may not take the file in one go
+
+
+@st.cache_data(show_spinner=False, max_entries=20)
+def ask_bundle(question: str, key: tuple, _model, _docs):
+    """key: the question, the model and the documents (so a change makes a new file)."""
+    return ask_engine.bundle(question, _model, _docs)
+
+
+def ask_documents(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -> list:
+    """The read filings the question can draw on: the 10-Ks and the guidance documents (uploaded or the samples)."""
+    docs = []
+    if tenks:
+        docs += [read_tenk(u.getvalue(), u.name) for u in tenks]
+    elif sample:
+        docs += [d for d, _ in sample_tenks()]
+    if guide_ups:
+        docs += [read_tenk(u.getvalue(), u.name) for u in guide_ups]
+    elif gd_sample:
+        docs += [d for d, _ in sample_guidance()]
+    return docs
+
+
+def check_ask_reply(question: str, model, docs: list) -> None:
+    try:
+        ans = ask_engine.check_reply(ss.get("ask_reply", ""), question, docs, model)
+    except ask_engine.ReplyError as e:
+        ss["ask_error"] = (e.problems, e.message)
+        return
+    ss.pop("ask_error", None)
+    hist = [h for h in ss.get("ask_history", []) if not ask_engine.same_question(h.question, ans.question)]
+    ss["ask_history"] = [ans] + hist
+
+
+def show_answer(ans) -> None:
+    st.markdown(f"<div class='ask-ans'>{esc(ans.answer)}</div>", unsafe_allow_html=True)
+    marks = {docs_engine.FOUND: ("ok", "✓ quote found on the page"), "cell matches": ("ok", "✓ the cell holds this"),
+             docs_engine.OTHER_PAGE: ("warn", "⚠ quote on another page")}
+    items = []
+    for p in ans.points:
+        cls, label = marks.get(p.status, ("bad", "✗ not backed up"))
+        src = tip(f"<span class='g'>{esc(p.where)}</span>", (f'"{p.quote}"' if p.quote else "") +
+                  (f" {p.note}" if p.note else ""))
+        items.append(f"<li>{esc(p.text)} <span class='src'>({src})</span> <span class='{cls}'>{label}</span></li>")
+    if items:
+        st.markdown(f"**Why** ({ans.checked} of {len(ans.points)} points backed up; hover over a source for its "
+                    f"quote)<ul class='askp'>{''.join(items)}</ul>", unsafe_allow_html=True)
+    if ans.not_answered:
+        st.caption("Not in the material: " + ans.not_answered)
+    fix = ask_engine.fix_message(ans)
+    if fix:
+        st.warning("Some points could not be checked. Send this in the same conversation, then paste the new reply:")
+        st.code(fix, language=None, wrap_lines=True)
+
+
+def show_ask_tab(data, name, tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -> None:
+    st.subheader("Ask a question")
+    st.markdown(md(ASK_STEPS))
+    model = (data, name) if data is not None else None
+    docs = ask_documents(tenks, sample, guide_ups, gd_sample)
+    if model is None and not docs:
+        st.info("Upload your model or the company's filings on the left first.")
+        return
+    have = ([f"your model ({name})"] if model else []) + [d.name for d in docs]
+    st.caption("Can draw on: " + "; ".join(have) + ".")
+    question = st.text_area("(1) Your question", key="ask_q", height=90,
+                            placeholder="e.g. Why does the model project the LTL operating ratio to improve, and "
+                                        "what did management guide for it?").strip()
+    if not question:
+        return
+    key = (question, zlib.crc32(data) if data is not None else 0, tuple(d.fingerprint for d in docs))
+    with st.spinner("Putting the file together..."):
+        text, summ = ask_bundle(question, key, model, docs)
+    c1, c2 = st.columns([1, 2])
+    c1.download_button("(2) Download the file for your AI", text, key="ask_dl", mime="text/plain",
+                       file_name="question_for_ai.txt", type="primary")
+    pages = sum(len(v) for v in summ["pages"].values())
+    c1.caption(f"About {summ['tokens']:,} tokens: " + ("the model and " if model else "")
+               + f"{pages} page{'s' if pages != 1 else ''} of the filings that mention your question's words.")
+    with c2.expander("What is in the file"):
+        if summ["model"]:
+            st.markdown(f"- **{esc(summ['model'])}**: every tab"
+                        + ("; " + "; ".join(summ["model_notes"]) if summ["model_notes"] else ", in full"))
+        for dn, nums in summ["pages"].items():
+            st.markdown(f"- **{esc(dn)}**: pages {docs_engine._ranges(nums).replace('pages ', '').replace('page ', '')}")
+        if not summ["pages"]:
+            st.markdown("- No filing page mentions the question's words, so only the model is included.")
+    if summ["tokens"] > ASK_TOKEN_WARNING:
+        st.warning("The file is long for a free AI plan. If the AI says it is too long, ask a narrower question.")
+    st.markdown("**(3) The message to send with the file**")
+    st.code(ask_engine.PASTE_MESSAGE, language=None, wrap_lines=True)
+    st.text_area("(4) Paste the AI's reply here", key="ask_reply", height=120,
+                 placeholder='The reply starts with {"question": ...')
+    st.button("Check the answer", key="ask_check", on_click=check_ask_reply, args=(question, model, docs),
+              disabled=not (ss.get("ask_reply") or "").strip())
+    if ss.get("ask_error"):
+        problems, fix = ss["ask_error"]
+        st.error(md("The reply could not be used yet:\n\n" + "\n".join(f"- {x}" for x in problems)))
+        if fix:
+            st.caption("Send this in the same conversation, then paste the new reply:")
+            st.code(fix, language=None, wrap_lines=True)
+    hist = ss.get("ask_history", [])
+    current = next((h for h in hist if ask_engine.same_question(h.question, question)), None)
+    if current:
+        st.markdown("#### The answer")
+        show_answer(current)
+    older = [h for h in hist if h is not current]
+    if older:
+        with st.expander(f"Earlier questions ({len(older)})"):
+            for h in older:
+                st.markdown(f"**{esc(h.question)}**")
+                show_answer(h)
+
+
 MODEL_TAB_SCRIPT = """
 <script>
 // A link like <a class='tablink' href='#tab-Revenue-build'> opens that tab of the modeling function and scrolls to
@@ -1609,7 +1731,7 @@ def show_modeling_function() -> None:
                 "analysis.")
         return
     with st.container(key="model_tabs"):
-        check_tab, proj_tab, rev_tab, cost_tab = st.tabs(
+        check_tab, proj_tab, rev_tab, cost_tab, ask_tab = st.tabs(
             list(MODEL_TABS))
     with st.container(key="model_tab_script"):
         st.iframe(MODEL_TAB_SCRIPT, height=1)
@@ -1617,11 +1739,13 @@ def show_modeling_function() -> None:
         show_segment_tab(tenks or [], bool(ss.get("seg_sample")), guides or [], bool(ss.get("gd_sample")))
     with cost_tab:
         show_cost_tab(tenks or [], bool(ss.get("seg_sample")), guides or [], bool(ss.get("gd_sample")))
+    with ask_tab:
+        show_ask_tab(data, name, tenks or [], bool(ss.get("seg_sample")), guides or [], bool(ss.get("gd_sample")))
     if data is None:
         for tab in (check_tab, proj_tab):
             with tab:
-                st.info("Upload your model on the left to check it. The revenue and cost builds (the last two tabs) "
-                        "need only the 10-Ks.")
+                st.info("Upload your model on the left to check it. The Revenue build and Cost build tabs need "
+                        "only the 10-Ks.")
         return
     with st.spinner("Checking the model..."):
         res = review_model(data, name)
@@ -4385,24 +4509,101 @@ DETAIL_HELP = ("Full detail: the tables and number cards as on the Results tab. 
                "of each line, with its main number (LTM where there is one).")
 
 
-def slide_template_bytes() -> tuple:
-    """(template bytes, label). The person's own format if they uploaded one, else the CREDIT standard."""
-    fmt = st.radio("Slide format", ["Standard format", "Upload my own format (.pptx)"], key="slide_fmt",
-                   horizontal=True)
-    st.caption("The app copies the format's logo, lines, background, fonts, colours (also the ones set in its "
-               "theme and master), title, subtitle, 'Source:' footer, page numbers, table style and chart colours. "
-               "Its title slide is reused with your company, bond and date; its other slides are not copied. "
-               "Text is always kept readable: dark on light colours, light on dark ones.")
-    if fmt.startswith("Upload"):
-        up = st.file_uploader("Your slide format (.pptx)", type=["pptx"], key="slide_tpl",
-                              help="Any deck in your format, ideally with a few normal content slides and a "
-                                   "table. A .potx template: open it in PowerPoint and save it as .pptx first.")
-        if up is not None:
-            return up.getvalue(), up.name
-        st.info("Upload a .pptx to use your own format. Until then the standard format is used.")
-    if not SLIDE_TEMPLATE.exists():
-        return None, ""
-    return SLIDE_TEMPLATE.read_bytes(), "Standard format"
+SLIDE_FORMATS = {"Format 1: the XPO deck": "1", "Format 2: the SM Energy deck": "2",
+                 "My own format (upload a .pptx)": None}
+SLIDE_CHOICES = ["Only the Credit Wizard slides", "The full presentation"]
+
+SLIDE_STEPS = """**How to make the slides**
+
+1. **Choose what to make**: only the Credit Wizard slides, or the full presentation.
+2. **Choose the format**: Format 1 is CREDIT's XPO deck, Format 2 its SM Energy deck. The slides are copies of that
+   deck's own slides, so the fonts, colours, tables, boxes and spacing are the same (Format 1 uses the full width of
+   the slide).
+3. **Add the Revenue and Cost build slides** (optional): upload the company's 10-Ks, and management's guidance if you
+   have it, below. Each document is read once through your AI chat and saved; the same readings are used in the
+   "Analyze and improve the model" function.
+4. **Tick the slides you want**: choose how much detail each one shows and whether it gets commentary.
+5. **Press "Make the slides"**: a wheel shows while they are made, with about how long it takes. Then download
+   them.
+6. **Finish them in PowerPoint**: fill in the boxes marked [fill in] on the title slide and paste the company's logo
+   where the dashed box says so."""
+
+
+def slide_format() -> tuple:
+    """(format "1" or "2", None, label) for CREDIT's formats, or (None, template bytes, label) for an uploaded one;
+    (None, None, "") when nothing can be used."""
+    choice = st.radio("Slide format", list(SLIDE_FORMATS), key="slide_fmt", horizontal=True)
+    fmt = SLIDE_FORMATS[choice]
+    if fmt:
+        deck_name = deck_fmt.FORMATS[fmt].name.split("(")[-1].rstrip(")")        # "the XPO deck"
+        st.caption(f"Made from copies of {deck_name}'s own slides"
+                   + (", spread to the full width of the slide." if deck_fmt.FORMATS[fmt].widen else "."))
+        return fmt, None, choice
+    up = st.file_uploader("Your slide format (.pptx)", type=["pptx"], key="slide_tpl",
+                          help="Any deck in your format, ideally with a few normal content slides and a table. A "
+                               ".potx template: open it in PowerPoint and save it as .pptx first.")
+    st.caption("The app copies the format's logo, lines, background, fonts, colours, title, subtitle, 'Source:' "
+               "footer, page numbers, table style and chart colours, and reuses its title slide.")
+    if up is not None:
+        return None, up.getvalue(), up.name
+    st.info("Upload a .pptx to use your own format.")
+    return None, None, ""
+
+
+SLIDE_BUILD_HELP = ("The Revenue build and Cost build slides come from the 10-Ks (five years of segment numbers) and, "
+                    "when read, management's guidance, the same way as the build tabs of the \"Analyze and improve "
+                    "the model\" function. Changes made in those tabs during this visit are used.")
+
+
+def slide_build_sections() -> list:
+    """The Revenue build and Cost build as slide sections, from the 10-Ks and guidance read so far ([] if none)."""
+    sample_ok = bool(ss.get("use_samples"))
+    with st.expander("3. Add the Revenue and Cost build slides (optional)",
+                     expanded=bool(ss.get("slide_seg_upload") or ss.get("slide_seg_sample"))):
+        st.caption(SLIDE_BUILD_HELP)
+        c1, c2 = st.columns(2)
+        tenks = c1.file_uploader("The company's 10-Ks (.pdf)", type=["pdf"], accept_multiple_files=True,
+                                 key="slide_seg_upload", help="The latest 10-K and the one from two years earlier "
+                                                              "give five years.")
+        guides = c2.file_uploader("Management's guidance (.pdf, optional): earnings call, investor presentation, 10-Q",
+                                  type=["pdf"], accept_multiple_files=True, key="slide_gd_upload")
+        sample = gd_sample = False
+        if sample_ok:
+            sample = c1.checkbox("Use the XPO sample 10-Ks (2025 and 2023)", key="slide_seg_sample",
+                                 disabled=bool(tenks))
+            gd_sample = c2.checkbox("Use the XPO sample guidance (Q3 2026)", key="slide_gd_sample",
+                                    disabled=bool(guides))
+        if not tenks and not sample:
+            return []
+        readings, pending, _ = tenk_readings(tenks or [], sample)
+        if pending:
+            show_tenk_paste(pending)
+        lists, g_pending, _ = guidance_readings(guides or [], gd_sample)
+        if g_pending:
+            show_guide_paste(g_pending)
+        if not readings:
+            return []
+        h = segs.combine(readings)
+        if not [x for x in h.segments if segs._key(x) not in ("total", "corporate")]:
+            st.info("The 10-Ks give no segment numbers, so there are no build slides.")
+            return []
+        g = [x for x in guide_engine.combine([items for _, items in lists]) if x.checked]
+        key = tuple(sorted((rd.document, len(rd.items)) for rd in readings)) + tuple(
+            sorted((d.name, len(items)) for d, items in lists))
+        rsimple, csimple = bool(ss.get("simple_rev")), bool(ss.get("simple_cost"))
+        out = []
+        for case in ("base", "downside"):
+            a = segment_analysis(key, h, g, rsimple, case)
+            r_ed = ss.get(f"rev_edits_{case}_{int(rsimple)}", {})
+            sbuild.compute(a, r_ed)
+            c = cost_analysis(key, h, g, rsimple, csimple, case)
+            c_ed = ss.get(f"cost_edits_{case}_{int(rsimple)}{int(csimple)}", {})
+            if c.segments:
+                cbuild.compute(c, a, c_ed)
+            out += deck_cw.segment_sections(a, c if c.segments else None, r_ed, c_ed, case)
+        st.caption(f"{len(out)} build slides added to the list below ({sum(s.default for s in out)} ticked: the "
+                   "downside versions and the cost of each segment are there to tick).")
+        return out
 
 
 COMMENTARY_HELP = ("Commentary: the app writes 4-5 short bullets for each slide from the numbers, following the "
@@ -4453,23 +4654,31 @@ def slide_wishes_box(secs: list, company: str, bond: str):
 
 def show_slides_tab(tables: list, notes: dict, charts: dict, company: str, bond: str) -> None:
     st.subheader("Make slides from the results")
-    note("Tick the results you want as slides, choose how much detail each one shows, then press 'Make the "
-         "slides'. Long tables carry on to a second slide by themselves.", small=True)
-    data, label = slide_template_bytes()
-    if data is None:
-        st.error("The standard format file is missing (templates/credit_slide_template.pptx). "
-                 "Upload your own format instead.")
-        return
-    try:
-        style = deck.read_template(data)
-    except Exception as e:                       # a damaged or unusual file: say so and stop here
-        st.error(md(f"Could not read '{label}' as a PowerPoint file ({type(e).__name__}). "
-                    "Try saving it again from PowerPoint as .pptx."))
-        return
-    with st.expander(f"What the app took from '{label}'"):
-        bullets(style.found)
+    st.markdown(md(SLIDE_STEPS))
+    what = st.radio("1. What to make", SLIDE_CHOICES, key="slide_what", horizontal=True,
+                    captions=["The results as slides, in the format you choose.",
+                              "Every slide of the format's deck, filled in for this company (the next step of the "
+                              "build)."])
+    if what == SLIDE_CHOICES[1]:
+        st.info("The full presentation is being built (the next step). For now the app makes the Credit Wizard "
+                "slides only.")
+    st.markdown("**2. The format**")
+    fmt, own, label = slide_format()
+    style = None
+    if fmt is None:
+        if own is None:
+            return
+        try:
+            style = deck.read_template(own)
+        except Exception as e:                   # a damaged or unusual file: say so and stop here
+            st.error(md(f"Could not read '{label}' as a PowerPoint file ({type(e).__name__}). "
+                        "Try saving it again from PowerPoint as .pptx."))
+            return
+        with st.expander(f"What the app took from '{label}'"):
+            bullets(style.found)
 
-    secs = deck.sections(tables, notes, charts)
+    secs = deck.sections(tables, notes, charts) + slide_build_sections()
+    st.markdown("**4. The slides**")
     rows = [{"Include": True, "Detail": deck.FULL, "Commentary": False,
              "Slide": deck.TITLE_SLIDE + f": {company}"}]
     rows += [{"Include": s.default, "Detail": deck.FULL, "Commentary": bool(s.commentary or s.row_commentary),
@@ -4486,8 +4695,8 @@ def show_slides_tab(tables: list, notes: dict, charts: dict, company: str, bond:
                                    "style of the pitch guide. Unticked by default where there is nothing to "
                                    "say (e.g. the title slide)."),
             "Slide": st.column_config.TextColumn("Slide", width="large", pinned=True,
-                                                 help="One section of the Results tab. Scenario tables "
-                                                      "show the scenario in brackets."),
+                                                 help="One section of the Results tab, or of the Revenue and Cost "
+                                                      "builds. Scenario tables show the scenario in brackets."),
             "Detail": st.column_config.SelectboxColumn("Detail", options=deck.DETAILS, required=True,
                                                        help=DETAIL_HELP)})
     st.caption(DETAIL_HELP)
@@ -4505,18 +4714,28 @@ def show_slides_tab(tables: list, notes: dict, charts: dict, company: str, bond:
     else:
         st.caption(f"{len(requests)} slide{'s' if len(requests) != 1 else ''} ticked "
                    "(long sections may add a continuation slide).")
-    if st.button("Make the slides", type="primary", disabled=not requests, key="make_slides"):
+    if st.button("5. Make the slides", type="primary", disabled=not requests, key="make_slides"):
         when = dt.date.today().strftime("%B %Y")
         palette = {k: (v[0], v[1]) for k, v in PALETTE.items()}
+        secs_needed = deck_cw.estimate_seconds(requests)
+        bar = st.progress(0.0, text=f"Making {len(requests)} slides: about {secs_needed} seconds.")
+
+        def progress(done: int, total: int) -> None:
+            bar.progress(done / total, text=f"Made {done} of {total} slides (about {secs_needed} seconds in all).")
         try:
             report = []
-            ss.slides_bytes = deck.build_deck(data, style, requests, palette, company, bond, when, report)
-            ss.slides_name = f"{slug(company)}_slides.pptx"
+            with st.spinner(f"Making the slides: about {secs_needed} seconds..."):
+                if fmt:
+                    ss.slides_bytes = deck_cw.build(fmt, requests, palette, company, bond, when, progress, report)
+                else:
+                    ss.slides_bytes = deck.build_deck(own, style, requests, palette, company, bond, when, report)
+            ss.slides_name = f"{slug(company)}_slides" + (f"_format{fmt}" if fmt else "") + ".pptx"
             ss.slides_report = report
         except Exception as e:
             ss.pop("slides_bytes", None)
             ss.pop("slides_report", None)
             st.error(md(f"The slides could not be made ({type(e).__name__}: {e})."))
+        bar.empty()
     if ss.get("slides_bytes"):
         st.download_button("Download the slides (.pptx)", data=ss.slides_bytes, key="slides_download",
                            file_name=ss.get("slides_name", "slides.pptx"),
@@ -4735,6 +4954,10 @@ def _exports():
              "terms with their sources.")
 
 run_section("The download buttons", _exports)
+
+if os.environ.get("CREDIT_DUMP_EXPORT"):        # tests only: the recorded results, for the slide tests
+    Path(os.environ["CREDIT_DUMP_EXPORT"]).write_text(json.dumps(
+        {k: EXPORT[k] for k in ("tables", "notes", "charts")}, default=str, indent=1), encoding="utf-8")
 
 with tab_slides:
     run_section("Slides", lambda: show_slides_tab(list(EXPORT["tables"]), dict(EXPORT["notes"]), dict(EXPORT["charts"]), base_terms.get("company") or "Company", bond_title(base_terms)

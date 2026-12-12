@@ -440,6 +440,7 @@ def duplicate_slide(prs, slide, index: Optional[int] = None):
     new_csld = copy.deepcopy(slide._element.find(qn("p:cSld")))
     old_csld = new._element.find(qn("p:cSld"))
     new._element.replace(old_csld, new_csld)
+    new.__dict__.pop("shapes", None)                  # python-pptx keeps the old (empty) shape tree otherwise
     for tag in ("p:clrMapOvr", "p:transition", "p:timing"):
         el = slide._element.find(qn(tag))
         mine = new._element.find(qn(tag))

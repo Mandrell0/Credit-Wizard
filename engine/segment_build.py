@@ -116,6 +116,27 @@ def pct_text(v: float) -> str:
     return "0.0%" if t in ("-0.0%", "-0.00%") else t
 
 
+def cell_text(v, unit: str, kind: str, money: str = "") -> str:
+    """A number of a build table as shown (the Revenue and Cost build tabs, the slides)."""
+    if v is None:
+        return ""
+    if kind == "growth" or unit == "%":
+        return pct_text(v)
+    if unit == money:
+        return "–" if abs(v) < 0.5 else f"{v:,.0f}"
+    if abs(v) >= 100:
+        return f"{v:,.0f}"
+    return f"{v:,.2f}"
+
+
+def unit_label(r: Row, money: str) -> str:
+    """The unit after a row's name ("(shipments a day)"), left out when the name or the table says it already."""
+    first = (r.unit or "").lower().split(" ")[0].strip("()$")
+    if r.unit in ("%", money) or not r.unit or (first and first in r.name.lower()):
+        return ""
+    return f" ({r.unit})"
+
+
 def fmt(i: Input, v: float) -> str:
     if v is None:
         return ""

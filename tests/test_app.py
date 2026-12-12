@@ -572,24 +572,52 @@ def test_slides_tab_makes_a_deck():
     from pptx import Presentation
     at = run_app()
     assert any(t.label == "Slides and downloads" for t in at.tabs)
-    assert any(r.value == "Standard format" for r in at.radio)
+    fmt = at.radio(key="slide_fmt")
+    assert fmt.value == "Format 1: the XPO deck" and "Format 2: the SM Energy deck" in fmt.options
+    assert at.radio(key="slide_what").value == "Only the Credit Wizard slides"
+    text = all_text(at)
+    assert "How to make the slides" in text and "Finish them in PowerPoint" in text      # numbered directions
     captions = " ".join(str(c.value) for c in at.caption)
     assert "Headings only" in captions and "Full detail" in captions
+    for choice, name in (("Format 1: the XPO deck", "format1"), ("Format 2: the SM Energy deck", "format2")):
+        fmt = at.radio(key="slide_fmt").set_value(choice)
+        at.run()
+        next(b for b in at.button if b.key == "make_slides").click()
+        at.run()
+        assert not at.exception, at.exception
+        assert at.session_state["slides_name"].endswith(f"{name}.pptx")
+        prs = Presentation(io.BytesIO(at.session_state["slides_bytes"]))
+        assert len(prs.slides) > 5
+        first = " ".join(sh.text_frame.text for sh in prs.slides[0].shapes if sh.has_text_frame)
+        assert "XPO" in first and "7.125%" in first and "[fill in]" in first
+        notes = [sh.text_frame.text for s in prs.slides for sh in s.shapes if sh.name == "Commentary"]
+        assert len(notes) >= 5                                              # pitch-guide commentary
+        titles = [sh.text_frame.text for s in prs.slides for sh in s.shapes if sh.name == "Title"]
+        cov = [x for x in titles if x.startswith("Covenant")]
+        assert cov == ["Covenants: key findings", "Covenant tests and headroom"]   # two compact covenant slides
+        assert not any(x.startswith(("FCCR", "What the bond lets")) for x in titles)
+        report = " ".join(at.session_state["slides_report"])
+        assert "Nothing runs off the slide" in report
+    assert any(b.label == "Download the slides (.pptx)" for b in at.get("download_button"))
+
+
+def test_slides_tab_adds_the_revenue_and_cost_build_slides():
+    import io
+    from pptx import Presentation
+    at = run_app()
+    at.checkbox(key="slide_seg_sample").check()
+    at.checkbox(key="slide_gd_sample").check()
+    at.run()
+    assert not at.exception, at.exception
+    assert "build slides added" in " ".join(str(c.value) for c in at.caption)
     next(b for b in at.button if b.key == "make_slides").click()
     at.run()
     assert not at.exception, at.exception
-    data = at.session_state["slides_bytes"]
-    prs = Presentation(io.BytesIO(data))
-    assert len(prs.slides) > 5
-    first = " ".join(sh.text_frame.text for sh in prs.slides[0].shapes if sh.has_text_frame)
-    assert "XPO" in first and "7.125%" in first
-    notes = [sh.text_frame.text for s in prs.slides for sh in s.shapes if sh.name == "Commentary"]
-    assert len(notes) >= 5                                                  # pitch-guide commentary
+    prs = Presentation(io.BytesIO(at.session_state["slides_bytes"]))
     titles = [sh.text_frame.text for s in prs.slides for sh in s.shapes if sh.name == "Title"]
-    cov = [x for x in titles if x.startswith("Covenant")]
-    assert cov == ["Covenants: key findings", "Covenant tests and headroom"]   # two compact covenant slides
-    assert not any(x.startswith(("FCCR", "What the bond lets")) for x in titles)
-    assert any(b.label == "Download the slides (.pptx)" for b in at.get("download_button"))
+    assert "Revenue Build: All Segments" in titles and "Cost Build: All Segments" in titles
+    assert "Revenue Build: North American LTL" in titles
+    assert not any("downside" in t.lower() for t in titles)                 # downside versions are unticked
 
 
 def test_slide_instructions_pick_the_slides_from_the_pasted_reply():
@@ -735,7 +763,8 @@ def test_which_function_question_switches_between_the_bond_and_modeling_help():
     assert "It only reads your model; it never changes it." in text
     at.checkbox(key="review_sample").check().run()                     # the XPO sample model is checked
     assert not at.exception, at.exception
-    assert [t.label for t in at.tabs] == ["Model Check and Consolidations", "Projections", "Revenue build", "Cost build"]
+    assert [t.label for t in at.tabs] == ["Model Check and Consolidations", "Projections", "Revenue build", "Cost build",
+                                         "Ask a question"]
     assert [s.value for s in at.tabs[0].subheader] == [
         "Suggestions for XPO_CREDIT_Underwriting_Model Base.xlsx", "Against the 10-Ks",
         "Income statement and balance sheet: keep separate or combine"]
@@ -878,3 +907,34 @@ def test_the_downside_and_simple_switches_change_both_builds():
     at.toggle(key="down_cost").set_value(False).run()
     assert at.session_state["down_rev"] is False
     assert " ".join(str(m.value) for m in at.tabs[3].markdown).count("✓ meets it") == 3
+
+
+def test_ask_a_question_makes_the_file_and_checks_the_answer():
+    import json as _json
+    from tests.test_ask import Q, a_quote, docs as ask_docs
+    at = run_app()
+    at.radio(key="function").set_value("Analyze and improve the model").run()
+    at.checkbox(key="review_sample").check().run()
+    at.checkbox(key="seg_sample").check().run()
+    at.checkbox(key="gd_sample").check().run()
+    tab = at.tabs[4]
+    assert tab.label == "Ask a question"
+    assert "Download the file" in " ".join(str(m.value) for m in tab.markdown)
+    at.text_area(key="ask_q").input(Q).run()
+    assert not at.exception, at.exception
+    assert at.get("download_button")                                   # (2) the file for the AI
+    tenk = next(x for x in ask_docs() if "2025 10-K" in x.name)
+    page, quote = a_quote(tenk)
+    reply = {"question": Q, "answer": "Pricing and productivity improve it.", "not_answered": "",
+             "points": [{"text": "The 10-K says so.",
+                         "source": {"type": "filing", "document": tenk.name, "page": page, "quote": quote}},
+                        {"text": "Invented.", "source": {"type": "filing", "document": tenk.name, "page": page,
+                                                         "quote": "the moon is made of green cheese"}}]}
+    at.text_area(key="ask_reply").input(_json.dumps(reply)).run()
+    at.button(key="ask_check").click().run()
+    assert not at.exception, at.exception
+    html_ = " ".join(str(m.value) for m in at.tabs[4].markdown)
+    assert "Pricing and productivity improve it." in html_
+    assert "✓ quote found on the page" in html_ and "✗ not backed up" in html_
+    assert "1 of 2 points backed up" in html_
+    assert any("Some points could not be checked" in str(w.value) for w in at.tabs[4].warning)
