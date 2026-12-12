@@ -14,6 +14,7 @@ The workbook is only read, never changed.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from itertools import combinations
 from typing import Optional
@@ -37,7 +38,7 @@ GROUPS = (DIFFERS, MISSING, BUILT, MATCHES, NOTES)
 SCALES = (1.0, 1e3, 1e6)
 NEAR = 0.02                  # within 2%: the same line (a typo or a rounding difference is still the same line)
 MAX_PARTS = 4
-RATIO = __import__('re').compile(r"ratio|%|margin|percent|\bper\s+\$|multiple|\bx\b", __import__('re').I)
+RATIO = re.compile(r"\bratios?\b|%|margin|percent|\bper\s+\$|multiple|\bx\b", re.I)   # not "integration"
 
 
 @dataclass
@@ -52,9 +53,23 @@ class Comparison:
     problems: list = field(default_factory=list)
     years: list = field(default_factory=list)
     units: dict = field(default_factory=dict)        # {tab: "thousands"} as worked out from the matches
+    scales: dict = field(default_factory=dict)       # {tab: 1000.0}: the model's numbers = the 10-K's x this
+    links: list = field(default_factory=list)        # [Link]: which model row is which 10-K line(s)
 
     def by_group(self) -> list:
         return [(g, d, [f for f in self.findings if f.group == g]) for g, d in GROUPS]
+
+
+@dataclass
+class Link:
+    """A model row and the 10-K line(s) it is: model value = scale x sign x (sum of sign_i x line_i)."""
+    sheet: str
+    row: int
+    label: str
+    cols: dict                # {year: column number}, every year on the row's block
+    scale: float
+    sign: int
+    parts: list               # [(segments.Line, +1 or -1)]
 
 
 @dataclass
@@ -208,6 +223,7 @@ def compare(source, history: S.History, name: str = "") -> Comparison:
         taken.add((row.sheet, row.row))
         used.add(id(ln))
         scales.setdefault(row.sheet, []).append(s)
+        res.links.append(Link(row.sheet, row.row, row.label, row.cols, s, sign, [(ln, 1)]))
         _report(res, row, ln, s, sign, shared, exact, history)
 
     # 1b. totals typed as the segments without Corporate (off in every year Corporate has a number)
@@ -226,6 +242,7 @@ def compare(source, history: S.History, name: str = "") -> Comparison:
                 taken.add((row.sheet, row.row))
                 used.update((id(ln), id(corp)))
                 scales.setdefault(row.sheet, []).append(s)
+                res.links.append(Link(row.sheet, row.row, row.label, row.cols, s, sign, [(ln, 1), (corp, -1)]))
                 off = sorted(y for y in shared if corp.values.get(y))
                 what = "; ".join(f"{y}: the model has {_model_num(row.values[y])}, the 10-K says "
                                  f"{_num(ln.values[y], _unit(ln.values[y]))}" for y in off) + "."
@@ -238,6 +255,7 @@ def compare(source, history: S.History, name: str = "") -> Comparison:
     # 2. rows built from several lines, on tabs whose units are known
     unit = {t: max(set(ss), key=ss.count) for t, ss in scales.items()}
     res.units = {t: _scale_words(s, history.units) for t, s in unit.items()}
+    res.scales = dict(unit)
     by_seg = {}
     for ln in history.lines:                     # small lines too (operating taxes, gains): rows add them in
         if all(x == 0 for x in ln.values.values()):
@@ -252,6 +270,8 @@ def compare(source, history: S.History, name: str = "") -> Comparison:
             parts, signs, years = built
             taken.add((row.sheet, row.row))
             used.update(id(p) for p in parts)
+            res.links.append(Link(row.sheet, row.row, row.label, row.cols, unit[row.sheet], 1,
+                                  list(zip(parts, signs))))
             words = " + ".join(("" if sg > 0 else "- ") + _name(p) for p, sg in zip(parts, signs)).replace("+ - ",
                                                                                                          "- ")
             res.findings.append(Finding(

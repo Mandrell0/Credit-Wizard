@@ -1,0 +1,90 @@
+{
+ "company": "XPO, Inc.",
+ "document": "Q3 2026 earnings call transcript",
+ "units": "millions of US dollars",
+ "items": [
+  {
+   "metric": "operating_ratio",
+   "segment": "North American LTL",
+   "about": "LTL operating ratio",
+   "basis": "long term",
+   "from_year": null,
+   "to_year": null,
+   "low": 70,
+   "high": 73,
+   "bound": "at most",
+   "unit": "%",
+   "approximate": true,
+   "direction": "none",
+   "sources": [
+    {
+     "page": 5,
+     "quote": "we expect to achieve an annual LTL operating ratio in the low 70s or better over the long-term"
+    }
+   ]
+  },
+  {
+   "metric": "operating_ratio_change",
+   "segment": "North American LTL",
+   "about": "LTL full-year operating ratio improvement",
+   "basis": "change",
+   "from_year": 2025,
+   "to_year": 2026,
+   "low": 250,
+   "high": null,
+   "bound": "at least",
+   "unit": "bps",
+   "approximate": false,
+   "direction": "none",
+   "sources": [
+    {
+     "page": 8,
+     "quote": "we now would expect our full year OR improvement of 250 basis points or better"
+    }
+   ]
+  },
+  {
+   "metric": "operating_ratio",
+   "segment": "North American LTL",
+   "about": "LTL fourth-quarter operating ratio",
+   "basis": "quarter",
+   "from_year": null,
+   "to_year": 2026,
+   "low": null,
+   "high": 82,
+   "bound": "at most",
+   "unit": "%",
+   "approximate": false,
+   "direction": "none",
+   "sources": [
+    {
+     "page": 8,
+     "quote": "we would expect our fourth quarter OR to be below an 82%"
+    }
+   ]
+  },
+  {
+   "metric": "free_cash_flow",
+   "segment": "Total",
+   "about": "free cash flow",
+   "basis": "full year",
+   "from_year": null,
+   "to_year": 2026,
+   "low": 800,
+   "high": 800,
+   "bound": "about",
+   "unit": "$ millions",
+   "approximate": false,
+   "direction": "none",
+   "sources": [
+    {
+     "page": 11,
+     "quote": "probably near $800 million for the year"
+    }
+   ]
+  }
+ ],
+ "not_found": [
+  "No numeric guidance for 2027 yet: management said it will give more color with the fourth quarter results."
+ ]
+}

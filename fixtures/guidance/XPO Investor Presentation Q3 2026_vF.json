@@ -1,0 +1,250 @@
+{
+ "company": "XPO, Inc.",
+ "document": "Investor presentation, third quarter 2026",
+ "units": "millions of US dollars",
+ "items": [
+  {
+   "metric": "revenue_growth",
+   "segment": "North American LTL",
+   "about": "LTL revenue",
+   "basis": "CAGR",
+   "from_year": 2021,
+   "to_year": 2027,
+   "low": 6,
+   "high": 8,
+   "bound": "range",
+   "unit": "%",
+   "approximate": false,
+   "direction": "none",
+   "sources": [
+    {
+     "page": 5,
+     "quote": "Revenue CAGR of 6% to 8%"
+    }
+   ]
+  },
+  {
+   "metric": "ebitda_growth",
+   "segment": "North American LTL",
+   "about": "LTL adjusted EBITDA",
+   "basis": "CAGR",
+   "from_year": 2021,
+   "to_year": 2027,
+   "low": 11,
+   "high": 13,
+   "bound": "range",
+   "unit": "%",
+   "approximate": false,
+   "direction": "none",
+   "sources": [
+    {
+     "page": 5,
+     "quote": "Adjusted EBITDA CAGR of 11% to 13%"
+    }
+   ]
+  },
+  {
+   "metric": "operating_ratio_change",
+   "segment": "North American LTL",
+   "about": "LTL adjusted operating ratio",
+   "basis": "change",
+   "from_year": 2021,
+   "to_year": 2027,
+   "low": 600,
+   "high": null,
+   "bound": "at least",
+   "unit": "bps",
+   "approximate": false,
+   "direction": "none",
+   "sources": [
+    {
+     "page": 5,
+     "quote": "Adjusted operating ratio improvement of at least 600 bps"
+    }
+   ]
+  },
+  {
+   "metric": "capex_pct_revenue",
+   "segment": "North American LTL",
+   "about": "capex as a share of revenue",
+   "basis": "average",
+   "from_year": null,
+   "to_year": 2027,
+   "low": 8,
+   "high": 12,
+   "bound": "range",
+   "unit": "%",
+   "approximate": false,
+   "direction": "none",
+   "sources": [
+    {
+     "page": 12,
+     "quote": "Targeting capex of 8% to 12% of revenue on average through 2027"
+    }
+   ]
+  },
+  {
+   "metric": "capex",
+   "segment": "Total",
+   "about": "gross capex",
+   "basis": "full year",
+   "from_year": null,
+   "to_year": 2026,
+   "low": 500,
+   "high": 600,
+   "bound": "range",
+   "unit": "$ millions",
+   "approximate": false,
+   "direction": "none",
+   "sources": [
+    {
+     "page": 20,
+     "quote": "Total company gross capex of $500 million to $600 million"
+    }
+   ]
+  },
+  {
+   "metric": "interest_expense",
+   "segment": "Total",
+   "about": "interest expense",
+   "basis": "full year",
+   "from_year": null,
+   "to_year": 2026,
+   "low": 205,
+   "high": 215,
+   "bound": "range",
+   "unit": "$ millions",
+   "approximate": false,
+   "direction": "none",
+   "sources": [
+    {
+     "page": 20,
+     "quote": "Interest expense of $205 million to $215 million"
+    }
+   ]
+  },
+  {
+   "metric": "other",
+   "segment": "Total",
+   "about": "pension income",
+   "basis": "full year",
+   "from_year": null,
+   "to_year": 2026,
+   "low": 14,
+   "high": 14,
+   "bound": "about",
+   "unit": "$ millions",
+   "approximate": false,
+   "direction": "none",
+   "sources": [
+    {
+     "page": 20,
+     "quote": "Pension income of approximately $14 million"
+    }
+   ]
+  },
+  {
+   "metric": "tax_rate",
+   "segment": "Total",
+   "about": "adjusted effective tax rate",
+   "basis": "full year",
+   "from_year": null,
+   "to_year": 2026,
+   "low": 23,
+   "high": 24,
+   "bound": "range",
+   "unit": "%",
+   "approximate": false,
+   "direction": "none",
+   "sources": [
+    {
+     "page": 20,
+     "quote": "Adjusted effective tax rate of 23% to 24%"
+    }
+   ]
+  },
+  {
+   "metric": "other",
+   "segment": "Total",
+   "about": "diluted share count",
+   "basis": "full year",
+   "from_year": null,
+   "to_year": 2026,
+   "low": 118,
+   "high": 118,
+   "bound": "about",
+   "unit": "million shares",
+   "approximate": false,
+   "direction": "none",
+   "sources": [
+    {
+     "page": 20,
+     "quote": "Diluted share count of approximately 118 million"
+    }
+   ]
+  },
+  {
+   "metric": "other",
+   "segment": "North American LTL",
+   "about": "purchased transportation",
+   "basis": "long term",
+   "from_year": null,
+   "to_year": null,
+   "low": null,
+   "high": null,
+   "bound": "range",
+   "unit": "other",
+   "approximate": false,
+   "direction": "down",
+   "sources": [
+    {
+     "page": 12,
+     "quote": "Insourcing linehaul miles to increase network efficiency, supporting incremental margins in an upcycle"
+    }
+   ]
+  },
+  {
+   "metric": "other",
+   "segment": "North American LTL",
+   "about": "operating costs",
+   "basis": "long term",
+   "from_year": null,
+   "to_year": null,
+   "low": null,
+   "high": null,
+   "bound": "range",
+   "unit": "other",
+   "approximate": false,
+   "direction": "down",
+   "sources": [
+    {
+     "page": 12,
+     "quote": "Deploying AI tools to enhance productivity and reduce operating costs"
+    }
+   ]
+  },
+  {
+   "metric": "other",
+   "segment": "North American LTL",
+   "about": "margin",
+   "basis": "long term",
+   "from_year": null,
+   "to_year": null,
+   "low": null,
+   "high": null,
+   "bound": "range",
+   "unit": "other",
+   "approximate": false,
+   "direction": "up",
+   "sources": [
+    {
+     "page": 5,
+     "quote": "Our LTL strategy is driving significant margin and earnings expansion"
+    }
+   ]
+  }
+ ],
+ "not_found": [
+  "No revenue or EBITDA guidance for European Transportation or for the company as a whole."
+ ]
+}

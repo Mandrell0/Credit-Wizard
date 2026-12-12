@@ -24,6 +24,7 @@ Tables are drawn as HTML so that row names and cells can show hover tips.
 
 from __future__ import annotations
 
+import base64
 import copy
 import datetime as dt
 import html
@@ -53,6 +54,11 @@ from engine import review as rv
 from engine import model_review as mreview
 from engine import segments as segs
 from engine import model_compare as mcompare
+from engine import guidance as guide_engine
+from engine import statements as stmts
+from engine import line_help
+from engine import segment_build as sbuild
+from engine import assumptions as assume
 from engine import slide_wishes as wishes
 from engine import slides as deck
 from engine import share
@@ -245,6 +251,36 @@ a.more {font-size:.85rem; white-space:nowrap}
 .ct.findings th:nth-child(1) {width:20%} .ct.findings th:nth-child(2) {width:12%}
 .ct.findings th:nth-child(3) {width:9%} .ct.findings th:nth-child(4) {width:31%}
 .ct.findings th:nth-child(5) {width:28%}
+.ct.verdicts th:nth-child(1) {width:22%} .ct.verdicts th:nth-child(2) {width:10%}
+.ct.verdicts th:nth-child(3) {width:14%} .ct.verdicts th:nth-child(4) {width:30%}
+.ct.verdicts th:nth-child(5) {width:24%}
+.ct.splits th:nth-child(1) {width:22%} .ct.splits th:nth-child(2) {width:14%}
+.ct.splits th:nth-child(3) {width:22%} .ct.splits th:nth-child(4) {width:14%}
+.ct.splits th:nth-child(5) {width:28%}
+.ct.layout {width:100%} .ct.layout td {white-space:normal}
+.ct.layout th:nth-child(1) {width:30%} .ct.layout td.num {white-space:nowrap; width:7%}
+.ct.layout tr.keep td {background:rgba(46,160,67,.13)}
+.ct.layout tr.keep td:first-child {font-weight:600}
+.ct.layout tr.into td {background:rgba(230,160,40,.09); font-size:.92em}
+.ct.layout tr.into td:first-child {padding-left:30px}
+.ct.layout tr.into td:first-child::before {content:"+ "; opacity:.6}
+.ct.layout tr.gone td {background:rgba(128,128,128,.10); opacity:.75}
+.ct.layout td.why, .ct.layout td.mdl {text-align:left} .ct.layout td.why {width:24%} .ct.layout td.mdl {width:25%}
+.ct.layout td.mdl .small {display:block; opacity:.65; font-size:.85em}
+.chip {display:inline-block; padding:1px 8px; border-radius:4px; margin-right:10px; font-size:.85em}
+.chip.keep {background:rgba(46,160,67,.18)} .chip.into {background:rgba(230,160,40,.16)}
+.chip.gone {background:rgba(128,128,128,.16)}
+.ct.howto {width:100%} .ct.howto td, .ct.howto th {white-space:normal; text-align:left}
+.ct.howto th:nth-child(1) {width:32%} .ct.howto th:nth-child(2) {width:18%}
+.ct.build {width:100%} .ct.build td.lab {min-width:260px}
+.ct.build th.proj, .ct.build td.proj {background:rgba(128,128,128,.06)}
+.ct.build tr.input td.proj {background:rgba(70,140,220,.14)}
+.ct.build tr.input td.proj.chg {font-weight:700; box-shadow:inset 0 -2px 0 rgba(230,120,30,.8)}
+.ct.build tr.total td {font-weight:700; border-top:2px solid rgba(128,128,128,.45)}
+.ct.build tr.sub td {font-weight:600}
+.ct.build tr.growth td {font-size:.85em; opacity:.7; font-style:italic}
+.ct.build tr.calc td.lab {padding-left:16px}
+.ct.build .nt {display:block; font-size:.74rem; opacity:.6}
 </style>
 """
 st.markdown(CSS, unsafe_allow_html=True)
@@ -507,17 +543,16 @@ a suggested fix. **It only reads your model; it never changes it.**
 1. **The model by itself** (ready): Excel errors, projections that stop part-way or fall to zero, totals that
    do not link to the tabs they add up, margins projected well outside their past range, and hidden adjustments
    that need a label.
-2. **The model against the 10-Ks** (ready): five years of segment numbers from the 10-Ks, read through your AI
-   chat with a page and quote for each, compared with your model's actual years: numbers that differ, rows that
-   add up several reported lines, and reported lines the model does not use.
-3. **The assumptions:** against management's guidance on the earnings call and in the investor presentation,
-   and what to split out or keep together.
+2. **The model against the 10-Ks** (ready): five years of segment numbers, income statement and balance sheet
+   from the 10-Ks, read through your AI chat with a page and quote for each, compared with your model's actual
+   years: numbers that differ, rows that add up several reported lines, reported lines the model does not use, and
+   which income statement and balance sheet lines to keep separate or combine.
+3. **The assumptions** (ready): every projection against management's guidance from the earnings call, the
+   investor presentation and the 10-Q (in line, more optimistic, more cautious, or no guidance), each with the
+   page and quote; and what to split out or keep together, with the reasons.
 4. **Ask a question** about your model or the filings, answered through your AI chat (free)."""
 
-MODEL_NEEDS = """**For the later checks**
-
-- The latest **10-Q**
-- The most recent **earnings call transcript** and **investor presentation**"""
+MODEL_NEEDS = """**Coming later:** an "Ask a question" box about your model or the filings."""
 
 
 @st.cache_data(show_spinner=False)
@@ -553,11 +588,17 @@ def show_findings(res) -> None:
     if not total:
         st.success("No problems found by these checks.")
         return
-    counts = [f"{len(fs)} {g[0].lower() + g[1:]}" for g, _, fs in res.by_group() if fs]
-    note(f"{total} suggestion{'s' if total != 1 else ''}: " + "; ".join(counts) + ".")
-    for g, desc, fs in res.by_group():
-        if not fs:
-            continue
+    groups = [(g, d, fs) for g, d, fs in res.by_group() if fs and g != mreview.LINE[0]]
+    total = sum(len(fs) for _, _, fs in groups)
+    if not total:
+        st.success("No problems found by these checks.")
+    else:
+        counts = [f"{len(fs)} {g[0].lower() + g[1:]}" for g, _, fs in groups]
+        note(f"{total} suggestion{'s' if total != 1 else ''}: " + "; ".join(counts) + ".")
+    if any(f.group == mreview.LINE[0] for f in res.findings):
+        st.caption("Margins projected outside their past range are checked against management's guidance in "
+                   "\"Against management's guidance\" below, rather than flagged here on history alone.")
+    for g, desc, fs in groups:
         with st.expander(f"{g} ({len(fs)})", expanded=True):
             st.caption(desc)
             findings_table(fs, lambda f, d=desc: d + " " + how_read(f.sheet))
@@ -668,9 +709,9 @@ def history_table(h) -> None:
                 unsafe_allow_html=True)
 
 
-def show_tenk_section(data: bytes, name: str, ups: list, sample: bool) -> None:
-    st.subheader("Against the 10-Ks")
-    readings, pending = [], []
+def tenk_readings(ups: list, sample: bool) -> tuple:
+    """(readings, pending, docs): the checked readings of the 10-Ks read so far, and those still to read."""
+    readings, pending, docs = [], [], []
     if ups:
         with st.spinner("Reading the 10-Ks..."):
             docs = [read_tenk(u.getvalue(), u.name) for u in ups]
@@ -682,19 +723,47 @@ def show_tenk_section(data: bytes, name: str, ups: list, sample: bool) -> None:
                 pending.append(d)
     elif sample:
         readings = [segs.check_reading(a, d) for d, a in sample_tenks()]
-    else:
+    return readings, pending, docs
+
+
+def guidance_readings(ups: list, sample: bool) -> tuple:
+    """([(document, guidance items)], pending, docs) for the guidance documents read so far."""
+    lists, pending, docs = [], [], []
+    if ups:
+        with st.spinner("Reading the documents..."):
+            docs = [read_tenk(u.getvalue(), u.name) for u in ups]
+        for d in docs:
+            saved = guide_engine.load_reading(SEG_CACHE, d.fingerprint)
+            if saved and saved.get("prompt_version") == guide_engine.PROMPT_VERSION:
+                lists.append((d, guide_engine.check_reading(saved["answer"], d)))
+            else:
+                pending.append(d)
+    elif sample:
+        lists = [(d, guide_engine.check_reading(a, d)) for d, a in sample_guidance()]
+    return lists, pending, docs
+
+
+def show_tenk_section(data: bytes, name: str, ups: list, sample: bool):
+    """The comparison with the 10-Ks. Returns (history, comparison, readings) for the later sections, or None."""
+    st.subheader("Against the 10-Ks")
+    readings, pending, docs = tenk_readings(ups, sample)
+    if not ups and not sample:
         st.info("Upload the company's 10-Ks on the left (the latest and the one from two years earlier give five "
                 "years) to compare your model's actual years with them.")
-        return
+        return None
     for rd in readings:
         bad = rd.unverified
-        line = (f"{rd.document}: {len(rd.items)} segment lines read, every number found in its quote and every "
-                "quote on its page." if not bad else
-                f"{rd.document}: {len(rd.items)} segment lines read; {len(bad)} left out because their quote or "
-                "number could not be found in the 10-K.")
+        n_st = sum(it.kind in segs.STATEMENT_KINDS for it in rd.items)
+        what = f"{len(rd.items) - n_st} segment lines and {n_st} income statement and balance sheet lines read"
+        line = (f"{rd.document}: {what}, every number found in its quote and every quote on its page." if not bad
+                else f"{rd.document}: {what}; {len(bad)} left out because their quote or number could not be found "
+                     "in the 10-K.")
         c1, c2 = st.columns([5, 1], vertical_alignment="center")
         with c1:
-            note(line, small=True)
+            if bad:
+                note(line, small=True)
+            else:
+                st.caption(line)
         if ups:
             fp = next(d.fingerprint for d in docs if d.name == rd.document)
             c2.button("Read again", key=f"seg_again_{fp[:12]}", on_click=forget_tenk_reading, args=(fp,),
@@ -702,7 +771,7 @@ def show_tenk_section(data: bytes, name: str, ups: list, sample: bool) -> None:
     if pending:
         show_tenk_paste(pending)
         if not readings:
-            return
+            return None
         note("The comparison below uses only the 10-Ks read so far.", small=True)
     h = segs.combine(readings)
     if h.unverified:
@@ -713,19 +782,35 @@ def show_tenk_section(data: bytes, name: str, ups: list, sample: bool) -> None:
         res = compare_model(data, name, key, h)
     for p in res.problems:
         st.warning(md(p))
+    # only what needs a change or a decision: errors (actual years that differ) and questions (10-K lines the
+    # model does not use). Matches, rows that add up correctly and rounding are counted, not listed.
+    def fine(f) -> bool:
+        return f.fix.startswith(("Nothing to change", "Small, and only rounding"))
+
+    keep = [(g, d, [f for f in fs if not fine(f)]) for g, d, fs in res.by_group()]
+    keep = [(g, d, fs) for g, d, fs in keep if fs]
+    ok = [f for f in res.findings if fine(f)]
+    n_match = sum(f.group == mcompare.MATCHES[0] for f in res.findings)
+    n_built = sum(f.group == mcompare.BUILT[0] for f in res.findings)
+    n_round = sum(f.fix.startswith("Small, and only rounding") for f in res.findings)
     units = {u for u in res.units.values()}
-    st.caption("Rows are matched to the 10-K by their numbers, not their names"
-               + (f" ({'; '.join(sorted(units))})" if units else "") +
-               ". Hover over the ▸ next to a row's name for the 10-K's page and quote.")
-    if res.findings:
-        counts = [f"{len(fs)} {g[0].lower() + g[1:]}" for g, _, fs in res.by_group() if fs]
-        note("; ".join(counts) + ".")
-    for g, desc, fs in res.by_group():
-        if not fs:
-            continue
-        open_ = g in (mcompare.DIFFERS[0], mcompare.MISSING[0])
-        with st.expander(f"{g} ({len(fs)})", expanded=open_):
-            st.caption(desc)
+    if not keep:
+        st.success("Nothing to change: every actual year matches the 10-K.")
+    else:
+        n_err = sum(len(fs) for g, _, fs in keep if g != mcompare.MISSING[0])
+        n_q = sum(len(fs) for g, _, fs in keep if g == mcompare.MISSING[0])
+        note("; ".join(x for x in (f"{n_err} to fix" if n_err else "", f"{n_q} question{'s' if n_q != 1 else ''}"
+                                   if n_q else "") if x) + ".")
+    if ok:
+        st.caption(f"Fine and not listed: {n_match} rows match the 10-K, {n_built} add up several 10-K lines "
+                   f"correctly" + (f", {n_round} differ only by rounding" if n_round else "") +
+                   ". Rows are matched by their numbers, not their names"
+                   + (f" ({'; '.join(sorted(units))})" if units else "") + ".")
+    for g, desc, fs in keep:
+        title = {mcompare.DIFFERS[0]: "To fix: " + g[0].lower() + g[1:],
+                 mcompare.MISSING[0]: "Questions: " + g[0].lower() + g[1:]}.get(g, g)
+        with st.expander(f"{title} ({len(fs)})", expanded=True):
+            st.caption(desc + " Hover over the ▸ next to a row's name for the 10-K's page and quote.")
             first = "10-K line" if g == mcompare.MISSING[0] else "Row in your model"
             findings_table(fs, lambda f, d=desc: d + (" From " + f.source if f.source else ""), first,
                            "What the check found")
@@ -734,6 +819,463 @@ def show_tenk_section(data: bytes, name: str, ups: list, sample: bool) -> None:
         st.caption("Hover over a number for the page and quote it comes from. Where two 10-Ks give the same "
                    "year, the newer one is used.")
         history_table(h)
+    return (h, res, readings) if not res.problems else None
+
+
+STATEMENT_NOTE = """**How the calls are made.** Keep a line separate if it is big (about 5% of revenue, or of total
+assets, or more), if its share of revenue moves from year to year, or if a lender needs it on its own: revenue, D&A,
+interest, tax, cash, every kind of debt, leases, and the working-capital lines (receivables, payables, inventory).
+Add the rest into a related line: small costs that follow revenue, the one-offs (restructuring, transaction costs,
+impairments, legal matters) into one special-items line, goodwill with intangibles, and the equity lines. A lean
+model is easier to check and to explain."""
+
+LEGEND = ("<span class='chip keep'>Keep as its own line</span><span class='chip into'>+ Add into the line above"
+          "</span><span class='chip gone'>Leave out of the projections</span>")
+
+
+@st.cache_data(show_spinner=False)
+def statement_layout(data: bytes, name: str, key: tuple, _readings):
+    """key: the readings used. Returns (statements, groups)."""
+    st_ = stmts.collect(_readings)
+    return st_, stmts.layout(st_, data)
+
+
+def _num(v) -> str:
+    return "–" if not v else (f"({abs(v):,.0f})" if v < 0 else f"{v:,.0f}")
+
+
+def _model_cell(text: str) -> str:
+    """'Its own row ✓ ('Financial model input' row 18, Revenue)' -> the verdict, with the row in small type."""
+    m = re.match(r"(.*?) \(('[^']*' row \d+.*)\)$", text or "")
+    return f"{esc(m.group(1))}<span class='small'>{esc(m.group(2))}</span>" if m else esc(text or "")
+
+
+def _named(name: str, role: str) -> str:
+    """A line's name, underlined with dots; hovering explains what the line is."""
+    return tip(f"<span class='g'>{esc(name)}</span>", line_help.explain(name, role))
+
+
+def layout_table(groups: list, years: list) -> None:
+    """The statement as the model should have it: kept lines in green, the lines to add into them indented below,
+    lines to leave out in grey. Every 10-K number has its page and quote on hover."""
+    head = ("<th>Line in the model</th>" + "".join(f"<th>{y}</th>" for y in years) +
+            "<th class='left'>Why</th><th class='left'>Your model now</th>")
+    arrow = "<span class='arw'>▸</span>"
+    rows = []
+
+    def cells(ln):
+        out = []
+        for y in years:
+            if y not in ln.values:
+                out.append("<td class='num'></td>")
+                continue
+            doc, page, quote = ln.sources[y]
+            out.append(f"<td class='num'>{tip(esc(_num(ln.values[y])), f'{doc}, p.{page}: ' + chr(34) + quote + chr(34), right=True)}</td>")
+        return "".join(out)
+
+    for g in groups:
+        why = esc(g.why[0].upper() + g.why[1:]) + "."
+        if g.kind == stmts.COMBINED:
+            total = g.values()
+            nums = "".join(f"<td class='num'>{_num(total.get(y))}</td>" for y in years)
+            rows.append(f"<tr class='keep'><td>{_named(g.name, g.role)}</td>{nums}<td class='why'>{why}</td>"
+                        f"<td class='mdl'>{_model_cell(g.model)}</td></tr>")
+            for ln, c in g.members:
+                label = ln.item + (" (as reported)" if ln is g.members[0][0] and not g.new_name else "")
+                small = "" if (ln is g.members[0][0] and not g.new_name) else esc(c.size)
+                named = _named(ln.item, ln.role) + (esc(label[len(ln.item):]) if label != ln.item else "")
+                rows.append(f"<tr class='into'><td>{named}{tip(arrow, 'From ' + c.source)}</td>{cells(ln)}"
+                            f"<td class='why'>{small}</td><td class='mdl'>{_model_cell(g.notes.get(ln.item, ''))}</td></tr>")
+        else:
+            ln, c = g.members[0]
+            cls = "keep" if g.kind == stmts.KEEP else "gone"
+            rows.append(f"<tr class='{cls}'><td>{_named(ln.item, ln.role)}{tip(arrow, 'From ' + c.source)}</td>"
+                        f"{cells(ln)}"
+                        f"<td class='why'>{why}</td><td class='mdl'>{_model_cell(g.model)}</td></tr>")
+    st.markdown(f"<table class='ct layout'><thead><tr>{head}</tr></thead><tbody>{''.join(rows)}</tbody></table>",
+                unsafe_allow_html=True)
+
+
+def howto_table(groups: list) -> None:
+    rows = "".join(f"<tr><td class='lab'>{_named(g.name, g.role)}</td><td><b>{esc(g.method)}</b></td>"
+                   f"<td>{esc(g.how)}</td></tr>" for g in groups)
+    st.markdown("<table class='ct howto'><thead><tr><th>Line in the model</th><th>How to project it</th>"
+                f"<th class='left'>In simple terms</th></tr></thead><tbody>{rows}</tbody></table>",
+                unsafe_allow_html=True)
+
+
+def show_statement_section(data: bytes, name: str, got) -> None:
+    st.subheader("Income statement and balance sheet: keep separate or combine")
+    if got is None:
+        st.info("This needs the 10-K readings above first: the income statement and balance sheet are read from the "
+                "same 10-K files.")
+        return
+    readings = got[2]
+    if not any(it.kind in segs.STATEMENT_KINDS and it.checked for rd in readings for it in rd.items):
+        st.info("The 10-K readings have no income statement or balance sheet lines. Press **Read again** next to a "
+                "10-K above and read it with the new file: it now includes those pages.")
+        return
+    key = tuple(sorted((rd.document, len(rd.items)) for rd in readings))
+    with st.spinner("Comparing the statements with the model..."):
+        st_, groups = statement_layout(data, name, key, readings)
+    for p in st_.problems:
+        st.warning(md(p))
+    todo = [g for g in groups if not g.agrees]
+    note(f"{len(groups) - len(todo)} of {len(groups)} lines already set up the suggested way"
+         + (f"; {len(todo)} to look at: " + ", ".join(g.name for g in todo) + "." if todo else ".")
+         + " " + " ".join(st_.checks))
+    with st.expander("How the calls are made"):
+        st.markdown(md(STATEMENT_NOTE))
+    st.markdown(LEGEND, unsafe_allow_html=True)
+    st.caption(f"Numbers in {st_.units}. Hover over a line's name for what it is, and over the ▸ next to it or a "
+               "number for the 10-K's page and quote. "
+               "A line counts as in your model when one of its rows has the 10-K's numbers, alone or added up.")
+    for title, statement in (("Income statement", stmts.IS), ("Balance sheet", stmts.BS)):
+        gs = [g for g in groups if g.statement == statement]
+        if not gs:
+            continue
+        lines = st_.of(statement)
+        years = [y for y in st_.years if any(y in x.values for x in lines)][-3:]
+        n = sum(not g.agrees for g in gs)
+        with st.expander(f"{title} ({len(gs)} lines in the model" + (f", {n} to look at)" if n else ")"),
+                         expanded=True):
+            layout_table(gs, years)
+        with st.container(border=True):
+            st.markdown(f"**How to project each line of the {title.lower()}**")
+            howto_table(gs)
+
+
+SAMPLE_GUIDANCE = ROOT / "fixtures" / "guidance"
+GUIDE_STEPS = """Each document is read once through your AI chat (free), then saved:
+
+1. **Download the document's file** below (only the pages where management talks about the future, with
+   instructions for the AI).
+2. **Attach it in a new conversation** with your AI (Claude preferred) and send the message below.
+3. **Paste the AI's reply** (it starts with {) in the box and press **Check the reply**. Every number is looked
+   up in its quote and every quote on its page."""
+
+
+def sample_guidance() -> list:
+    out = []
+    for p in sorted((SAMPLE_GUIDANCE / "docs").glob("*.json")):
+        d = docs_engine.load(SAMPLE_GUIDANCE / "docs", p.stem)
+        reply = SAMPLE_GUIDANCE / f"{Path(d.name).stem}.json" if d else None
+        if d and reply.exists():
+            out.append((d, json.loads(reply.read_text(encoding="utf-8"))))
+    return out
+
+
+def check_guide_reply(d) -> None:
+    tag = d.fingerprint[:12]
+    try:
+        answer = guide_engine.parse_reply(ss.get(f"gd_paste_{tag}", ""))
+    except segs.ReplyError as e:
+        ss[f"gd_err_{tag}"] = (e.problems, e.message)
+        return
+    ss.pop(f"gd_err_{tag}", None)
+    guide_engine.save_reading(SEG_CACHE, d.fingerprint, answer, ss.get("seg_ai", ""))
+
+
+def show_guide_paste(pending: list) -> None:
+    st.markdown(md(GUIDE_STEPS))
+    st.markdown("**The message to send with each document**")
+    st.code(guide_engine.PASTE_MESSAGE, language=None, wrap_lines=True)
+    for d in pending:
+        tag = d.fingerprint[:12]
+        with st.container(border=True):
+            st.markdown(f"**{esc(d.name)}** ({esc(d.type_label)})")
+            c1, c2 = st.columns([1, 2])
+            text = guide_engine.reading_file(d)
+            c1.download_button("(1) Download this document's file", text, key=f"gd_dl_{tag}", mime="text/plain",
+                               file_name=f"{Path(d.name).stem}_guidance_for_ai.txt")
+            c1.caption(f"{len(guide_engine.relevant_pages(d))} pages, about {len(text) // 4:,} tokens. (2) Attach it "
+                       "in a new conversation and send the message above.")
+            c2.text_area("(3) Paste the AI's reply here", key=f"gd_paste_{tag}", height=110,
+                         placeholder='The reply starts with {"company": ...')
+            c2.button("Check the reply", key=f"gd_check_{tag}", on_click=check_guide_reply, args=(d,))
+            if ss.get(f"gd_err_{tag}"):
+                problems, fix = ss[f"gd_err_{tag}"]
+                c2.error(md("The reply could not be used yet:\n\n" + "\n".join(f"- {x}" for x in problems)))
+                c2.caption("Send this in the same conversation, then paste the new reply:")
+                c2.code(fix, language=None, wrap_lines=True)
+
+
+@st.cache_data(show_spinner=False)
+def check_assumptions(data: bytes, name: str, key: tuple, _guides, _history, _comparison, _findings):
+    """key: the readings used (so a new reading gives new verdicts)."""
+    return assume.check(data, _guides, _history, _comparison, _findings)
+
+
+def verdict_table(vs: list) -> None:
+    head = "".join(f"<th>{h}</th>" for h in ("Projection", "Model", "Guidance", "What the check found",
+                                              "Suggested change"))
+    arrow = "<span class='arw'>▸</span>"
+    rows = []
+    for v in vs:
+        hover = (("From " + v.source) if v.source else "No guidance from management on this.") + (
+            f" In your model: {v.sheet}." if v.sheet else "")
+        rows.append(f"<tr><td class='lab'>{esc(v.projection)}{tip(arrow, hover)}</td><td>{esc(v.model)}</td>"
+                    f"<td class='wrap'>{esc(v.guidance)}</td><td class='wrap'>{esc(v.what)}</td>"
+                    f"<td class='wrap'>{esc(v.fix)}</td></tr>")
+    st.markdown(f"<table class='ct findings verdicts'><thead><tr>{head}</tr></thead><tbody>{''.join(rows)}"
+                "</tbody></table>", unsafe_allow_html=True)
+
+
+def show_guidance_section(data: bytes, name: str, got, review_res, ups: list, sample: bool) -> None:
+    st.subheader("Against management's guidance")
+    st.caption("Every projection gets one verdict: in line with what management has said, more optimistic or more "
+               "cautious than management, or no guidance (then it is compared with the company's own past years).")
+    if got is None:
+        st.info("This needs the 10-K comparison above first: it tells the app which row of your model is which "
+                "line (revenue, costs, segment profit), so each projection is checked against the right guidance.")
+        return
+    h, comp = got[:2]
+    lists, pending, docs = guidance_readings(ups, sample)
+    if not ups and not sample:
+        st.info("Upload the latest earnings call transcript, investor presentation and 10-Q on the left to check "
+                "your projections against management's guidance. Until then, the projections are only compared "
+                "with the company's past years:")
+    for d, items in lists:
+        bad = [g for g in items if not g.checked]
+        c1, c2 = st.columns([5, 1], vertical_alignment="center")
+        with c1:
+            note(f"{d.name}: {len(items)} pieces of guidance read" + (
+                ", every number found in its quote and every quote on its page." if not bad else
+                f"; {len(bad)} left out because their quote or number could not be found."), small=True)
+        if ups:
+            c2.button("Read again", key=f"gd_again_{d.fingerprint[:12]}", on_click=guide_engine.forget_reading,
+                      args=(SEG_CACHE, d.fingerprint),
+                      help="Forget the saved reading of this document and read it again through your AI chat.")
+    if pending:
+        show_guide_paste(pending)
+        if lists:
+            note("The verdicts below use only the documents read so far.", small=True)
+    guides = guide_engine.combine([items for _, items in lists])
+    left_out = [g for g in guides if not g.checked]
+    if left_out:
+        with st.expander(f"Left out: {len(left_out)} pieces of guidance whose quote or number was not found"):
+            st.markdown(md("\n".join(f"- {g.about or g.name} ({g.sources[0]['document'] if g.sources else ''}): "
+                                       f"{g.problem}" for g in left_out)))
+    key = tuple(sorted((d.name, len(items)) for d, items in lists)) + (len(h.lines),)
+    with st.spinner("Checking the projections..."):
+        vs = check_assumptions(data, name, key, guides, h, comp, review_res.findings)
+    if not vs:
+        st.success("Nothing to check yet.")
+        return
+    counts = [f"{sum(v.group == g for v in vs)} {g[0].lower() + g[1:]}" for g, _ in assume.GROUPS
+              if any(v.group == g for v in vs)]
+    note("; ".join(counts) + ".")
+    st.caption("Hover over the ▸ next to a projection for management's page and quote. Where the model has no row "
+               "for a number (e.g. a segment's operating ratio), the app works it out from the rows the 10-K "
+               "comparison matched, and says how.")
+    for g, desc in assume.GROUPS:
+        group = [v for v in vs if v.group == g]
+        if not group:
+            continue
+        with st.expander(f"{g} ({len(group)})", expanded=g in (assume.OPTIMISTIC[0], assume.CAUTIOUS[0])):
+            st.caption(desc)
+            verdict_table(group)
+
+
+SPLIT_NOTE = """**How the calls are made.** Split something out only if it is big (a segment of about 15% of revenue
+or more, a cost of about 20% of the segment's revenue or more) or behaves differently from the rest (a
+different margin, a different growth rate, or a cost whose share of revenue moves). Everything else stays
+together: a student model should stay lean, so the calls lean towards keeping things consolidated."""
+
+
+def show_split_section(got) -> None:
+    st.subheader("What to split out and what to keep together")
+    if got is None:
+        st.info("This needs the 10-K comparison above first (the segment numbers come from the 10-Ks).")
+        return
+    h, comp = got[:2]
+    calls = assume.split_calls(h, comp)
+    if not calls:
+        st.info("The 10-Ks give no segment numbers to judge from.")
+        return
+    change = [c for c in calls if not c.agrees]
+    note(f"{len(calls) - len(change)} of {len(calls)} already done the suggested way"
+         + (f"; {len(change)} to look at." if change else "."))
+    st.markdown(md(SPLIT_NOTE))
+    head = "".join(f"<th>{x}</th>" for x in ("Item", "Size", "How it behaves", "Call", "Why"))
+    arrow = "<span class='arw'>▸</span>"
+    for kind in ("Segment", "Revenue split", "Cost", "Operating measure", "Corporate"):
+        group = [c for c in calls if c.kind == kind]
+        if not group:
+            continue
+        title = {"Segment": "Segments", "Revenue split": "Pieces of revenue", "Cost": "Costs by segment",
+                 "Operating measure": "Operating measures (volumes and prices)", "Corporate": "Corporate"}[kind]
+        todo = sum(not c.agrees for c in group)
+        with st.expander(f"{title} ({len(group)}" + (f", {todo} to look at)" if todo else ")"),
+                         expanded=bool(todo) or kind == "Segment"):
+            rows = "".join(
+                f"<tr><td class='lab'>{esc(c.item)}{tip(arrow, 'In your model: ' + c.in_model)}"
+                f"</td><td class='wrap'>{esc(c.size)}</td><td class='wrap'>{esc(c.behaviour)}</td>"
+                f"<td class='wrap'><b>{esc(c.call)}</b></td><td class='wrap'>{esc(c.why)}. In your model: "
+                f"{esc(c.in_model)}.</td></tr>" for c in group)
+            st.markdown(f"<table class='ct findings splits'><thead><tr>{head}</tr></thead><tbody>{rows}</tbody>"
+                        "</table>", unsafe_allow_html=True)
+
+
+SEG_INTRO = """Each segment's revenue is built from **volume × price** where the 10-Ks give a volume and a price
+(found automatically: the pair whose product, times a steady factor, gives the reported revenue every year), otherwise
+from the growth of each piece the 10-Ks report (e.g. by country). **Light blue rows are inputs**: the app's starting
+projections come from the company's history and management's guidance; change any of them in the table under each
+segment."""
+
+
+@st.cache_data(show_spinner=False)
+def segment_analysis(key: tuple, _history, _guides):
+    """key: the readings used. The app's starting projections (a fresh copy every time)."""
+    return sbuild.build(_history, _guides)
+
+
+def _fmt(v, unit: str, kind: str, money: str = "") -> str:
+    if v is None:
+        return ""
+    if kind == "growth" or unit == "%":
+        return f"{v * 100:.1f}%"
+    if unit == money:
+        return "–" if abs(v) < 0.5 else f"{v:,.0f}"
+    if abs(v) >= 100:
+        return f"{v:,.0f}"
+    return f"{v:,.2f}"
+
+
+def build_table(a, s, edits: dict) -> None:
+    """One segment's build: actual years, then projected years (shaded); inputs light blue; changed inputs marked."""
+    head = "<th>Line</th>" + "".join(f"<th>{y}</th>" for y in a.actual) + "".join(
+        f"<th class='proj'>{y}E</th>" for y in a.projected)
+    by = {i.key: i for i in s.inputs}
+    rows = []
+    for r in s.rows:
+        i = by.get(r.input_key)
+        hover = (i.why if i else "") + (f" 10-K: {r.source}" if r.source else "")
+        name = tip(f"<span class='g'>{esc(r.name)}</span>", hover) if hover.strip() else esc(r.name)
+        first = (r.unit or "").lower().split(" ")[0].strip("()$")
+        unit = ("" if r.unit in ("%", a.units) or not r.unit or (first and first in r.name.lower())
+                else f" ({esc(r.unit)})")
+        note_ = f"<span class='nt'>{esc(r.note)}</span>" if r.note else ""
+        cells = "".join(f"<td>{_fmt(r.values.get(y), r.unit, r.kind, a.units)}</td>" for y in a.actual)
+        for y in a.projected:
+            chg = " chg" if i and y in edits.get(i.key, {}) else ""
+            cells += f"<td class='proj{chg}'>{_fmt(r.values.get(y), r.unit, r.kind, a.units)}</td>"
+        rows.append(f"<tr class='{r.kind}'><td class='lab'>{name}<span class='small'>{unit}</span>{note_}</td>"
+                    f"{cells}</tr>")
+    st.markdown(f"<table class='ct build'><thead><tr>{head}</tr></thead><tbody>{''.join(rows)}</tbody></table>",
+                unsafe_allow_html=True)
+
+
+def _show(i, v: float) -> float:
+    """An input as typed in the table: growth and shares in %, levels as they are."""
+    return round(v * 100, 2) if (i.mode == sbuild.GROWTH or i.pct) else round(v, 2)
+
+
+def _seg_tag(name: str) -> str:
+    return f"{zlib.crc32(name.encode('utf-8')):08x}"
+
+
+def reset_segment(tag: str) -> None:
+    ss[f"sb_ver_{tag}"] = ss.get(f"sb_ver_{tag}", 0) + 1
+
+
+def segment_editor(a, s) -> dict:
+    """The inputs of one segment, projected years only, as an editable table. Returns {input key: {year: value}} for
+    the cells the user changed."""
+    tag = _seg_tag(s.name)
+    rows = {i.label(): {str(y): _show(i, i.values[y]) for y in a.projected} for i in s.inputs}
+    df = pd.DataFrame.from_dict(rows, orient="index")
+    cfg = {str(y): st.column_config.NumberColumn(f"{y}E", format="%.2f", step=0.1) for y in a.projected}
+    got = st.data_editor(df, key=f"sb_ed_{tag}_{ss.get(f'sb_ver_{tag}', 0)}", column_config=cfg,
+                         use_container_width=True)
+    edits = {}
+    for i in s.inputs:
+        for y in a.projected:
+            try:
+                typed = float(got.loc[i.label(), str(y)])
+            except (TypeError, ValueError, KeyError):
+                continue
+            if math.isnan(typed) or abs(typed - _show(i, i.values[y])) < 1e-9:
+                continue
+            edits.setdefault(i.key, {})[y] = typed / 100 if (i.mode == sbuild.GROWTH or i.pct) else typed
+    return edits
+
+
+def revenue_chart(a) -> None:
+    rows = []
+    for s in a.segments:
+        for y in a.years:
+            if s.revenue.get(y) is not None:
+                rows.append({"Year": f"{y}{'E' if y in a.projected else ''}", "Segment": s.name,
+                             "Revenue": s.revenue[y], "Kind": "Projected" if y in a.projected else "Actual"})
+    if not rows:
+        return
+    df = pd.DataFrame(rows)
+    chart = alt.Chart(df).mark_bar(size=26, cornerRadiusTopLeft=3, cornerRadiusTopRight=3).encode(
+        x=alt.X("Year:N", sort=None, title=None),
+        y=alt.Y("sum(Revenue):Q", title=f"Revenue ({a.units})"),
+        color=alt.Color("Segment:N", legend=alt.Legend(orient="top", title=None)),
+        opacity=alt.condition(alt.datum.Kind == "Projected", alt.value(0.6), alt.value(1.0)),
+        tooltip=["Segment", "Year", alt.Tooltip("Revenue:Q", format=",.0f")])
+    st.altair_chart(chart.properties(height=260), use_container_width=True)
+
+
+def show_segment_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -> None:
+    st.subheader("Segment analysis")
+    readings, pending, _ = tenk_readings(tenks, sample)
+    if not readings:
+        st.info("Upload the company's 10-Ks on the left (or tick the XPO sample) and read them in the first tab: the "
+                "segment analysis is built from them." if not pending else
+                "Read the 10-Ks through your AI chat in the first tab first: the segment analysis is built from them.")
+        return
+    h = segs.combine(readings)
+    if not [x for x in h.segments if segs._key(x) not in ("total", "corporate")]:
+        st.info("The 10-Ks give no segment numbers to build from.")
+        return
+    lists, _, _ = guidance_readings(guide_ups, gd_sample)
+    guides = [g for g in guide_engine.combine([items for _, items in lists]) if g.checked]
+    key = tuple(sorted((rd.document, len(rd.items)) for rd in readings)) + tuple(
+        sorted((d.name, len(items)) for d, items in lists))
+    a = segment_analysis(key, h, guides)
+    st.markdown(md(SEG_INTRO))
+    if guides:
+        st.caption(f"Management's guidance used: {len(lists)} document{'s' if len(lists) != 1 else ''} read in the "
+                   "first tab. " + " ".join(a.notes))
+    else:
+        st.caption("No guidance read yet, so the starting projections follow the history only. Add the earnings call, "
+                   "investor presentation and 10-Q under 3. on the left to aim them at management's guidance. "
+                   + " ".join(a.notes))
+    edits = {}
+    for s in a.segments:
+        with st.container(border=True):
+            st.markdown(f"#### {esc(s.name)}")
+            st.caption(f"Built from {'volume × price' if s.method == 'volume x price' else 'growth'}: {s.how} Hover "
+                       "over a line's name for how its projection was set and the 10-K's page and quote.")
+            slot = st.empty()
+            st.markdown("**Change the projections** (growth and shares in %; days as days)")
+            e = segment_editor(a, s)
+            tag = _seg_tag(s.name)
+            c1, c2 = st.columns([1, 3], vertical_alignment="center")
+            c1.button("Reset to the app's projections", key=f"sb_reset_{tag}", on_click=reset_segment, args=(tag,),
+                      disabled=not e)
+            if e:
+                c2.caption(f"{sum(len(v) for v in e.values())} input{'s' if sum(len(v) for v in e.values()) != 1 else ''}"
+                           " changed (marked in the table above).")
+            edits.update(e)
+            sbuild.compute(a, edits)
+            with slot.container():
+                build_table(a, s, edits)
+    sbuild.compute(a, edits)
+    st.markdown("#### All segments")
+    tot = [sbuild.Row(s.name + " revenue", a.units, s.revenue, "calc") for s in a.segments]
+    if any(abs(v or 0) > 1e-9 for v in a.other.values()):
+        tot.append(sbuild.Row("Other (the reported total less the segments)", a.units, a.other, "calc"))
+    tot.append(sbuild.Row("Total revenue", a.units, a.total, "total"))
+    tot.append(sbuild.Row("Growth", "%", {y: a.total[y] / a.total[y - 1] - 1 for y in a.total
+                                         if y - 1 in a.total and a.total[y - 1]}, "growth"))
+    build_table(a, sbuild.Segment("All", "", "", [], rows=tot), {})
+    revenue_chart(a)
+    st.caption("Costs, EBITDA and the Excel download come in the next steps.")
 
 
 def show_modeling_function() -> None:
@@ -749,6 +1291,12 @@ def show_modeling_function() -> None:
         st.checkbox("Use the XPO sample 10-Ks (2025 and 2023)", key="seg_sample", disabled=bool(tenks),
                     help="Readings of XPO's 2025 and 2023 10-Ks, already checked, to try the comparison.")
         st.caption("The latest 10-K and the one from two years earlier give five years.")
+        st.header("3. Management's guidance")
+        guides = st.file_uploader("Upload the earnings call transcript, investor presentation and 10-Q (.pdf)",
+                                  type=["pdf"], accept_multiple_files=True, key="gd_upload")
+        st.checkbox("Use the XPO sample (Q3 2026 call, presentation and 10-Q)", key="gd_sample",
+                    disabled=bool(guides), help="Readings of XPO's Q3 2026 documents, already checked.")
+        st.caption("The most recent ones: guidance changes every quarter.")
         st.divider()
         st.markdown(MODEL_NEEDS)
     if up is not None:
@@ -756,16 +1304,41 @@ def show_modeling_function() -> None:
     elif ss.get("review_sample") and SAMPLE_MODEL.exists():
         data, name = SAMPLE_MODEL.read_bytes(), SAMPLE_MODEL.name
     else:
+        data, name = None, None
+    if data is None and not tenks and not ss.get("seg_sample"):
         st.markdown(MODEL_PURPOSE)
-        st.info("Upload your model on the left to see the suggestions.")
+        st.info("Upload your model on the left to see the suggestions, or the company's 10-Ks for the segment "
+                "analysis.")
         return
-    with st.spinner("Checking the model..."):
-        res = review_model(data, name)
-    show_findings(res)
-    st.divider()
-    show_tenk_section(data, name, tenks or [], bool(ss.get("seg_sample")))
-    with st.expander("What this function checks"):
-        st.markdown(MODEL_PURPOSE)
+    check_tab, seg_tab = st.tabs(["Check the model against the 10-Ks", "Segment analysis"])
+    with seg_tab:
+        show_segment_tab(tenks or [], bool(ss.get("seg_sample")), guides or [], bool(ss.get("gd_sample")))
+    with check_tab:
+        if data is None:
+            st.info("Upload your model on the left to check it against the 10-Ks. The segment analysis (next tab) "
+                    "needs only the 10-Ks.")
+            return
+        with st.spinner("Checking the model..."):
+            res = review_model(data, name)
+        got = show_tenk_section(data, name, tenks or [], bool(ss.get("seg_sample")))
+        st.divider()
+        show_statement_section(data, name, got)
+        st.divider()
+        st.header("More checks")
+        show_findings(res)
+        st.divider()
+        show_guidance_section(data, name, got, res, guides or [], bool(ss.get("gd_sample")))
+        st.divider()
+        show_split_section(got)
+        with st.expander("What this function checks"):
+            st.markdown(MODEL_PURPOSE)
+
+
+INTRO = ROOT / "assets" / "intro.html"
+if not ss.get("intro_seen") and INTRO.exists() and not os.environ.get("CREDIT_NO_INTRO"):
+    ss["intro_seen"] = True              # once per visit: the wizard, the spell, the deck (click to skip)
+    art = base64.b64encode((ROOT / "assets" / "intro.svg").read_bytes()).decode()
+    st.html(INTRO.read_text(encoding="utf-8").replace("{{ART}}", "data:image/svg+xml;base64," + art))
 
 head_l, head_r = st.columns([1, 6], vertical_alignment="center")
 if LOGO.exists():

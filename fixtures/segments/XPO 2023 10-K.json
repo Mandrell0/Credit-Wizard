@@ -410,6 +410,894 @@
      "quote": "Gross revenue per hundredweight, excluding fuel surcharges $ 21.18 $ 19.80 7.0 %"
     }
    ]
+  },
+  {
+   "segment": "Total",
+   "item": "Revenue",
+   "kind": "income_statement",
+   "role": "revenue",
+   "unit": "$ millions",
+   "values": {
+    "2023": 7744.0,
+    "2022": 7718.0,
+    "2021": 7202.0
+   },
+   "sources": [
+    {
+     "page": 74,
+     "quote": "Revenue $ 7,744 $ 7,718 $ 7,202"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Salaries, wages and employee benefits",
+   "kind": "income_statement",
+   "role": "operating_cost",
+   "unit": "$ millions",
+   "values": {
+    "2023": 3159.0,
+    "2022": 2945.0,
+    "2021": 2866.0
+   },
+   "sources": [
+    {
+     "page": 74,
+     "quote": "Salaries, wages and employee benefits 3,159 2,945 2,866"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Purchased transportation",
+   "kind": "income_statement",
+   "role": "operating_cost",
+   "unit": "$ millions",
+   "values": {
+    "2023": 1760.0,
+    "2022": 1964.0,
+    "2021": 1934.0
+   },
+   "sources": [
+    {
+     "page": 74,
+     "quote": "Purchased transportation 1,760 1,964 1,934"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Fuel, operating expenses and supplies",
+   "kind": "income_statement",
+   "role": "operating_cost",
+   "unit": "$ millions",
+   "values": {
+    "2023": 1623.0,
+    "2022": 1687.0,
+    "2021": 1492.0
+   },
+   "sources": [
+    {
+     "page": 74,
+     "quote": "Fuel, operating expenses and supplies 1,623 1,687 1,492"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Operating taxes and licenses",
+   "kind": "income_statement",
+   "role": "operating_cost",
+   "unit": "$ millions",
+   "values": {
+    "2023": 60.0,
+    "2022": 58.0,
+    "2021": 56.0
+   },
+   "sources": [
+    {
+     "page": 74,
+     "quote": "Operating taxes and licenses 60 58 56"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Insurance and claims",
+   "kind": "income_statement",
+   "role": "operating_cost",
+   "unit": "$ millions",
+   "values": {
+    "2023": 167.0,
+    "2022": 183.0,
+    "2021": 174.0
+   },
+   "sources": [
+    {
+     "page": 74,
+     "quote": "Insurance and claims 167 183 174"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Gains on sales of property and equipment",
+   "kind": "income_statement",
+   "role": "operating_cost",
+   "unit": "$ millions",
+   "values": {
+    "2023": -5.0,
+    "2022": -60.0,
+    "2021": -72.0
+   },
+   "sources": [
+    {
+     "page": 74,
+     "quote": "Gains on sales of property and equipment (5) (60) (72)"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Depreciation and amortization expense",
+   "kind": "income_statement",
+   "role": "d_and_a",
+   "unit": "$ millions",
+   "values": {
+    "2023": 432.0,
+    "2022": 392.0,
+    "2021": 385.0
+   },
+   "sources": [
+    {
+     "page": 74,
+     "quote": "Depreciation and amortization expense 432 392 385"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Goodwill impairment",
+   "kind": "income_statement",
+   "role": "one_off",
+   "unit": "$ millions",
+   "values": {
+    "2023": 0.0,
+    "2022": 64.0,
+    "2021": 0.0
+   },
+   "sources": [
+    {
+     "page": 74,
+     "quote": "Goodwill impairment \u2014 64 \u2014"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Litigation matter",
+   "kind": "income_statement",
+   "role": "one_off",
+   "unit": "$ millions",
+   "values": {
+    "2023": 8.0,
+    "2022": 0.0,
+    "2021": 0.0
+   },
+   "sources": [
+    {
+     "page": 74,
+     "quote": "Litigation matter 8 \u2014 \u2014"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Transaction and integration costs",
+   "kind": "income_statement",
+   "role": "one_off",
+   "unit": "$ millions",
+   "values": {
+    "2023": 58.0,
+    "2022": 58.0,
+    "2021": 36.0
+   },
+   "sources": [
+    {
+     "page": 74,
+     "quote": "Transaction and integration costs 58 58 36"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Restructuring costs",
+   "kind": "income_statement",
+   "role": "one_off",
+   "unit": "$ millions",
+   "values": {
+    "2023": 44.0,
+    "2022": 50.0,
+    "2021": 19.0
+   },
+   "sources": [
+    {
+     "page": 74,
+     "quote": "Restructuring costs 44 50 19"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Operating income",
+   "kind": "income_statement",
+   "role": "subtotal",
+   "unit": "$ millions",
+   "values": {
+    "2023": 438.0,
+    "2022": 377.0,
+    "2021": 312.0
+   },
+   "sources": [
+    {
+     "page": 74,
+     "quote": "Operating income 438 377 312"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Other income",
+   "kind": "income_statement",
+   "role": "other_income",
+   "unit": "$ millions",
+   "values": {
+    "2023": -15.0,
+    "2022": -55.0,
+    "2021": -60.0
+   },
+   "sources": [
+    {
+     "page": 74,
+     "quote": "Other income (15) (55) (60)"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Debt extinguishment loss",
+   "kind": "income_statement",
+   "role": "one_off",
+   "unit": "$ millions",
+   "values": {
+    "2023": 25.0,
+    "2022": 39.0,
+    "2021": 54.0
+   },
+   "sources": [
+    {
+     "page": 74,
+     "quote": "Debt extinguishment loss 25 39 54"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Interest expense",
+   "kind": "income_statement",
+   "role": "interest",
+   "unit": "$ millions",
+   "values": {
+    "2023": 168.0,
+    "2022": 135.0,
+    "2021": 211.0
+   },
+   "sources": [
+    {
+     "page": 74,
+     "quote": "Interest expense 168 135 211"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Income from continuing operations before income tax provision",
+   "kind": "income_statement",
+   "role": "subtotal",
+   "unit": "$ millions",
+   "values": {
+    "2023": 260.0,
+    "2022": 258.0,
+    "2021": 107.0
+   },
+   "sources": [
+    {
+     "page": 74,
+     "quote": "Income from continuing operations before income tax provision 260 258 107"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Income tax provision",
+   "kind": "income_statement",
+   "role": "tax",
+   "unit": "$ millions",
+   "values": {
+    "2023": 68.0,
+    "2022": 74.0,
+    "2021": 11.0
+   },
+   "sources": [
+    {
+     "page": 74,
+     "quote": "Income tax provision 68 74 11"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Income from continuing operations",
+   "kind": "income_statement",
+   "role": "subtotal",
+   "unit": "$ millions",
+   "values": {
+    "2023": 192.0,
+    "2022": 184.0,
+    "2021": 96.0
+   },
+   "sources": [
+    {
+     "page": 74,
+     "quote": "Income from continuing operations 192 184 96"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Income (loss) from discontinued operations, net of taxes",
+   "kind": "income_statement",
+   "role": "discontinued",
+   "unit": "$ millions",
+   "values": {
+    "2023": -3.0,
+    "2022": 482.0,
+    "2021": 245.0
+   },
+   "sources": [
+    {
+     "page": 74,
+     "quote": "Income (loss) from discontinued operations, net of taxes (3) 482 245"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Net income",
+   "kind": "income_statement",
+   "role": "subtotal",
+   "unit": "$ millions",
+   "values": {
+    "2023": 189.0,
+    "2022": 666.0,
+    "2021": 341.0
+   },
+   "sources": [
+    {
+     "page": 74,
+     "quote": "Net income 189 666 341"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Cash and cash equivalents",
+   "kind": "balance_sheet",
+   "role": "cash",
+   "unit": "$ millions",
+   "values": {
+    "2023": 412.0,
+    "2022": 460.0
+   },
+   "sources": [
+    {
+     "page": 73,
+     "quote": "Cash and cash equivalents $ 412 $ 460"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Accounts receivable",
+   "kind": "balance_sheet",
+   "role": "receivables",
+   "unit": "$ millions",
+   "values": {
+    "2023": 973.0,
+    "2022": 954.0
+   },
+   "sources": [
+    {
+     "page": 73,
+     "quote": "Accounts receivable, net of allowances of $45 and $43, respectively 973 954"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Other current assets",
+   "kind": "balance_sheet",
+   "role": "other_current_asset",
+   "unit": "$ millions",
+   "values": {
+    "2023": 208.0,
+    "2022": 199.0
+   },
+   "sources": [
+    {
+     "page": 73,
+     "quote": "Other current assets 208 199"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Current assets of discontinued operations",
+   "kind": "balance_sheet",
+   "role": "discontinued",
+   "unit": "$ millions",
+   "values": {
+    "2023": 0.0,
+    "2022": 17.0
+   },
+   "sources": [
+    {
+     "page": 73,
+     "quote": "Current assets of discontinued operations \u2014 17"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Total current assets",
+   "kind": "balance_sheet",
+   "role": "subtotal",
+   "unit": "$ millions",
+   "values": {
+    "2023": 1593.0,
+    "2022": 1630.0
+   },
+   "sources": [
+    {
+     "page": 73,
+     "quote": "Total current assets 1,593 1,630"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Property and equipment",
+   "kind": "balance_sheet",
+   "role": "ppe",
+   "unit": "$ millions",
+   "values": {
+    "2023": 3075.0,
+    "2022": 1832.0
+   },
+   "sources": [
+    {
+     "page": 73,
+     "quote": "Property and equipment, net of $1,853 and $1,679 in accumulated depreciation, respectively 3,075 1,832"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Operating lease assets",
+   "kind": "balance_sheet",
+   "role": "lease_asset",
+   "unit": "$ millions",
+   "values": {
+    "2023": 708.0,
+    "2022": 719.0
+   },
+   "sources": [
+    {
+     "page": 73,
+     "quote": "Operating lease assets 708 719"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Goodwill",
+   "kind": "balance_sheet",
+   "role": "goodwill",
+   "unit": "$ millions",
+   "values": {
+    "2023": 1498.0,
+    "2022": 1472.0
+   },
+   "sources": [
+    {
+     "page": 73,
+     "quote": "Goodwill 1,498 1,472"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Identifiable intangible assets",
+   "kind": "balance_sheet",
+   "role": "intangibles",
+   "unit": "$ millions",
+   "values": {
+    "2023": 422.0,
+    "2022": 407.0
+   },
+   "sources": [
+    {
+     "page": 73,
+     "quote": "Identifiable intangible assets, net of $452 and $392 in accumulated amortization, respectively 422 407"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Other long-term assets",
+   "kind": "balance_sheet",
+   "role": "other_asset",
+   "unit": "$ millions",
+   "values": {
+    "2023": 196.0,
+    "2022": 209.0
+   },
+   "sources": [
+    {
+     "page": 73,
+     "quote": "Other long-term assets 196 209"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Total long-term assets",
+   "kind": "balance_sheet",
+   "role": "subtotal",
+   "unit": "$ millions",
+   "values": {
+    "2023": 5899.0,
+    "2022": 4639.0
+   },
+   "sources": [
+    {
+     "page": 73,
+     "quote": "Total long-term assets 5,899 4,639"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Total assets",
+   "kind": "balance_sheet",
+   "role": "subtotal",
+   "unit": "$ millions",
+   "values": {
+    "2023": 7492.0,
+    "2022": 6269.0
+   },
+   "sources": [
+    {
+     "page": 73,
+     "quote": "Total assets $ 7,492 $ 6,269"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Accounts payable",
+   "kind": "balance_sheet",
+   "role": "payables",
+   "unit": "$ millions",
+   "values": {
+    "2023": 532.0,
+    "2022": 521.0
+   },
+   "sources": [
+    {
+     "page": 73,
+     "quote": "Accounts payable $ 532 $ 521"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Accrued expenses",
+   "kind": "balance_sheet",
+   "role": "accrued",
+   "unit": "$ millions",
+   "values": {
+    "2023": 775.0,
+    "2022": 774.0
+   },
+   "sources": [
+    {
+     "page": 73,
+     "quote": "Accrued expenses 775 774"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Short-term borrowings and current maturities of long-term debt",
+   "kind": "balance_sheet",
+   "role": "debt",
+   "unit": "$ millions",
+   "values": {
+    "2023": 69.0,
+    "2022": 59.0
+   },
+   "sources": [
+    {
+     "page": 73,
+     "quote": "Short-term borrowings and current maturities of long-term debt 69 59"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Short-term operating lease liabilities",
+   "kind": "balance_sheet",
+   "role": "lease_liability",
+   "unit": "$ millions",
+   "values": {
+    "2023": 121.0,
+    "2022": 107.0
+   },
+   "sources": [
+    {
+     "page": 73,
+     "quote": "Short-term operating lease liabilities 121 107"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Other current liabilities",
+   "kind": "balance_sheet",
+   "role": "other_liability",
+   "unit": "$ millions",
+   "values": {
+    "2023": 93.0,
+    "2022": 30.0
+   },
+   "sources": [
+    {
+     "page": 73,
+     "quote": "Other current liabilities 93 30"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Current liabilities of discontinued operations",
+   "kind": "balance_sheet",
+   "role": "discontinued",
+   "unit": "$ millions",
+   "values": {
+    "2023": 0.0,
+    "2022": 16.0
+   },
+   "sources": [
+    {
+     "page": 73,
+     "quote": "Current liabilities of discontinued operations \u2014 16"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Total current liabilities",
+   "kind": "balance_sheet",
+   "role": "subtotal",
+   "unit": "$ millions",
+   "values": {
+    "2023": 1590.0,
+    "2022": 1507.0
+   },
+   "sources": [
+    {
+     "page": 73,
+     "quote": "Total current liabilities 1,590 1,507"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Long-term debt",
+   "kind": "balance_sheet",
+   "role": "debt",
+   "unit": "$ millions",
+   "values": {
+    "2023": 3335.0,
+    "2022": 2473.0
+   },
+   "sources": [
+    {
+     "page": 73,
+     "quote": "Long-term debt 3,335 2,473"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Deferred tax liability",
+   "kind": "balance_sheet",
+   "role": "deferred_tax",
+   "unit": "$ millions",
+   "values": {
+    "2023": 337.0,
+    "2022": 319.0
+   },
+   "sources": [
+    {
+     "page": 73,
+     "quote": "Deferred tax liability 337 319"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Employee benefit obligations",
+   "kind": "balance_sheet",
+   "role": "pension",
+   "unit": "$ millions",
+   "values": {
+    "2023": 91.0,
+    "2022": 93.0
+   },
+   "sources": [
+    {
+     "page": 73,
+     "quote": "Employee benefit obligations 91 93"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Long-term operating lease liabilities",
+   "kind": "balance_sheet",
+   "role": "lease_liability",
+   "unit": "$ millions",
+   "values": {
+    "2023": 588.0,
+    "2022": 606.0
+   },
+   "sources": [
+    {
+     "page": 73,
+     "quote": "Long-term operating lease liabilities 588 606"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Other long-term liabilities",
+   "kind": "balance_sheet",
+   "role": "other_liability",
+   "unit": "$ millions",
+   "values": {
+    "2023": 285.0,
+    "2022": 259.0
+   },
+   "sources": [
+    {
+     "page": 73,
+     "quote": "Other long-term liabilities 285 259"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Total long-term liabilities",
+   "kind": "balance_sheet",
+   "role": "subtotal",
+   "unit": "$ millions",
+   "values": {
+    "2023": 4636.0,
+    "2022": 3750.0
+   },
+   "sources": [
+    {
+     "page": 73,
+     "quote": "Total long-term liabilities 4,636 3,750"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Additional paid-in capital",
+   "kind": "balance_sheet",
+   "role": "equity",
+   "unit": "$ millions",
+   "values": {
+    "2023": 1298.0,
+    "2022": 1238.0
+   },
+   "sources": [
+    {
+     "page": 73,
+     "quote": "Additional paid-in capital 1,298 1,238"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Retained earnings (accumulated deficit)",
+   "kind": "balance_sheet",
+   "role": "retained_earnings",
+   "unit": "$ millions",
+   "values": {
+    "2023": 185.0,
+    "2022": -4.0
+   },
+   "sources": [
+    {
+     "page": 73,
+     "quote": "Retained earnings (accumulated deficit) 185 (4)"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Accumulated other comprehensive loss",
+   "kind": "balance_sheet",
+   "role": "equity",
+   "unit": "$ millions",
+   "values": {
+    "2023": -217.0,
+    "2022": -222.0
+   },
+   "sources": [
+    {
+     "page": 73,
+     "quote": "Accumulated other comprehensive loss (217) (222)"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Total equity",
+   "kind": "balance_sheet",
+   "role": "subtotal",
+   "unit": "$ millions",
+   "values": {
+    "2023": 1266.0,
+    "2022": 1012.0
+   },
+   "sources": [
+    {
+     "page": 73,
+     "quote": "Total equity 1,266 1,012"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Total liabilities and equity",
+   "kind": "balance_sheet",
+   "role": "subtotal",
+   "unit": "$ millions",
+   "values": {
+    "2023": 7492.0,
+    "2022": 6269.0
+   },
+   "sources": [
+    {
+     "page": 73,
+     "quote": "Total liabilities and equity $ 7,492 $ 6,269"
+    }
+   ]
   }
  ],
  "not_found": [

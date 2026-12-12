@@ -91,14 +91,31 @@ investor presentation are used in step d.
   $4,899m; adjusted EBITDA 2024-25 about $80m below the 10-K; total fuel/opex 2023 leaves out Corporate ($6m);
   two totals off by rounding; segment adjusted EBITDA and D&A not used.
 
-## 4. Review of the assumptions (step d)
+## 4. Review of the assumptions (step d, built)
 
-Read through your AI chat, with the model, the filings, the transcript and the presentation:
-- explanations that no longer match the formulas, and labels or units that do not match the row;
-- assumptions against management's guidance and against history;
-- **split or keep together:** split a segment out only if it is a big share of revenue (about 15-20% or more)
-  or has very different margins or risk; otherwise keep it together. As students, most of the model should
-  stay consolidated, and the review leans that way.
+Upload the latest earnings call transcript, investor presentation and 10-Q (sidebar "3. Management's guidance").
+- Each document is read once through your AI chat (free) and saved: the app sends only the pages where management
+  talks about the future (14 at most) with instructions. The AI lists every piece of guidance (metric, segment,
+  years, low/high, "at least"/"at most"/"about"), plus comments with no number that say which way a line will go
+  (e.g. "insourcing linehaul" for purchased transportation). Every quote must be on its page and every number in
+  its quote; the same guidance in two documents becomes one item with both sources.
+- **Every projection gets one verdict:** in line with guidance; outside guidance, **more optimistic** than
+  management (the risky direction for a lender) or **more cautious** (fine for a credit fund, if on purpose); no
+  guidance (then compared with the company's own past years, and with management's comments where they point the
+  same way); or could not check (no row in the model, or one-quarter guidance). This replaces the history-only
+  "out of line" check of step 2.
+- The model's numbers come from the rows the 10-K comparison matched, so each projection is checked against the
+  line it really is. Where the model has no row (e.g. a segment's adjusted EBITDA or operating ratio), the app works
+  it out (revenue less the segment's cost rows, D&A held at its last share of revenue) and says how.
+- **What to split out and what to keep together**, for each segment, piece of revenue, cost by segment, operating
+  measure and Corporate: split only if big (segment about 15%+ of revenue, cost about 20%+ of the segment's
+  revenue) or it behaves differently (margin, growth, a cost whose share of revenue moves); otherwise keep it
+  together. Each call says what the model does now.
+- XPO sample (`fixtures/guidance/`): LTL revenue CAGR 2021-27 6.0% (in line, low end of 6-8%); LTL adjusted EBITDA
+  CAGR 10.8% vs 11-13%, 2026 operating ratio improvement 200 bps vs 250+, 2021-27 improvement 384 bps vs 600+ and
+  2031 operating ratio 77% vs "low 70s" (all more cautious); 2026 capex, interest, tax rate and free cash flow in
+  line; LTL capex as % of revenue cannot be checked (the model has company capex only). The model's segments,
+  splits and costs are already split the way the calls suggest.
 
 ## 5. Ask a question (step e)
 

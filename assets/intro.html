@@ -1,0 +1,30 @@
+<style>
+#cw-skip {display:none}
+#cw-skip:checked + .cw-intro {display:none}
+.cw-intro {position:fixed; inset:0; z-index:1000000; cursor:pointer; display:flex; flex-direction:column;
+  align-items:center; justify-content:center; overflow:hidden;
+  background:radial-gradient(ellipse at 50% 40%, #2a2350 0%, #141230 55%, #07060f 100%);
+  animation:cw-in .3s ease-out both, cw-out .5s ease-in 4.4s forwards}
+@keyframes cw-in {from {opacity:0} to {opacity:1}}
+@keyframes cw-out {to {opacity:0; visibility:hidden; pointer-events:none}}
+@media (prefers-reduced-motion: reduce) {.cw-intro {display:none}}
+.cw-intro svg {width:min(900px, 94vw); height:auto; overflow:visible}
+.cw-intro * {transform-box:fill-box}
+.cw-skiptext {position:absolute; right:22px; bottom:16px; color:#b9b4d9; font:13px/1 system-ui, sans-serif;
+  opacity:.75}
+.cw-title {text-align:center; color:#fff; font-family:Georgia, 'Times New Roman', serif; margin-top:-6px;
+  opacity:0; animation:cw-fade .5s ease-out 2.8s forwards}
+.cw-title b {display:block; font-size:clamp(28px, 4.4vw, 46px); letter-spacing:.5px;
+  background:linear-gradient(90deg, #ffd34d, #e5751f, #ff7ad9); -webkit-background-clip:text;
+  background-clip:text; color:transparent}
+.cw-title span {font:italic 16px Georgia, serif; color:#cfc9f2}
+@keyframes cw-fade {to {opacity:1}}
+.cw-art {width:min(900px, 94vw); height:auto; display:block}
+</style>
+
+<input type="checkbox" id="cw-skip">
+<label class="cw-intro" for="cw-skip" title="Click to skip">
+<img class="cw-art" src="{{ART}}" alt="A wizard casts a spell that turns a pile of documents into a slide deck on a laptop, then says: Bang, Baby!">
+<div class="cw-title"><b>Credit Wizard</b><span>Thousands of pages in. One deck out.</span></div>
+<div class="cw-skiptext">Click anywhere to skip</div>
+</label>

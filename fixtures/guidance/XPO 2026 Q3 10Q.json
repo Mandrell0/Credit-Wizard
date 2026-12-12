@@ -1,0 +1,30 @@
+{
+ "company": "XPO, Inc.",
+ "document": "10-Q for the quarter ended September 30, 2026",
+ "units": "millions of US dollars",
+ "items": [
+  {
+   "metric": "capex",
+   "segment": "Total",
+   "about": "gross capital expenditures",
+   "basis": "full year",
+   "from_year": null,
+   "to_year": 2026,
+   "low": 500,
+   "high": 600,
+   "bound": "range",
+   "unit": "$ millions",
+   "approximate": false,
+   "direction": "none",
+   "sources": [
+    {
+     "page": 45,
+     "quote": "We anticipate full year gross capital expenditures to be between $500 million and $600 million in 2026"
+    }
+   ]
+  }
+ ],
+ "not_found": [
+  "The 10-Q gives no other guidance."
+ ]
+}

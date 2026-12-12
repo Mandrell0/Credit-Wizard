@@ -735,12 +735,53 @@ def test_which_function_question_switches_between_the_bond_and_modeling_help():
     assert "It only reads your model; it never changes it." in text
     at.checkbox(key="review_sample").check().run()                     # the XPO sample model is checked
     assert not at.exception, at.exception
-    assert [s.value for s in at.subheader] == ["Suggestions for XPO_CREDIT_Underwriting_Model Base.xlsx",
-                                              "Against the 10-Ks"]
+    assert [t.label for t in at.tabs] == ["Check the model against the 10-Ks", "Segment analysis"]
+    assert [s.value for s in at.tabs[0].subheader] == [
+        "Against the 10-Ks", "Income statement and balance sheet: keep separate or combine",
+        "Suggestions for XPO_CREDIT_Underwriting_Model Base.xlsx", "Against management's guidance",
+        "What to split out and what to keep together"]
+    assert [h.value for h in at.tabs[0].header] == ["More checks"]
     tables = " ".join(str(m.value) for m in at.markdown if "ct findings" in str(m.value))
     assert "Dividends % of Net Income" in tables and "#REF!" in tables
     at.radio(key="function").set_value("Interpret the results for the bond").run()
     assert len(at.tabs) == 6
+
+
+def test_the_income_statement_and_balance_sheet_calls_use_the_xpo_sample():
+    at = run_app()
+    at.radio(key="function").set_value("Analyze and improve the model").run()
+    at.checkbox(key="review_sample").check().run()
+    assert any("needs the 10-K readings above first" in str(i.value) for i in at.info)
+    at.checkbox(key="seg_sample").check().run()
+    assert not at.exception, at.exception
+    labels = [e.label for e in at.expander]
+    assert "Income statement (10 lines in the model)" in labels
+    assert "Balance sheet (19 lines in the model, 1 to look at)" in labels
+    html_ = " ".join(str(m.value) for m in at.markdown)
+    assert "28 of 29 lines already set up the suggested way; 1 to look at: Paid-in capital and other equity" in html_
+    assert "<tr class='into'><td><span class='tip'><span class='g'>Operating taxes and licenses" in html_ and "XPO 2025 10-K.pdf, p.66" in html_
+    assert "How to project each line of the income statement" in html_ and "Zero it out" in html_
+    assert "Grow with revenue" in html_ and "Separate schedule" in html_
+    assert "What the company pays other carriers" in html_                    # hovering over a line's name
+    assert "49 income statement and balance sheet lines read" in " ".join(str(c.value) for c in at.caption)
+
+
+def test_the_segment_analysis_builds_xpo_revenue_and_takes_edits():
+    at = run_app()
+    at.radio(key="function").set_value("Analyze and improve the model").run()
+    at.checkbox(key="seg_sample").check().run()                       # no model needed for the segment tab
+    assert not at.exception, at.exception
+    seg = at.tabs[1]
+    assert [s.value for s in seg.subheader] == ["Segment analysis"]
+    assert any("Upload your model on the left to check it" in str(i.value) for i in at.tabs[0].info)
+    html_ = " ".join(str(m.value) for m in seg.markdown)
+    assert "#### North American LTL" in html_ and "#### European Transportation" in html_
+    assert "Working days" in html_ and "2030E" in html_ and "10,319" not in html_   # no guidance yet
+    assert any("follow the history only" in str(c.value) for c in seg.caption)
+    at.checkbox(key="gd_sample").check().run()
+    html_ = " ".join(str(m.value) for m in at.tabs[1].markdown)
+    assert "10,319" in html_                                          # total revenue 2030E with the guidance
+    assert "low end" in html_ and "Revenue CAGR of 6% to 8%" in html_  # why, on hover
 
 
 def test_the_model_is_compared_with_the_xpo_sample_10ks():
@@ -750,9 +791,41 @@ def test_the_model_is_compared_with_the_xpo_sample_10ks():
     assert any("Upload the company's 10-Ks" in str(i.value) for i in at.info)
     at.checkbox(key="seg_sample").check().run()
     assert not at.exception, at.exception
-    assert [s.value for s in at.subheader][-1] == "Against the 10-Ks"
+    assert "Against the 10-Ks" in [s.value for s in at.subheader]
     labels = [e.label for e in at.expander]
-    assert "Actual years that differ from the 10-K (5)" in labels and "Rows that match the 10-K (19)" in labels
+    assert "To fix: actual years that differ from the 10-K (3)" in labels      # rounding-only ones left out
+    assert "Questions: in the 10-K but not in the model (5)" in labels
+    assert not any("match the 10-K" in x or "built from several" in x for x in labels)   # nothing to change: counted
+    assert any("19 rows match the 10-K, 5 add up several 10-K lines correctly, 2 differ only by rounding" in
+               str(c.value) for c in at.caption)
     html_ = " ".join(str(m.value) for m in at.markdown)
     assert "2024: the model has 4,900,000, the 10-K says 4,899" in html_        # the $1mm revenue gap
     assert "leaves out Corporate" in html_ and "XPO 2025 10-K.pdf, p.89" in html_
+
+
+def test_the_projections_are_checked_against_the_xpo_sample_guidance():
+    at = run_app()
+    at.radio(key="function").set_value("Analyze and improve the model").run()
+    at.checkbox(key="review_sample").check().run()
+    assert any("needs the 10-K comparison above first" in str(i.value) for i in at.info)
+    at.checkbox(key="seg_sample").check().run()
+    assert any("Upload the latest earnings call transcript" in str(i.value) for i in at.info)
+    at.checkbox(key="gd_sample").check().run()
+    assert not at.exception, at.exception
+    labels = [e.label for e in at.expander]
+    assert "Outside guidance: more cautious than management (4)" in labels
+    assert "In line with guidance (11)" in labels and "Segments (2)" in labels
+    html_ = " ".join(str(m.value) for m in at.markdown)
+    assert "Revenue CAGR of 6% to 8%" in html_ and "Keep it split ✓" in html_
+    assert not any("Projections out of line with history" in e.label for e in at.expander)   # moved, see above
+
+
+def test_the_intro_plays_once_per_visit(monkeypatch):
+    monkeypatch.delenv("CREDIT_NO_INTRO", raising=False)
+    at = run_app()
+    assert not at.exception, at.exception
+    intro = [e for e in at.get("html") if "Bang, Baby!" in str(e.proto)]
+    assert len(intro) == 1
+    at.radio(key="function").set_value("Analyze and improve the model").run()
+    assert not [e for e in at.get("html") if "Bang, Baby!" in str(e.proto)]     # not again on the next click
+

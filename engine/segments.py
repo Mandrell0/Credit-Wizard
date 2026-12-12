@@ -19,9 +19,13 @@ from typing import Optional
 
 from . import documents as D
 
-PROMPT_VERSION = 1
+PROMPT_VERSION = 2              # 2: the income statement and balance sheet are read too
 KINDS = {"revenue": "Revenue", "revenue_part": "Part of revenue", "cost": "Cost", "profit": "Segment profit",
-         "measure": "Operating measure", "other": "Other"}
+         "measure": "Operating measure", "other": "Other", "income_statement": "Income statement",
+         "balance_sheet": "Balance sheet"}
+STATEMENT_KINDS = ("income_statement", "balance_sheet")
+STATEMENT_TITLE = re.compile(r"consolidated (?:statements? of (?:operations|income|earnings)(?! and comprehensive)|"
+                             r"balance sheets?|statements? of financial position)", re.I)
 TOTAL, CORPORATE = "Total", "Corporate"
 
 NOTE_HEADING = re.compile(r"^\s*\d{1,2}\.\s+(?:Segment|Business Segment|Reportable Segment)", re.I | re.M)
@@ -29,14 +33,15 @@ DISAGG = re.compile(r"disaggregat\w* of revenue|revenue disaggregat|revenue by (
 MDNA = re.compile(r"\bsegment\b", re.I)
 MEASURES = re.compile(r"per day|per shipment|per hundredweight|tonnage|volumes?|production|per unit|same[- ]store|"
                       r"subscribers|units sold|average (?:price|selling)|backlog|bookings", re.I)
-MAX_PAGES = 24
+MAX_PAGES = 26
 NUMBER = re.compile(r"\(?-?\$?\s*\d[\d,]*(?:\.\d+)?\)?")
 
 INSTRUCTIONS = """INSTRUCTIONS FOR THE AI
 
 You are reading pages from a company's annual report (10-K) for a student credit fund. Only the pages about the
-company's business segments are included, each marked <page number="N">. Find every number the company reports
-BY SEGMENT, for every year shown, and give each one with the page and an exact quote.
+company's business segments and its income statement and balance sheet are included, each marked
+<page number="N">. Find every number the company reports BY SEGMENT, and every line of the income statement and
+balance sheet, for every year shown, and give each one with the page and an exact quote.
 
 Reply with ONE JSON object and nothing else:
 {
@@ -48,7 +53,8 @@ Reply with ONE JSON object and nothing else:
   "items": [
     {"segment": "a segment name from the list, or "Corporate", or "Total" for the company as a whole",
      "item": "the line's name in the company's words, e.g. Revenue, Purchased transportation, Shipments per day",
-     "kind": "revenue | revenue_part | cost | profit | measure | other",
+     "kind": "revenue | revenue_part | cost | profit | measure | other | income_statement | balance_sheet",
+     "role": "for income_statement and balance_sheet lines only: one of the roles below",
      "unit": "e.g. $ millions, shipments, pounds, $ per hundredweight",
      "values": {"2025": 4832, "2024": 4899, "2023": 4671},
      "sources": [{"page": 87, "quote": "the table row or sentence copied exactly, with its numbers"}]}
@@ -66,6 +72,15 @@ Kinds:
   Corporate, and the Total.
 - measure: operating measures that are not dollars (volumes, prices per unit, shipments, stores, production).
 - other: anything else given by segment (depreciation and amortization, capital expenditures).
+- income_statement: every line of the consolidated income statement (statement of operations), in order, with
+  segment "Total", including subtotals (operating income, net income). Leave out per-share data and share counts.
+- balance_sheet: every line of the consolidated balance sheet, in order, with segment "Total", including totals.
+
+Roles (income statement and balance sheet lines): revenue, operating_cost, d_and_a, one_off (restructuring,
+transaction costs, impairments, legal matters, debt extinguishment), interest, other_income, tax, discontinued,
+subtotal (any total or subtotal), cash, receivables, inventory, other_current_asset, ppe, lease_asset, goodwill,
+intangibles, other_asset, payables, accrued, debt, lease_liability, deferred_tax, pension, other_liability, equity,
+retained_earnings.
 
 Rules:
 - Copy every number exactly as printed, in the document's units. Negative numbers and numbers in brackets, e.g.
@@ -100,6 +115,12 @@ def relevant_pages(doc) -> dict:
         if doc.page(n) is not None and not doc.page(n).empty and n not in keep:
             keep[n] = why
 
+    for p in doc.pages:                     # the income statement and balance sheet (not the index that names them)
+        head = "\n".join(p.text.splitlines()[:6])
+        title = any((m := STATEMENT_TITLE.match(x.strip())) and re.fullmatch(r"\s*(\(.*\))?\s*", x.strip()[m.end():])
+                    for x in p.text.splitlines()[:6])
+        if title and len(re.findall(r"\d", p.text)) >= 60 and not re.search(r"comprehensive income", head, re.I):
+            add(p.number, "income statement or balance sheet")
     for p in doc.pages:
         if NOTE_HEADING.search(p.text):
             for n in range(p.number, p.number + 4):
@@ -174,6 +195,7 @@ class Item:
     checked: bool                # every quote found and every number in a quote
     problem: str = ""            # why not, in plain English
     document: str = ""           # file name
+    role: str = ""               # income statement / balance sheet lines: revenue, debt, one_off, ...
 
 
 @dataclass
@@ -259,7 +281,8 @@ def check_reading(answer: dict, doc) -> Reading:
         kind = str(raw.get("kind") or "other").strip().lower()
         items.append(Item(str(raw.get("segment") or "").strip() or TOTAL, str(raw.get("item") or "").strip(),
                           kind if kind in KINDS else "other", str(raw.get("unit") or "").strip(), vals, sources,
-                          not problem and bool(vals), problem or ("" if vals else "no numbers given"), doc.name))
+                          not problem and bool(vals), problem or ("" if vals else "no numbers given"), doc.name,
+                          str(raw.get("role") or "").strip().lower()))
     years = sorted({int(re.sub(r"\D", "", str(y))[:4]) for y in answer.get("years") or []
                     if len(re.sub(r"\D", "", str(y))) >= 4}, reverse=True)
     if not years:
@@ -308,6 +331,8 @@ def combine(readings: list) -> History:
     lines, problems, checks, unverified = [], [], [], []
     for rd in readings:
         for it in rd.items:
+            if it.kind in STATEMENT_KINDS:            # the statements: engine/statements.py
+                continue
             if not it.checked:
                 unverified.append(f"{it.segment}: {it.item} ({rd.document}): {it.problem}")
                 continue
