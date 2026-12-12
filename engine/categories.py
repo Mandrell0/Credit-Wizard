@@ -657,16 +657,51 @@ def main_point(c: Category) -> str:
     return c.verdict
 
 
-def summary_slide(cats: list) -> tuple:
-    """Slide 1 of 2: ([(category, colour, main point)], bullets). The main point starts with the verdict and is
-    coloured like it. Categories that are standard or tighter share one line at the end, so the table stays short. The bullets are the most important
-    findings, short: anything broken or missing, then up to four terms weaker than typical, then a count of the rest."""
-    fine = [c for c in cats if c.verdict in (STANDARD, TIGHTER) and not any(
-        i.colour == flags.RED or i.verdict in (LOOSER, EXPOSED) for i in c.items)]
-    rows = [(c.name, c.color, main_point(c)) for c in cats if c not in fine]
-    if fine:
-        rows.append((f"Standard or tighter ({len(fine)})", COLOUR[STANDARD],
-                     ", ".join(c.name for c in fine)))
+def ratio_rows(terms, result) -> list:
+    """The ratio covenants (leverage, coverage, FCCR) for the key findings slide: [(name, colour, point)], the
+    point giving the limit, who set it, the LTM value and the tightest projected year in any scenario."""
+    scen = list(result.scenarios) if result else []
+    if not terms or not scen:
+        return []
+    lk = _ltm_key(scen[0])
+    out = []
+    for c in terms.covenants:
+        if not c.active or c.kind == "permission":
+            continue
+        op = "≥" if c.direction == "min" else ("<" if c.strict else "≤")
+        who = "banks" if _covenant_home(c) == "bank_tests" else "bond"
+        v0 = _values(scen[0], c).get(lk) if lk else None
+        worst = None                                          # (value, year, scenario)
+        for sc in scen:
+            for k, x in _values(sc, c).items():
+                if x is None or not k.endswith("P"):
+                    continue
+                if worst is None or (x < worst[0] if c.direction == "min" else x > worst[0]):
+                    worst = (x, k, sc.name.replace(" case", "").lower())
+        point = f"{op} {c.limit:.2f}x ({who}); LTM {times(v0) if v0 is not None else 'n.a.'}"
+        colour = ""
+        if worst:
+            point += f"; tightest {times(worst[0])} ({worst[1]}, {worst[2]})"
+            colour = flags.covenant_color(worst[0], c.limit, c.direction, c.strict)
+        out.append((_clip(c.name, 45), colour, _clip(point, 75)))
+    return out
+
+
+def summary_slide(cats: list, terms=None, result=None) -> tuple:
+    """Slide 1 of 2: ([(category, colour, main point)], bullets). Only what is looser than typical or worse (looser,
+    missing, broken), then the ratio covenants (leverage, coverage, FCCR) with their limits and headroom, then one
+    line saying the rest are standard. The bullets are the most important findings, short: anything broken or
+    missing, then up to four terms weaker than typical, then a count of the rest."""
+    def weak(c) -> bool:
+        return any(i.colour == flags.RED or i.verdict in (LOOSER, EXPOSED) for i in c.items) or c.verdict in (
+            LOOSER, EXPOSED)
+    rows = [(c.name, c.color, main_point(c)) for c in cats if weak(c)]
+    rows += ratio_rows(terms, result)
+    rest = [c for c in cats if not weak(c) and c.verdict in (STANDARD, TIGHTER)]
+    if rest:
+        word = "Standard or tighter" if any(c.verdict == TIGHTER for c in rest) else "Standard"
+        rows.append(("All other covenants", COLOUR[STANDARD],
+                     f"{word}: the other {len(rest)} categor{'ies' if len(rest) != 1 else 'y'} of the handbook"))
     bullets = []
     for c in cats:
         for i in c.items:

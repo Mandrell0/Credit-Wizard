@@ -92,7 +92,6 @@ from engine import statements as stmts
 from engine import line_help
 from engine import segment_build as sbuild
 from engine import cost_build as cbuild
-from engine import ask as ask_engine
 from engine import assumptions as assume
 from engine import slide_wishes as wishes
 from engine import slides as deck
@@ -324,10 +323,6 @@ a.more {font-size:.85rem; white-space:nowrap}
 .ct.howto td.one {opacity:.55; font-style:italic}
 .ct.howto td.mdl .ok {color:#1a7f37; font-weight:700}
 .wyh {font-weight:600; margin:.6em 0 .1em} ul.wy {margin:0 0 .4em; font-size:.9em} ul.wy li {margin:.1em 0}
-.ask-ans {border-left:4px solid #861F41; background:#faf6f7; padding:.7em 1em; margin:.3em 0 .8em; font-size:1.02em}
-ul.askp {margin:.2em 0 .6em; padding-left:1.2em} ul.askp li {margin:.35em 0}
-ul.askp .src {color:#555; font-size:.88em} ul.askp .ok {color:#1a7f37; font-weight:600}
-ul.askp .warn {color:#b26a00; font-weight:600} ul.askp .bad {color:#c62828; font-weight:600}
 .gchk .ok {color:#1a7f37; font-weight:600} .gchk .bad {color:#c62828; font-weight:600}
 .ct.howto td.mdl .small {display:block; font-size:.8em; opacity:.7; margin-top:2px}
 .ct.build {width:100%} .ct.build td.lab {min-width:260px}
@@ -596,7 +591,7 @@ MODEL_PURPOSE = """**What this function is for**
 Upload your team's model and the app lists what to change, each with the tab, the cells, what looks wrong and
 a suggested fix. **It only reads your model; it never changes it.**
 
-**What it checks** (being built one step at a time)
+**What it checks**
 
 1. **The model by itself** (ready): Excel errors, projections that stop part-way or fall to zero, totals that
    do not link to the tabs they add up, margins projected well outside their past range, and hidden adjustments
@@ -607,12 +602,7 @@ a suggested fix. **It only reads your model; it never changes it.**
    which income statement and balance sheet lines to keep separate or combine.
 3. **The assumptions** (ready): every projection against management's guidance from the earnings call, the
    investor presentation and the 10-Q (in line, more optimistic, more cautious, or no guidance), each with the
-   page and quote.
-4. **Ask a question** (ready): about your model or the filings, answered through your AI chat (free), each point
-   with the page and quote or the model cell it comes from, checked by the app."""
-
-MODEL_NEEDS = """**Ask a question** (last tab): about your model or the filings, answered through your AI chat
-(free), each point checked against its page or cell."""
+   page and quote."""
 
 
 @st.cache_data(show_spinner=False)
@@ -981,7 +971,7 @@ def _way_cell(way: str, recommended: bool, why: str) -> str:
 
 
 BUILD_TABS = ("Revenue build", "Cost build")
-MODEL_TABS = ("Model Check and Consolidations", "Projections", *BUILD_TABS, "Ask a question")
+MODEL_TABS = ("Model Check and Consolidations", "Projections", *BUILD_TABS)
 
 
 def tab_links(html_: str) -> str:
@@ -1550,130 +1540,6 @@ def show_cost_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -
     ebitda_chart(c)
 
 
-ASK_STEPS = """Ask anything about your model or the company's filings. The answer comes from your own AI chat (free),
-and the app checks every point before showing it.
-
-1. **Type your question** below.
-2. **Download the file**: your question, your whole model and the pages of the filings that matter most to it.
-3. **Attach it in a new conversation** with your AI (Claude preferred) and send the message shown. Let it take as
-   long as it needs.
-4. **Paste the AI's reply** (it starts with {) and press **Check the answer**. Every quote is looked up on its page
-   and every model cell is read, so you can see which points are backed up."""
-
-ASK_TOKEN_WARNING = 120_000      # above this a free AI plan may not take the file in one go
-
-
-@st.cache_data(show_spinner=False, max_entries=20)
-def ask_bundle(question: str, key: tuple, _model, _docs):
-    """key: the question, the model and the documents (so a change makes a new file)."""
-    return ask_engine.bundle(question, _model, _docs)
-
-
-def ask_documents(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -> list:
-    """The read filings the question can draw on: the 10-Ks and the guidance documents (uploaded or the samples)."""
-    docs = []
-    if tenks:
-        docs += [read_tenk(u.getvalue(), u.name) for u in tenks]
-    elif sample:
-        docs += [d for d, _ in sample_tenks()]
-    if guide_ups:
-        docs += [read_tenk(u.getvalue(), u.name) for u in guide_ups]
-    elif gd_sample:
-        docs += [d for d, _ in sample_guidance()]
-    return docs
-
-
-def check_ask_reply(question: str, model, docs: list) -> None:
-    try:
-        ans = ask_engine.check_reply(ss.get("ask_reply", ""), question, docs, model)
-    except ask_engine.ReplyError as e:
-        ss["ask_error"] = (e.problems, e.message)
-        return
-    ss.pop("ask_error", None)
-    hist = [h for h in ss.get("ask_history", []) if not ask_engine.same_question(h.question, ans.question)]
-    ss["ask_history"] = [ans] + hist
-
-
-def show_answer(ans) -> None:
-    st.markdown(f"<div class='ask-ans'>{esc(ans.answer)}</div>", unsafe_allow_html=True)
-    marks = {docs_engine.FOUND: ("ok", "✓ quote found on the page"), "cell matches": ("ok", "✓ the cell holds this"),
-             docs_engine.OTHER_PAGE: ("warn", "⚠ quote on another page")}
-    items = []
-    for p in ans.points:
-        cls, label = marks.get(p.status, ("bad", "✗ not backed up"))
-        src = tip(f"<span class='g'>{esc(p.where)}</span>", (f'"{p.quote}"' if p.quote else "") +
-                  (f" {p.note}" if p.note else ""))
-        items.append(f"<li>{esc(p.text)} <span class='src'>({src})</span> <span class='{cls}'>{label}</span></li>")
-    if items:
-        st.markdown(f"**Why** ({ans.checked} of {len(ans.points)} points backed up; hover over a source for its "
-                    f"quote)<ul class='askp'>{''.join(items)}</ul>", unsafe_allow_html=True)
-    if ans.not_answered:
-        st.caption("Not in the material: " + ans.not_answered)
-    fix = ask_engine.fix_message(ans)
-    if fix:
-        st.warning("Some points could not be checked. Send this in the same conversation, then paste the new reply:")
-        st.code(fix, language=None, wrap_lines=True)
-
-
-def show_ask_tab(data, name, tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -> None:
-    st.subheader("Ask a question")
-    st.markdown(md(ASK_STEPS))
-    model = (data, name) if data is not None else None
-    docs = ask_documents(tenks, sample, guide_ups, gd_sample)
-    if model is None and not docs:
-        st.info("Upload your model or the company's filings on the left first.")
-        return
-    have = ([f"your model ({name})"] if model else []) + [d.name for d in docs]
-    st.caption("Can draw on: " + "; ".join(have) + ".")
-    question = st.text_area("(1) Your question", key="ask_q", height=90,
-                            placeholder="e.g. Why does the model project the LTL operating ratio to improve, and "
-                                        "what did management guide for it?").strip()
-    if not question:
-        return
-    key = (question, zlib.crc32(data) if data is not None else 0, tuple(d.fingerprint for d in docs))
-    with st.spinner("Putting the file together..."):
-        text, summ = ask_bundle(question, key, model, docs)
-    c1, c2 = st.columns([1, 2])
-    c1.download_button("(2) Download the file for your AI", text, key="ask_dl", mime="text/plain",
-                       file_name="question_for_ai.txt", type="primary")
-    pages = sum(len(v) for v in summ["pages"].values())
-    c1.caption(f"About {summ['tokens']:,} tokens: " + ("the model and " if model else "")
-               + f"{pages} page{'s' if pages != 1 else ''} of the filings that mention your question's words.")
-    with c2.expander("What is in the file"):
-        if summ["model"]:
-            st.markdown(f"- **{esc(summ['model'])}**: every tab"
-                        + ("; " + "; ".join(summ["model_notes"]) if summ["model_notes"] else ", in full"))
-        for dn, nums in summ["pages"].items():
-            st.markdown(f"- **{esc(dn)}**: pages {docs_engine._ranges(nums).replace('pages ', '').replace('page ', '')}")
-        if not summ["pages"]:
-            st.markdown("- No filing page mentions the question's words, so only the model is included.")
-    if summ["tokens"] > ASK_TOKEN_WARNING:
-        st.warning("The file is long for a free AI plan. If the AI says it is too long, ask a narrower question.")
-    st.markdown("**(3) The message to send with the file**")
-    st.code(ask_engine.PASTE_MESSAGE, language=None, wrap_lines=True)
-    st.text_area("(4) Paste the AI's reply here", key="ask_reply", height=120,
-                 placeholder='The reply starts with {"question": ...')
-    st.button("Check the answer", key="ask_check", on_click=check_ask_reply, args=(question, model, docs),
-              disabled=not (ss.get("ask_reply") or "").strip())
-    if ss.get("ask_error"):
-        problems, fix = ss["ask_error"]
-        st.error(md("The reply could not be used yet:\n\n" + "\n".join(f"- {x}" for x in problems)))
-        if fix:
-            st.caption("Send this in the same conversation, then paste the new reply:")
-            st.code(fix, language=None, wrap_lines=True)
-    hist = ss.get("ask_history", [])
-    current = next((h for h in hist if ask_engine.same_question(h.question, question)), None)
-    if current:
-        st.markdown("#### The answer")
-        show_answer(current)
-    older = [h for h in hist if h is not current]
-    if older:
-        with st.expander(f"Earlier questions ({len(older)})"):
-            for h in older:
-                st.markdown(f"**{esc(h.question)}**")
-                show_answer(h)
-
-
 MODEL_TAB_SCRIPT = """
 <script>
 // A link like <a class='tablink' href='#tab-Revenue-build'> opens that tab of the modeling function and scrolls to
@@ -1717,8 +1583,6 @@ def show_modeling_function() -> None:
         st.checkbox("Use the XPO sample (Q3 2026 call, presentation and 10-Q)", key="gd_sample",
                     disabled=bool(guides), help="Readings of XPO's Q3 2026 documents, already checked.")
         st.caption("The most recent ones: guidance changes every quarter.")
-        st.divider()
-        st.markdown(MODEL_NEEDS)
     if up is not None:
         data, name = up.getvalue(), up.name
     elif ss.get("review_sample") and SAMPLE_MODEL.exists():
@@ -1731,16 +1595,13 @@ def show_modeling_function() -> None:
                 "analysis.")
         return
     with st.container(key="model_tabs"):
-        check_tab, proj_tab, rev_tab, cost_tab, ask_tab = st.tabs(
-            list(MODEL_TABS))
+        check_tab, proj_tab, rev_tab, cost_tab = st.tabs(list(MODEL_TABS))
     with st.container(key="model_tab_script"):
         st.iframe(MODEL_TAB_SCRIPT, height=1)
     with rev_tab:
         show_segment_tab(tenks or [], bool(ss.get("seg_sample")), guides or [], bool(ss.get("gd_sample")))
     with cost_tab:
         show_cost_tab(tenks or [], bool(ss.get("seg_sample")), guides or [], bool(ss.get("gd_sample")))
-    with ask_tab:
-        show_ask_tab(data, name, tenks or [], bool(ss.get("seg_sample")), guides or [], bool(ss.get("gd_sample")))
     if data is None:
         for tab in (check_tab, proj_tab):
             with tab:
@@ -4383,7 +4244,7 @@ def show_covenants(result, terms, choice) -> None:
                 other_documents_box(terms, cats, heading=False)
     # the two compact covenant slides (on by default; the detailed covenant slides stay available, unticked)
     EXPORT["title"] = "Covenants: key findings"
-    srows, sbullets = K.summary_slide(cats)
+    srows, sbullets = K.summary_slide(cats, terms, result)
     record(["Verdict and main point"], [R(n, [C(pt, col)]) for n, col, pt in srows], "Category", slide_left=True)
     comment(sbullets)
     tcols, trows, tbullets = K.tests_slide(terms, result, cats)

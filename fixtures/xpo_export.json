@@ -3310,24 +3310,48 @@
      ]
     },
     {
-     "label": "Other terms",
+     "label": "Secured net leverage ratio",
      "formula": "",
      "cls": "",
      "cells": [
       {
-       "text": "For information",
-       "color": "",
+       "text": "\u2264 3.00x (banks); LTM 0.92x; tightest 1.22x (2028P, downside)",
+       "color": "green",
        "under": ""
       }
      ]
     },
     {
-     "label": "Standard or tighter (10)",
+     "label": "Interest coverage ratio",
      "formula": "",
      "cls": "",
      "cells": [
       {
-       "text": "Debt, Asset sales, Mergers, Affiliate transactions, Limits on cash moving up from subsidiaries, Events of default and fall-away, Maintenance tests, Incremental debt and MFN, Mandatory paydowns, Change of control (bank loans)",
+       "text": "\u2265 2.00x (banks); LTM 6.87x; tightest 5.12x (2028P, downside)",
+       "color": "green",
+       "under": ""
+      }
+     ]
+    },
+    {
+     "label": "Fixed charge coverage ratio (ratio debt test)",
+     "formula": "",
+     "cls": "",
+     "cells": [
+      {
+       "text": "\u2265 2.00x (bond); LTM 6.87x; tightest 5.12x (2028P, downside)",
+       "color": "green",
+       "under": ""
+      }
+     ]
+    },
+    {
+     "label": "All other covenants",
+     "formula": "",
+     "cls": "",
+     "cells": [
+      {
+       "text": "Standard: the other 10 categories of the handbook",
        "color": "green",
        "under": ""
       }
@@ -9440,29 +9464,12 @@
      "cls": "",
      "cells": [
       {
-       "text": "29%",
+       "text": "33%",
        "color": "",
        "under": ""
       },
       {
-       "text": "6",
-       "color": "",
-       "under": ""
-      }
-     ]
-    },
-    {
-     "label": "Ran out of cash",
-     "formula": "",
-     "cls": "",
-     "cells": [
-      {
-       "text": "19%",
-       "color": "",
-       "under": ""
-      },
-      {
-       "text": "4",
+       "text": "3",
        "color": "",
        "under": ""
       }
@@ -9474,41 +9481,7 @@
      "cls": "",
      "cells": [
       {
-       "text": "14%",
-       "color": "",
-       "under": ""
-      },
-      {
-       "text": "3",
-       "color": "",
-       "under": ""
-      }
-     ]
-    },
-    {
-     "label": "Outside shock (e.g. COVID)",
-     "formula": "",
-     "cls": "",
-     "cells": [
-      {
-       "text": "14%",
-       "color": "",
-       "under": ""
-      },
-      {
-       "text": "3",
-       "color": "",
-       "under": ""
-      }
-     ]
-    },
-    {
-     "label": "Couldn't refinance (maturity wall)",
-     "formula": "",
-     "cls": "",
-     "cells": [
-      {
-       "text": "10%",
+       "text": "22%",
        "color": "",
        "under": ""
       },
@@ -9520,17 +9493,68 @@
      ]
     },
     {
+     "label": "Couldn't refinance (maturity wall)",
+     "formula": "",
+     "cls": "",
+     "cells": [
+      {
+       "text": "11%",
+       "color": "",
+       "under": ""
+      },
+      {
+       "text": "1",
+       "color": "",
+       "under": ""
+      }
+     ]
+    },
+    {
+     "label": "Fraud or accounting",
+     "formula": "",
+     "cls": "",
+     "cells": [
+      {
+       "text": "11%",
+       "color": "",
+       "under": ""
+      },
+      {
+       "text": "1",
+       "color": "",
+       "under": ""
+      }
+     ]
+    },
+    {
+     "label": "Outside shock (e.g. COVID)",
+     "formula": "",
+     "cls": "",
+     "cells": [
+      {
+       "text": "11%",
+       "color": "",
+       "under": ""
+      },
+      {
+       "text": "1",
+       "color": "",
+       "under": ""
+      }
+     ]
+    },
+    {
      "label": "Other reasons",
      "formula": "",
      "cls": "",
      "cells": [
       {
-       "text": "14%",
+       "text": "11%",
        "color": "",
        "under": ""
       },
       {
-       "text": "3",
+       "text": "1",
        "color": "",
        "under": ""
       }
@@ -9547,7 +9571,7 @@
        "under": ""
       },
       {
-       "text": "21",
+       "text": "9",
        "color": "",
        "under": ""
       }
@@ -9644,12 +9668,12 @@
        "under": ""
       },
       {
-       "text": "n.m.",
+       "text": "n.a.",
        "color": "",
        "under": ""
       },
       {
-       "text": "\u22121.7x",
+       "text": "n.a.",
        "color": "",
        "under": ""
       },
@@ -9738,17 +9762,17 @@
        "under": ""
       },
       {
-       "text": "3.0x",
+       "text": "n.a.",
        "color": "",
        "under": ""
       },
       {
-       "text": "7.2x",
+       "text": "n.a.",
        "color": "",
        "under": ""
       },
       {
-       "text": "5.3x",
+       "text": "n.a.",
        "color": "",
        "under": ""
       },
@@ -9958,7 +9982,7 @@
        "under": ""
       },
       {
-       "text": "Chapter 11 (pre-arranged)",
+       "text": "n.a.",
        "color": "",
        "under": ""
       },
@@ -10005,7 +10029,7 @@
        "under": ""
       },
       {
-       "text": "Chapter 11",
+       "text": "n.a.",
        "color": "",
        "under": ""
       },
@@ -10064,7 +10088,7 @@
      "cls": "",
      "cells": [
       {
-       "text": "High costs vs. competitors (labor, pensions)",
+       "text": "not looked up",
        "color": "",
        "under": ""
       },
@@ -10101,54 +10125,12 @@
      ]
     },
     {
-     "label": "Spirit Airlines",
-     "formula": "",
-     "cls": "",
-     "cells": [
-      {
-       "text": "Revenue collapse or industry decline",
-       "color": "",
-       "under": ""
-      },
-      {
-       "text": "BB- (Moody's, converted)",
-       "color": "",
-       "under": ""
-      },
-      {
-       "text": "3.0x",
-       "color": "",
-       "under": ""
-      },
-      {
-       "text": "7.2x",
-       "color": "",
-       "under": ""
-      },
-      {
-       "text": "5.3x",
-       "color": "",
-       "under": ""
-      },
-      {
-       "text": "60",
-       "color": "",
-       "under": ""
-      },
-      {
-       "text": "same rating grade at issue (BB); leverage 3.0x vs. our 2.2x; FCCR 5.3x vs. our 4.5x",
-       "color": "",
-       "under": ""
-      }
-     ]
-    },
-    {
      "label": "Jack Cooper Holdings LLC",
      "formula": "",
      "cls": "",
      "cells": [
       {
-       "text": "Too much debt / LBO",
+       "text": "not looked up",
        "color": "",
        "under": ""
       },
@@ -10190,7 +10172,7 @@
      "cls": "",
      "cells": [
       {
-       "text": "Commodity price swing",
+       "text": "not looked up",
        "color": "",
        "under": ""
       },
@@ -10232,7 +10214,7 @@
      "cls": "",
      "cells": [
       {
-       "text": "unclear",
+       "text": "not looked up",
        "color": "",
        "under": ""
       },
@@ -10247,12 +10229,54 @@
        "under": ""
       },
       {
-       "text": "0.9x",
+       "text": "n.a.",
        "color": "",
        "under": ""
       },
       {
-       "text": "0.3x",
+       "text": "n.a.",
+       "color": "",
+       "under": ""
+      },
+      {
+       "text": "40",
+       "color": "",
+       "under": ""
+      },
+      {
+       "text": "same business (trucking and logistics)",
+       "color": "",
+       "under": ""
+      }
+     ]
+    },
+    {
+     "label": "Ambassadors International Inc",
+     "formula": "",
+     "cls": "",
+     "cells": [
+      {
+       "text": "not looked up",
+       "color": "",
+       "under": ""
+      },
+      {
+       "text": "n.a.",
+       "color": "",
+       "under": ""
+      },
+      {
+       "text": "n.a.",
+       "color": "",
+       "under": ""
+      },
+      {
+       "text": "n.a.",
+       "color": "",
+       "under": ""
+      },
+      {
+       "text": "n.a.",
        "color": "",
        "under": ""
       },

@@ -763,8 +763,7 @@ def test_which_function_question_switches_between_the_bond_and_modeling_help():
     assert "It only reads your model; it never changes it." in text
     at.checkbox(key="review_sample").check().run()                     # the XPO sample model is checked
     assert not at.exception, at.exception
-    assert [t.label for t in at.tabs] == ["Model Check and Consolidations", "Projections", "Revenue build", "Cost build",
-                                         "Ask a question"]
+    assert [t.label for t in at.tabs] == ["Model Check and Consolidations", "Projections", "Revenue build", "Cost build"]
     assert [s.value for s in at.tabs[0].subheader] == [
         "Suggestions for XPO_CREDIT_Underwriting_Model Base.xlsx", "Against the 10-Ks",
         "Income statement and balance sheet: keep separate or combine"]
@@ -907,34 +906,3 @@ def test_the_downside_and_simple_switches_change_both_builds():
     at.toggle(key="down_cost").set_value(False).run()
     assert at.session_state["down_rev"] is False
     assert " ".join(str(m.value) for m in at.tabs[3].markdown).count("✓ meets it") == 3
-
-
-def test_ask_a_question_makes_the_file_and_checks_the_answer():
-    import json as _json
-    from tests.test_ask import Q, a_quote, docs as ask_docs
-    at = run_app()
-    at.radio(key="function").set_value("Analyze and improve the model").run()
-    at.checkbox(key="review_sample").check().run()
-    at.checkbox(key="seg_sample").check().run()
-    at.checkbox(key="gd_sample").check().run()
-    tab = at.tabs[4]
-    assert tab.label == "Ask a question"
-    assert "Download the file" in " ".join(str(m.value) for m in tab.markdown)
-    at.text_area(key="ask_q").input(Q).run()
-    assert not at.exception, at.exception
-    assert at.get("download_button")                                   # (2) the file for the AI
-    tenk = next(x for x in ask_docs() if "2025 10-K" in x.name)
-    page, quote = a_quote(tenk)
-    reply = {"question": Q, "answer": "Pricing and productivity improve it.", "not_answered": "",
-             "points": [{"text": "The 10-K says so.",
-                         "source": {"type": "filing", "document": tenk.name, "page": page, "quote": quote}},
-                        {"text": "Invented.", "source": {"type": "filing", "document": tenk.name, "page": page,
-                                                         "quote": "the moon is made of green cheese"}}]}
-    at.text_area(key="ask_reply").input(_json.dumps(reply)).run()
-    at.button(key="ask_check").click().run()
-    assert not at.exception, at.exception
-    html_ = " ".join(str(m.value) for m in at.tabs[4].markdown)
-    assert "Pricing and productivity improve it." in html_
-    assert "✓ quote found on the page" in html_ and "✗ not backed up" in html_
-    assert "1 of 2 points backed up" in html_
-    assert any("Some points could not be checked" in str(w.value) for w in at.tabs[4].warning)

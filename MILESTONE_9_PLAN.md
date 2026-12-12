@@ -123,7 +123,7 @@ An "Ask a question" box: the app bundles the question with the model and the fil
 into your AI chat (free). The answer comes back with pages and quotes. A chat built into the app would need a
 paid API key, so not now.
 
-**BUILT 2026-12-12** (the "Ask a question" tab, last of the model tabs; `engine/ask.py`, `tests/test_ask.py`):
+**REMOVED 2026-12-12 at the user's request** (built and pushed in 8a24016, then taken out of the app; the code is in that commit if wanted again). Was: the "Ask a question" tab, last of the model tabs; `engine/ask.py`, `tests/test_ask.py`:
 - The file holds the AI's instructions (take your time, use only this file, a source for every point), the
   question, the whole model (every tab, value then formula; a very long tab keeps its first rows and the rows that
   match the question) and the filing pages that mention the question's words (10-Ks and guidance documents).

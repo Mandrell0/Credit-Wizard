@@ -129,13 +129,19 @@ def test_key_findings_put_problems_first_and_link_to_a_category(terms, result):
 
 def test_two_compact_covenant_slides(terms, result):
     cats = K.build(terms, result)
-    rows, bullets = K.summary_slide(cats)
-    assert len(rows) <= 12                                          # standard categories share one line
-    assert rows[-1][0].startswith("Standard or tighter") and "Mergers" in rows[-1][2]
+    rows, bullets = K.summary_slide(cats, terms, result)
+    assert len(rows) <= 14
+    assert rows[-1][0] == "All other covenants" and rows[-1][2].startswith("Standard")     # the rest: one line
     points = {n: p for n, _, p in rows}
     assert points["Unrestricted subsidiaries"] == "Looser: J.Crew blocker"
     assert points["Serta-type uptiering"].startswith("Looser: Serta blocker")
-    assert all(len(p) <= 75 and not p.endswith("…") for n, _, p in rows[:-1])
+    assert not any(p.startswith(("Standard", "Tighter", "For information", "Not checked")) for p in
+                   list(points.values())[:-1])                      # only what is looser or worse, and the ratios
+    assert "Other terms" not in points and "Mergers" not in points
+    snl = points["Secured net leverage ratio"]                      # the ratio covenants, with their headroom
+    assert snl.startswith("≤ 3.00x (banks); LTM 0.92x; tightest")
+    assert any(n.startswith("Fixed charge coverage") and p.startswith("≥ 2.00x (bond)") for n, _, p in rows)
+    assert all(len(p) <= 75 for n, _, p in rows)
     assert 3 <= len(bullets) <= 6 and all("looser than typical" in b for b in bullets[:4])
     cols, trows, tbullets = K.tests_slide(terms, result, cats)
     assert cols == ["Who", "Limit", "LTM", "Worst year, base", "Worst year, downside"]
