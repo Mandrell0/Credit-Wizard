@@ -1,0 +1,418 @@
+{
+ "company": "XPO, Inc.",
+ "document": "10-K for the year ended December 31, 2023",
+ "units": "millions of US dollars",
+ "years": [
+  2023,
+  2022,
+  2021
+ ],
+ "segments": [
+  "North American LTL",
+  "European Transportation"
+ ],
+ "items": [
+  {
+   "segment": "North American LTL",
+   "item": "Revenue",
+   "kind": "revenue",
+   "unit": "$ millions",
+   "values": {
+    "2023": 4671.0,
+    "2022": 4645.0,
+    "2021": 4125.0
+   },
+   "sources": [
+    {
+     "page": 98,
+     "quote": "North American LTL $ 4,671 $ 4,645 $ 4,125"
+    }
+   ]
+  },
+  {
+   "segment": "European Transportation",
+   "item": "Revenue",
+   "kind": "revenue",
+   "unit": "$ millions",
+   "values": {
+    "2023": 3073.0,
+    "2022": 3073.0,
+    "2021": 3077.0
+   },
+   "sources": [
+    {
+     "page": 98,
+     "quote": "European Transportation 3,073 3,073 3,077"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Revenue",
+   "kind": "revenue",
+   "unit": "$ millions",
+   "values": {
+    "2023": 7744.0,
+    "2022": 7718.0,
+    "2021": 7202.0
+   },
+   "sources": [
+    {
+     "page": 98,
+     "quote": "Total $ 7,744 $ 7,718 $ 7,202"
+    }
+   ]
+  },
+  {
+   "segment": "North American LTL",
+   "item": "Adjusted EBITDA",
+   "kind": "profit",
+   "unit": "$ millions",
+   "values": {
+    "2023": 864.0,
+    "2022": 932.0,
+    "2021": 826.0
+   },
+   "sources": [
+    {
+     "page": 98,
+     "quote": "North American LTL $ 864 $ 932 $ 826"
+    }
+   ]
+  },
+  {
+   "segment": "European Transportation",
+   "item": "Adjusted EBITDA",
+   "kind": "profit",
+   "unit": "$ millions",
+   "values": {
+    "2023": 163.0,
+    "2022": 169.0,
+    "2021": 165.0
+   },
+   "sources": [
+    {
+     "page": 98,
+     "quote": "European Transportation 163 169 165"
+    }
+   ]
+  },
+  {
+   "segment": "Corporate",
+   "item": "Adjusted EBITDA",
+   "kind": "profit",
+   "unit": "$ millions",
+   "values": {
+    "2023": -31.0,
+    "2022": -104.0,
+    "2021": -179.0
+   },
+   "sources": [
+    {
+     "page": 98,
+     "quote": "Corporate (31) (104) (179)"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Adjusted EBITDA",
+   "kind": "profit",
+   "unit": "$ millions",
+   "values": {
+    "2023": 996.0,
+    "2022": 997.0,
+    "2021": 812.0
+   },
+   "sources": [
+    {
+     "page": 98,
+     "quote": "Total Adjusted EBITDA 996 997 812"
+    }
+   ]
+  },
+  {
+   "segment": "North American LTL",
+   "item": "Depreciation and amortization expense",
+   "kind": "other",
+   "unit": "$ millions",
+   "values": {
+    "2023": 291.0,
+    "2022": 239.0,
+    "2021": 227.0
+   },
+   "sources": [
+    {
+     "page": 98,
+     "quote": "North American LTL $ 291 $ 239 $ 227"
+    }
+   ]
+  },
+  {
+   "segment": "European Transportation",
+   "item": "Depreciation and amortization expense",
+   "kind": "other",
+   "unit": "$ millions",
+   "values": {
+    "2023": 136.0,
+    "2022": 128.0,
+    "2021": 140.0
+   },
+   "sources": [
+    {
+     "page": 98,
+     "quote": "European Transportation 136 128 140"
+    }
+   ]
+  },
+  {
+   "segment": "Corporate",
+   "item": "Depreciation and amortization expense",
+   "kind": "other",
+   "unit": "$ millions",
+   "values": {
+    "2023": 5.0,
+    "2022": 25.0,
+    "2021": 18.0
+   },
+   "sources": [
+    {
+     "page": 98,
+     "quote": "Corporate 5 25 18"
+    }
+   ]
+  },
+  {
+   "segment": "North American LTL",
+   "item": "Revenue: United States",
+   "kind": "revenue_part",
+   "unit": "$ millions",
+   "values": {
+    "2023": 4572.0,
+    "2022": 4549.0,
+    "2021": 4036.0
+   },
+   "sources": [
+    {
+     "page": 99,
+     "quote": "United States $ 4,572 $ \u2014 $ 4,572"
+    },
+    {
+     "page": 99,
+     "quote": "United States $ 4,549 $ \u2014 $ 4,549"
+    },
+    {
+     "page": 99,
+     "quote": "United States $ 4,036 $ \u2014 $ 4,036"
+    }
+   ]
+  },
+  {
+   "segment": "North American LTL",
+   "item": "Revenue: North America (excluding United States)",
+   "kind": "revenue_part",
+   "unit": "$ millions",
+   "values": {
+    "2023": 99.0,
+    "2022": 96.0,
+    "2021": 89.0
+   },
+   "sources": [
+    {
+     "page": 99,
+     "quote": "North America (excluding United States) 99 \u2014 99"
+    },
+    {
+     "page": 99,
+     "quote": "North America (excluding United States) 96 \u2014 96"
+    },
+    {
+     "page": 99,
+     "quote": "North America (excluding United States) 89 \u2014 89"
+    }
+   ]
+  },
+  {
+   "segment": "European Transportation",
+   "item": "Revenue: France",
+   "kind": "revenue_part",
+   "unit": "$ millions",
+   "values": {
+    "2023": 1291.0,
+    "2022": 1328.0,
+    "2021": 1354.0
+   },
+   "sources": [
+    {
+     "page": 99,
+     "quote": "France \u2014 1,291 1,291"
+    },
+    {
+     "page": 99,
+     "quote": "France \u2014 1,328 1,328"
+    },
+    {
+     "page": 99,
+     "quote": "France \u2014 1,354 1,354"
+    }
+   ]
+  },
+  {
+   "segment": "European Transportation",
+   "item": "Revenue: United Kingdom",
+   "kind": "revenue_part",
+   "unit": "$ millions",
+   "values": {
+    "2023": 905.0,
+    "2022": 878.0,
+    "2021": 879.0
+   },
+   "sources": [
+    {
+     "page": 99,
+     "quote": "United Kingdom \u2014 905 905"
+    },
+    {
+     "page": 99,
+     "quote": "United Kingdom \u2014 878 878"
+    },
+    {
+     "page": 99,
+     "quote": "United Kingdom \u2014 879 879"
+    }
+   ]
+  },
+  {
+   "segment": "European Transportation",
+   "item": "Revenue: Europe (excluding France and United Kingdom)",
+   "kind": "revenue_part",
+   "unit": "$ millions",
+   "values": {
+    "2023": 877.0,
+    "2022": 867.0,
+    "2021": 844.0
+   },
+   "sources": [
+    {
+     "page": 99,
+     "quote": "Europe (excluding France and United Kingdom) \u2014 877 877"
+    },
+    {
+     "page": 99,
+     "quote": "Europe (excluding France and United Kingdom) \u2014 867 867"
+    },
+    {
+     "page": 99,
+     "quote": "Europe (excluding France and United Kingdom) \u2014 844 844"
+    }
+   ]
+  },
+  {
+   "segment": "North American LTL",
+   "item": "Fuel surcharge revenue",
+   "kind": "revenue_part",
+   "unit": "$ millions",
+   "values": {
+    "2023": 857,
+    "2021": 632
+   },
+   "sources": [
+    {
+     "page": 51,
+     "quote": "Revenue included fuel surcharge revenue of $857 million and $1.0 billion, respectively, for the years ended December 31, 2023 and 2022."
+    },
+    {
+     "page": 52,
+     "quote": "Revenue included fuel surcharge revenue of $1.0 billion and $632 million, respectively, for the years ended December 31, 2022 and 2021."
+    }
+   ]
+  },
+  {
+   "segment": "North American LTL",
+   "item": "Pounds per day (thousands)",
+   "kind": "measure",
+   "unit": "pounds (thousands)",
+   "values": {
+    "2023": 70196.0,
+    "2022": 70163.0,
+    "2021": 71739.0
+   },
+   "sources": [
+    {
+     "page": 51,
+     "quote": "Pounds per day (thousands) 70,196 70,163 \u2014 %"
+    },
+    {
+     "page": 52,
+     "quote": "Pounds per day (thousands) 70,163 71,739 (2.2)%"
+    }
+   ]
+  },
+  {
+   "segment": "North American LTL",
+   "item": "Shipments per day",
+   "kind": "measure",
+   "unit": "shipments",
+   "values": {
+    "2023": 51322.0,
+    "2022": 49257.0,
+    "2021": 50392.0
+   },
+   "sources": [
+    {
+     "page": 51,
+     "quote": "Shipments per day 51,322 49,257 4.2 %"
+    },
+    {
+     "page": 52,
+     "quote": "Shipments per day 49,257 50,392 (2.3)%"
+    }
+   ]
+  },
+  {
+   "segment": "North American LTL",
+   "item": "Average weight per shipment",
+   "kind": "measure",
+   "unit": "pounds",
+   "values": {
+    "2023": 1368.0,
+    "2022": 1424.0,
+    "2021": 1424.0
+   },
+   "sources": [
+    {
+     "page": 51,
+     "quote": "Average weight per shipment (in pounds) 1,368 1,424 (3.9)%"
+    },
+    {
+     "page": 52,
+     "quote": "Average weight per shipment (in pounds) 1,424 1,424 \u2014 %"
+    }
+   ]
+  },
+  {
+   "segment": "North American LTL",
+   "item": "Gross revenue per hundredweight, excluding fuel surcharges",
+   "kind": "measure",
+   "unit": "$ per hundredweight",
+   "values": {
+    "2023": 22.21,
+    "2022": 21.18,
+    "2021": 19.8
+   },
+   "sources": [
+    {
+     "page": 51,
+     "quote": "Gross revenue per hundredweight, excluding fuel surcharges $ 22.21 $ 21.18 4.9 %"
+    },
+    {
+     "page": 52,
+     "quote": "Gross revenue per hundredweight, excluding fuel surcharges $ 21.18 $ 19.80 7.0 %"
+    }
+   ]
+  }
+ ],
+ "not_found": [
+  "Segment expenses by line are not reported in this 10-K (required from 2024)."
+ ]
+}

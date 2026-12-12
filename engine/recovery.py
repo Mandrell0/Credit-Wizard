@@ -203,3 +203,46 @@ def expected_loss(default_prob: float, recovery_pct: float, bond_yield: float,
     )
     return ExpectedLoss(default_prob, recovery_pct, lgd, el, position, position * el, bond_yield, exp_yield,
                         position * exp_yield, exp, yield_label)
+
+
+@dataclass
+class LossToMaturity:
+    years: float               # years from today to the bond's maturity
+    annual_prob: float         # yearly default chance used to roll forward
+    source: str                # where the yearly chance came from
+    cumulative_prob: float     # chance of default at some point before maturity
+    loss_given_default: float
+    expected_loss_rate: float  # cumulative_prob x loss given default, over the whole life
+    expected_loss_dollars: float
+    steps: list
+    yearly_loss_rate: float = 0.0   # yearly chance x loss if default: the loss to take off the yield each year
+
+
+def loss_to_maturity(years: float, recovery_pct: float, position: float = 100000.0,
+                     one_year_prob: Optional[float] = None, other_prob: Optional[float] = None,
+                     other_years: Optional[float] = None) -> Optional[LossToMaturity]:
+    """Expected loss over the bond's remaining life. A company can only default once, so the yearly chances are
+    compounded, not added: chance by maturity = 1 - (1 - yearly chance) ^ years.
+    The yearly chance comes from Bloomberg's default probability for another time frame when one is given
+    (e.g. DRSK 5-year: yearly = 1 - (1 - 5-year chance) ^ (1/5)), otherwise from the 1-year DRSK."""
+    if years is None or years <= 0:
+        return None
+    steps = []
+    if other_prob is not None and other_years:
+        annual = 1 - (1 - other_prob) ** (1 / other_years)
+        source = f"Bloomberg {other_years:g}-year default probability"
+        steps.append(f"Yearly chance from the {other_years:g}-year figure: 1 − (1 − {other_prob * 100:.2f}%)^(1/"
+                     f"{other_years:g}) = {annual * 100:.2f}% a year.")
+    elif one_year_prob is not None:
+        annual, source = one_year_prob, "Bloomberg DRSK 1-year default probability"
+        steps.append(f"Yearly chance: {annual * 100:.2f}% (Bloomberg DRSK, 1 year).")
+    else:
+        return None
+    cum = 1 - (1 - annual) ** years
+    lgd = 1 - recovery_pct / 100.0
+    el = cum * lgd
+    steps += [f"Chance of default by maturity: 1 − (1 − {annual * 100:.2f}%)^{years:.1f} years = {cum * 100:.2f}%. "
+              "Compounded, not multiplied, because a company can only default once.",
+              f"Expected loss by maturity = {cum * 100:.2f}% × {lgd * 100:.1f}% loss if it defaults = "
+              f"{el * 100:.2f}% = ${position * el:,.0f} on ${position:,.0f}."]
+    return LossToMaturity(years, annual, source, cum, lgd, el, position * el, steps, annual * lgd)

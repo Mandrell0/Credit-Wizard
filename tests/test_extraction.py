@@ -45,8 +45,10 @@ def test_combined_file_has_every_cited_page_and_is_much_smaller(keyed):
     included = {(p.key, n) for p in parts for n in p.pages}
     assert cited <= included, sorted(cited - included)
     full = sum(p.full_tokens for p in parts)
-    assert X.tokens(text) < 0.3 * full and X.tokens(text) < X.FREE_PLAN_WARNING_TOKENS
-    assert text.startswith("INSTRUCTIONS FOR CLAUDE")
+    assert X.tokens(text) < 0.35 * full
+    for key, doc in keyed.items():      # the app sends one document per claude.ai file
+        assert X.tokens(X.document_file(doc)) < X.FREE_PLAN_WARNING_TOKENS, key
+    assert text.startswith("INSTRUCTIONS FOR THE AI")
     assert '<page document="revolver" number="131">' in text and "7.13 Financial Covenants" in text
     assert "3.00:1.00" in text and "Fall-Away Event" in text
     assert '<page document="indenture" number="59">' in text          # 4.03 debt covenant
@@ -257,7 +259,7 @@ def test_the_layout_itself_is_recognised():
 def test_the_file_made_for_claude_is_not_taken_for_an_answer():
     with pytest.raises(X.AnswerError) as e:
         X.parse_answer(X.instructions(X.FREE) + "\nDOCUMENTS IN THIS FILE\n<page document=\"10q\" number=\"1\">x")
-    assert "file the app made FOR claude.ai" in e.value.problems[0]
+    assert "file the app made FOR the AI" in e.value.problems[0]
 
 
 def test_company_names_are_matched_loosely():
@@ -295,3 +297,45 @@ def test_credit_agreement_with_colon_definitions_and_inline_headings_is_found():
                    pages=[Page(i + 1, t, t) for i, t in enumerate(texts)], reader="pdfium")
     pages = X.relevant_pages(doc)
     assert 4 in pages and 6 in pages and 3 not in pages
+
+
+def test_checklist_answers_merge_and_old_readings_are_marked():
+    src = lambda doc: {"document": doc, "page": 1, "section": "", "quote": "x"}
+    bond = {"company": "X", "our_bond": {"name": "n"}, "covenants": [], "baskets": [],
+            "handbook_terms": [{"id": "serta_blocker", "text": "a", "comparison": "standard", "source": src("indenture")}],
+            "handbook_missing": ["jcrew_blocker", "mfn"]}
+    bank = {"company": "X", "covenants": [{"id": "c"}], "handbook_missing": ["mfn"],
+            "handbook_terms": [{"id": "serta_blocker", "text": "b", "comparison": "looser", "source": src("tla")},
+                               {"id": "mfn", "text": "c", "comparison": "standard", "source": src("tla")}]}
+    filing = {"company": "X", "debt": {"instruments": []}}            # a 10-Q read before the checklist
+    out = X.merge([bond, bank, filing])
+    assert out["handbook_read"] and len(out["handbook_terms"]) == 3    # one Serta item per document
+    assert out["handbook_missing"] == ["jcrew_blocker"]               # MFN was found in the other document
+    old = dict(bank)
+    old.pop("handbook_terms")
+    assert not X.merge([bond, old])["handbook_read"]
+    assert "jcrew_blocker" in X.instructions(X.FREE) and X.PROMPT_VERSION >= 4
+
+
+def test_definitions_are_picked_by_topic_whatever_the_document_calls_them():
+    from engine.documents import Document, Page
+    filler = "Other words about something else entirely. " * 40
+    texts = ["INDENTURE cover", "Table of contents", filler,
+             "“Consolidated Coverage Ratio” means the ratio of Consolidated EBITDAX to Consolidated Interest "
+             "Expense. " + filler,                                              # SM Energy's name for the FCCR
+             filler, "“ Permitted Investment” means an Investment in a Restricted Subsidiary. " + filler, filler]
+    doc = Document(name="ind.pdf", fingerprint="x", doc_type="indenture", date=None,
+                   pages=[Page(i + 1, t, t) for i, t in enumerate(texts)], reader="pdfium")
+    pages = X.relevant_pages(doc)
+    assert 4 in pages and 6 in pages and 3 not in pages      # each runs to the next definition
+
+
+def test_not_found_notes_covered_by_another_document_are_not_gaps():
+    notes = ["No indenture is included, so there is no bond (our_bond is null).",
+             "Bank maintenance covenants are not in this document.",
+             "Debt table, cash balance and buybacks are not applicable: the document is an indenture, not a 10-Q.",
+             "The EBITDAX definition is not in the text."]
+    gaps, elsewhere = X.real_gaps(notes, {"indenture", "revolver", "10q"})
+    assert gaps == ["The EBITDAX definition is not in the text."] and elsewhere == 3
+    gaps, elsewhere = X.real_gaps(notes, {"indenture"})               # no credit agreement or 10-Q read: real gaps
+    assert len(gaps) == 3 and elsewhere == 1

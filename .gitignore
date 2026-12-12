@@ -8,6 +8,7 @@ venv/
 desktop.ini
 document_cache/
 extraction_cache/
+segment_cache/
 model_row_choices.json
 bond_choices.json
 

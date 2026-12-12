@@ -7,11 +7,15 @@ this file only collects inputs and shows results.
 
 Layout
   Sidebar ......... team model files, saved terms file, and the list of documents behind the terms
-  Results tab ..... errors, model issues, issues that affect the results, EBITDA choice, one tab per
-                    scenario, company-wide sections (covenant notes, refinancing, Altman Z-score,
-                    recovery, fair price, expected loss)
+  Above the tabs .. company and bond, reading steps, what's missing, download buttons
+  Tabs ............ Home (bond, documents, what's missing, downloads, Review, alerts); EBITDA and covenants (EBITDA, then the covenant scorecard and one box
+                    per handbook category, with FCCR, covenant tests and permissions inside their boxes) |
+                    Cash flow, debt capacity and liquidity (dividends and buybacks, free
+                    cash flow, new debt capacity, liquidity) | Loss, recovery and value (refinancing, Altman
+                    Z-score, recovery, expected loss, fair price) | Defaults | Slides and downloads. The tab bar stays pinned
+                    while scrolling.
   Sidebar ......... team models; the company's deal PDFs, read one document at a time by Claude, free
-                    through each person's own claude.ai account; which company to show
+                    through each person's own AI chat account; which company to show
   (inside Results) collapsed boxes to change the 10-Q debt table (under Liquidity) and the S&P recovery
                     assumptions (under Recovery)
 Citations never sit on the numbers: each section has a "Sources" box in its corner.
@@ -44,8 +48,11 @@ from engine import extraction as ai
 from engine import flags
 from engine import export as xl
 from engine import pricing
-from engine import protections as prot
+from engine import categories as K
 from engine import review as rv
+from engine import model_review as mreview
+from engine import segments as segs
+from engine import model_compare as mcompare
 from engine import slide_wishes as wishes
 from engine import slides as deck
 from engine import share
@@ -53,6 +60,13 @@ from engine import bonds
 from engine import commentary as cm
 from engine import model_checks
 from engine import zscore as zs
+from engine import default_history as dh, default_research as dres
+from engine import recovery as rec
+from engine import breach
+from engine.refinancing import next_large_maturity
+from engine.analysis import plain_reason
+from streamlit.runtime.scriptrunner_utils.exceptions import ScriptControlException
+import traceback
 from engine.analysis import Options, analyze
 from engine.ebitda import BASIS_LABELS, CREDIT, ISSUER, REPORTED, SUGGESTED
 from engine.explain import money, pct, times
@@ -150,6 +164,23 @@ ss = st.session_state
 CSS = """
 <style>
 [class*="st-key-exp_hidden"] {display:none}
+.st-key-tab_script {display:none}
+.anchor {position:relative; top:-8.5rem; height:0; width:0}
+.wait {position:fixed; top:45%; left:50%; transform:translate(-50%,-50%); z-index:999990; max-width:460px;
+       display:flex; align-items:center; gap:14px; padding:18px 22px; border-radius:10px; font-weight:600;
+       background:#fff; color:#262730; border:1px solid rgba(28,131,225,.35); box-shadow:0 8px 30px rgba(0,0,0,.18)}
+.wait .wheel {width:28px; height:28px; flex:none; border-radius:50%; border:3px solid rgba(28,131,225,.25);
+       border-top-color:rgb(28,131,225); animation:wheel .9s linear infinite}
+.wait small {display:block; font-weight:400; opacity:.75}
+@keyframes wheel {to {transform:rotate(360deg)}}
+ul.findings {margin:4px 0 2px 0; padding-left:0; list-style:none}
+ul.findings li {margin:0 0 7px 0; line-height:1.45}
+ul.findings .dot {display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:8px;
+        vertical-align:middle; border:1px solid rgba(0,0,0,.15)}
+a.more {font-size:.85rem; white-space:nowrap}
+.st-key-main_tabs {scroll-margin-top:3.75rem}
+.st-key-main_tabs [role="tablist"] {position:sticky; top:3.75rem; z-index:990; background-color:white;
+        padding-top:4px}
 .ct {width:100%; border-collapse:collapse; font-size:0.86rem; margin:2px 0 6px 0}
 .ct th {text-align:right; padding:5px 8px; border-bottom:2px solid rgba(128,128,128,.45); font-weight:600;
         white-space:nowrap}
@@ -157,6 +188,7 @@ CSS = """
         vertical-align:top}
 .ct th:first-child, .ct td:first-child {text-align:left}
 .ct td.lab {white-space:normal; min-width:230px; max-width:320px}
+.ct tr.slim td.lab {min-width:0}
 .ct td.left, .ct th.left {text-align:left; white-space:normal}
 .ct tr.total td {font-weight:700; border-top:2px solid rgba(128,128,128,.45)}
 .ct tr.dim td {opacity:.6}
@@ -207,6 +239,12 @@ CSS = """
 .card.main {background:rgba(60,120,200,.12); border:1px solid rgba(60,120,200,.45)}
 .card.plain {background:rgba(128,128,128,.05)}
 .chip {padding:2px 8px; border-radius:4px; margin-right:4px; font-size:.8rem}
+.ct.findings td, .ct.findings th {vertical-align:top; text-align:left !important; white-space:normal}
+.ct.findings {table-layout:fixed}
+.ct.findings td, .ct.findings td.lab, .ct.findings td.wrap {min-width:0; max-width:none; overflow-wrap:break-word}
+.ct.findings th:nth-child(1) {width:20%} .ct.findings th:nth-child(2) {width:12%}
+.ct.findings th:nth-child(3) {width:9%} .ct.findings th:nth-child(4) {width:31%}
+.ct.findings th:nth-child(5) {width:28%}
 </style>
 """
 st.markdown(CSS, unsafe_allow_html=True)
@@ -455,6 +493,295 @@ def save_row_choice(model_name: str, key: str, row) -> None:
         pass
 
 
+# ============================================================ which function (Milestone 9)
+BOND_FUNCTION, MODEL_FUNCTION = "Interpret the results for the bond", "Analyze and improve the model"
+SAMPLE_MODEL = ROOT / "XPO_CREDIT_Underwriting_Model Base.xlsx"
+
+MODEL_PURPOSE = """**What this function is for**
+
+Upload your team's model and the app lists what to change, each with the tab, the cells, what looks wrong and
+a suggested fix. **It only reads your model; it never changes it.**
+
+**What it checks** (being built one step at a time)
+
+1. **The model by itself** (ready): Excel errors, projections that stop part-way or fall to zero, totals that
+   do not link to the tabs they add up, margins projected well outside their past range, and hidden adjustments
+   that need a label.
+2. **The model against the 10-Ks** (ready): five years of segment numbers from the 10-Ks, read through your AI
+   chat with a page and quote for each, compared with your model's actual years: numbers that differ, rows that
+   add up several reported lines, and reported lines the model does not use.
+3. **The assumptions:** against management's guidance on the earnings call and in the investor presentation,
+   and what to split out or keep together.
+4. **Ask a question** about your model or the filings, answered through your AI chat (free)."""
+
+MODEL_NEEDS = """**For the later checks**
+
+- The latest **10-Q**
+- The most recent **earnings call transcript** and **investor presentation**"""
+
+
+@st.cache_data(show_spinner=False)
+def review_model(data: bytes, name: str):
+    return mreview.review(data, name)
+
+
+def show_findings(res) -> None:
+    """The suggestions, grouped, each row with hover text on what the check means and how the tab was read."""
+    years = {s.name: s for s in res.sheets}
+
+    def how_read(sheet_names: str) -> str:
+        out = []
+        for nm in [x.strip() for x in sheet_names.split(",")]:
+            s = years.get(nm)
+            if not s:
+                continue
+            labs = [lab for _, lab in s.years]
+            proj = next((lab for c, lab in s.years if c == s.first_projected), None)
+            out.append(f"On '{nm}', the years run {labs[0]} to {labs[-1]}"
+                       + (f"; projections start in {proj} ({s.how_split})." if proj else
+                          "; no projected years were found, so only the error check ran there."))
+        return " ".join(out)
+
+    total = len(res.findings)
+    st.subheader(f"Suggestions for {res.name}")
+    st.caption("The model is only read, never changed. Hover over the ▸ next to a row's name for what the check "
+               "means and how that tab was read.")
+    for p in res.problems:
+        st.error(md(p))
+    if res.problems:
+        return
+    if not total:
+        st.success("No problems found by these checks.")
+        return
+    counts = [f"{len(fs)} {g[0].lower() + g[1:]}" for g, _, fs in res.by_group() if fs]
+    note(f"{total} suggestion{'s' if total != 1 else ''}: " + "; ".join(counts) + ".")
+    for g, desc, fs in res.by_group():
+        if not fs:
+            continue
+        with st.expander(f"{g} ({len(fs)})", expanded=True):
+            st.caption(desc)
+            findings_table(fs, lambda f, d=desc: d + " " + how_read(f.sheet))
+
+
+def findings_table(fs: list, hover, first: str = "Row in your model", wrong: str = "What looks wrong") -> None:
+    """One table of suggestions; hover(f) is the text behind the ▸ next to each row's name."""
+    head = "".join(f"<th>{h}</th>" for h in (first, "Tab", "Cells", wrong, "Suggested change"))
+    arrow = "<span class='arw'>▸</span>"
+    body = "".join(
+        f"<tr><td class='lab'>{esc(f.row)}{tip(arrow, hover(f))}</td>"
+        f"<td>{esc(f.sheet)}</td><td>{esc(f.cells)}</td><td class='wrap'>{esc(f.what)}</td>"
+        f"<td class='wrap'>{esc(f.fix)}</td></tr>" for f in fs)
+    st.markdown(f"<table class='ct findings'><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>",
+                unsafe_allow_html=True)
+
+
+SEG_CACHE = Path(os.environ.get("CREDIT_SEGMENT_CACHE") or ROOT / "segment_cache")
+TENK_CACHE = ROOT / "document_cache"
+SAMPLE_SEGMENTS = ROOT / "fixtures" / "segments"
+TENK_STEPS = """Each 10-K is read once through your AI chat (free), then saved:
+
+1. **Download the 10-K's file** below (only its segment pages, with instructions for the AI).
+2. **Attach it in a new conversation** with your AI (Claude preferred) and send the message below.
+3. **Paste the AI's reply** (it starts with {) in the box and press **Check the reply**. Every number is looked
+   up in its quote and every quote on its page, so nothing is used that the 10-K does not say."""
+
+
+@st.cache_data(show_spinner=False)
+def read_tenk(data: bytes, name: str):
+    return docs_engine.load_or_read(data, name, TENK_CACHE)
+
+
+@st.cache_data(show_spinner=False)
+def compare_model(data: bytes, name: str, key: tuple, _history):
+    """key: the readings used (so a new reading gives a new comparison)."""
+    return mcompare.compare(data, _history, name)
+
+
+def sample_tenks() -> list:
+    """The XPO sample: the two 10-Ks as read by the app, and a checked reading of each."""
+    out = []
+    for p in sorted((SAMPLE_SEGMENTS / "docs").glob("*.json")):
+        d = docs_engine.load(SAMPLE_SEGMENTS / "docs", p.stem)
+        reply = SAMPLE_SEGMENTS / f"{Path(d.name).stem}.json" if d else None
+        if d and reply.exists():
+            out.append((d, json.loads(reply.read_text(encoding="utf-8"))))
+    return out
+
+
+def check_tenk_reply(d) -> None:
+    tag = d.fingerprint[:12]
+    try:
+        answer = segs.parse_reply(ss.get(f"seg_paste_{tag}", ""))
+    except segs.ReplyError as e:
+        ss[f"seg_err_{tag}"] = (e.problems, e.message)
+        return
+    ss.pop(f"seg_err_{tag}", None)
+    segs.save_reading(SEG_CACHE, d.fingerprint, answer, ss.get("seg_ai", ""))
+
+
+def forget_tenk_reading(fp: str) -> None:
+    (SEG_CACHE / f"{fp}.json").unlink(missing_ok=True)
+
+
+def show_tenk_paste(pending: list) -> None:
+    st.markdown(md(TENK_STEPS))
+    st.markdown("**The message to send with each 10-K**")
+    st.code(segs.PASTE_MESSAGE, language=None, wrap_lines=True)
+    for d in pending:
+        tag = d.fingerprint[:12]
+        with st.container(border=True):
+            st.markdown(f"**{esc(d.name)}**")
+            c1, c2 = st.columns([1, 2])
+            text = segs.reading_file(d)
+            c1.download_button("(1) Download this 10-K's file", text, key=f"seg_dl_{tag}", mime="text/plain",
+                               file_name=f"{Path(d.name).stem}_segments_for_ai.txt")
+            c1.caption(f"{len(segs.relevant_pages(d))} pages, about {len(text) // 4:,} tokens. (2) Attach it in a new "
+                       "conversation and send the message above.")
+            c2.text_area("(3) Paste the AI's reply here", key=f"seg_paste_{tag}", height=110,
+                         placeholder='The reply starts with {"company": ...')
+            c2.button("Check the reply", key=f"seg_check_{tag}", on_click=check_tenk_reply, args=(d,))
+            if ss.get(f"seg_err_{tag}"):
+                problems, fix = ss[f"seg_err_{tag}"]
+                c2.error(md("The reply could not be used yet:\n\n" + "\n".join(f"- {x}" for x in problems)))
+                c2.caption("Send this in the same conversation, then paste the new reply:")
+                c2.code(fix, language=None, wrap_lines=True)
+
+
+def history_table(h) -> None:
+    """The 10-K numbers by segment, five years, each number with its page and quote on hover."""
+    head = "<th>Segment</th><th class='left'>Line</th>" + "".join(f"<th>{y}</th>" for y in h.years)
+    rows = []
+    for ln in h.lines:
+        cells = []
+        for y in h.years:
+            if y not in ln.values:
+                cells.append("<td></td>")
+                continue
+            v = ln.values[y]
+            txt = f"{v:,.0f}" if float(v).is_integer() else f"{v:,.2f}"
+            doc, page, quote = ln.sources[y]
+            where = f"{doc}, p.{page}: " + '"' + quote + '"'
+            cells.append(f"<td>{tip(esc(txt), where, right=True)}</td>")
+        rows.append(f"<tr><td class='lab'>{esc(ln.segment)}</td><td class='left'>{esc(ln.item)}"
+                    f"<span class='small'> ({esc(ln.unit)})</span></td>{''.join(cells)}</tr>")
+    st.markdown(f"<table class='ct'><thead><tr>{head}</tr></thead><tbody>{''.join(rows)}</tbody></table>",
+                unsafe_allow_html=True)
+
+
+def show_tenk_section(data: bytes, name: str, ups: list, sample: bool) -> None:
+    st.subheader("Against the 10-Ks")
+    readings, pending = [], []
+    if ups:
+        with st.spinner("Reading the 10-Ks..."):
+            docs = [read_tenk(u.getvalue(), u.name) for u in ups]
+        for d in docs:
+            saved = segs.load_reading(SEG_CACHE, d.fingerprint)
+            if saved and saved.get("prompt_version") == segs.PROMPT_VERSION:
+                readings.append(segs.check_reading(saved["answer"], d))
+            else:
+                pending.append(d)
+    elif sample:
+        readings = [segs.check_reading(a, d) for d, a in sample_tenks()]
+    else:
+        st.info("Upload the company's 10-Ks on the left (the latest and the one from two years earlier give five "
+                "years) to compare your model's actual years with them.")
+        return
+    for rd in readings:
+        bad = rd.unverified
+        line = (f"{rd.document}: {len(rd.items)} segment lines read, every number found in its quote and every "
+                "quote on its page." if not bad else
+                f"{rd.document}: {len(rd.items)} segment lines read; {len(bad)} left out because their quote or "
+                "number could not be found in the 10-K.")
+        c1, c2 = st.columns([5, 1], vertical_alignment="center")
+        with c1:
+            note(line, small=True)
+        if ups:
+            fp = next(d.fingerprint for d in docs if d.name == rd.document)
+            c2.button("Read again", key=f"seg_again_{fp[:12]}", on_click=forget_tenk_reading, args=(fp,),
+                      help="Forget the saved reading of this 10-K and read it again through your AI chat.")
+    if pending:
+        show_tenk_paste(pending)
+        if not readings:
+            return
+        note("The comparison below uses only the 10-Ks read so far.", small=True)
+    h = segs.combine(readings)
+    if h.unverified:
+        with st.expander(f"Left out: {len(h.unverified)} lines whose quote or number was not found"):
+            st.markdown(md("\n".join(f"- {x}" for x in h.unverified)))
+    key = tuple(sorted((rd.document, len(rd.items)) for rd in readings))
+    with st.spinner("Comparing the model with the 10-Ks..."):
+        res = compare_model(data, name, key, h)
+    for p in res.problems:
+        st.warning(md(p))
+    units = {u for u in res.units.values()}
+    st.caption("Rows are matched to the 10-K by their numbers, not their names"
+               + (f" ({'; '.join(sorted(units))})" if units else "") +
+               ". Hover over the ▸ next to a row's name for the 10-K's page and quote.")
+    if res.findings:
+        counts = [f"{len(fs)} {g[0].lower() + g[1:]}" for g, _, fs in res.by_group() if fs]
+        note("; ".join(counts) + ".")
+    for g, desc, fs in res.by_group():
+        if not fs:
+            continue
+        open_ = g in (mcompare.DIFFERS[0], mcompare.MISSING[0])
+        with st.expander(f"{g} ({len(fs)})", expanded=open_):
+            st.caption(desc)
+            first = "10-K line" if g == mcompare.MISSING[0] else "Row in your model"
+            findings_table(fs, lambda f, d=desc: d + (" From " + f.source if f.source else ""), first,
+                           "What the check found")
+    with st.expander(f"The 10-K numbers by segment ({h.years[0]}-{h.years[-1]}, {h.units})" if h.years else
+                     "The 10-K numbers by segment"):
+        st.caption("Hover over a number for the page and quote it comes from. Where two 10-Ks give the same "
+                   "year, the newer one is used.")
+        history_table(h)
+
+
+def show_modeling_function() -> None:
+    """The second function: checks on the team's model. Suggestions only; the model is never changed."""
+    with st.sidebar:
+        st.header("1. Your model")
+        up = st.file_uploader("Upload your model (.xlsx)", type=["xlsx"], key="review_upload")
+        st.checkbox("Use the XPO sample model", key="review_sample", disabled=up is not None,
+                    help="To try the checks. Ignored when you upload your own file.")
+        st.header("2. The company's 10-Ks")
+        tenks = st.file_uploader("Upload the 10-Ks (.pdf)", type=["pdf"], accept_multiple_files=True,
+                                 key="seg_upload")
+        st.checkbox("Use the XPO sample 10-Ks (2025 and 2023)", key="seg_sample", disabled=bool(tenks),
+                    help="Readings of XPO's 2025 and 2023 10-Ks, already checked, to try the comparison.")
+        st.caption("The latest 10-K and the one from two years earlier give five years.")
+        st.divider()
+        st.markdown(MODEL_NEEDS)
+    if up is not None:
+        data, name = up.getvalue(), up.name
+    elif ss.get("review_sample") and SAMPLE_MODEL.exists():
+        data, name = SAMPLE_MODEL.read_bytes(), SAMPLE_MODEL.name
+    else:
+        st.markdown(MODEL_PURPOSE)
+        st.info("Upload your model on the left to see the suggestions.")
+        return
+    with st.spinner("Checking the model..."):
+        res = review_model(data, name)
+    show_findings(res)
+    st.divider()
+    show_tenk_section(data, name, tenks or [], bool(ss.get("seg_sample")))
+    with st.expander("What this function checks"):
+        st.markdown(MODEL_PURPOSE)
+
+head_l, head_r = st.columns([1, 6], vertical_alignment="center")
+if LOGO.exists():
+    head_l.image(str(LOGO), width=110)
+head_r.title("Credit Wizard")
+ss.setdefault("function", BOND_FUNCTION)
+FUNCTION = st.radio("Which function do you want to use?", [BOND_FUNCTION, MODEL_FUNCTION], key="function",
+                    horizontal=True, captions=["Covenants, debt capacity, recovery and value, from your model and "
+                                               "the company's documents.",
+                                               "Upload your model; the app lists what to change and why. It "
+                                               "never changes the model."])
+if FUNCTION == MODEL_FUNCTION:
+    show_modeling_function()
+    st.stop()
+st.divider()
+
 with st.sidebar:
     st.header("1. Your models")
     uploads = st.file_uploader("Upload your model files (.xlsx), one per scenario", type=["xlsx"],
@@ -465,7 +792,7 @@ with st.sidebar:
     models_box = st.container()     # how each model was read (filled once the models are loaded)
 
     docs_box = st.container()       # 2. company documents   (filled below, once that code is defined)
-    read_box = st.container()       # 3. reading them with Claude
+    read_box = st.container()       # 3. reading them with an AI chat
     company_box = st.container()    # 4. which company the Results tab shows
 
 
@@ -777,9 +1104,10 @@ def _cell(v) -> dict:
     return C(str(v))
 
 
-def R(label: str, cells: list, formula: str = "", hover: str = "", cls: str = "") -> dict:
-    """One table row: name, cells, a small formula line under the name, and a hover tip on the ▸ arrow."""
-    return {"label": label, "cells": cells, "formula": formula, "hover": hover, "cls": cls}
+def R(label: str, cells: list, formula: str = "", hover: str = "", cls: str = "", href: str = "") -> dict:
+    """One table row: name, cells, a small formula line under the name, and a hover tip on the ▸ arrow.
+    href: the name is a link (e.g. '#cat-debt' jumps to that box)."""
+    return {"label": label, "cells": cells, "formula": formula, "hover": hover, "cls": cls, "href": href}
 
 
 # Every table drawn is also recorded here (with its section title and sheet) for the Excel download.
@@ -822,6 +1150,8 @@ def table(columns: list, rows: list, first: str = "", col_cls: list = None, **sl
     n = len(columns)
     for r in rows:
         name = f"<b>{esc(r['label'])}</b>" if "total" in r["cls"] else esc(r["label"])
+        if r.get("href"):
+            name = f"<a href='{r['href']}' target='_self'>{name}</a>"
         if r["hover"]:
             name += tip("<span class='arw'>▸</span>", r["hover"])
         if r["formula"]:
@@ -1025,6 +1355,21 @@ def rule_text(c) -> str:
     return f"Must stay {op} {c.limit:.2f}x. {when}"
 
 
+def show_if_broken(c, terms) -> None:
+    """'If broken': what failing this test stops the company doing, each line with its page (quote on hover)."""
+    items, sourced = breach.if_broken(c, terms)
+    if not items:
+        return
+    lines = []
+    for text, src in items:
+        cite = (" " + tip(f"<span class='src'>({esc(src.document)}, p.{src.page}, {esc(src.section)})</span>",
+                          f"“{src.quote}”") if src else "")
+        lines.append(f"<li>{esc(text)}{cite}</li>")
+    tag = "" if sourced else " <i>(general rule: check the agreement)</i>"
+    st.markdown(f"<div class='note small'><b>If broken:</b>{tag}<ul style='margin:2px 0 6px 0'>"
+                f"{''.join(lines)}</ul></div>", unsafe_allow_html=True)
+
+
 def show_covenant_tests(s, terms, p, choice) -> None:
     ks = s.periods
     tests0 = s.covenant_tests[ks[0]] if ks else []
@@ -1041,6 +1386,7 @@ def show_covenant_tests(s, terms, p, choice) -> None:
                     f"<span class='fx'>{esc(FORMULA[fam].format(e='EBITDA'))}</span></div>",
                     unsafe_allow_html=True)
         note(rule_text(c) + (" " + t.side_note if t.side_note else ""), small=True)
+        show_if_broken(c, terms)
         EXPORT["title"] = f"Covenant test: {c.name} ({terms.from_documents(c)})"
         ratio_cells, cush_cells = [], []
         for k in ks:
@@ -1068,13 +1414,17 @@ def show_covenant_tests(s, terms, p, choice) -> None:
             shock_controls(key, "interest coverage")
 
 
-def show_permissions(s, terms, p, choice) -> None:
+def show_permissions(s, terms, p, choice, home: str = "") -> None:
+    """The permission tests; home ('liens' or 'rp') keeps only that category's."""
     ks = s.periods
-    perms0 = [m for m in (s.permissions[ks[0]] if ks else []) if m.display != "Not in force"]
+    by_name = {c.name: c for c in terms.covenants}
+    mine = lambda c: c is not None and (not home or K._covenant_home(c) == home)
+    perms0 = [m for m in (s.permissions[ks[0]] if ks else []) if m.display != "Not in force"
+              and mine(by_name.get(m.label))]
     if not perms0:
         return
-    by_name = {c.name: c for c in terms.covenants}
-    section(f"What the bond lets {terms.company} do (permissions)",
+    what = {"liens": ": secured debt", "rp": ": payouts"}.get(home, " (permissions)")
+    section(f"What the bond lets {terms.company} do{what}",
             [m.explanation for m in perms0],
             intro=f"These tests can never cause a default. They decide whether {terms.company} is allowed to do "
                   "things that can hurt bondholders, such as adding secured debt that gets repaid before us, or "
@@ -1099,7 +1449,7 @@ def show_permissions(s, terms, p, choice) -> None:
         rows.append(R(m.label, cells, cm.permission_note(c), FORMULA[c.family].format(e=SHORT[choice])))
     table(ks, rows, formulas=True)
     comment(cm.permissions(s, terms))
-    for c in [c for c in terms.covenants if not c.active]:
+    for c in [c for c in terms.covenants if not c.active and mine(c)]:
         note(f"Not in force yet: {c.name[0].lower() + c.name[1:]} ({terms.from_documents(c)}). {c.inactive_reason}",
              small=True)
 
@@ -1195,6 +1545,10 @@ def show_capacity(s, terms, p, result, choice) -> None:
           "secured debt can really be added.", cls="indent"),
     ]
     table(ks, rows)
+    reading = cm.capacity_reading(s, terms)
+    if reading:
+        st.markdown(f"<div class='note' style='margin:4px 0 6px 0'><b>What this means for {esc(terms.company)}:</b> "
+                    f"{esc(' '.join(reading))}</div>", unsafe_allow_html=True)
     comment(cm.capacity(s, terms))
     shock_caption(bp, mode)
     shock_controls(key, "new debt capacity")
@@ -1229,9 +1583,10 @@ def show_liquidity(s, terms, p) -> None:
 
 def show_payout(s, terms) -> None:
     rp = next((c for c in terms.covenants if c.kind == "permission" and c.family == "total_leverage"), None)
-    section("Dividends and buybacks", [s.payout_note] + ([rp] if rp else []),
-            intro="Can the company afford what it pays shareholders, and does the bond let it? Money paid to "
-                  "shareholders is money that is no longer there to pay us. Years ending in A are actuals.")
+    section("Free cash flow", [s.payout_note] + ([rp] if rp else []),
+            intro="The cash left each year after running the business, capex and interest, and where it goes: to "
+                  "shareholders, or to paying down debt. Money paid to shareholders is money that is no longer "
+                  "there to pay us. Years ending in A are actuals.")
     rows = s.payout_rows
     if not rows:
         note("No years with cash flow data in the model.")
@@ -1244,17 +1599,27 @@ def show_payout(s, terms) -> None:
                         else "From the model's cash flow statement.")
     dv_src = lambda y: (f"No dividend is paid ({terms.company} pays no dividend per the 10-Q)."
                         if y.dividends == 0 and past(y) else "From the model's cash flow statement.")
+    moved = lambda what, a, b: (f"{what} {money(a)} → {money(b)}" if a is not None and b is not None else "")
+    debt_hover = lambda y: ("Past years: the change in total debt on the balance sheet. Negative means it "
+                            "borrowed more." if past(y) else
+                            "Term debt and revolver repaid, net of new borrowing (the model's financing section).")
     table(ks, [
+        R("Free cash flow", [C(money(y.free_cash_flow), flags.RED if (y.free_cash_flow or 0) < 0 else "",
+                               "The model's Output tab, 'Free Cash Flow'.") for y in rows], cls="total",
+          hover="Cash left after running the business, capex, interest and taxes, before repaying debt or paying "
+                "shareholders (the model's Output tab)."),
         R("Share buybacks", [C(money(y.buybacks), "", bb_src(y)) for y in rows]),
         R("Dividends", [C(money(y.dividends), "", dv_src(y)) for y in rows]),
         R("Total paid to shareholders", [C(money(y.total), "", f"Buybacks {money(y.buybacks)} + dividends "
                                                               f"{money(y.dividends)}") for y in rows], cls="total"),
-        R("Free cash flow", [money(y.free_cash_flow) for y in rows],
-          hover="Cash left after running the business and capex, before repaying debt (the model's Output tab)."),
         R("Left after payouts", [C(money(y.left_after), flags.RED if (y.left_after or 0) < 0 else flags.GREEN,
                                    f"Free cash flow {money(y.free_cash_flow)} − payouts {money(y.total)}")
                                  for y in rows], "Free cash flow − payouts",
           "Negative means the payouts need cash on hand or new borrowing."),
+        R("Paid down debt", [C(money(y.debt_repaid), flags.RED if (y.debt_repaid or 0) < 0 else "",
+                               debt_hover(y), under=moved("Debt", y.debt_start, y.debt_end)) for y in rows],
+          "Change in total debt (negative = new borrowing)", "Money used to repay debt. This lowers leverage and "
+          "helps bondholders. Underneath: total debt at the start and end of the year."),
         R("Total net leverage: unlimited payouts allowed?",
           [C(times(y.total_net_leverage), y.rp_status if y.rp_status in PALETTE else flags.NA,
              f"Total net leverage {times(y.total_net_leverage)}; unlimited payouts are allowed while it is at or "
@@ -1267,56 +1632,14 @@ def show_payout(s, terms) -> None:
     comment(cm.payout(s, terms))
     note(s.payout_note.inputs["Summary"], small=True)
 
-    if all(y.cash_generated is None for y in rows):
-        return
-    st.markdown("**Where the cash goes**")
-    share = lambda v, y: (f"{v / y.cash_generated * 100:.0f}% of cash" if v is not None and y.cash_generated
-                          and y.cash_generated > 0 else "")
-    moved = lambda what, a, b: (f"{what} {money(a)} → {money(b)}" if a is not None and b is not None else "")
-    gen_hover = lambda y: (
-        "Past years: the Output tab's free cash flow (the model has no past cash flow statement)." if past(y) else
-        "Cash from operations + cash from investing (capex), from the model's cash flow statement."
-        + (f" The Output tab's free cash flow ({money(y.free_cash_flow)}) is lower mainly because it takes off "
-           f"stock-based comp ({money(y.stock_comp)}), which is not a cash cost." if y.stock_comp else ""))
-    debt_hover = lambda y: ("Past years: the change in total debt on the balance sheet. Negative means it "
-                            "borrowed more." if past(y) else
-                            "Term debt and revolver repaid, net of new borrowing (the model's financing section).")
-    cash_hover = lambda y: ("Change in the cash balance." if past(y) else
-                            "Net change in cash. Negative means cash on hand was used.")
-    uses = [
-        R("Cash generated", [C(money(y.cash_generated), "", gen_hover(y)) for y in rows],
-          "Cash from operations + investing", "The cash the business produces after capex, before any "
-          "financing. The rows below are what it is spent on, so they add up to this one.", cls="total"),
-        R("Paid down debt", [C(money(y.debt_repaid), flags.RED if (y.debt_repaid or 0) < 0 else "",
-                               debt_hover(y) + (f" {share(y.debt_repaid, y)}." if share(y.debt_repaid, y) else ""),
-                               under=moved("Debt", y.debt_start, y.debt_end)) for y in rows],
-          "Change in total debt (negative = new borrowing)", "Money used to repay debt. This lowers leverage and "
-          "helps bondholders. Underneath: total debt at the start and end of the year."),
-        R("Paid to shareholders", [C(money(y.total), "", f"Buybacks {money(y.buybacks)} + dividends "
-                                     f"{money(y.dividends)}", under=share(y.total, y)) for y in rows],
-          "Buybacks + dividends", "Money that leaves the company for shareholders."),
-        R("Added to cash", [C(money(y.added_to_cash), flags.RED if (y.added_to_cash or 0) < 0 else "",
-                              cash_hover(y) + (f" {share(y.added_to_cash, y)}." if share(y.added_to_cash, y) else ""),
-                              under=moved("Cash", y.cash_start, y.cash_end)) for y in rows],
-          "Change in cash", "Kept on the balance sheet. Negative means the year spent more than it made. "
-          "Underneath: cash at the start and end of the year."),
-    ]
-    if any(y.other_uses for y in rows):
-        uses.append(R("Other", [C(money(y.other_uses), "", "Past years: acquisitions, spin-offs and other flows "
-                                  "the model does not split out, so the rows add up." if past(y) else
-                                  "Other financing flows, so the rows add up.") for y in rows],
-                      "Whatever is left so the rows add up", cls="dim"))
-    table(ks, uses, slide=False)
     proj = [y for y in rows if not past(y)]
+    fcf_total = sum(y.free_cash_flow or 0 for y in proj)
     debt_total = sum(y.debt_repaid or 0 for y in proj)
     pay_total = sum(y.total or 0 for y in proj)
-    gen_total = sum(y.cash_generated or 0 for y in proj)
-    if proj and gen_total > 0:
-        note(f"Over {proj[0].period}–{proj[-1].period}: {money(gen_total)} of cash generated; {money(debt_total)} "
-             f"({debt_total / gen_total * 100:.0f}%) goes to paying down debt and {money(pay_total)} "
-             f"({pay_total / gen_total * 100:.0f}%) to shareholders"
-             + ("; the rest came out of cash on hand." if debt_total + pay_total > gen_total else
-                f"; {money(gen_total - debt_total - pay_total)} is kept as cash."), small=True)
+    if proj and fcf_total > 0:
+        note(f"Over {proj[0].period}–{proj[-1].period}: {money(fcf_total)} of free cash flow; {money(pay_total)} "
+             f"({pay_total / fcf_total * 100:.0f}%) goes to shareholders and {money(debt_total)} "
+             f"({debt_total / fcf_total * 100:.0f}%) to paying down debt.", small=True)
 
 
 GRAPH_COLOURS = ["#3c6fb4", "#b4503c", "#2e8b57", "#8a5cb8", "#d08a1e", "#555b66", "#1a9aa0", "#c2477e"]
@@ -1389,32 +1712,47 @@ def pick_scenario(key: str, result) -> tuple:
     return ix, result.scenarios[ix]
 
 
-def show_scenario_tables(terms, choice: str, result, after: dict = None) -> None:
-    """The tables that depend on the team's models, each with its own scenario switch."""
+TABLE_TITLES = {"fccr": "FCCR", "covenant tests": "Covenant tests",
+                "permissions liens": "What the bond lets the company do: secured debt",
+                "permissions rp": "What the bond lets the company do: payouts",
+                "capacity": "New debt capacity", "liquidity": "Liquidity vs. maturities",
+                "payout": "Free cash flow"}
+
+
+def show_scenario_tables(terms, choice: str, result, keys: list, after: dict = None) -> None:
+    """The tables that depend on the team's models (only those in keys, in that order), each with its own
+    scenario switch."""
     tables_ = [("fccr", lambda s, p: show_fccr(s, terms, p, choice)),
                ("covenant tests", lambda s, p: show_covenant_tests(s, terms, p, choice)),
-               ("permissions", lambda s, p: show_permissions(s, terms, p, choice)),
+               ("permissions liens", lambda s, p: show_permissions(s, terms, p, choice, "liens")),
+               ("permissions rp", lambda s, p: show_permissions(s, terms, p, choice, "rp")),
                ("capacity", lambda s, p: show_capacity(s, terms, p, result, choice)),
                ("liquidity", lambda s, p: show_liquidity(s, terms, p)),
                ("payout", lambda s, p: show_payout(s, terms))]
+    tables_ = sorted((x for x in tables_ if x[0] in keys), key=lambda x: keys.index(x[0]))
     for key, draw in tables_:
         ix, s = pick_scenario(key, result)
         EXPORT["sheet"] = s.name
         start = len(EXPORT["tables"])
-        draw(s, f"s{ix}")
+        run_section(TABLE_TITLES.get(key, key.capitalize()), draw, s, f"s{ix}")
         if len(result.scenarios) > 1:        # the other scenarios, hidden, only for the Excel download
             with st.container(key=f"exp_hidden_{key.replace(' ', '_')}"):
                 HIDDEN["on"] = True
                 for j, other in enumerate(result.scenarios):
                     if j != ix:
                         EXPORT["sheet"] = other.name
-                        draw(other, f"s{j}")
+                        try:
+                            draw(other, f"s{j}")
+                        except ScriptControlException:
+                            raise
+                        except Exception:   # noqa: BLE001 - shown scenario already reported; Excel just lacks it
+                            pass
                 HIDDEN["on"] = False
         flush_cards()
-        show_graph([t for t in EXPORT["tables"][start:] if t.get("first", "") == "" and
-                    t.get("columns") != ["Value", "Note"]])
+        run_section("The graph", show_graph, [t for t in EXPORT["tables"][start:] if t.get("first", "") == "" and
+                                              t.get("columns") != ["Value", "Note"]])
         if after and key in after:
-            after[key]()
+            run_section("The debt table", after[key])
     EXPORT["sheet"] = "Company-wide"
 
 
@@ -1597,6 +1935,10 @@ def show_zscore(result, sp) -> None:
         compare = (f" For comparison, S&P's actual issuer rating is {actual}; the {ltm} score's closest median is "
                    f"{zl.rating}" + (" (a match)." if zl.rating == actual else "."))
     note(zs.ZONE_NOTE + compare + " Years ending in P are projections.", small=True)
+    if not st.toggle("Show as a graph", key="graph_zscore", value=False,
+                     help="Draws the score for every scenario over the years, on the safe, grey and distress "
+                          "zones, with the closest S&P rating next to each point."):
+        return
 
     data = []
     for si, s in enumerate(result.scenarios):
@@ -1722,13 +2064,16 @@ def show_pricing(terms) -> None:
          "This ignores convexity, so it is best for small spread moves.", small=True)
 
 
+SP_RECOVERY, HIST_RECOVERY = "sp", "historical"
+
+
 def show_expected_loss(result, terms) -> None:
     s = result.scenarios[0]
     section("Expected loss and market-implied default", [], estimate=True,
             intro="Expected loss: the chance of default × the share we would lose. Market-implied default: the "
                   "chance of default the bond's spread is paying us for. If the market's number is higher than "
                   "Bloomberg's, the market may be overpricing the risk, which supports a buy.")
-    a1, a2, _ = st.columns([2, 2, 3])
+    a1, a2, a3 = st.columns([2, 2, 3])
     a1.number_input("Input default rate from Bloomberg DRSK (%)", value=None, min_value=0.0, max_value=100.0,
                     step=0.1, format="%.2f", key="drsk", placeholder="e.g. 1.50",
                     help="Where: Bloomberg DRSK <GO>, 1-year default probability.")
@@ -1737,7 +2082,32 @@ def show_expected_loss(result, terms) -> None:
                     help="Where: Bloomberg YAS on our bond → Yield to worst. Leave empty to use the coupon.")
     a2.markdown("<div class='note small'>Bloomberg YAS (yield to worst). Empty: the coupon is used.</div>",
                 unsafe_allow_html=True)
+    with a3:
+        st.markdown("<div class='note small'><b>Optional:</b> different time frame from Bloomberg? (e.g. DRSK "
+                    "5-year). Used for the chance of default until maturity instead of the 1-year rate.</div>",
+                    unsafe_allow_html=True)
+        b1, b2 = st.columns(2)
+        b1.number_input("Default probability (%)", value=None, min_value=0.0, max_value=100.0, step=0.1,
+                        format="%.2f", key="drsk_other", placeholder="e.g. 6.00",
+                        help="Where: Bloomberg DRSK <GO>, the default probability for a longer time frame.")
+        b2.number_input("Over how many years", value=None, min_value=0.5, max_value=30.0, step=1.0,
+                        format="%.1f", key="drsk_other_years", placeholder="e.g. 5",
+                        help="The time frame that default probability covers.")
+    sp_pct = s.recovery[0].recovery_pct if s.recovery else None
+    pick = st.radio(
+        "Recovery to use", [SP_RECOVERY, HIST_RECOVERY], key="el_recovery", horizontal=True,
+        format_func=lambda o: (f"S&P method ({sp_pct:.1f}%)" if o == SP_RECOVERY and sp_pct is not None else
+                               ("S&P method" if o == SP_RECOVERY else
+                                f"Historical average ({dh.HIST_RECOVERY_PCT:.0f}%)")),
+        help="How much of the bond we get back if the company defaults. S&P method: today's recovery from the "
+             "section above (S&P's stressed default, with all secured debt and priority claims paid first). "
+             f"Historical average: about {dh.HIST_RECOVERY_PCT:.0f}%, what senior unsecured bonds have recovered "
+             "on average.")
     el = s.expected_loss
+    if el is not None and pick == HIST_RECOVERY:
+        el = rec.expected_loss(el.default_prob, dh.HIST_RECOVERY_PCT, el.bond_yield, el.position, el.yield_label)
+    rec_note = ("today's S&P-method recovery above" if pick == SP_RECOVERY else
+                f"the historical average recovery for senior unsecured bonds ({dh.HIST_RECOVERY_PCT:.0f}%)")
     if el is None:
         note(f"Enter the DRSK default rate above to see the expected loss and expected yield on a "
              f"${Options().position:,.0f} position.", small=True)
@@ -1748,7 +2118,7 @@ def show_expected_loss(result, terms) -> None:
     cards(card("Chance of default (1 year)", f"{el.default_prob * 100:.2f}%", "Bloomberg DRSK", "plain",
                "Bloomberg's model of the chance the company defaults in the next 12 months."),
           card("Loss if it defaults", f"{el.loss_given_default * 100:.1f}%",
-               f"100% − {el.recovery_pct:.1f}% recovery", "plain", "Uses today's S&P-method recovery above."),
+               f"100% − {el.recovery_pct:.1f}% recovery", "plain", f"Uses {rec_note}."),
           card("Expected loss a year", f"{el.expected_loss_rate * 100:.2f}%",
                f"${el.expected_loss_dollars:,.0f} on ${el.position:,.0f}", "plain",
                f"{el.default_prob * 100:.2f}% × {el.loss_given_default * 100:.1f}%"),
@@ -1758,9 +2128,40 @@ def show_expected_loss(result, terms) -> None:
                 if el.yield_label == "yield to worst" else
                 f"Coupon {coupon * 100:.3f}% − expected loss {el.expected_loss_rate * 100:.2f}%. Enter the yield to "
                 "worst above to use the market yield instead.")))
+    other, other_years = ss.get("drsk_other"), ss.get("drsk_other_years")
+    if (other is None) != (other_years is None):
+        note("Enter both the default probability and its number of years to use a different time frame; until "
+             "then the 1-year DRSK is used.", small=True)
+    used_other = other is not None and other_years is not None
+    life = rec.loss_to_maturity(years_left, el.recovery_pct, el.position, el.default_prob,
+                                other / 100 if used_other else None, other_years if used_other else None)
+    if life:
+        st.markdown(f"**Until maturity ({terms.bond_maturity:%b %Y}, {life.years:.1f} years left)**")
+        why = " ".join(life.steps)
+        cards(card("Chance of default by maturity", f"{life.cumulative_prob * 100:.2f}%",
+                   f"{life.annual_prob * 100:.2f}% a year, compounded", "plain", why),
+              card("Loss if it defaults", f"{life.loss_given_default * 100:.1f}%",
+                   f"100% − {el.recovery_pct:.1f}% recovery", "plain"),
+              card("Expected loss by maturity", f"{life.expected_loss_rate * 100:.2f}%",
+                   f"${life.expected_loss_dollars:,.0f} on ${el.position:,.0f}", "main", why),
+              card("Yearly chance from", f"DRSK {other_years:g}-year" if used_other else "DRSK 1-year",
+                   life.source, "plain"),
+              card("Expected yield until maturity", f"{(el.bond_yield - life.yearly_loss_rate) * 100:.2f}%",
+                   f"${el.position * (el.bond_yield - life.yearly_loss_rate):,.0f} a year on ${el.position:,.0f}",
+                   "main",
+                   f"{'Yield to worst' if el.yield_label == 'yield to worst' else 'Coupon'} "
+                   f"{el.bond_yield * 100:.3f}% − yearly expected loss {life.yearly_loss_rate * 100:.2f}% "
+                   f"({life.annual_prob * 100:.2f}% a year × {life.loss_given_default * 100:.1f}% loss if it "
+                   "defaults)."))
+        if not used_other:
+            note("Expected yield until maturity matches the 1-year figure because the same yearly chance is assumed "
+                 "every year. Enter Bloomberg's longer time frame above to see how the risk over the bond's life "
+                 "changes it.", small=True)
+        note("Not 1-year chance × years: a company can only default once, so the chances compound "
+             "(1 − (1 − yearly)^years). Multiplying overstates it, more so for big chances.", small=True)
     oas = ss.get("px_oas")
     if oas is None:
-        note("Enter the current spread / OAS in the fair price section above to compare with the market.",
+        note("Enter the current spread / OAS in the fair price section below to compare with the market.",
              small=True)
         return
     m = pricing.market_implied_pd(oas, el.recovery_pct, el.default_prob)
@@ -1785,7 +2186,13 @@ def show_refinancing(result) -> None:
                     help="Where: Bloomberg YAS on the maturing bond (or a similar recent new issue) → Yield to "
                          "worst. Leave empty to use the engine's estimate.")
     if not r:
-        note("No large maturity found in the debt table.")
+        nxt = next_large_maturity(edited_cap)
+        if nxt is not None and nxt.rate is None:
+            note(f"The next large maturity is {nxt.name}, but its interest rate was not found in the documents, so "
+                 "the cost of refinancing it cannot be worked out. Enter its coupon in the Rate % column of the debt table above to "
+                 "see the estimate.")
+        else:
+            note("No large maturity found in the debt table.")
         return
     i = r.instrument
     when = f"{i.maturity_date:%b %Y}" if i.maturity_date else "n.a."
@@ -1844,6 +2251,17 @@ def folder_files(folder: str) -> tuple:
     return [(f.name, f.read_bytes()) for f in pdfs], ""
 
 
+@st.cache_resource(show_spinner=False)
+def _saved_documents(names: tuple) -> dict:
+    return docs_engine.saved_documents(DOC_CACHE)
+
+
+def saved_documents() -> dict:
+    """Every PDF read before, from its saved text copy (kept in memory until a new file is saved)."""
+    names = tuple(sorted(p.name for p in DOC_CACHE.glob("*.json"))) if DOC_CACHE.is_dir() else ()
+    return _saved_documents(names)
+
+
 def load_documents() -> tuple:
     files = [(f.name, f.getvalue()) for f in (ss.get("doc_uploads") or [])]
     folder_problem = ""
@@ -1865,9 +2283,9 @@ def load_documents() -> tuple:
 
 
 
-# ============================================================ reading the documents with Claude (Milestone 4)
-# Each document is read on its own, with the same instructions, free through the person's own claude.ai
-# account: one small file per document, then paste Claude's reply. Every answer is saved, so a document is
+# ============================================================ reading the documents with an AI chat (Milestone 4)
+# Each document is read on its own, with the same instructions, free through the person's own AI chat
+# account: one small file per document, then paste the AI's reply. Every answer is saved, so a document is
 # only read once.
 # The answers are grouped by company, and the Results tab shows the company picked in the sidebar.
 
@@ -1929,15 +2347,15 @@ def sidebar_documents() -> list:
     return docs
 
 
-# ---------------------------------------------------------------- sidebar 3: reading them with Claude
+# ---------------------------------------------------------------- sidebar 3: reading them with an AI chat
 
 def sidebar_reading(docs: list) -> tuple:
     """(companies read so far, documents not read yet)."""
-    st.header("3. Read them with Claude (free)")
+    st.header("3. Read them with your AI chat (free)")
     companies, unread = ai.group_companies(docs, EXTRACT_CACHE, frozenset(ss.get("reread", ())))
     if unread:
-        note(f"{len(unread)} document{'s' if len(unread) != 1 else ''} to read with your own claude.ai account "
-             "(free or paid plan): the steps are at the top of the Results tab. Each document is read once and "
+        note(f"{len(unread)} document{'s' if len(unread) != 1 else ''} to read with your AI of choice "
+             "(Claude preferred; free or paid plan): the steps are at the top of the Results tab. Each document is read once and "
              "saved.", small=True)
     elif docs:
         note(f"All {sum(len(c.docs) for c in companies)} documents read.", small=True)
@@ -1963,8 +2381,9 @@ def company_bundle(company, docs: list) -> tuple:
     problems = ai.loadable(b)
     cap = b.get("capital_structure")
     if not cap:
-        problems.append("No 10-Q (debt table) has been read for this company yet, so the results cannot run. "
-                        "Upload its latest 10-Q.")
+        ss.company_gaps = ["No 10-Q (debt table) has been read for this company yet, so results that need the "
+                           "debt table (liquidity, recovery, refinancing, debt capacity) are skipped. Upload its "
+                           "latest 10-Q."]
         cap = {"company": company.name, "units": "$ thousands", "as_of": dt.date.today().isoformat(), "cash": 0,
                "instruments": [], "buybacks": {}}
     bundle = {"terms": b["terms"], "capital_structure": cap, "recovery": recovery, "review": decisions}
@@ -1989,7 +2408,7 @@ def sidebar_company(companies: list, docs: list):
     for c in companies:
         options[f"{c.name} (from your documents)"] = ("docs", c)
     loaded = files.file_uploader("Load terms you downloaded earlier", type=["json"], key="terms_file",
-                                 help="Brings back a reading without going through claude.ai again.")
+                                 help="Brings back a reading without going through the AI again.")
     if loaded is not None:
         try:
             bundle = json.loads(loaded.getvalue().decode("utf-8"))
@@ -2029,10 +2448,13 @@ def sidebar_company(companies: list, docs: list):
         if kind == "saved":
             set_base_bundle(load_fixture_bundle(item))
             ss.company_problems = []
+            ss.company_gaps = []
         elif kind == "file":
             set_base_bundle(item[1])
             ss.company_problems = []
+            ss.company_gaps = []
         else:
+            ss.company_gaps = []
             bundle, view, problems, items, decisions = company_bundle(item, docs)
             set_base_bundle(bundle)
             ss.company_problems = problems
@@ -2050,7 +2472,7 @@ def sidebar_company(companies: list, docs: list):
             ss.terms_view = {"bundle": view["bundle"], "counts": view["counts"], "company": item, "saved": saved}
         else:
             bundle = copy.deepcopy(ss.base_bundle)
-            counts = ai.check_quotes(bundle, docs)
+            counts = ai.check_quotes(bundle, docs, saved_documents())
             ss.terms_view = {"bundle": bundle, "counts": counts, "company": None, "saved": None}
     if kind == "docs" and len(labels) > 1:
         with picker:
@@ -2068,15 +2490,32 @@ def free_file(doc) -> str:
 
 
 def reply_text(tag: str) -> str:
-    """Claude's reply for one document: the uploaded reply file if there is one, otherwise the pasted text."""
+    """The AI's reply for one document: the uploaded reply file if there is one, otherwise the pasted text."""
     up = ss.get(f"free_up_{tag}")
     if up is not None:
         return up.getvalue().decode("utf-8", errors="replace")
     return ss.get(f"free_paste_{tag}", "") or ""
 
 
+def ai_choice_label(name: str) -> str:
+    return "Claude (preferred)" if name == "Claude" else name
+
+
+def ai_picker(key: str, where=st) -> str:
+    """Which AI chat the replies come from. Saved with each reading, so its label says who wrote it."""
+    return where.selectbox("Which AI are you using?", ai.AI_CHOICES, key=key, format_func=ai_choice_label,
+                           help="Claude is preferred: the instructions were written and tested with it. The app "
+                                "checks every reply the same way whichever AI wrote it.")
+
+
+def start_free_run(pending: list) -> None:
+    """The Run button: the replies are checked at the start of the next run, under a loading wheel."""
+    ss.free_run_pending = [d.fingerprint for d in pending]
+
+
 def run_free_replies(pending: list) -> None:
-    """The Run button: check every pasted reply, save the good ones, keep a message for the others."""
+    """Check every pasted reply, save the good ones, keep a message for the others."""
+    reader = ss.get("ai_used") or "Claude"
     for d in pending:
         tag = d.fingerprint[:12]
         text = reply_text(tag)
@@ -2087,7 +2526,7 @@ def run_free_replies(pending: list) -> None:
             save_unreadable([text])
         else:
             ss.pop(f"free_err_{tag}", None)
-            ai.save_run(ai.free_document_run(answer, d), EXTRACT_CACHE)
+            ai.save_run(ai.free_document_run(answer, d, reader), EXTRACT_CACHE)
             ss.setdefault("reread", set()).discard(d.fingerprint)
             ss.ai_just_read = d.fingerprint
 
@@ -2096,11 +2535,17 @@ def show_free_route(unread: list) -> None:
     pending = unread
     if not pending:
         return
-    st.subheader("Read your documents with claude.ai (free)")
-    note(f"{len(pending)} document{'s' if len(pending) != 1 else ''} still to read. Do each one on its own: "
-         "(1) download its file, (2) in a NEW claude.ai conversation attach that file and send the message below "
-         "(the same message for every document), (3) copy Claude's reply, which starts with {, into that "
-         "document's reply box. When every box has a reply, press Run at the bottom.", small=True)
+    st.subheader("Read your documents with your AI chat (free)")
+    n = len(pending)
+    st.markdown(md(
+        f"{n} document{'s' if n != 1 else ''} still to read.\n\n"
+        "1. **Download each of the files the wizard made for you** (one per document, below).\n"
+        "2. **Copy the message below and paste it into your AI of choice (Claude preferred)**, with that "
+        "document's file attached. Use a new conversation for each document.\n"
+        "3. **Paste the response the AI gave you for each document under its own box.** The response starts "
+        "with {.\n"
+        "4. **Press Run** at the bottom. Wait up to 2 minutes for it to run, depending on size."))
+    ai_picker("ai_used")
     st.markdown("**The message to send with every document**")
     st.code(ai.PASTE_MESSAGE, language=None, wrap_lines=True)
     for i, d in enumerate(pending, 1):
@@ -2109,34 +2554,35 @@ def show_free_route(unread: list) -> None:
             st.markdown(f"**{i}. {esc(d.type_label)}:** {esc(d.name)}")
             c1, c2 = st.columns([1, 2])
             c1.download_button("(1) Download this document's file", free_file(d),
-                               file_name=f"{slug(d.name.rsplit('.', 1)[0])}_for_claude.txt", mime="text/plain",
+                               file_name=f"{slug(d.name.rsplit('.', 1)[0])}_for_ai.txt", mime="text/plain",
                                key=f"free_dl_{tag}")
-            c1.caption(f"About {ai.document_tokens(d):,} tokens. (2) Attach it in a new claude.ai conversation "
-                       "and send the message above.")
+            c1.caption(f"About {ai.document_tokens(d):,} tokens. (2) Attach it in a new conversation with "
+                       "your AI and send the message above.")
             with c1.expander("Attaching doesn't work? Copy the text instead"):
-                st.caption("Press the copy icon at the top right of the box, paste into the claude.ai chat box "
-                           "(claude.ai turns long text into an attachment), then send the message above.")
+                st.caption("Press the copy icon at the top right of the box, paste it into your AI's chat box "
+                           "(most AI chats turn long text into an attachment), then send the message above.")
                 st.code(free_file(d), language=None, height=120)
             if d.fingerprint in ss.get("reread", ()):
                 c1.button("Keep the saved reading instead", key=f"keep_{tag}",
                           on_click=lambda f=d.fingerprint: ss.reread.discard(f))
-            c2.text_area("(3) Paste Claude's reply here", key=f"free_paste_{tag}", height=110,
-                         placeholder="Claude's reply starts with {\"company\": ...")
-            c2.file_uploader("...or upload Claude's reply, if Claude gave it as a file", key=f"free_up_{tag}",
+            c2.text_area("(3) Paste the AI's response for this document here", key=f"free_paste_{tag}",
+                         height=110, placeholder="The response starts with {\"company\": ...")
+            c2.file_uploader("...or upload the AI's response, if it gave it as a file", key=f"free_up_{tag}",
                              type=["json", "txt", "md"],
-                             help="Only Claude's answer goes here, not the file from step (1).")
+                             help="Only the AI's answer goes here, not the file from step (1).")
             if ss.get(f"free_err_{tag}"):
                 problems, fix = ss[f"free_err_{tag}"]
                 c2.error(md("The reply could not be used yet:\n\n" + "\n".join(f"- {p}" for p in problems[:8]) +
                             ("\n- ..." if len(problems) > 8 else "")))
-                c2.caption("If Claude needs to fix it, send this in the same claude.ai conversation, then paste "
+                c2.caption("If the AI needs to fix it, send this in the same conversation, then paste "
                            "its new reply and press Run again:")
                 c2.code(fix, language=None, wrap_lines=True)
     filled = sum(bool(reply_text(d.fingerprint[:12]).strip()) for d in pending)
     ready = filled == len(pending)
-    st.button("Run", key="free_run", type="primary", disabled=not ready, on_click=run_free_replies,
+    st.button("Run", key="free_run", type="primary", disabled=not ready, on_click=start_free_run,
               args=(pending,), width="stretch",
-              help="Checks every reply, then the Results tab shows the company's terms and results.")
+              help="Checks every reply, then the Results tab shows the company's terms and results. It can "
+                   "take up to 2 minutes, depending on size.")
     if not ready:
         st.caption(f"{filled} of {len(pending)} replies pasted. Run turns on when every document has a reply "
                    "(click outside the last box after pasting).")
@@ -2153,7 +2599,7 @@ def show_terms_and_sources() -> None:
     unverified = counts.get(docs_engine.NOT_FOUND, 0)
     title = f"Terms and sources: {n} quotes"
     if counts.get(docs_engine.NO_DOCUMENT, 0) == n:
-        title += " (upload the documents to check them)"
+        title += " (upload the documents to check them; files read before are checked automatically)"
     else:
         title += f", {found} on the cited page" + (f", {unverified} not found" if unverified else "")
     if unverified:
@@ -2172,8 +2618,20 @@ def show_terms_and_sources() -> None:
                             f"{r.source.get('section', '')}: {r.source.get('quote', '')}"),
                           C(ai.check_text(r.source), CHECK_COLOUR.get(r.source.get("check"), ""))])
                for r in rows], first="Term", col_cls=["left", "left wrap", "left", "", "left wrap", "left"])
+        comp = view.get("company")
+        if comp is not None and comp.runs:
+            note("Read by: " + "; ".join(f"{d.name} ({r.reader}, {r.created[:10]})"
+                                         for d, r in zip(comp.docs, comp.runs)), small=True)
         if bundle["terms"].get("not_found"):
-            note("Claude reported as not found: " + "; ".join(bundle["terms"]["not_found"][:12]), small=True)
+            types = {(d or {}).get("type") for d in docs_info.values()}
+            gaps, elsewhere = ai.real_gaps(bundle["terms"]["not_found"], types)
+            if gaps:
+                note("Not found in the documents read: " + "; ".join(gaps[:12]) +
+                     (f" (and {len(gaps) - 12} more)" if len(gaps) > 12 else ""), small=True)
+            if elsewhere:
+                note(f"{elsewhere} other item{'s' if elsewhere != 1 else ''} the AI listed as not found sit in "
+                     "another document you uploaded (for example bank tests in the credit agreement, or the debt "
+                     "table in the 10-Q), so they are not gaps.", small=True)
         if view.get("saved"):
             comps = ai.compare(bundle, view["saved"])
             ok, total = ai.score(comps)
@@ -2212,12 +2670,12 @@ def _typed(item, tag: str, docs: list) -> tuple:
         if not page or not quote:
             return None, "Every value needs the page and a short quote from that page."
         info = ss.review["bundle"]["terms"]["documents"]
-        doc = docs_engine.match_documents(info, docs).get(item.document)
+        doc = docs_engine.match_documents(info, docs, saved_documents()).get(item.document)
         result, pages = docs_engine.check_citation(quote, int(page), doc)
         if result == docs_engine.NOT_FOUND:
             return None, f"That quote is not in the document. Copy it word for word from p.{int(page)}."
         if result == docs_engine.NO_DOCUMENT:
-            return None, "That document is not uploaded, so the quote cannot be checked."
+            return None, "That document has not been uploaded or read before, so the quote cannot be checked."
         out["source"] = {"document": item.document, "page": pages[0] if result == docs_engine.OTHER_PAGE else
                          int(page), "section": (ss.get(f"rv_section_{tag}") or "").strip() or
                          "Typed in on the Review", "quote": quote}
@@ -2313,10 +2771,25 @@ def hashlib_tag(text: str) -> str:
     return rv.Item(text, "", "", "", {}, []).tag
 
 
+# Run was pressed: a loading wheel at the top of the page stays until every result has been drawn
+RUNNING = ss.pop("free_run_pending", None)
+WAIT_BOX = st.empty()
+if RUNNING:
+    WAIT_BOX.markdown("<div class='wait'><span class='wheel'></span><div>Checking the AI's responses and running "
+                      "the results...<small>This can take up to 2 minutes, depending on the size of the "
+                      "documents. Please wait.</small></div></div>", unsafe_allow_html=True)
+
+
+def end_wait() -> None:
+    WAIT_BOX.empty()
+
+
 show_how_models_were_read()
 with docs_box:
     read_docs = sidebar_documents()
     checklist_slot = st.container()
+if RUNNING:
+    run_free_replies([d for d in read_docs if d.fingerprint in RUNNING])
 with read_box:
     companies_read, unread_docs = sidebar_reading(read_docs)
 with company_box:
@@ -2329,7 +2802,8 @@ with checklist_slot:
 
 
 review_open = rv.open_items(ss.review["items"], ss.review["decisions"]) if ss.get("review") else []
-tab_results, tab_slides = st.tabs(["Results", "Slides"])
+TAB_NAMES = ["Home", "EBITDA and covenants", "Cash flow, debt capacity and liquidity", "Loss, recovery and value",
+             "Defaults", "Slides and downloads"]
 
 START_PURPOSE = """**What this app is for**
 
@@ -2348,12 +2822,14 @@ year by year, in your normal case and your bad case.
 - **What the bond lets the company do:** how much more debt, secured debt, dividends and buybacks it is allowed.
 - **New debt capacity:** how much more the company could borrow under its rules.
 - **Liquidity vs. maturities:** whether cash and the credit line cover the debt coming due each year.
-- **Dividends and buybacks:** how much cash goes back to shareholders, and whether the rules allow it.
+- **Free cash flow:** the cash left each year, how much goes back to shareholders (and whether the rules allow
+  it) and how much pays down debt.
 - **Refinancing:** what replacing the next large maturity would cost at today's rates.
 - **Altman Z-score:** a standard early warning of financial distress.
 - **Recovery:** how much bondholders would get back if the company defaulted (S&P's method).
 - **Fair price and expected loss:** what the bond is worth to you, and its yield after expected losses.
-- **Covenant terms:** the terms that matter most for your bond, each with its page and a quote from the document.
+- **Covenants by category:** a scorecard, then every covenant sorted into the categories of the Simpson Thacher
+  covenant handbook, compared with the typical terms, each with its page and a quote from the document.
 
 Each result has a "how" box with the inputs, the math and the source. You can turn the results into slides with
 commentary, an Excel file, or a web page to share."""
@@ -2363,9 +2839,10 @@ START_STEPS = """**Follow the steps on the left-hand side:**
 1. **Your models:** upload your model files (.xlsx), one per scenario (for example Base and Downside).
 2. **Company documents:** upload the bond's indenture, the credit agreements (revolver, term loan) and the
    latest 10-Q (.pdf). You can select all of them at once, or paste the path of a folder that holds them.
-3. **Read them with Claude (free):** the steps then appear at the top of this tab. For each document, download
-   its file, attach it in a new claude.ai conversation with the message shown, paste Claude's reply back into
-   its box, and press Run. Each document is read once and saved.
+3. **Read them with your AI chat (free):** the steps then appear at the top of this tab. Download each file the
+   wizard made, attach it in a new conversation with your AI of choice (Claude preferred) with the message
+   shown, paste the AI's response back into that document's box, and press Run. Each document is read once and
+   saved.
 4. **Company:** if the documents are for more than one company, pick which one to show.
 
 The results, slides and downloads appear here once your models and documents are in.
@@ -2374,16 +2851,10 @@ To try the app first, tick **Use the XPO sample models** and **Read the sample d
 terms**."""
 
 if NOTHING_LOADED:
-    with tab_results:
-        head_l, head_r = st.columns([1, 6], vertical_alignment="center")
-        if LOGO.exists():
-            head_l.image(str(LOGO), width=110)
-        head_r.title("Credit Wizard")
-        st.markdown(START_PURPOSE)
-        st.divider()
-        st.markdown(START_STEPS)
-    with tab_slides:
-        st.info("Slides can be made once the Results tab shows results.")
+    st.markdown(START_PURPOSE)
+    st.divider()
+    st.markdown(START_STEPS)
+    end_wait()
     st.stop()
 edited_cap, edited_recovery = debt_inputs(ss.base_bundle)      # the boxes are drawn inside Results
 
@@ -2447,23 +2918,520 @@ def show_bond_picker() -> None:
         st.warning(md(w))
 
 
-def show_covenant_terms(result, terms) -> None:
-    """The covenant notes at the end of Results: the most important in one table (each with its page and
-    quote), the rest written underneath."""
-    rows, below = prot.summary(result.tiered_notes, terms.other_terms)
-    section("Covenant terms", [], intro="The terms that matter most for our bond, with the page and quote "
-            "for each. Less important terms are listed underneath.")
-    table(["What it means for us", "Page and quote"], [
-        R(t.name, [C(t.text, t.color), C(t.where, under=t.quote)]) for t in rows],
-        first="Term", col_cls=["left wrap", "left wrap"], slide_drop=["Page and quote"], rows_per_slide=4)
-    lines = [t.text + (f" ({t.pages})" if t.pages else "") for t in below]
-    lines.append("Springing covenant: " + (result.springing_note or
-                 ", ".join(c.name for c in result.springing) + " (see covenant tests)."))
-    st.markdown("**Other terms**")
-    bullets(lines)
-    EXPORT["title"] = "Other terms"
-    record(["Page"], [R(t.name + ": " + t.text, [C(t.pages)]) for t in below] +
-           [R(lines[-1], [C("")])], "Term")
+def _pct_text(v, digits=1) -> str:
+    return "n.a." if v is None else f"{v:.{digits}f}%".replace(".0%", "%")
+
+
+def _times_text(v) -> str:
+    try:
+        return f"{float(v):.1f}x".replace("-", "−")
+    except (TypeError, ValueError):
+        return v or "n.a."
+
+
+N_SIMILAR = 5                   # the closest defaults shown, and researched if needed
+
+
+def research_closest(picks: list) -> list:
+    """Looks up, on SEC EDGAR, why each of the closest defaults defaulted, if not done before (free: no AI).
+    Returns plain-English notes for the ones that could not be looked up. Results are saved, so each default is
+    only looked up once."""
+    saved = dres.load_saved()           # hand-researched defaults have no SEC number and are never redone
+    todo = [sm.default for sm in picks if sm.default.extra.get("cik")
+            and not dres.is_current(saved.get(dres.key_of(sm.default)))]
+    problems = []
+    if not todo or dres.OFFLINE:
+        return problems
+    with st.status(f"Reading SEC filings for {len(todo)} of the closest defaults (first time only, about "
+                   f"{10 * len(todo)} seconds)...", expanded=False) as box:
+        for d in todo:
+            box.write(f"{d.company}: bankruptcy 8-K, press release, last 10-K and 10-Q")
+            try:
+                dres.research(d)
+            except Exception as e:              # noqa: BLE001  (no internet, SEC busy, odd filing)
+                problems.append(f"{d.company}: could not be looked up ({e if isinstance(e, dres.ResearchError) else plain_reason(e)}).")
+        box.update(label="SEC filings read", state="complete")
+    return problems
+
+
+def show_default_history(terms, sp, result=None) -> None:
+    """Milestone 7: default rates by S&P grade (left), top reasons (right), the most recent defaults in the
+    industry, and the defaults most like our bond, each with why it defaulted in the company's own words."""
+    found = dh.lookup_sic(terms.company)
+    sic_industry = dh.industry_of_sic(found["sic"]) if found else None
+    cov = dh.sheet_coverage()
+    if cov:
+        left = cov["left_out"]
+        groups = [(n, g) for g, n in left.items()]
+        words = {"foreign issuer": "foreign issuers",
+                 "trust, securitisation or other special-purpose vehicle":
+                     "trusts, securitisations and other special-purpose vehicles",
+                 "church, school or charity": "churches, schools and charities"}
+        parts = [f"{n} {words.get(g, 'names that could not be identified as US operating companies')}"
+                 for n, g in sorted(groups, reverse=True)]
+        scope = (f" The Bloomberg defaulted-bond sheet has {cov['bonds']:,} bonds from {cov['issuers']:,} issuers "
+                 f"(most issuers had several bonds). This section uses the {cov['kept']} US companies, public and "
+                 f"private, and leaves out {', '.join(parts[:-1])} and {parts[-1]}.")
+    else:
+        scope = " US companies, public and private, from the Bloomberg defaulted-bond sheet."
+    section("Why US companies in your industry defaulted", [],
+            intro="History, not a forecast: how often US companies at each S&P rating have defaulted, and why US "
+                  f"companies in this industry defaulted since {dh.START_YEAR}." + scope +
+                  " Hover over the ▸ next to a company for why it defaulted, with the document and page.")
+    options = dh.INDUSTRIES
+    start = options.index(sic_industry) if sic_industry in options else options.index("Transportation")
+    industry = st.selectbox(
+        "Industry", options, index=start, key="default_industry",
+        help=(f"From the company's SIC code on SEC EDGAR: {found['sic']} ({found['sic_name']}). Change it if the "
+              "company fits another group better.") if found else
+             "The company's SIC code could not be found on SEC EDGAR, so pick its industry.")
+    rating = (sp.get("published") or {}).get("issuer_rating")
+    business = dh.business_of_sic(found["sic"]) if found else None
+    our_sic = found["sic"] if found else None
+    k, lev, fccr, cov = _latest_ratios(result)
+    years_left = max((terms.bond_maturity - dt.date.today()).days / 365.25, 0.0)
+    same_label = f"Same stage as our bond: {years_left:.1f} years before the default"
+    stage = st.radio(
+        "Ratios of the defaulted companies", [same_label, "The last annual report before the default"],
+        key="default_ratio_when", horizontal=True,
+        help=f"Our bond matures in {years_left:.1f} years. 'Same stage' shows each defaulted company's ratios from "
+             f"the annual report closest to {years_left:.1f} years before it defaulted, so you see how it looked at "
+             "the point our bond is at today. The closest defaults are then picked on those figures too."
+    ) == same_label
+
+    def load():
+        return _ratios_for_view(dres.apply_saved(dh.load_defaults()), stage, years_left)
+
+    defaults = load()
+    picks = dh.similar(defaults, industry, business, rating, lev, fccr, n=N_SIMILAR, sic=our_sic)
+    for _ in range(3):              # newly found ratios can change which defaults are closest: look those up too
+        before = [sm.default.company for sm in picks]
+        lookup_problems = research_closest(picks)
+        SECTION_PROBLEMS.extend(f"Default history: {x}" for x in lookup_problems)
+        defaults = load()
+        picks = dh.similar(defaults, industry, business, rating, lev, fccr, n=N_SIMILAR, sic=our_sic)
+        if [sm.default.company for sm in picks] == before:
+            break
+
+    left, right = st.columns(2, gap="medium")
+    grade = dh.grade_of(rating)
+    notch = dh.notch_of(rating)
+    table_sp = dh.sp_table()
+    with left:
+        st.markdown("**Share of US companies that defaulted, by S&P rating (1981–2024)**")
+        by_grade = st.toggle("Group by letter grade", key="sp_by_grade", value=False,
+                             help="Off: one row per notch (BB+, BB, BB-). On: one row per letter grade (BB), "
+                                  "which averages its three notches.")
+        rows = []
+        for r, rates in (dh.rate_rows(table_sp) if by_grade else dh.modifier_rows(table_sp)):
+            mine = (r == grade) if by_grade else (r == notch)
+            rows.append(R(r + ("  ◀ your bond" if mine else ""), [
+                C(f"{rates[y]:.2f}%", "yellow" if mine else "") for y in dh.HORIZONS],
+                cls=("total slim" if mine else "slim")))
+        table([f"{y}-year" for y in dh.HORIZONS], rows, first="Rating", slide=False)
+        st.caption(md(
+            "Of the US companies holding each S&P rating at the start of a year, the share that defaulted within "
+            "1, 3, 5 and 10 years: averages over every year from 1981 to 2024 (issuer-weighted cumulative rates). "
+            "It counts companies, not single bonds, and follows them even if their rating changed later. Source: "
+            "S&P Global Ratings, *2024 Annual U.S. Corporate Default and Rating Transition Study*, " +
+            ("table 12 (by letter grade; a grade such as BB averages its three notches)." if by_grade else
+             "table 13 (by notch; S&P does not split AAA or CCC/C).") +
+            (f" Your bond's issuer rating: {rating}." if grade else
+             " No S&P issuer rating is on file for this company, so no row is marked.")))
+    mine = [d for d in defaults if d.industry == industry]
+    with right:
+        if not mine:
+            st.markdown(f"**{industry}**")
+            st.info(md(f"No defaults in this industry since {dh.START_YEAR} in the Bloomberg list (US public "
+                       "companies only)."))
+            return
+        top, total = dh.top_reasons(defaults, industry)
+        st.markdown(f"**Top reasons companies in {industry.lower()} defaulted**")
+        st.caption(f"{len(mine)} defaults since {dh.START_YEAR}; reason found for {total} so far")
+        if not total:
+            st.info(md(f"{len(mine)} defaults in this industry since {dh.START_YEAR}, but why they defaulted "
+                       "has not been found yet for any of them. It is looked up for the closest defaults to "
+                       "each bond you analyze, so this fills in over time."))
+        else:
+            rows = [R(reason, [C(_pct_text(p, 0)), C(str(n))]) for reason, n, p in top]
+            shown = sum(n for _, n, _ in top)
+            if shown < total:
+                rows.append(R("Other reasons", [C(_pct_text(100.0 * (total - shown) / total, 0)),
+                                                C(str(total - shown))]))
+            rows.append(R("Total", [C("100%"), C(str(total))], cls="total"))
+            table(["% of defaults", "Defaults"], rows, first="Main reason", slide=False)
+            small = f" Only {total} defaults, so treat the percentages as rough." if total < dh.SMALL_SAMPLE else ""
+            st.caption(md(f"Each default counts once, under its main reason. Based on the {total} of {len(mine)} "
+                          f"defaults in this industry whose reason has been found so far (it is looked up for the "
+                          f"closest defaults to each bond analyzed).{small}"))
+        _look_up_industry(mine, industry)
+    _industry_chart(defaults, industry)
+    n_all = len(mine)
+    show_all = n_all > 10 and st.toggle(f"Show all {n_all} defaults in {industry.lower()}", key="default_show_all")
+    recent = dh.recent(defaults, industry, n=n_all if show_all else 10)
+    st.markdown(f"**The {len(recent)} most recent defaults in {industry.lower()}" +
+                (f" (of {n_all})**" if len(recent) < n_all else "**"))
+    rows = []
+    for d in recent:
+        rows.append(R(d.company, [
+            C(d.date), C(d.default_type or "n.a."), C(d.rating_at_issue or "n.a.", "",
+                                                      "Rating of the bond shown when it was issued. n.a.: not in "
+                                                      "the Bloomberg list." if not d.rating_at_issue else
+                                                      "Rating of the bond when it was issued (Bloomberg)."),
+            C(_pct_text(d.recovery_pct), "", (d.recovery_basis or "Not known") +
+              (f". Source: {d.recovery_source}." if d.recovery_source else ".")),
+            C(_times_text(d.leverage), "", _ratio_hover("Debt ÷ EBITDA", d)),
+            C(_times_text(d.extra.get("coverage_shown")), "", _ratio_hover("EBITDA ÷ interest", d)),
+            C(_times_text(d.fccr), "", _ratio_hover("(EBITDA − capex) ÷ interest", d)),
+            C(d.economy)], hover=_why_hover(d)))
+    table(["Date", "Type", "Rating at issue", "Recovery", "Leverage", "Coverage", "FCCR", "Economy"], rows,
+          first="Company", col_cls=["", "left wrap", "left wrap", "", "", "", "", "left wrap"], slide=False)
+    st.caption(md("Recovery is what the bonds got back (hover to see the source); n.a. means not known. " +
+                  _ratio_note(stage, years_left) + " Why a company defaulted is looked up when it is one of the "
+                  "closest defaults to a bond you analyze."))
+    show_similar_defaults(picks, defaults, industry, business, our_sic, rating, k, lev, fccr, cov, stage,
+                          years_left)
+
+
+def _industry_chart(defaults: list, industry: str) -> None:
+    """Bar chart: how many defaults each industry had since 2010 in the Bloomberg list, ours highlighted."""
+    periods = [("2010-14", 2010, 2014), ("2015-19", 2015, 2019), (f"2020-{str(dt.date.today().year)[2:]}", 2020, 9999)]
+    rows = {}
+    for d in defaults:
+        r = rows.setdefault(d.industry, {"Industry": d.industry, "Defaults": 0, **{p: 0 for p, _, _ in periods}})
+        r["Defaults"] += 1
+        y = int(d.date[:4])
+        r[next(p for p, lo, hi in periods if lo <= y <= hi)] += 1
+    total = sum(r["Defaults"] for r in rows.values())
+    df = pd.DataFrame(sorted(rows.values(), key=lambda r: -r["Defaults"]))
+    df["Share"] = (100 * df["Defaults"] / total).round(1).astype(str) + "% of all defaults"
+    df["Yours"] = df["Industry"].eq(industry).map({True: "Your industry", False: "Other industries"})
+    order = list(df["Industry"])
+    st.markdown(f"**Which industries had the most US defaults since {dh.START_YEAR}**")
+    y = alt.Y("Industry:N", sort=order, title=None, axis=alt.Axis(labelLimit=260, ticks=False, domain=False, labelOverlap=False,
+                                                                  labelFontSize=11))
+    bars = alt.Chart(df).mark_bar(cornerRadiusEnd=4, size=14).encode(
+        x=alt.X("Defaults:Q", title="Number of defaults", axis=alt.Axis(grid=True, gridOpacity=0.35, tickMinStep=1)),
+        y=y,
+        color=alt.Color("Yours:N", scale=alt.Scale(domain=["Your industry", "Other industries"],
+                                                   range=[GRAPH_COLOURS[0], "#b9bcc2"]), legend=None),
+        tooltip=["Industry", "Defaults", "Share"] + [p for p, _, _ in periods])
+    label = alt.Chart(df[df["Industry"] == industry]).mark_text(align="left", dx=6, fontWeight="bold").encode(
+        x="Defaults:Q", y=y, text=alt.Text("Defaults:Q", format="d"))
+    st.altair_chart((bars + label).properties(height=22 * len(df) + 30), width="stretch")
+    mine = rows.get(industry, {}).get("Defaults", 0)
+    rank = order.index(industry) + 1 if industry in order else None
+    st.caption(md(
+        f"Defaults by industry in the Bloomberg list since {dh.START_YEAR} ({total} in all; US companies only). "
+        + (f"{industry} is highlighted: {mine} defaults, number {rank} of {len(order)}. " if rank else "") +
+        "Hover a bar for the split by period (2015-19 was the oil and gas crash). These are counts, not default "
+        "rates: the Bloomberg list only holds bonds that defaulted, not every bond outstanding, so a big industry "
+        "can top this chart while its default rate is low."))
+
+
+def _look_up_industry(mine: list, industry: str) -> None:
+    """A button that looks up every default in the industry not looked up yet (free; a few seconds each)."""
+    saved = dres.load_saved()
+    todo = [d for d in mine if d.extra.get("cik") and not dres.is_current(saved.get(dres.key_of(d)))]
+    private = sum(1 for d in mine if not d.extra.get("cik"))
+    if private:
+        st.caption(f"{private} of the {len(mine)} are private companies with no SEC filings, so their reason "
+                   "cannot be looked up.")
+    if not todo or dres.OFFLINE:
+        return
+    minutes = max(1, round(len(todo) * 10 / 60))
+    if not st.button(f"Look up the other {len(todo)} now (free, about {minutes} minute{'s' if minutes > 1 else ''})",
+                     key="lookup_industry"):
+        return
+    bar = st.progress(0.0, text="Reading SEC filings...")
+    failed = 0
+    for i, d in enumerate(todo, 1):
+        bar.progress(i / len(todo), text=f"{i} of {len(todo)}: {d.company}")
+        try:
+            dres.research(d)
+        except dres.NetworkError:
+            st.warning("SEC EDGAR stopped answering; the ones done so far are saved. Try again later.")
+            break
+        except Exception:                       # noqa: BLE001  (no filings found: noted on the default)
+            failed += 1
+    st.rerun()
+
+
+def _ratios_for_view(defaults: list, stage: bool, years: float) -> list:
+    """Puts the ratios to show (and to match on) into each default: from the last annual report before the
+    default, or from the one closest to `years` before it (the same stage as our bond)."""
+    saved = dres.load_saved()
+    for d in defaults:
+        r = saved.get(dres.key_of(d)) or {}
+        cov = d.extra.get("interest_coverage") or str((r.get("figures") or {}).get("interest_coverage", "") or "")
+        if not stage:
+            d.extra["coverage_shown"] = cov
+            continue
+        s = dres.stage_ratios(d, years, saved)
+        d.leverage, d.fccr = (str(s.get(x, "")) for x in ("leverage", "fccr"))
+        d.extra["coverage_shown"] = str(s.get("interest_coverage", ""))
+        d.extra["ratios_fiscal_year"] = s.get("fiscal_year", "")
+        d.extra["ratios_source"] = (f"the company's numbers reported to the SEC, {s['years_before']} years before "
+                                    "the default") if s else ""
+    return defaults
+
+
+def _ratio_note(stage: bool, years: float) -> str:
+    if stage:
+        return (f"Leverage, coverage and FCCR are from each company's annual report closest to {years:.1f} years "
+                "before it defaulted (within 9 months): the same stage our bond is at today. n.a.: no figures for "
+                "that year (SEC's machine-readable figures start in 2009-2011, so older years are often missing).")
+    return "Leverage, coverage and FCCR use reported EBITDA from the last annual report before the default."
+
+
+def _ratio_hover(formula: str, d) -> str:
+    fy = d.extra.get("ratios_fiscal_year", "")
+    src = d.extra.get("ratios_source") or "the last 10-K before the default"
+    return f"{formula}, {fy + ', ' if fy else ''}from {src}." if fy else f"{formula}: not reported."
+
+
+def _why_hover(d) -> str:
+    if not d.paragraph and not d.main_reason:
+        r = d.extra.get("research")
+        if r and r.get("error"):
+            return f"Could not be looked up: {r['error']}."
+        if r:
+            return "The filings read did not state a clear reason."
+        return "Why it defaulted has not been looked up yet."
+    out = (d.paragraph + " " if d.paragraph else "") + (f"Main reason: {d.main_reason}" if d.main_reason else
+                                                       "Main reason: unclear from the filings")
+    if d.secondary_reasons:
+        out += f". Also: {d.secondary_reasons}"
+    if d.reason_source:
+        out += f". Source: {d.reason_source}: “{d.reason_quote}”"
+    return out
+
+
+def _latest_ratios(result) -> tuple:
+    """(period, leverage, FCCR) on reported EBITDA, the same way the default dataset measures them."""
+    if result is None or not result.scenarios:
+        return None, None, None, None
+    s = result.scenarios[0]
+    k = "LTM" if "LTM" in s.periods else next((x for x in reversed(s.periods) if not x.endswith("P")), None)
+    q = s.pdata.get(k) if k else None
+    if q is None:
+        return None, None, None, None
+    e = q.ebitda.get("reported") or q.ebitda.get(s.bases.get(k))
+    lev = q.total_debt / e if e and q.total_debt is not None else None
+    fccr = (e - q.capex) / q.interest if e and q.interest and q.capex is not None else None
+    cov = e / q.interest if e and q.interest else None
+    return k, lev, fccr, cov
+
+
+def show_similar_defaults(picks, defaults, industry, business, our_sic, rating, k, lev, fccr, cov=None,
+                          stage=False, years_left=0.0) -> None:
+    if not picks:
+        return
+    st.markdown(f"**The {len(picks)} defaults most like your bond**")
+    ours = [f"business: {business.lower() if business else ('SEC code ' + our_sic if our_sic else 'unknown')}",
+            f"rating: {rating or 'none'}"]
+    if lev is not None:
+        ours.append(f"leverage {lev:.1f}x")
+    if cov is not None:
+        ours.append(f"coverage {cov:.1f}x")
+    if fccr is not None:
+        ours.append(f"FCCR {fccr:.1f}x")
+    rows = []
+    for sm in picks:
+        d = sm.default
+        rows.append(R(d.company, [
+            C(d.main_reason or ("unclear" if d.extra.get("research") else "not looked up")),
+            C(d.rating_at_issue or "n.a."), C(_times_text(d.leverage), "", _ratio_hover("Debt ÷ EBITDA", d)),
+            C(_times_text(d.extra.get("coverage_shown")), "", _ratio_hover("EBITDA ÷ interest", d)),
+            C(_times_text(d.fccr), "", _ratio_hover("(EBITDA − capex) ÷ interest", d)), C(f"{sm.points}"),
+            C("; ".join(sm.matches) or "Nothing close", "", "Not like ours: " + ("; ".join(sm.differences) or
+                                                                                  "nothing"))], hover=_why_hover(d)))
+    table(["Main reason", "Rating at issue", "Leverage", "Coverage", "FCCR", "Points", "Why similar"], rows,
+          first="Company", col_cls=["left wrap", "", "", "", "", "", "left wrap"], slide=False)
+    same = [d for d in defaults if d.industry == industry and dh.same_business(d, business, our_sic)]
+    st.caption(md(
+        f"Your bond ({k + ' ' if k else ''}{', '.join(ours)}; reported EBITDA, as for the defaults). Points out of "
+        "100: same business 40, same S&P grade 25 (one grade apart 12), leverage within 1x 20 (2.5x: 10), FCCR "
+        "within 1x 15 (2x: 7). Our rating is today's; theirs is at issue. " +
+        (f"Their ratios are from about {years_left:.1f} years before they defaulted, the stage our bond is at "
+         "today." if stage else "Their ratios are from the last annual report before they defaulted.") +
+        ("" if same or not (business or our_sic) else
+         f" No company in the same business defaulted since {dh.START_YEAR} in the list, so these are the "
+         f"closest from elsewhere in {industry.lower()}.")))
+    with st.expander("Why each of these defaulted, in the company's own words", expanded=False):
+        for sm in picks:
+            d = sm.default
+            r = d.extra.get("research")
+            st.markdown(f"**{esc(d.company)}** ({d.date}" + (f", {esc(d.default_type)}" if d.default_type else "") + ")")
+            if not r and not d.paragraph:
+                st.caption("Not looked up: " + ("this is a private company with no SEC filings, so there is "
+                                                "nothing public to read."
+                                                if not d.extra.get("cik") else "it will be the next time the page runs "
+                                                                               "with an internet connection."))
+                continue
+            if not r:                                   # hand-researched (transportation)
+                st.markdown(md(d.paragraph))
+                st.caption(md(f"Main reason: {d.main_reason}. Source: {d.reason_source}: “{d.reason_quote}”"))
+                continue
+            if r.get("summary"):                        # written by an AI chat, quotes checked by the app
+                s = r["summary"]
+                st.markdown(md(s["summary"]))
+                st.markdown(md(f"Main reason: **{s['main_reason'] or 'unclear'}**" +
+                               (f"; also {', '.join(s['secondary_reasons'])}" if s["secondary_reasons"] else "") + "."))
+                for q in s["quotes"]:
+                    st.markdown(md(f"> “{q['quote']}”  \n> [{q['document']}, page {q['page']}]({q['url']})"))
+                st.caption(f"Written by {s.get('written_by', 'Claude')} ({s['written_on']}) from the filing pages; every quote "
+                           "was checked word for word against the filing by the app.")
+                continue
+            if r.get("error"):
+                st.caption(f"Could not be looked up: {r['error']}.")
+                continue
+            reasons = (f"Main reason: **{r['main_reason']}**" if r["main_reason"] else
+                       "Main reason: **unclear**: the filings do not say it plainly")
+            if r["secondary_reasons"]:
+                reasons += f"; also {', '.join(r['secondary_reasons'])}"
+            st.markdown(md(reasons + "."))
+            if not r["quotes"]:
+                st.caption("No sentence in the filings read explains the default.")
+            for q in r["quotes"]:
+                st.markdown(md(f"> “{q['quote']}”  \n> [{q['document']}, page {q['page']}]({q['url']})"))
+        st.caption("Sentences are copied word for word from SEC filings found by the app: the bankruptcy or default "
+                   "8-K and its press release, and the last 10-K and 10-Q before the default. The main reason is "
+                   "picked by matching key words in them (no AI). Page numbers count the filing's own page breaks.")
+    show_summary_route(picks)
+
+
+def show_summary_route(picks: list) -> None:
+    """Free written summary: the app gathers the filing pages into a file, the user asks an AI chat, pastes the
+    answer back, and the app checks every quote against the pages before keeping it."""
+    can = [sm.default for sm in picks if sm.default.extra.get("cik") and not (
+        (sm.default.extra.get("research") or {}).get("error"))]
+    if not can:
+        return
+    with st.expander("Get a written summary of a default from your AI chat (free)", expanded=False):
+        st.caption("The sentences above are picked by key words. For a written paragraph instead: pick a default, "
+                   "(1) prepare and download its file, (2) attach it in a NEW conversation with your AI of choice "
+                   "(Claude preferred) and send the message below, (3) paste the AI's response here. The app checks every quote against the filing "
+                   "before keeping the summary, and saves only the summary (never the filings).")
+        names = {f"{d.company} ({d.date})": d for d in can}
+        label = st.selectbox("Default", list(names), key="sum_pick")
+        d = names[label]
+        key = dres.key_of(d)
+        done = (d.extra.get("research") or {}).get("summary")
+        if done:
+            st.success(f"Already summarized on {done['written_on']}: it is shown above. You can write it again "
+                       "below.")
+        docs_all = ss.setdefault("sum_docs", {})
+        if st.button("(1) Prepare the file (reads the filings again, about 10 seconds)", key="sum_prep"):
+            with st.spinner("Reading the SEC filings..."):
+                try:
+                    docs_all[key] = dres.find_documents(d)
+                except dres.ResearchError as e:
+                    st.error(f"The filings could not be read: {e}.")
+        docs = docs_all.get(key)
+        if not docs:
+            return
+        st.download_button("Download the file for your AI", dres.summary_file(d, docs),
+                           file_name=f"{slug(d.company)}_default_for_ai.txt", mime="text/plain", key="sum_dl")
+        st.markdown("**(2) The message to send with the file**")
+        st.code(dres.SUMMARY_MESSAGE, language=None, wrap_lines=True)
+        sum_ai = ai_picker("sum_ai")
+        reply = st.text_area("(3) Paste the AI's response here", key=f"sum_reply_{key}", height=120,
+                             placeholder='The response starts with {"summary": ...')
+        if st.button("Check and save the summary", key="sum_check", type="primary"):
+            result, problems = dres.check_summary(reply, docs, sum_ai) if reply.strip() else (
+                None, ["The reply box is empty: paste the AI's whole response, starting with {."])
+            if problems:
+                st.error(md("The reply could not be used yet:\n\n" + "\n".join(f"- {x}" for x in problems[:8])))
+                st.caption("Send this in the same conversation, then paste its new reply:")
+                st.code(dres.fix_message(problems), language=None, wrap_lines=True)
+            else:
+                dres.save_summary(d, result)
+                docs_all.pop(key, None)
+                st.rerun()
+
+
+CAT_TABLES = {"debt": ["fccr"], "liens": ["permissions liens"], "rp": ["permissions rp"],
+              "bank_tests": ["covenant tests"]}
+
+
+def show_covenants(result, terms, choice) -> None:
+    """Milestone 8: the scorecard, then one box per handbook category (what it is, what our documents say,
+    compared with typical, what it means for us), with that category's yearly tables inside its box."""
+    cats = K.build(terms, result)
+    section("Covenants, by category", [],
+            intro="Sorted into the categories of the Simpson Thacher covenant handbook (Leveraged Finance 101), and "
+                  "compared with the terms the handbook calls typical. The scorecard gives one line per category; "
+                  "each box below explains the category, lists what our documents say with the page and quote, "
+                  "and says what it means for us. 'p.' numbers are the handbook's pages.")
+    EXPORT["sheet"], EXPORT["title"] = "Covenant terms", "Key findings"
+    findings = K.key_findings(cats)
+    with st.container(border=True, key="key_findings"):
+        st.markdown("<div class='anchor' id='key-findings'></div><b>Key findings</b> (most important first; each "
+                    "link opens the full detail below)", unsafe_allow_html=True)
+        items = "".join(
+            f"<li><span class='dot' style='{colour_css(col) if col else 'background:#ccc'}'></span>{gloss(esc(text))}"
+            f" <a class='more' href='#cat-{cid}' target='_self'>{esc(next(c.name for c in cats if c.id == cid))} "
+            "details →</a></li>" for text, cid, col in findings)
+        st.markdown(f"<ul class='findings'>{items}</ul>", unsafe_allow_html=True)
+        record(["Where"], [R(text, [C(next(c.name for c in cats if c.id == cid), col)]) for text, cid, col in findings],
+               "Finding", slide=False)
+        if not ss.get("review"):
+            with st.expander("Other documents worth reading (covenants can sit in documents not uploaded)"):
+                other_documents_box(terms, cats, heading=False)
+    # the two compact covenant slides (on by default; the detailed covenant slides stay available, unticked)
+    EXPORT["title"] = "Covenants: key findings"
+    srows, sbullets = K.summary_slide(cats)
+    record(["Verdict and main point"], [R(n, [C(pt, col)]) for n, col, pt in srows], "Category", slide_left=True)
+    comment(sbullets)
+    tcols, trows, tbullets = K.tests_slide(terms, result, cats)
+    if trows:
+        EXPORT["title"] = "Covenant tests and headroom"
+        record(tcols, [R(n, [C(x, col) for x, col in cells]) for n, cells in trows], "Test")
+        comment(tbullets)
+    EXPORT["title"] = "Covenant scorecard"
+    for group, members in K.scorecard(cats):
+        table(["Verdict", "In short", "Terms checked"], [
+            R(c.name, [C(c.verdict, c.color), C(c.summary), C(f"{len(c.checked)} of {len(c.items)}")],
+              href=f"#cat-{c.id}")
+            for c in members], first=group, col_cls=["left", "left wrap", ""], slide_drop=["Terms checked"])
+    worst = [c for c in cats if c.verdict in (K.EXPOSED, K.LOOSER) or c.color == flags.RED]
+    comment([f"{c.name}: {c.verdict.lower()}. {c.summary}" for c in worst][:5] or
+            ["Every category read so far is standard or tighter than the handbook's typical terms."])
+    st.caption("Green: standard or tighter than typical. Yellow: looser than typical (weaker for us). Red: a "
+               "standard protection is missing, or a test breaks. Grey: not checked yet. No colour: for "
+               "information (the handbook gives no typical term).")
+    for c in cats:
+        with st.container(border=True, key=f"cat_{c.id}"):
+            st.markdown(f"<div class='anchor' id='cat-{c.id}'></div>", unsafe_allow_html=True)
+            st.subheader(c.name, anchor=False)
+            pages = f" · see handbook p.{c.pages}" if c.pages else " · beyond the handbook"
+            st.markdown(f"<span class='chip' style='{colour_css(c.color)}'>{esc(c.verdict)}</span>"
+                        f"<span style='opacity:.6;font-size:.85rem'>{esc(pages)}</span>", unsafe_allow_html=True)
+            st.markdown(f"**What it is.** {esc(c.what)}")
+            EXPORT["sheet"], EXPORT["title"] = "Covenant terms", f"Covenants: {c.name}"
+            nums = any(i.numbers for i in c.items)
+            cols = ["What our documents say", "Compared with typical"] + (["Our numbers"] if nums else []) + \
+                   ["Page and quote"]
+            rows = []
+            for i in c.items:
+                cells = [C(i.says), C(i.verdict, i.color, K.UNCHECKED_TIP if i.verdict == K.UNCHECKED else "",
+                                      under=i.typical)]
+                if nums:
+                    cells.append(C(i.numbers, i.colour or ""))
+                cells.append(C(i.where, under=i.quote))
+                rows.append(R(i.name, cells))
+            table(cols, rows, first="Term", col_cls=["left wrap"] * len(cols), slide=False)
+            if c.meaning:
+                st.markdown("**What it means for us**")
+                bullets(c.meaning)
+            if c.id in CAT_TABLES:
+                show_scenario_tables(terms, choice, result, CAT_TABLES[c.id])
+            st.markdown("<a class='more' href='#key-findings' target='_self'>↑ Back to the key findings</a>",
+                        unsafe_allow_html=True)
+            if c.id == "rp":
+                note("Dividends and buybacks year by year, against free cash flow: see Free cash flow on the Cash flow, debt capacity "
+                     "and liquidity tab.", small=True)
 
 
 def bond_title(terms: dict) -> str:
@@ -2485,14 +3453,52 @@ def bond_title(terms: dict) -> str:
     return f"{company}: {name}" + (f" ({', '.join(parts)})" if parts else "")
 
 
-def review_box() -> None:
-    """The review items, at the end of the Results tab (only for terms read from documents)."""
+def stale_documents() -> list:
+    """This company's indentures and credit agreements read before the covenant checklist was added."""
+    r = ss.get("review")
+    comp = next((c for c in companies_read if r and ai.same_company(c.name, r["company"])), None)
+    if comp is None:
+        return []
+    return [d for d, run in zip(comp.docs, comp.runs)
+            if d.doc_type in ("indenture", "revolver", "term_loan") and run.prompt_version < ai.PROMPT_VERSION
+            and d.fingerprint not in ss.get("reread", ())]
+
+
+def read_again(fingerprints: list) -> None:
+    ss.setdefault("reread", set()).update(fingerprints)
+
+
+def other_documents_box(terms_, cats=None, heading: bool = True) -> None:
+    """Which other documents to read, so no covenant is missed; and a button to re-read old readings."""
+    stale = stale_documents()
+    if stale:
+        st.warning(md(f"{len(stale)} document{'s were' if len(stale) != 1 else ' was'} read with an "
+                      "older version of the reading steps, so some terms may be missing or show 'Not checked yet' "
+                      "(the newer version adds the covenant checklist, with the J.Crew and Serta blockers, and sends "
+                      "the AI every definition page, such as the FCCR under another name): " + ", ".join(d.name for d in stale) + ". Read "
+                      f"{'them' if len(stale) != 1 else 'it'} again (free, through your AI chat); the current reading "
+                      "is used until the new one is saved."))
+        st.button("Read these documents again", key="read_again", on_click=read_again,
+                  args=([d.fingerprint for d in stale],))
+    if heading:
+        st.markdown("**Other documents worth reading**")
+    st.caption("Covenants can sit in documents that were not uploaded. To be sure nothing is missed, also read:")
+    st.markdown(md("\n".join(f"- {b}" for b in K.other_documents(terms_, cats))))
+
+
+def review_box(top: bool = False) -> None:
+    """The review items: on the Home tab (only for terms read from documents)."""
     if not ss.get("review"):
         return
-    st.divider()
+    if not top:
+        st.divider()
     with st.container(border=True, key="review_box"):
         st.header(f"Review ({len(review_open)})" if review_open else "Review")
         show_review(review_open, read_docs)
+        t_ = globals().get("terms")
+        if t_ is not None:
+            r_ = globals().get("result")
+            other_documents_box(t_, K.build(t_, r_) if r_ is not None else None)
 
 
 # =================================================================== slides
@@ -2535,7 +3541,7 @@ WISH_HELP = ("Optional. Say in your own words what the slides should show or foc
 
 
 def slide_wishes_box(secs: list, company: str, bond: str):
-    """The optional instructions box. Returns the plan from Claude's pasted reply, or None (use the ticks)."""
+    """The optional instructions box. Returns the plan from the AI's pasted reply, or None (use the ticks)."""
     with st.expander("Tell the app what you want in the slides (optional)", expanded=bool(ss.get("slide_wish"))):
         wish = st.text_area("What should the slides show or focus on?", key="slide_wish", help=WISH_HELP,
                             placeholder="e.g. Only covenants, liquidity and recovery. Put recovery first. "
@@ -2543,20 +3549,21 @@ def slide_wishes_box(secs: list, company: str, bond: str):
         if not (wish or "").strip():
             st.caption(WISH_HELP)
             return None
-        st.markdown("**Step 1.** Copy this (the copy button is at its top right) and paste it into Claude.")
+        st.markdown("**Step 1.** Copy this (the copy button is at its top right) and paste it into your AI of "
+                    "choice (Claude preferred).")
         st.code(wishes.build_prompt(wish, secs, company, bond), language=None, wrap_lines=True, height=160)
-        reply = st.text_area("**Step 2.** Paste Claude's reply here", key="slide_wish_reply", height=120)
+        reply = st.text_area("**Step 2.** Paste the AI's response here", key="slide_wish_reply", height=120)
         if not (reply or "").strip():
             st.info("Until a reply is pasted, the ticks above are used.")
             return None
         plan = wishes.read_reply(reply, secs)
         if plan is None:
-            st.error("The reply could not be read. Paste Claude's whole reply (it should be one block starting "
+            st.error("The reply could not be read. Paste the AI's whole reply (it should be one block starting "
                      "with { and ending with }).")
             return None
         if not wishes.same_request(wish, plan.request_echo):
             st.warning("This reply was for a different request. Copy the prompt again (step 1), paste it into "
-                       "Claude and paste the new reply.")
+                       "your AI and paste the new reply.")
             return None
         st.markdown("**What the app will make, in this order:**")
         bullets(plan.understood or ["Nothing"])
@@ -2593,15 +3600,16 @@ def show_slides_tab(tables: list, notes: dict, charts: dict, company: str, bond:
     sig = zlib.crc32("|".join(r["Slide"] for r in rows).encode())
     picked = st.data_editor(
         pd.DataFrame(rows), key=f"slide_pick_{sig}", hide_index=True, width="stretch",
-        disabled=["Slide"],
+        disabled=["Slide"], column_order=["Slide", "Include", "Detail", "Commentary"],
         column_config={
             "Include": st.column_config.CheckboxColumn("Include", help="Tick to make this a slide."),
             "Commentary": st.column_config.CheckboxColumn(
                 "Commentary", help="Add 4-5 bullets on what the numbers mean, written from the results in the "
                                    "style of the pitch guide. Unticked by default where there is nothing to "
                                    "say (e.g. the title slide)."),
-            "Slide": st.column_config.TextColumn("Slide", help="One section of the Results tab. Scenario tables "
-                                                               "show the scenario in brackets."),
+            "Slide": st.column_config.TextColumn("Slide", width="large", pinned=True,
+                                                 help="One section of the Results tab. Scenario tables "
+                                                      "show the scenario in brackets."),
             "Detail": st.column_config.SelectboxColumn("Detail", options=deck.DETAILS, required=True,
                                                        help=DETAIL_HELP)})
     st.caption(DETAIL_HELP)
@@ -2641,19 +3649,106 @@ def show_slides_tab(tables: list, notes: dict, charts: dict, company: str, bond:
                 bullets(rep)
 
 
+SECTION_PROBLEMS: list = []     # sections that could not be drawn, for the "What's missing" box
+LOAD_PROBLEMS: list = []        # gaps found while reading the terms and the debt table
+
+
+def run_section(title: str, fn, *args, **kwargs):
+    """Draw one part of the results. If it fails (usually a blank input), say so in plain English where it would
+    have been, note it for the summary at the top, and let the rest of the page carry on."""
+    try:
+        return fn(*args, **kwargs)
+    except ScriptControlException:
+        raise                                   # st.stop() and reruns are not failures
+    except Exception as e:                      # noqa: BLE001
+        HIDDEN["on"] = False
+        why = plain_reason(e)
+        SECTION_PROBLEMS.append(f"{title} could not be shown: {why}.")
+        st.warning(md(f"**{title}** could not be shown: {why}. The rest of the results still ran; see "
+                      "\"What's missing\" at the top."))
+        with st.expander("Technical detail (for fixing the app)"):
+            st.code("".join(traceback.format_exception(type(e), e, e.__traceback__))[-2500:])
+        return None
+
+
+def show_missing(slot, result) -> None:
+    """One box at the top listing everything that is missing or did not work, grouped, in plain English."""
+    def uniq(items):
+        out = []
+        for x in items:
+            if x and x not in out:
+                out.append(x)
+        return out
+    scen = []
+    for s in result.scenarios:
+        for pr in s.problems:
+            scen.append(f"{s.name}: {pr}" if len(result.scenarios) > 1 else pr)
+    groups = [("Sections that could not be shown", uniq(SECTION_PROBLEMS)),
+              ("Parts of the analysis that were skipped", uniq(result.problems + scen)),
+              ("Gaps in the terms and debt table", uniq(LOAD_PROBLEMS)),
+              ("Not found in the documents or models", uniq(result.open_items))]
+    total = sum(len(g) for _, g in groups)
+    if not total:
+        return
+    broken = bool(groups[0][1] or groups[1][1])
+    with slot.expander(f"What's missing or didn't work ({total})", expanded=broken, icon="⚠️"):
+        st.caption("The app ran with the information it has. Each line says what is missing and what it affects.")
+        for title, items in groups:
+            if items:
+                st.markdown(f"**{title}**\n" + "\n".join(f"- {esc(x)}" for x in items))
+
+
+OTHER_TABS: list = []      # the tabs after Home, once drawn
+
+
 def stop_results() -> None:
     review_box()
-    with tab_slides:
-        st.info("Slides can be made once the Results tab shows results.")
+    for tab in OTHER_TABS:      # the results could not run: say where to look
+        with tab:
+            st.info("The results appear here once the steps on the Home tab are done.")
+    end_wait()
     st.stop()
 
 
-with tab_results:
-    head_l, head_r = st.columns([1, 6], vertical_alignment="center")
-    if LOGO.exists():
-        head_l.image(str(LOGO), width=110)
-    head_r.title("Credit Wizard")
-    st.markdown(f"### {esc(bond_title(base_terms))}")
+TAB_SCRIPT = """
+<script>
+// Keeps the main tab bar pinned with the page's own background colour, and jumps to the top of a tab when it
+// is picked while the page is scrolled down.
+const doc = window.parent.document;
+function setup() {
+  const bar = doc.querySelector('.st-key-main_tabs [role="tablist"]');
+  if (!bar) return;
+  const app = doc.querySelector('.stApp');
+  if (app) bar.style.backgroundColor = getComputedStyle(app).backgroundColor;
+  if (bar.dataset.cwTop) return;
+  bar.dataset.cwTop = '1';
+  bar.addEventListener('click', (e) => {
+    if (!e.target.closest('[role="tab"]')) return;
+    const box = doc.querySelector('.st-key-main_tabs');
+    const header = doc.querySelector('[data-testid="stHeader"]');
+    const off = header ? header.getBoundingClientRect().height : 60;
+    if (box && box.getBoundingClientRect().top < off) box.scrollIntoView({block: 'start'});
+  });
+}
+setup();
+setInterval(setup, 1000);
+</script>
+"""
+
+
+def main_tabs() -> list:
+    """The six tabs (Home first). The tab bar stays pinned under the top bar while scrolling (CSS below plus TAB_SCRIPT)."""
+    with st.container(key="main_tabs"):
+        tabs = st.tabs(TAB_NAMES)
+    with st.container(key="tab_script"):
+        st.iframe(TAB_SCRIPT, height=1)
+    return tabs
+
+
+st.markdown(f"### {esc(bond_title(base_terms))}")
+tab_home, tab_cov, tab_cash, tab_value, tab_defaults, tab_slides = main_tabs()
+OTHER_TABS[:] = [tab_cov, tab_cash, tab_value, tab_defaults, tab_slides]
+with tab_home:      # Home: the bond, the documents, what's missing, downloads, review and alerts
     show_bond_picker()
     mismatch = [m.company for m in models if m.company and not ai.same_company(m.company,
                                                                                base_terms.get("company", ""))]
@@ -2662,25 +3757,26 @@ with tab_results:
                       "Pick the right company in the sidebar, or upload that company's model."))
     show_free_route(unread_docs)
     if review_open:
-        st.info(md(f"{len(review_open)} item{'s' if len(review_open) != 1 else ''} to review: see Review at the "
-                   "bottom of this tab. "
+        st.info(md(f"{len(review_open)} item{'s' if len(review_open) != 1 else ''} to review: see Review further "
+                   "down this tab. "
                    "The results below use the documents' values until you decide."))
     show_terms_and_sources()
     if ss.get("company_problems"):
         for p in ss.company_problems:
             st.error(md(p))
         stop_results()
-    alert_slot = st.empty()
     if not models:
         for e in model_errors:
             st.error(e)
         st.info("Upload at least one of your models, or tick 'Use the XPO sample models' in the sidebar.")
         stop_results()
     try:
-        terms = terms_from_dict(base_terms)
-        cap = capital_structure_from_dict(edited_cap)
+        LOAD_PROBLEMS.clear()
+        LOAD_PROBLEMS.extend(ss.get("company_gaps") or [])
+        terms = terms_from_dict(base_terms, problems=LOAD_PROBLEMS)
+        cap = capital_structure_from_dict(edited_cap, problems=LOAD_PROBLEMS)
     except (TermsError, KeyError, ValueError, TypeError) as e:
-        st.error(md(f"The terms are incomplete, so the results cannot run yet: {e}"))
+        st.error(md(f"The results cannot run yet: {plain_reason(e)}"))
         st.caption("Fix the terms file, or the debt table below.")
         debt_box(open_=True)
         stop_results()
@@ -2700,29 +3796,50 @@ with tab_results:
         st.error(md(f"Could not run the analysis: {e}"))
         stop_results()
 
-    show_alerts(alert_slot, *build_alerts(result, terms, cap))
+    SECTION_PROBLEMS.clear()
+    missing_slot = st.container()
     legend()
+with tab_slides:        # the downloads sit with the slides: every way to take the results out of the app
+    st.subheader("Download the results")
     export_slot = st.container()
-    EXPORT["sheet"] = "EBITDA"
-    show_ebitda(result)
-
-    show_scenario_tables(terms, choice, result, after={"liquidity": debt_box})
-
     st.divider()
-    st.header("Company-wide")
-    show_refinancing(result)        # what the next maturity costs, then health, recovery and value
-    show_zscore(result, edited_recovery)
-    show_recovery(result, edited_recovery, terms)
-    recovery_box()
-    show_pricing(terms)
-    show_expected_loss(result, terms)
-    EXPORT["sheet"] = "Covenant terms"
-    show_covenant_terms(result, terms)
+
+with tab_home:
+    review_box(top=True)
+    alert_slot = st.empty()
+    run_section("The alerts", lambda: show_alerts(alert_slot, *build_alerts(result, terms, cap)))
+
+with tab_cov:
+    EXPORT["sheet"] = "EBITDA"
+    run_section("EBITDA: issuer vs. yours", show_ebitda, result)
+    run_section("Covenants, by category", show_covenants, result, terms, choice)
     flush_cards()
+
+with tab_cash:
+    show_scenario_tables(terms, choice, result, ["payout", "capacity", "liquidity"],
+                         after={"liquidity": debt_box})
+
+with tab_value:
+    EXPORT["sheet"] = "Company-wide"
+    run_section("Refinancing the next large maturity", show_refinancing, result)
+    run_section("Altman Z-score", show_zscore, result, edited_recovery)
+    run_section("Recovery (S&P method)", show_recovery, result, edited_recovery, terms)
+    run_section("The recovery assumptions", recovery_box)
+    run_section("Expected loss and market-implied default", show_expected_loss, result, terms)
+    run_section("Fair price", show_pricing, terms)
+    flush_cards()
+
+with tab_defaults:
+    EXPORT["sheet"] = "Default history"
+    run_section("Why US companies in your industry defaulted", show_default_history, terms, edited_recovery,
+                result)
+    flush_cards()
+show_missing(missing_slot, result)
+def _exports():
     ss.export_xlsx_bytes = xl.workbook(EXPORT["tables"], PALETTE, heading=terms.company,
                                        units="Dollar amounts in $ millions, as on the screen. Colours as on the "
                                              "screen.")
-    e1, e2, _ = export_slot.columns([2, 2, 3])
+    e1, e2 = export_slot.columns(2)
     page = share.html_report(EXPORT["tables"], EXPORT["notes"], EXPORT["charts"], PALETTE, terms.company,
                              bond_title(base_terms).split(": ", 1)[-1], dt.date.today().strftime("%B %d, %Y"),
                              "Dollar amounts in $ millions. Colours as in the app. Made with Credit Wizard."
@@ -2736,10 +3853,13 @@ with tab_results:
         "Download the results (Excel)", key="export_xlsx", data=ss.export_xlsx_bytes,
         file_name=f"{slug(terms.company)}_covenant_results.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        help="Every table on this tab, one sheet per scenario, plus company-wide results, covenant terms and the "
+        help="Every table on every tab, one sheet per scenario, plus company-wide results, covenant terms and the "
              "terms with their sources.")
-    review_box()
+
+run_section("The download buttons", _exports)
 
 with tab_slides:
-    show_slides_tab(list(EXPORT["tables"]), dict(EXPORT["notes"]), dict(EXPORT["charts"]), base_terms.get("company") or "Company", bond_title(base_terms)
-                    .split(": ", 1)[-1])
+    run_section("Slides", lambda: show_slides_tab(list(EXPORT["tables"]), dict(EXPORT["notes"]), dict(EXPORT["charts"]), base_terms.get("company") or "Company", bond_title(base_terms)
+                    .split(": ", 1)[-1]))
+
+end_wait()          # every result is drawn: take the loading wheel away

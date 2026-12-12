@@ -1,0 +1,1248 @@
+{
+ "company": "XPO, Inc.",
+ "document": "10-K for the year ended December 31, 2025",
+ "units": "millions of US dollars",
+ "years": [
+  2025,
+  2024,
+  2023
+ ],
+ "segments": [
+  "North American LTL",
+  "European Transportation"
+ ],
+ "items": [
+  {
+   "segment": "North American LTL",
+   "item": "Revenue",
+   "kind": "revenue",
+   "unit": "$ millions",
+   "values": {
+    "2025": 4832.0,
+    "2024": 4899.0,
+    "2023": 4671.0
+   },
+   "sources": [
+    {
+     "page": 87,
+     "quote": "Revenue $ 4,832 $ 3,324 $ \u2014 $ 8,157"
+    },
+    {
+     "page": 87,
+     "quote": "Revenue $ 4,899 $ 3,173 $ \u2014 $ 8,072"
+    },
+    {
+     "page": 87,
+     "quote": "Revenue $ 4,671 $ 3,073 $ \u2014 $ 7,744"
+    }
+   ]
+  },
+  {
+   "segment": "European Transportation",
+   "item": "Revenue",
+   "kind": "revenue",
+   "unit": "$ millions",
+   "values": {
+    "2025": 3324.0,
+    "2024": 3173.0,
+    "2023": 3073.0
+   },
+   "sources": [
+    {
+     "page": 87,
+     "quote": "Revenue $ 4,832 $ 3,324 $ \u2014 $ 8,157"
+    },
+    {
+     "page": 87,
+     "quote": "Revenue $ 4,899 $ 3,173 $ \u2014 $ 8,072"
+    },
+    {
+     "page": 87,
+     "quote": "Revenue $ 4,671 $ 3,073 $ \u2014 $ 7,744"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Revenue",
+   "kind": "revenue",
+   "unit": "$ millions",
+   "values": {
+    "2025": 8157.0,
+    "2024": 8072.0,
+    "2023": 7744.0
+   },
+   "sources": [
+    {
+     "page": 87,
+     "quote": "Revenue $ 4,832 $ 3,324 $ \u2014 $ 8,157"
+    },
+    {
+     "page": 87,
+     "quote": "Revenue $ 4,899 $ 3,173 $ \u2014 $ 8,072"
+    },
+    {
+     "page": 87,
+     "quote": "Revenue $ 4,671 $ 3,073 $ \u2014 $ 7,744"
+    }
+   ]
+  },
+  {
+   "segment": "North American LTL",
+   "item": "Salaries, wages and employee benefits",
+   "kind": "cost",
+   "unit": "$ millions",
+   "values": {
+    "2025": 2520.0,
+    "2024": 2515.0,
+    "2023": 2346.0
+   },
+   "sources": [
+    {
+     "page": 87,
+     "quote": "Salaries, wages and employee benefits 2,520 888 15 3,424"
+    },
+    {
+     "page": 87,
+     "quote": "Salaries, wages and employee benefits 2,515 846 16 3,377"
+    },
+    {
+     "page": 87,
+     "quote": "Salaries, wages and employee benefits 2,346 795 18 3,159"
+    }
+   ]
+  },
+  {
+   "segment": "European Transportation",
+   "item": "Salaries, wages and employee benefits",
+   "kind": "cost",
+   "unit": "$ millions",
+   "values": {
+    "2025": 888.0,
+    "2024": 846.0,
+    "2023": 795.0
+   },
+   "sources": [
+    {
+     "page": 87,
+     "quote": "Salaries, wages and employee benefits 2,520 888 15 3,424"
+    },
+    {
+     "page": 87,
+     "quote": "Salaries, wages and employee benefits 2,515 846 16 3,377"
+    },
+    {
+     "page": 87,
+     "quote": "Salaries, wages and employee benefits 2,346 795 18 3,159"
+    }
+   ]
+  },
+  {
+   "segment": "Corporate",
+   "item": "Salaries, wages and employee benefits",
+   "kind": "cost",
+   "unit": "$ millions",
+   "values": {
+    "2025": 15.0,
+    "2024": 16.0,
+    "2023": 18.0
+   },
+   "sources": [
+    {
+     "page": 87,
+     "quote": "Salaries, wages and employee benefits 2,520 888 15 3,424"
+    },
+    {
+     "page": 87,
+     "quote": "Salaries, wages and employee benefits 2,515 846 16 3,377"
+    },
+    {
+     "page": 87,
+     "quote": "Salaries, wages and employee benefits 2,346 795 18 3,159"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Salaries, wages and employee benefits",
+   "kind": "cost",
+   "unit": "$ millions",
+   "values": {
+    "2025": 3424.0,
+    "2024": 3377.0,
+    "2023": 3159.0
+   },
+   "sources": [
+    {
+     "page": 87,
+     "quote": "Salaries, wages and employee benefits 2,520 888 15 3,424"
+    },
+    {
+     "page": 87,
+     "quote": "Salaries, wages and employee benefits 2,515 846 16 3,377"
+    },
+    {
+     "page": 87,
+     "quote": "Salaries, wages and employee benefits 2,346 795 18 3,159"
+    }
+   ]
+  },
+  {
+   "segment": "North American LTL",
+   "item": "Purchased transportation",
+   "kind": "cost",
+   "unit": "$ millions",
+   "values": {
+    "2025": 123.0,
+    "2024": 248.0,
+    "2023": 366.0
+   },
+   "sources": [
+    {
+     "page": 87,
+     "quote": "Purchased transportation 123 1,539 \u2014 1,662"
+    },
+    {
+     "page": 87,
+     "quote": "Purchased transportation 248 1,454 \u2014 1,701"
+    },
+    {
+     "page": 87,
+     "quote": "Purchased transportation 366 1,394 \u2014 1,760"
+    }
+   ]
+  },
+  {
+   "segment": "European Transportation",
+   "item": "Purchased transportation",
+   "kind": "cost",
+   "unit": "$ millions",
+   "values": {
+    "2025": 1539.0,
+    "2024": 1454.0,
+    "2023": 1394.0
+   },
+   "sources": [
+    {
+     "page": 87,
+     "quote": "Purchased transportation 123 1,539 \u2014 1,662"
+    },
+    {
+     "page": 87,
+     "quote": "Purchased transportation 248 1,454 \u2014 1,701"
+    },
+    {
+     "page": 87,
+     "quote": "Purchased transportation 366 1,394 \u2014 1,760"
+    }
+   ]
+  },
+  {
+   "segment": "Corporate",
+   "item": "Purchased transportation",
+   "kind": "cost",
+   "unit": "$ millions",
+   "values": {
+    "2025": 0.0,
+    "2024": 0.0,
+    "2023": 0.0
+   },
+   "sources": [
+    {
+     "page": 87,
+     "quote": "Purchased transportation 123 1,539 \u2014 1,662"
+    },
+    {
+     "page": 87,
+     "quote": "Purchased transportation 248 1,454 \u2014 1,701"
+    },
+    {
+     "page": 87,
+     "quote": "Purchased transportation 366 1,394 \u2014 1,760"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Purchased transportation",
+   "kind": "cost",
+   "unit": "$ millions",
+   "values": {
+    "2025": 1662.0,
+    "2024": 1701.0,
+    "2023": 1760.0
+   },
+   "sources": [
+    {
+     "page": 87,
+     "quote": "Purchased transportation 123 1,539 \u2014 1,662"
+    },
+    {
+     "page": 87,
+     "quote": "Purchased transportation 248 1,454 \u2014 1,701"
+    },
+    {
+     "page": 87,
+     "quote": "Purchased transportation 366 1,394 \u2014 1,760"
+    }
+   ]
+  },
+  {
+   "segment": "North American LTL",
+   "item": "Fuel, operating expenses and supplies",
+   "kind": "cost",
+   "unit": "$ millions",
+   "values": {
+    "2025": 885.0,
+    "2024": 928.0,
+    "2023": 956.0
+   },
+   "sources": [
+    {
+     "page": 87,
+     "quote": "Fuel, operating expenses and supplies 885 686 1 1,571"
+    },
+    {
+     "page": 87,
+     "quote": "Fuel, operating expenses and supplies 928 661 \u2014 1,589"
+    },
+    {
+     "page": 87,
+     "quote": "Fuel, operating expenses and supplies 956 661 6 1,623"
+    }
+   ]
+  },
+  {
+   "segment": "European Transportation",
+   "item": "Fuel, operating expenses and supplies",
+   "kind": "cost",
+   "unit": "$ millions",
+   "values": {
+    "2025": 686.0,
+    "2024": 661.0,
+    "2023": 661.0
+   },
+   "sources": [
+    {
+     "page": 87,
+     "quote": "Fuel, operating expenses and supplies 885 686 1 1,571"
+    },
+    {
+     "page": 87,
+     "quote": "Fuel, operating expenses and supplies 928 661 \u2014 1,589"
+    },
+    {
+     "page": 87,
+     "quote": "Fuel, operating expenses and supplies 956 661 6 1,623"
+    }
+   ]
+  },
+  {
+   "segment": "Corporate",
+   "item": "Fuel, operating expenses and supplies",
+   "kind": "cost",
+   "unit": "$ millions",
+   "values": {
+    "2025": 1.0,
+    "2024": 0.0,
+    "2023": 6.0
+   },
+   "sources": [
+    {
+     "page": 87,
+     "quote": "Fuel, operating expenses and supplies 885 686 1 1,571"
+    },
+    {
+     "page": 87,
+     "quote": "Fuel, operating expenses and supplies 928 661 \u2014 1,589"
+    },
+    {
+     "page": 87,
+     "quote": "Fuel, operating expenses and supplies 956 661 6 1,623"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Fuel, operating expenses and supplies",
+   "kind": "cost",
+   "unit": "$ millions",
+   "values": {
+    "2025": 1571.0,
+    "2024": 1589.0,
+    "2023": 1623.0
+   },
+   "sources": [
+    {
+     "page": 87,
+     "quote": "Fuel, operating expenses and supplies 885 686 1 1,571"
+    },
+    {
+     "page": 87,
+     "quote": "Fuel, operating expenses and supplies 928 661 \u2014 1,589"
+    },
+    {
+     "page": 87,
+     "quote": "Fuel, operating expenses and supplies 956 661 6 1,623"
+    }
+   ]
+  },
+  {
+   "segment": "North American LTL",
+   "item": "Operating taxes and licenses",
+   "kind": "cost",
+   "unit": "$ millions",
+   "values": {
+    "2025": 67.0,
+    "2024": 65.0,
+    "2023": 48.0
+   },
+   "sources": [
+    {
+     "page": 87,
+     "quote": "Operating taxes and licenses 67 17 \u2014 83"
+    },
+    {
+     "page": 87,
+     "quote": "Operating taxes and licenses 65 15 \u2014 80"
+    },
+    {
+     "page": 87,
+     "quote": "Operating taxes and licenses 48 12 \u2014 60"
+    }
+   ]
+  },
+  {
+   "segment": "European Transportation",
+   "item": "Operating taxes and licenses",
+   "kind": "cost",
+   "unit": "$ millions",
+   "values": {
+    "2025": 17.0,
+    "2024": 15.0,
+    "2023": 12.0
+   },
+   "sources": [
+    {
+     "page": 87,
+     "quote": "Operating taxes and licenses 67 17 \u2014 83"
+    },
+    {
+     "page": 87,
+     "quote": "Operating taxes and licenses 65 15 \u2014 80"
+    },
+    {
+     "page": 87,
+     "quote": "Operating taxes and licenses 48 12 \u2014 60"
+    }
+   ]
+  },
+  {
+   "segment": "Corporate",
+   "item": "Operating taxes and licenses",
+   "kind": "cost",
+   "unit": "$ millions",
+   "values": {
+    "2025": 0.0,
+    "2024": 0.0,
+    "2023": 0.0
+   },
+   "sources": [
+    {
+     "page": 87,
+     "quote": "Operating taxes and licenses 67 17 \u2014 83"
+    },
+    {
+     "page": 87,
+     "quote": "Operating taxes and licenses 65 15 \u2014 80"
+    },
+    {
+     "page": 87,
+     "quote": "Operating taxes and licenses 48 12 \u2014 60"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Operating taxes and licenses",
+   "kind": "cost",
+   "unit": "$ millions",
+   "values": {
+    "2025": 83.0,
+    "2024": 80.0,
+    "2023": 60.0
+   },
+   "sources": [
+    {
+     "page": 87,
+     "quote": "Operating taxes and licenses 67 17 \u2014 83"
+    },
+    {
+     "page": 87,
+     "quote": "Operating taxes and licenses 65 15 \u2014 80"
+    },
+    {
+     "page": 87,
+     "quote": "Operating taxes and licenses 48 12 \u2014 60"
+    }
+   ]
+  },
+  {
+   "segment": "North American LTL",
+   "item": "Insurance and claims",
+   "kind": "cost",
+   "unit": "$ millions",
+   "values": {
+    "2025": 111.0,
+    "2024": 80.0,
+    "2023": 102.0
+   },
+   "sources": [
+    {
+     "page": 87,
+     "quote": "Insurance and claims 111 55 1 167"
+    },
+    {
+     "page": 87,
+     "quote": "Insurance and claims 80 51 3 134"
+    },
+    {
+     "page": 87,
+     "quote": "Insurance and claims 102 59 6 167"
+    }
+   ]
+  },
+  {
+   "segment": "European Transportation",
+   "item": "Insurance and claims",
+   "kind": "cost",
+   "unit": "$ millions",
+   "values": {
+    "2025": 55.0,
+    "2024": 51.0,
+    "2023": 59.0
+   },
+   "sources": [
+    {
+     "page": 87,
+     "quote": "Insurance and claims 111 55 1 167"
+    },
+    {
+     "page": 87,
+     "quote": "Insurance and claims 80 51 3 134"
+    },
+    {
+     "page": 87,
+     "quote": "Insurance and claims 102 59 6 167"
+    }
+   ]
+  },
+  {
+   "segment": "Corporate",
+   "item": "Insurance and claims",
+   "kind": "cost",
+   "unit": "$ millions",
+   "values": {
+    "2025": 1.0,
+    "2024": 3.0,
+    "2023": 6.0
+   },
+   "sources": [
+    {
+     "page": 87,
+     "quote": "Insurance and claims 111 55 1 167"
+    },
+    {
+     "page": 87,
+     "quote": "Insurance and claims 80 51 3 134"
+    },
+    {
+     "page": 87,
+     "quote": "Insurance and claims 102 59 6 167"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Insurance and claims",
+   "kind": "cost",
+   "unit": "$ millions",
+   "values": {
+    "2025": 167.0,
+    "2024": 134.0,
+    "2023": 167.0
+   },
+   "sources": [
+    {
+     "page": 87,
+     "quote": "Insurance and claims 111 55 1 167"
+    },
+    {
+     "page": 87,
+     "quote": "Insurance and claims 80 51 3 134"
+    },
+    {
+     "page": 87,
+     "quote": "Insurance and claims 102 59 6 167"
+    }
+   ]
+  },
+  {
+   "segment": "North American LTL",
+   "item": "Pension (income) expense",
+   "kind": "cost",
+   "unit": "$ millions",
+   "values": {
+    "2025": -6.0,
+    "2024": -25.0,
+    "2023": -17.0
+   },
+   "sources": [
+    {
+     "page": 87,
+     "quote": "Pension (income) expense (6) 1 \u2014 (6)"
+    },
+    {
+     "page": 87,
+     "quote": "Pension (income) expense (25) 1 \u2014 (25)"
+    },
+    {
+     "page": 87,
+     "quote": "Pension (income) expense (17) \u2014 \u2014 (17)"
+    }
+   ]
+  },
+  {
+   "segment": "European Transportation",
+   "item": "Pension (income) expense",
+   "kind": "cost",
+   "unit": "$ millions",
+   "values": {
+    "2025": 1.0,
+    "2024": 1.0,
+    "2023": 0.0
+   },
+   "sources": [
+    {
+     "page": 87,
+     "quote": "Pension (income) expense (6) 1 \u2014 (6)"
+    },
+    {
+     "page": 87,
+     "quote": "Pension (income) expense (25) 1 \u2014 (25)"
+    },
+    {
+     "page": 87,
+     "quote": "Pension (income) expense (17) \u2014 \u2014 (17)"
+    }
+   ]
+  },
+  {
+   "segment": "Corporate",
+   "item": "Pension (income) expense",
+   "kind": "cost",
+   "unit": "$ millions",
+   "values": {
+    "2025": 0.0,
+    "2024": 0.0,
+    "2023": 0.0
+   },
+   "sources": [
+    {
+     "page": 87,
+     "quote": "Pension (income) expense (6) 1 \u2014 (6)"
+    },
+    {
+     "page": 87,
+     "quote": "Pension (income) expense (25) 1 \u2014 (25)"
+    },
+    {
+     "page": 87,
+     "quote": "Pension (income) expense (17) \u2014 \u2014 (17)"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Pension (income) expense",
+   "kind": "cost",
+   "unit": "$ millions",
+   "values": {
+    "2025": -6.0,
+    "2024": -25.0,
+    "2023": -17.0
+   },
+   "sources": [
+    {
+     "page": 87,
+     "quote": "Pension (income) expense (6) 1 \u2014 (6)"
+    },
+    {
+     "page": 87,
+     "quote": "Pension (income) expense (25) 1 \u2014 (25)"
+    },
+    {
+     "page": 87,
+     "quote": "Pension (income) expense (17) \u2014 \u2014 (17)"
+    }
+   ]
+  },
+  {
+   "segment": "North American LTL",
+   "item": "Other (income) expense",
+   "kind": "cost",
+   "unit": "$ millions",
+   "values": {
+    "2025": 0.0,
+    "2024": 0.0,
+    "2023": -2.0
+   },
+   "sources": [
+    {
+     "page": 87,
+     "quote": "Other (income) expense \u2014 1 (1) \u2014"
+    },
+    {
+     "page": 87,
+     "quote": "Other (income) expense \u2014 1 (12) (12)"
+    },
+    {
+     "page": 87,
+     "quote": "Other (income) expense (2) 2 1 1"
+    }
+   ]
+  },
+  {
+   "segment": "European Transportation",
+   "item": "Other (income) expense",
+   "kind": "cost",
+   "unit": "$ millions",
+   "values": {
+    "2025": 1.0,
+    "2024": 1.0,
+    "2023": 2.0
+   },
+   "sources": [
+    {
+     "page": 87,
+     "quote": "Other (income) expense \u2014 1 (1) \u2014"
+    },
+    {
+     "page": 87,
+     "quote": "Other (income) expense \u2014 1 (12) (12)"
+    },
+    {
+     "page": 87,
+     "quote": "Other (income) expense (2) 2 1 1"
+    }
+   ]
+  },
+  {
+   "segment": "Corporate",
+   "item": "Other (income) expense",
+   "kind": "cost",
+   "unit": "$ millions",
+   "values": {
+    "2025": -1.0,
+    "2024": -12.0,
+    "2023": 1.0
+   },
+   "sources": [
+    {
+     "page": 87,
+     "quote": "Other (income) expense \u2014 1 (1) \u2014"
+    },
+    {
+     "page": 87,
+     "quote": "Other (income) expense \u2014 1 (12) (12)"
+    },
+    {
+     "page": 87,
+     "quote": "Other (income) expense (2) 2 1 1"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Other (income) expense",
+   "kind": "cost",
+   "unit": "$ millions",
+   "values": {
+    "2025": 0.0,
+    "2024": -12.0,
+    "2023": 1.0
+   },
+   "sources": [
+    {
+     "page": 87,
+     "quote": "Other (income) expense \u2014 1 (1) \u2014"
+    },
+    {
+     "page": 87,
+     "quote": "Other (income) expense \u2014 1 (12) (12)"
+    },
+    {
+     "page": 87,
+     "quote": "Other (income) expense (2) 2 1 1"
+    }
+   ]
+  },
+  {
+   "segment": "North American LTL",
+   "item": "Adjusted EBITDA",
+   "kind": "profit",
+   "unit": "$ millions",
+   "values": {
+    "2025": 1142.0,
+    "2024": 1115.0,
+    "2023": 864.0
+   },
+   "sources": [
+    {
+     "page": 87,
+     "quote": "Adjusted EBITDA $ 1,142 $ 147 $ (16) $ 1,272"
+    },
+    {
+     "page": 87,
+     "quote": "Adjusted EBITDA $ 1,115 $ 158 $ (7) $ 1,266"
+    },
+    {
+     "page": 87,
+     "quote": "Adjusted EBITDA $ 864 $ 163 $ (31) $ 996"
+    }
+   ]
+  },
+  {
+   "segment": "European Transportation",
+   "item": "Adjusted EBITDA",
+   "kind": "profit",
+   "unit": "$ millions",
+   "values": {
+    "2025": 147.0,
+    "2024": 158.0,
+    "2023": 163.0
+   },
+   "sources": [
+    {
+     "page": 87,
+     "quote": "Adjusted EBITDA $ 1,142 $ 147 $ (16) $ 1,272"
+    },
+    {
+     "page": 87,
+     "quote": "Adjusted EBITDA $ 1,115 $ 158 $ (7) $ 1,266"
+    },
+    {
+     "page": 87,
+     "quote": "Adjusted EBITDA $ 864 $ 163 $ (31) $ 996"
+    }
+   ]
+  },
+  {
+   "segment": "Corporate",
+   "item": "Adjusted EBITDA",
+   "kind": "profit",
+   "unit": "$ millions",
+   "values": {
+    "2025": -16.0,
+    "2024": -7.0,
+    "2023": -31.0
+   },
+   "sources": [
+    {
+     "page": 87,
+     "quote": "Adjusted EBITDA $ 1,142 $ 147 $ (16) $ 1,272"
+    },
+    {
+     "page": 87,
+     "quote": "Adjusted EBITDA $ 1,115 $ 158 $ (7) $ 1,266"
+    },
+    {
+     "page": 87,
+     "quote": "Adjusted EBITDA $ 864 $ 163 $ (31) $ 996"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Adjusted EBITDA",
+   "kind": "profit",
+   "unit": "$ millions",
+   "values": {
+    "2025": 1272.0,
+    "2024": 1266.0,
+    "2023": 996.0
+   },
+   "sources": [
+    {
+     "page": 87,
+     "quote": "Adjusted EBITDA $ 1,142 $ 147 $ (16) $ 1,272"
+    },
+    {
+     "page": 87,
+     "quote": "Adjusted EBITDA $ 1,115 $ 158 $ (7) $ 1,266"
+    },
+    {
+     "page": 87,
+     "quote": "Adjusted EBITDA $ 864 $ 163 $ (31) $ 996"
+    }
+   ]
+  },
+  {
+   "segment": "North American LTL",
+   "item": "Gains on sales of property and equipment",
+   "kind": "cost",
+   "unit": "$ millions",
+   "values": {
+    "2025": -9.0,
+    "2024": -27.0,
+    "2023": 8.0
+   },
+   "sources": [
+    {
+     "page": 87,
+     "quote": "Gains on sales of property and equipment (9) (8) \u2014 (17)"
+    },
+    {
+     "page": 87,
+     "quote": "Gains on sales of property and equipment (27) (14) \u2014 (40)"
+    },
+    {
+     "page": 87,
+     "quote": "(Gains) losses on sales of property and equipment 8 (13) \u2014 (5)"
+    }
+   ]
+  },
+  {
+   "segment": "European Transportation",
+   "item": "Gains on sales of property and equipment",
+   "kind": "cost",
+   "unit": "$ millions",
+   "values": {
+    "2025": -8.0,
+    "2024": -14.0,
+    "2023": -13.0
+   },
+   "sources": [
+    {
+     "page": 87,
+     "quote": "Gains on sales of property and equipment (9) (8) \u2014 (17)"
+    },
+    {
+     "page": 87,
+     "quote": "Gains on sales of property and equipment (27) (14) \u2014 (40)"
+    },
+    {
+     "page": 87,
+     "quote": "(Gains) losses on sales of property and equipment 8 (13) \u2014 (5)"
+    }
+   ]
+  },
+  {
+   "segment": "Corporate",
+   "item": "Gains on sales of property and equipment",
+   "kind": "cost",
+   "unit": "$ millions",
+   "values": {
+    "2025": 0.0,
+    "2024": 0.0,
+    "2023": 0.0
+   },
+   "sources": [
+    {
+     "page": 87,
+     "quote": "Gains on sales of property and equipment (9) (8) \u2014 (17)"
+    },
+    {
+     "page": 87,
+     "quote": "Gains on sales of property and equipment (27) (14) \u2014 (40)"
+    },
+    {
+     "page": 87,
+     "quote": "(Gains) losses on sales of property and equipment 8 (13) \u2014 (5)"
+    }
+   ]
+  },
+  {
+   "segment": "Total",
+   "item": "Gains on sales of property and equipment",
+   "kind": "cost",
+   "unit": "$ millions",
+   "values": {
+    "2025": -17.0,
+    "2024": -40.0,
+    "2023": -5.0
+   },
+   "sources": [
+    {
+     "page": 87,
+     "quote": "Gains on sales of property and equipment (9) (8) \u2014 (17)"
+    },
+    {
+     "page": 87,
+     "quote": "Gains on sales of property and equipment (27) (14) \u2014 (40)"
+    },
+    {
+     "page": 87,
+     "quote": "(Gains) losses on sales of property and equipment 8 (13) \u2014 (5)"
+    }
+   ]
+  },
+  {
+   "segment": "North American LTL",
+   "item": "Depreciation and amortization expense",
+   "kind": "other",
+   "unit": "$ millions",
+   "values": {
+    "2025": 381.0,
+    "2024": 346.0,
+    "2023": 291.0
+   },
+   "sources": [
+    {
+     "page": 88,
+     "quote": "North American LTL $ 381 $ 346 $ 291"
+    }
+   ]
+  },
+  {
+   "segment": "European Transportation",
+   "item": "Depreciation and amortization expense",
+   "kind": "other",
+   "unit": "$ millions",
+   "values": {
+    "2025": 136.0,
+    "2024": 140.0,
+    "2023": 136.0
+   },
+   "sources": [
+    {
+     "page": 88,
+     "quote": "European Transportation 136 140 136"
+    }
+   ]
+  },
+  {
+   "segment": "Corporate",
+   "item": "Depreciation and amortization expense",
+   "kind": "other",
+   "unit": "$ millions",
+   "values": {
+    "2025": 4.0,
+    "2024": 4.0,
+    "2023": 5.0
+   },
+   "sources": [
+    {
+     "page": 88,
+     "quote": "Corporate 4 4 5"
+    }
+   ]
+  },
+  {
+   "segment": "North American LTL",
+   "item": "Revenue: United States",
+   "kind": "revenue_part",
+   "unit": "$ millions",
+   "values": {
+    "2025": 4726.0,
+    "2024": 4792.0,
+    "2023": 4572.0
+   },
+   "sources": [
+    {
+     "page": 89,
+     "quote": "United States $ 4,726 $ \u2014 $ 4,726"
+    },
+    {
+     "page": 89,
+     "quote": "United States $ 4,792 $ \u2014 $ 4,792"
+    },
+    {
+     "page": 89,
+     "quote": "United States $ 4,572 $ \u2014 $ 4,572"
+    }
+   ]
+  },
+  {
+   "segment": "North American LTL",
+   "item": "Revenue: North America (excluding United States)",
+   "kind": "revenue_part",
+   "unit": "$ millions",
+   "values": {
+    "2025": 106.0,
+    "2024": 107.0,
+    "2023": 99.0
+   },
+   "sources": [
+    {
+     "page": 89,
+     "quote": "North America (excluding United States) 106 \u2014 106"
+    },
+    {
+     "page": 89,
+     "quote": "North America (excluding United States) 107 \u2014 107"
+    },
+    {
+     "page": 89,
+     "quote": "North America (excluding United States) 99 \u2014 99"
+    }
+   ]
+  },
+  {
+   "segment": "European Transportation",
+   "item": "Revenue: France",
+   "kind": "revenue_part",
+   "unit": "$ millions",
+   "values": {
+    "2025": 1305.0,
+    "2024": 1277.0,
+    "2023": 1291.0
+   },
+   "sources": [
+    {
+     "page": 89,
+     "quote": "France \u2014 1,305 1,305"
+    },
+    {
+     "page": 89,
+     "quote": "France \u2014 1,277 1,277"
+    },
+    {
+     "page": 89,
+     "quote": "France \u2014 1,291 1,291"
+    }
+   ]
+  },
+  {
+   "segment": "European Transportation",
+   "item": "Revenue: United Kingdom",
+   "kind": "revenue_part",
+   "unit": "$ millions",
+   "values": {
+    "2025": 1142.0,
+    "2024": 1023.0,
+    "2023": 905.0
+   },
+   "sources": [
+    {
+     "page": 89,
+     "quote": "United Kingdom \u2014 1,142 1,142"
+    },
+    {
+     "page": 89,
+     "quote": "United Kingdom \u2014 1,023 1,023"
+    },
+    {
+     "page": 89,
+     "quote": "United Kingdom \u2014 905 905"
+    }
+   ]
+  },
+  {
+   "segment": "European Transportation",
+   "item": "Revenue: Europe (excluding France and United Kingdom)",
+   "kind": "revenue_part",
+   "unit": "$ millions",
+   "values": {
+    "2025": 877.0,
+    "2024": 873.0,
+    "2023": 877.0
+   },
+   "sources": [
+    {
+     "page": 89,
+     "quote": "Europe (excluding France and United Kingdom) \u2014 877 877"
+    },
+    {
+     "page": 89,
+     "quote": "Europe (excluding France and United Kingdom) \u2014 873 873"
+    },
+    {
+     "page": 89,
+     "quote": "Europe (excluding France and United Kingdom) \u2014 877 877"
+    }
+   ]
+  },
+  {
+   "segment": "North American LTL",
+   "item": "Fuel surcharge revenue",
+   "kind": "revenue_part",
+   "unit": "$ millions",
+   "values": {
+    "2025": 731,
+    "2024": 785
+   },
+   "sources": [
+    {
+     "page": 46,
+     "quote": "Revenue included fuel surcharge revenue of $731 million and $785 million, respectively, for the years ended December 31, 2025 and 2024."
+    }
+   ]
+  },
+  {
+   "segment": "North American LTL",
+   "item": "Pounds per day (thousands)",
+   "kind": "measure",
+   "unit": "pounds (thousands)",
+   "values": {
+    "2025": 65268.0,
+    "2024": 69606.0
+   },
+   "sources": [
+    {
+     "page": 47,
+     "quote": "Pounds per day (thousands) 65,268 69,606 (6.2)%"
+    }
+   ]
+  },
+  {
+   "segment": "North American LTL",
+   "item": "Shipments per day",
+   "kind": "measure",
+   "unit": "shipments",
+   "values": {
+    "2025": 49420.0,
+    "2024": 51508.0
+   },
+   "sources": [
+    {
+     "page": 47,
+     "quote": "Shipments per day 49,420 51,508 (4.1)%"
+    }
+   ]
+  },
+  {
+   "segment": "North American LTL",
+   "item": "Average weight per shipment",
+   "kind": "measure",
+   "unit": "pounds",
+   "values": {
+    "2025": 1321.0,
+    "2024": 1351.0
+   },
+   "sources": [
+    {
+     "page": 47,
+     "quote": "Average weight per shipment (in pounds) 1,321 1,351 (2.3)%"
+    }
+   ]
+  },
+  {
+   "segment": "North American LTL",
+   "item": "Gross revenue per hundredweight, excluding fuel surcharges",
+   "kind": "measure",
+   "unit": "$ per hundredweight",
+   "values": {
+    "2025": 25.39,
+    "2024": 23.94
+   },
+   "sources": [
+    {
+     "page": 47,
+     "quote": "Gross revenue per hundredweight, excluding fuel surcharges $ 25.39 $ 23.94 6.0 %"
+    }
+   ]
+  }
+ ],
+ "not_found": []
+}

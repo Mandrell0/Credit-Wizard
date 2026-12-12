@@ -1,0 +1,402 @@
+"""Milestone 9 step c: segment numbers from the 10-Ks, read through the user's own AI chat (free).
+
+    relevant_pages(doc)          -> {page: why}       the segment note, revenue by geography, MD&A segment pages
+    reading_file(doc)            -> str               the file to attach in the AI chat (instructions + pages)
+    parse_reply(text)            -> dict              the AI's JSON reply (raises ReplyError in plain English)
+    check_reading(answer, doc)   -> Reading           every quote looked up on its page, every number in a quote
+    combine(readings)            -> History           five years per segment and line, newest filing first
+    save_reading / load_reading                       one saved reading per document (by its fingerprint)
+
+Nothing here reads or changes the team's model; engine/model_compare.py compares the two.
+"""
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Optional
+
+from . import documents as D
+
+PROMPT_VERSION = 1
+KINDS = {"revenue": "Revenue", "revenue_part": "Part of revenue", "cost": "Cost", "profit": "Segment profit",
+         "measure": "Operating measure", "other": "Other"}
+TOTAL, CORPORATE = "Total", "Corporate"
+
+NOTE_HEADING = re.compile(r"^\s*\d{1,2}\.\s+(?:Segment|Business Segment|Reportable Segment)", re.I | re.M)
+DISAGG = re.compile(r"disaggregat\w* of revenue|revenue disaggregat|revenue by (?:geograph|product|segment)", re.I)
+MDNA = re.compile(r"\bsegment\b", re.I)
+MEASURES = re.compile(r"per day|per shipment|per hundredweight|tonnage|volumes?|production|per unit|same[- ]store|"
+                      r"subscribers|units sold|average (?:price|selling)|backlog|bookings", re.I)
+MAX_PAGES = 24
+NUMBER = re.compile(r"\(?-?\$?\s*\d[\d,]*(?:\.\d+)?\)?")
+
+INSTRUCTIONS = """INSTRUCTIONS FOR THE AI
+
+You are reading pages from a company's annual report (10-K) for a student credit fund. Only the pages about the
+company's business segments are included, each marked <page number="N">. Find every number the company reports
+BY SEGMENT, for every year shown, and give each one with the page and an exact quote.
+
+Reply with ONE JSON object and nothing else:
+{
+  "company": "the company's name",
+  "document": "e.g. 10-K for the year ended December 31, 2025",
+  "units": "the units of the dollar amounts, e.g. millions of US dollars",
+  "years": [2025, 2024, 2023],
+  "segments": ["the reportable segments, in the company's words"],
+  "items": [
+    {"segment": "a segment name from the list, or "Corporate", or "Total" for the company as a whole",
+     "item": "the line's name in the company's words, e.g. Revenue, Purchased transportation, Shipments per day",
+     "kind": "revenue | revenue_part | cost | profit | measure | other",
+     "unit": "e.g. $ millions, shipments, pounds, $ per hundredweight",
+     "values": {"2025": 4832, "2024": 4899, "2023": 4671},
+     "sources": [{"page": 87, "quote": "the table row or sentence copied exactly, with its numbers"}]}
+  ],
+  "not_found": ["anything the instructions ask for that these pages do not give"]
+}
+
+Kinds:
+- revenue: a segment's total revenue (and "Total" for the company's total revenue).
+- revenue_part: a piece of a segment's revenue (by country, product line, fuel surcharge, ...). When the pieces
+  of one split add up to the segment's revenue, name each "Revenue: <piece>", e.g. "Revenue: France"; name a
+  piece that sits inside another split plainly, e.g. "Fuel surcharge revenue".
+- cost: an expense the company reports for a segment (from the segment note's table of segment expenses).
+- profit: the segment profit measure the company uses (e.g. adjusted EBITDA, operating income), per segment, for
+  Corporate, and the Total.
+- measure: operating measures that are not dollars (volumes, prices per unit, shipments, stores, production).
+- other: anything else given by segment (depreciation and amortization, capital expenditures).
+
+Rules:
+- Copy every number exactly as printed, in the document's units. Negative numbers and numbers in brackets, e.g.
+  (16), are negative: -16. A dash (—) means zero: 0.
+- Each quote must be copied word for word from the page it cites, and must contain the numbers it supports. A
+  table row is a good quote: "Revenue $ 4,832 $ 3,324 $ — $ 8,157".
+- Give one item per segment and line. If a table shows several years in separate blocks, put all the years in
+  the same item, with a source for each block.
+- Do not work anything out yourself (no sums, no percentages): only numbers printed in the pages.
+- Do not use numbers from pages that are not in this file.
+"""
+
+PASTE_MESSAGE = ("Please follow the instructions at the top of the attached file and reply with the JSON object "
+                 "only.")
+
+
+class ReplyError(Exception):
+    """The pasted reply could not be used. .problems: what is wrong; .message: what to paste back to the AI."""
+    def __init__(self, problems: list, message: str = PASTE_MESSAGE):
+        super().__init__("; ".join(problems))
+        self.problems, self.message = problems, message
+
+
+# ------------------------------------------------------------------------------------------------ the file
+
+def relevant_pages(doc) -> dict:
+    """{page number: why}: the segment note and the pages after it, revenue by geography or product, and the
+    MD&A pages that discuss the segments' numbers."""
+    keep = {}
+
+    def add(n: int, why: str) -> None:
+        if doc.page(n) is not None and not doc.page(n).empty and n not in keep:
+            keep[n] = why
+
+    for p in doc.pages:
+        if NOTE_HEADING.search(p.text):
+            for n in range(p.number, p.number + 4):
+                add(n, "segment note")
+        if DISAGG.search(p.text):
+            add(p.number, "revenue by geography or product")
+            add(p.number + 1, "revenue by geography or product")
+    scored = []
+    for p in doc.pages:
+        digits = len(re.findall(r"\d", p.text))
+        segs = len(MDNA.findall(p.text))
+        if segs and digits >= 120 and re.search(r"\brevenue", p.text, re.I):
+            scored.append((segs + (3 if MEASURES.search(p.text) else 0), p.number))
+    for _, n in sorted(scored, reverse=True):
+        if len(keep) >= MAX_PAGES:
+            break
+        add(n, "segment results (MD&A)")
+        if MEASURES.search(doc.page(n + 1).text if doc.page(n + 1) else ""):
+            add(n + 1, "segment results (MD&A)")
+    return dict(sorted(keep.items())[:MAX_PAGES])
+
+
+def reading_file(doc) -> str:
+    pages = relevant_pages(doc)
+    body = "".join(f'<page number="{n}">\n{doc.page(n).text.strip()}\n</page>\n' for n in pages)
+    return (f"{INSTRUCTIONS}\nDOCUMENT: {doc.name} ({D.TYPE_LABELS.get(doc.doc_type, doc.doc_type)}, "
+            f"{doc.page_count} pages; {len(pages)} pages included)\n\n{body}")
+
+
+# ------------------------------------------------------------------------------------------------ the reply
+
+def _json_text(text: str) -> str:
+    t = text.strip()
+    t = re.sub(r"^```(?:json)?\s*|\s*```$", "", t)
+    a, b = t.find("{"), t.rfind("}")
+    return t[a:b + 1] if a >= 0 and b > a else t
+
+
+def parse_reply(text: str) -> dict:
+    if not (text or "").strip():
+        raise ReplyError(["The reply box is empty."])
+    if "INSTRUCTIONS FOR THE AI" in text or '<page number="' in text:
+        raise ReplyError(["This is the file the app made for the AI, not the AI's reply. Attach the file in your "
+                          "AI chat, send the message, and paste back what the AI writes (it starts with {)."])
+    if "{" not in text:
+        raise ReplyError(["The pasted text has no JSON in it."])
+    try:
+        data = json.loads(_json_text(text))
+    except json.JSONDecodeError as e:
+        if text.count("{") > text.count("}"):
+            raise ReplyError(["The reply stops partway through (the AI probably ran out of room)."],
+                             "Please continue the JSON exactly where you stopped, with no other text.")
+        raise ReplyError([f"The reply is not valid JSON ({e.msg} near character {e.pos})."],
+                         "Your reply was not valid JSON. Please send the whole answer again as one JSON object "
+                         "only.")
+    if not isinstance(data, dict) or not isinstance(data.get("items"), list) or not data["items"]:
+        raise ReplyError(["The reply has no \"items\" list: it does not look like an answer to these "
+                          "instructions."])
+    return data
+
+
+# ------------------------------------------------------------------------------------------------ checks
+
+@dataclass
+class Item:
+    segment: str
+    item: str
+    kind: str
+    unit: str
+    values: dict                 # {year (int): value (float)}
+    sources: list                # [{"page": n, "quote": ..., "check": FOUND/...}]
+    checked: bool                # every quote found and every number in a quote
+    problem: str = ""            # why not, in plain English
+    document: str = ""           # file name
+
+
+@dataclass
+class Reading:
+    document: str
+    company: str
+    units: str
+    years: list
+    segments: list
+    items: list
+    not_found: list = field(default_factory=list)
+    problems: list = field(default_factory=list)
+
+    @property
+    def unverified(self) -> list:
+        return [i for i in self.items if not i.checked]
+
+
+def _numbers(text: str) -> set:
+    """Every number in a quote, as printed (commas taken out, brackets = negative, a dash = 0)."""
+    out = {0.0} if re.search(r"(?:^|\s)[—–-](?:\s|$)", text) else set()
+    for m in NUMBER.finditer(text):
+        s = m.group(0)
+        neg = s.startswith("(") and s.endswith(")") or "-" in s
+        v = float(re.sub(r"[^\d.]", "", s) or "nan")
+        out.add(-v if neg else v)
+        out.add(v)
+    return out
+
+
+def _value(v) -> Optional[float]:
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    if isinstance(v, str):
+        s = v.strip().replace(",", "").replace("$", "")
+        neg = s.startswith("(") and s.endswith(")")
+        s = s.strip("()")
+        if s in ("—", "–", "-"):
+            return 0.0
+        try:
+            return -float(s) if neg else float(s)
+        except ValueError:
+            return None
+    return None
+
+
+def check_reading(answer: dict, doc) -> Reading:
+    """Look every quote up on its page and every number up in its quotes. An item passes only if both hold."""
+    items = []
+    for raw in answer.get("items") or []:
+        if not isinstance(raw, dict):
+            continue
+        vals = {}
+        for y, v in (raw.get("values") or {}).items():
+            yv, x = re.sub(r"\D", "", str(y))[:4], _value(v)
+            if len(yv) == 4 and x is not None:
+                vals[int(yv)] = x
+        sources, nums, problem = [], set(), ""
+        for s in raw.get("sources") or []:
+            if not isinstance(s, dict):
+                continue
+            q, page = str(s.get("quote") or ""), s.get("page")
+            try:
+                page = int(page)
+            except (TypeError, ValueError):
+                page = None
+            result, found_on = D.check_citation(q, page, doc)
+            if result == D.OTHER_PAGE and found_on:
+                page = found_on[0]
+            sources.append({"page": page, "quote": q, "check": result})
+            if result in (D.FOUND, D.OTHER_PAGE):
+                nums |= _numbers(q)
+        if not sources:
+            problem = "no page and quote given"
+        elif any(s["check"] not in (D.FOUND, D.OTHER_PAGE) for s in sources):
+            problem = "a quote is not on its page"
+        else:
+            missing = [y for y, v in vals.items() if v not in nums and abs(v) not in nums]
+            if missing:
+                problem = "the number for " + ", ".join(map(str, sorted(missing))) + " is not in the quotes"
+        kind = str(raw.get("kind") or "other").strip().lower()
+        items.append(Item(str(raw.get("segment") or "").strip() or TOTAL, str(raw.get("item") or "").strip(),
+                          kind if kind in KINDS else "other", str(raw.get("unit") or "").strip(), vals, sources,
+                          not problem and bool(vals), problem or ("" if vals else "no numbers given"), doc.name))
+    years = sorted({int(re.sub(r"\D", "", str(y))[:4]) for y in answer.get("years") or []
+                    if len(re.sub(r"\D", "", str(y))) >= 4}, reverse=True)
+    if not years:
+        years = sorted({y for i in items for y in i.values}, reverse=True)
+    return Reading(doc.name, str(answer.get("company") or ""), str(answer.get("units") or ""), years,
+                   [str(s) for s in answer.get("segments") or []], items,
+                   [str(x) for x in answer.get("not_found") or []])
+
+
+# ------------------------------------------------------------------------------------------------ combining
+
+def _key(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", text.lower().replace("&", "and")).strip()
+
+
+@dataclass
+class Line:
+    segment: str
+    item: str
+    kind: str
+    unit: str
+    values: dict = field(default_factory=dict)       # {year: value}
+    sources: dict = field(default_factory=dict)      # {year: (document, page, quote)}
+
+
+@dataclass
+class History:
+    company: str
+    units: str
+    years: list                      # oldest first
+    segments: list
+    lines: list
+    problems: list = field(default_factory=list)     # add-up and shared-year checks, in plain English
+    checks: list = field(default_factory=list)       # the checks that passed, for the note under the table
+    unverified: list = field(default_factory=list)   # items left out because their quote or number failed
+
+    def line(self, segment: str, item: str) -> Optional[Line]:
+        return next((x for x in self.lines if _key(x.segment) == _key(segment) and _key(x.item) == _key(item)),
+                    None)
+
+
+def combine(readings: list) -> History:
+    """Every checked item from every 10-K, newest filing first: the newer number is kept for a year both give,
+    and a difference between the two is listed (companies restate old years when segments change)."""
+    readings = sorted(readings, key=lambda r: max(r.years or [0]), reverse=True)
+    lines, problems, checks, unverified = [], [], [], []
+    for rd in readings:
+        for it in rd.items:
+            if not it.checked:
+                unverified.append(f"{it.segment}: {it.item} ({rd.document}): {it.problem}")
+                continue
+            ln = next((x for x in lines if _key(x.segment) == _key(it.segment) and _key(x.item) == _key(it.item)),
+                      None)
+            if ln is None:
+                ln = Line(it.segment, it.item, it.kind, it.unit)
+                lines.append(ln)
+            src = next((s for s in it.sources if s["check"] in (D.FOUND, D.OTHER_PAGE)), it.sources[0])
+            for y, v in it.values.items():
+                quote = next((s for s in it.sources if s["check"] in (D.FOUND, D.OTHER_PAGE)
+                              and (v in _numbers(s["quote"]) or abs(v) in _numbers(s["quote"]))), src)
+                if y in ln.values:
+                    if abs(ln.values[y] - v) > 1e-6:
+                        problems.append(f"{it.segment}: {it.item} for {y} is {_fmt(ln.values[y])} in "
+                                        f"{ln.sources[y][0]} but {_fmt(v)} in {rd.document}. The newer filing is "
+                                        "used (companies restate old years, e.g. when costs are moved between "
+                                        "segments).")
+                    continue
+                ln.values[y] = v
+                ln.sources[y] = (rd.document, quote["page"], quote["quote"])
+    years = sorted({y for ln in lines for y in ln.values})
+    segs = []
+    for rd in readings:
+        for s in rd.segments:
+            if _key(s) not in {_key(x) for x in segs}:
+                segs.append(s)
+    hist = History(next((r.company for r in readings if r.company), ""), next((r.units for r in readings
+                                                                               if r.units), ""),
+                   years, segs, lines, problems, checks, unverified)
+    _add_up(hist)
+    shared = sorted(set.intersection(*[set(r.years) for r in readings])) if len(readings) > 1 else []
+    if shared and not problems:
+        checks.append(f"The year both 10-Ks give ({', '.join(map(str, shared))}) matches in both.")
+    return hist
+
+
+def _fmt(v: float) -> str:
+    return f"{v:,.0f}" if float(v).is_integer() else f"{v:,.2f}"
+
+
+def _add_up(h: History) -> None:
+    """Segment revenues (plus Corporate) should add up to the total, and each segment's revenue parts to that
+    segment's revenue, every year."""
+    total = next((x for x in h.lines if x.kind == "revenue" and _key(x.segment) == _key(TOTAL)), None)
+    segs = [x for x in h.lines if x.kind == "revenue" and _key(x.segment) != _key(TOTAL)]
+    if total and segs:
+        bad = []
+        for y, t in total.values.items():
+            parts = [x.values[y] for x in segs if y in x.values]
+            if len(parts) == len([x for x in segs if x.values]) and abs(sum(parts) - t) > 1.0 + 1e-9:
+                bad.append(f"{y}: segments {_fmt(sum(parts))} vs total {_fmt(t)}")
+        if bad:
+            h.problems.append("The segments do not add up to total revenue (" + "; ".join(bad) + "). Check for "
+                              "eliminations between segments or a segment that was not read.")
+        else:
+            h.checks.append("The segments add up to total revenue in every year.")
+    for seg in segs:
+        split = {}
+        for x in h.lines:
+            if x.kind == "revenue_part" and _key(x.segment) == _key(seg.segment) and ":" in x.item:
+                split.setdefault(_key(x.item.split(":")[0]), []).append(x)
+        parts = max(split.values(), key=len, default=[])        # one split (e.g. by country) at a time
+        if len(parts) < 2:
+            continue
+        bad = []
+        for y, t in seg.values.items():
+            got = [x.values[y] for x in parts if y in x.values]
+            if len(got) == len(parts) and abs(sum(got) - t) > 1.0 + 1e-9 and abs(sum(got) - t) < abs(t):
+                bad.append(f"{y}: {_fmt(sum(got))} vs {_fmt(t)}")
+        if bad:
+            h.problems.append(f"{seg.segment}: its revenue parts do not add up to its revenue (" + "; ".join(bad)
+                              + "). A part may be missing or counted twice.")
+        else:
+            h.checks.append(f"{seg.segment}: its revenue split adds up to its revenue in every year.")
+
+
+# ------------------------------------------------------------------------------------------------ saving
+
+def save_reading(folder: Path, fingerprint: str, answer: dict, reader: str = "") -> None:
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{fingerprint}.json").write_text(json.dumps(
+        {"prompt_version": PROMPT_VERSION, "reader": reader, "answer": answer}, indent=1), encoding="utf-8")
+
+
+def load_reading(folder: Path, fingerprint: str) -> Optional[dict]:
+    p = Path(folder) / f"{fingerprint}.json"
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None

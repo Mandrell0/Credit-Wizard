@@ -1,0 +1,4054 @@
+{
+ "0000006201|2011-11-29": {
+  "by_year": {
+   "2008-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -1.9,
+    "fiscal_year": "FY ending 2008-12-31",
+    "interest_coverage": -0.8
+   },
+   "2009-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -1.9,
+    "fiscal_year": "FY ending 2009-12-31",
+    "interest_coverage": 0.1,
+    "leverage": "n.m."
+   },
+   "2010-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -0.7,
+    "fiscal_year": "FY ending 2010-12-31",
+    "interest_coverage": 1.7,
+    "leverage": 7.5
+   },
+   "2011-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -1.0,
+    "fiscal_year": "FY ending 2011-12-31",
+    "interest_coverage": 0.9,
+    "leverage": 3.3
+   },
+   "2012-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -1.2,
+    "fiscal_year": "FY ending 2012-12-31",
+    "interest_coverage": 1.7,
+    "leverage": 7.2
+   },
+   "2013-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -0.8,
+    "fiscal_year": "FY ending 2013-12-31",
+    "interest_coverage": 2.8,
+    "leverage": 7.0
+   },
+   "2014-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 0.3,
+    "fiscal_year": "FY ending 2014-12-31",
+    "interest_coverage": 6.3,
+    "leverage": 3.2
+   },
+   "2015-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 2.0,
+    "fiscal_year": "FY ending 2015-12-31",
+    "interest_coverage": 9.0,
+    "leverage": 2.6
+   },
+   "2016-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 1.5,
+    "fiscal_year": "FY ending 2016-12-31",
+    "interest_coverage": 7.2,
+    "leverage": 3.4
+   },
+   "2017-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 0.3,
+    "fiscal_year": "FY ending 2017-12-31",
+    "interest_coverage": 5.9,
+    "leverage": 3.5
+   },
+   "2018-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 1.2,
+    "fiscal_year": "FY ending 2018-12-31",
+    "interest_coverage": 4.8,
+    "leverage": 4.1
+   },
+   "2019-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 1.3,
+    "fiscal_year": "FY ending 2019-12-31",
+    "interest_coverage": 5.2,
+    "leverage": 3.7
+   },
+   "2020-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -6.9,
+    "fiscal_year": "FY ending 2020-12-31",
+    "interest_coverage": -5.3,
+    "leverage": "n.m."
+   },
+   "2021-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 0.6,
+    "fiscal_year": "FY ending 2021-12-31",
+    "interest_coverage": 0.7,
+    "leverage": 27.6
+   },
+   "2022-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 0.8,
+    "fiscal_year": "FY ending 2022-12-31",
+    "interest_coverage": 2.1,
+    "leverage": 7.9
+   },
+   "2023-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 1.3,
+    "fiscal_year": "FY ending 2023-12-31",
+    "interest_coverage": 2.5,
+    "leverage": 5.4
+   },
+   "2024-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 1.1,
+    "fiscal_year": "FY ending 2024-12-31",
+    "interest_coverage": 2.5,
+    "leverage": 5.1
+   },
+   "2025-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -0.1,
+    "fiscal_year": "FY ending 2025-12-31",
+    "interest_coverage": 2.1,
+    "leverage": 6.7
+   }
+  },
+  "checked": true,
+  "default_type": "Chapter 11",
+  "documents": [
+   {
+    "name": "8-K 2011-11-29",
+    "url": "https://www.sec.gov/Archives/edgar/data/6201/000090951811000395/mm11-2911_amr8k.htm",
+    "what": "8-K filed 2011-11-29"
+   },
+   {
+    "name": "10-Q filed 2011-10-19",
+    "url": "https://www.sec.gov/Archives/edgar/data/6201/000119312511274936/d236673d10q.htm",
+    "what": "last 10-Q before the default"
+   },
+   {
+    "name": "10-K filed 2011-02-16",
+    "url": "https://www.sec.gov/Archives/edgar/data/6201/000095012311014726/d78201e10vk.htm",
+    "what": "last 10-K before the default"
+   }
+  ],
+  "figures": {
+   "ebitda_from": "operating income",
+   "fccr": -0.7,
+   "fiscal_year": "FY ending 2010-12-31",
+   "interest_coverage": 1.7,
+   "leverage": 7.5
+  },
+  "main_reason": "High costs vs. competitors (labor, pensions)",
+  "method": "key sentences from the filings (no AI)",
+  "method_version": 5,
+  "paragraph": "As a result of a significant decline in 2008 in the market value of the Company's benefit plan assets, the Company recorded a $3.0 billion increase in pension and retiree medical and other benefits and a similar decrease in stockholders' equity in 2008. The Company's 2009 loss was primarily attributable to a significant decrease in passenger revenue due to lower traffic and passenger yield. In addition, AMR and Eagle Holding have decided that the previously announced spin-off of Eagle Holding will be placed on hold pending the outcome of the Chapter 11 cases. Additional information about AMR’s and American Airlines’ Chapter 11 filings are available on the Internet at aa.com/restructuring.",
+  "quotes": [
+   {
+    "document": "10-K filed 2011-02-16",
+    "page": 27,
+    "quote": "As a result of a significant decline in 2008 in the market value of the Company's benefit plan assets, the Company recorded a $3.0 billion increase in pension and retiree medical and other benefits and a similar decrease in stockholders' equity in 2008.",
+    "supports": "High costs vs. competitors (labor, pensions)",
+    "url": "https://www.sec.gov/Archives/edgar/data/6201/000095012311014726/d78201e10vk.htm"
+   },
+   {
+    "document": "10-K filed 2011-02-16",
+    "page": 38,
+    "quote": "The Company's 2009 loss was primarily attributable to a significant decrease in passenger revenue due to lower traffic and passenger yield.",
+    "supports": "Revenue collapse or industry decline",
+    "url": "https://www.sec.gov/Archives/edgar/data/6201/000095012311014726/d78201e10vk.htm"
+   },
+   {
+    "document": "8-K 2011-11-29",
+    "page": 4,
+    "quote": "In addition, AMR and Eagle Holding have decided that the previously announced spin-off of Eagle Holding will be placed on hold pending the outcome of the Chapter 11 cases.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/6201/000090951811000395/mm11-2911_amr8k.htm"
+   },
+   {
+    "document": "8-K 2011-11-29",
+    "page": 4,
+    "quote": "Additional information about AMR’s and American Airlines’ Chapter 11 filings are available on the Internet at aa.com/restructuring.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/6201/000090951811000395/mm11-2911_amr8k.htm"
+   }
+  ],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": [
+   "Ran out of cash",
+   "Couldn't refinance (maturity wall)"
+  ]
+ },
+ "0000028823|2023-06-01": {
+  "checked": true,
+  "default_type": "Chapter 11 (pre-arranged)",
+  "documents": [
+   {
+    "name": "8-K 2023-06-01",
+    "url": "https://www.sec.gov/Archives/edgar/data/28823/000119312523158463/d404278d8k.htm",
+    "what": "8-K filed 2023-06-01"
+   },
+   {
+    "name": "8-K 2023-05-30 press release (d462369dex992.htm)",
+    "url": "https://www.sec.gov/Archives/edgar/data/28823/000119312523155986/d462369dex992.htm",
+    "what": "press release filed with a 8-K on 2023-05-30"
+   },
+   {
+    "name": "8-K/A 2023-05-31 press release (d511655dex992.htm)",
+    "url": "https://www.sec.gov/Archives/edgar/data/28823/000119312523157323/d511655dex992.htm",
+    "what": "press release filed with a 8-K/A on 2023-05-31"
+   },
+   {
+    "name": "10-Q filed 2023-05-30",
+    "url": "https://www.sec.gov/Archives/edgar/data/28823/000002882323000117/dbd-20230331.htm",
+    "what": "last 10-Q before the default"
+   },
+   {
+    "name": "10-K filed 2023-03-16",
+    "url": "https://www.sec.gov/Archives/edgar/data/28823/000002882323000078/dbd-20221231.htm",
+    "what": "last 10-K before the default"
+   }
+  ],
+  "main_reason": "Ran out of cash",
+  "method": "key sentences from the filings (no AI)",
+  "method_version": 3,
+  "paragraph": "There can be no certainty that the Restructuring Transactions will be effected or that disruption from the Chapter 11 Cases (as defined in Note 9) and Dutch Scheme Proceedings (as defined in Note 9) contemplated by the Restructuring Support Agreement (as defined below) will not interfere with the Company’s business. The Restructuring Support Agreement sets forth the agreed-upon terms among the Company and the Consenting Creditors for the effectuation of a deleveraging transaction through, among other things (i) a pre-packaged chapter 11 plan of reorganization to be filed by the Debtors in connection with the anticipated commencement by the Debtors of the Chapter 11 Cases under the U.S. Plan and the WHOA Plan will substantially deleverage the Company's balance sheet, provide substantial additional liquidity to the Company and leave the Company well positioned to fulfill its obligations to customers, suppliers and employees following the Effective Date. Plan and the WHOA Plan was precipitated by a liquidity challenge that followed the Company's 2022 out-of-court restructuring and the substantial leverage accumulated by the Company since the 2016 acquisition of Wincor Nixdorf AG (the “ 2016 Acquisition ”).",
+  "quotes": [
+   {
+    "document": "10-Q filed 2023-05-30",
+    "page": 12,
+    "quote": "There can be no certainty that the Restructuring Transactions will be effected or that disruption from the Chapter 11 Cases (as defined in Note 9) and Dutch Scheme Proceedings (as defined in Note 9) contemplated by the Restructuring Support Agreement (as defined below) will not interfere with the Company’s business.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/28823/000002882323000117/dbd-20230331.htm"
+   },
+   {
+    "document": "10-Q filed 2023-05-30",
+    "page": 41,
+    "quote": "The Restructuring Support Agreement sets forth the agreed-upon terms among the Company and the Consenting Creditors for the effectuation of a deleveraging transaction through, among other things (i) a pre-packaged chapter 11 plan of reorganization to be filed by the Debtors in connection with the anticipated commencement by the Debtors of the Chapter 11 Cases under the U.S.",
+    "supports": "Too much debt / LBO",
+    "url": "https://www.sec.gov/Archives/edgar/data/28823/000002882323000117/dbd-20230331.htm"
+   },
+   {
+    "document": "8-K 2023-05-30 press release (d462369dex992.htm)",
+    "page": 3,
+    "quote": "Plan and the WHOA Plan will substantially deleverage the Company's balance sheet, provide substantial additional liquidity to the Company and leave the Company well positioned to fulfill its obligations to customers, suppliers and employees following the Effective Date.",
+    "supports": "Too much debt / LBO",
+    "url": "https://www.sec.gov/Archives/edgar/data/28823/000119312523155986/d462369dex992.htm"
+   },
+   {
+    "document": "8-K 2023-05-30 press release (d462369dex992.htm)",
+    "page": 4,
+    "quote": "Plan and the WHOA Plan was precipitated by a liquidity challenge that followed the Company's 2022 out-of-court restructuring and the substantial leverage accumulated by the Company since the 2016 acquisition of Wincor Nixdorf AG (the “ 2016 Acquisition ”).",
+    "supports": "Ran out of cash",
+    "url": "https://www.sec.gov/Archives/edgar/data/28823/000119312523155986/d462369dex992.htm"
+   }
+  ],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": [
+   "Too much debt / LBO"
+  ]
+ },
+ "0000073887|2019-05-11": {
+  "by_year": {
+   "2012-03-31": {
+    "ebitda_from": "profit before tax + interest",
+    "fccr": -3.0,
+    "fiscal_year": "FY ending 2012-03-31",
+    "interest_coverage": 5.6,
+    "leverage": 3.5
+   },
+   "2013-03-31": {
+    "ebitda_from": "profit before tax + interest",
+    "fccr": -6.3,
+    "fiscal_year": "FY ending 2013-03-31",
+    "interest_coverage": 7.2,
+    "leverage": 2.6
+   },
+   "2014-03-31": {
+    "ebitda_from": "profit before tax + interest",
+    "fccr": -5.1,
+    "fiscal_year": "FY ending 2014-03-31",
+    "interest_coverage": 8.9,
+    "leverage": 2.1
+   },
+   "2015-03-31": {
+    "ebitda_from": "profit before tax + interest",
+    "fccr": -11.2,
+    "fiscal_year": "FY ending 2015-03-31",
+    "interest_coverage": 8.7,
+    "leverage": 3.3
+   },
+   "2016-03-31": {
+    "ebitda_from": "profit before tax + interest",
+    "fccr": -5.2,
+    "fiscal_year": "FY ending 2016-03-31",
+    "interest_coverage": 5.4,
+    "leverage": 6.0
+   },
+   "2017-03-31": {
+    "ebitda_from": "profit before tax + interest",
+    "fccr": -1.7,
+    "fiscal_year": "FY ending 2017-03-31",
+    "interest_coverage": 1.0,
+    "leverage": 25.7
+   },
+   "2018-03-31": {
+    "ebitda_from": "profit before tax + interest",
+    "fccr": 0.2,
+    "fiscal_year": "FY ending 2018-03-31",
+    "interest_coverage": 0.8,
+    "leverage": 24.2
+   },
+   "2019-03-31": {
+    "ebitda_from": "profit before tax + interest",
+    "fccr": 0.7,
+    "fiscal_year": "FY ending 2019-03-31",
+    "interest_coverage": 1.1,
+    "leverage": 11.9
+   }
+  },
+  "checked": true,
+  "default_type": "Chapter 7 (liquidation)",
+  "documents": [
+   {
+    "name": "8-K 2019-05-13",
+    "url": "https://www.sec.gov/Archives/edgar/data/73887/000119312519144723/d740871d8k.htm",
+    "what": "8-K filed 2019-05-13"
+   },
+   {
+    "name": "8-K 2019-05-13 press release (d740871dex991.htm)",
+    "url": "https://www.sec.gov/Archives/edgar/data/73887/000119312519144723/d740871dex991.htm",
+    "what": "press release filed with a 8-K on 2019-05-13"
+   },
+   {
+    "name": "10-Q filed 2018-11-09",
+    "url": "https://www.sec.gov/Archives/edgar/data/73887/000007388718000062/fy2019q210-q09302018.htm",
+    "what": "last 10-Q before the default"
+   },
+   {
+    "name": "10-K filed 2018-05-23",
+    "url": "https://www.sec.gov/Archives/edgar/data/73887/000007388718000019/brs10-k2018.htm",
+    "what": "last 10-K before the default"
+   }
+  ],
+  "figures": {
+   "ebitda_from": "profit before tax + interest",
+   "fccr": 0.7,
+   "fiscal_year": "FY ending 2019-03-31",
+   "interest_coverage": 1.1,
+   "leverage": 11.9
+  },
+  "main_reason": "Revenue collapse or industry decline",
+  "method": "key sentences from the filings (no AI)",
+  "method_version": 5,
+  "paragraph": "This decrease in depreciation and amortization expense is primarily due to a decrease in accelerated depreciation of $18.3 million as a result of fleet changes for older aircraft in fiscal year 2016, partially offset by an increase in depreciation expense due to additional aircraft and information technology costs being capitalized and depreciated in fiscal year 2017. Reimbursable expense decreased 38.5%, or $31.5 million, primarily due to a decline in activity and a contract amendment in our Europe Caspian region. The filings of the Chapter 11 Cases referred to in Item 1.03 below neither constitute an event of default nor accelerate payment of the Company's indebtedness under the Term Loan Agreement. For information on the impact of the Chapter 11 Cases on the Company's secured and unsecured indebtedness, see Items 1.01 and 2.04 herein.",
+  "quotes": [
+   {
+    "document": "10-K filed 2018-05-23",
+    "page": 53,
+    "quote": "This decrease in depreciation and amortization expense is primarily due to a decrease in accelerated depreciation of $18.3 million as a result of fleet changes for older aircraft in fiscal year 2016, partially offset by an increase in depreciation expense due to additional aircraft and information technology costs being capitalized and depreciated in fiscal year 2017.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/73887/000007388718000019/brs10-k2018.htm"
+   },
+   {
+    "document": "10-K filed 2018-05-23",
+    "page": 53,
+    "quote": "Reimbursable expense decreased 38.5%, or $31.5 million, primarily due to a decline in activity and a contract amendment in our Europe Caspian region.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/73887/000007388718000019/brs10-k2018.htm"
+   },
+   {
+    "document": "8-K 2019-05-13",
+    "page": 3,
+    "quote": "The filings of the Chapter 11 Cases referred to in Item 1.03 below neither constitute an event of default nor accelerate payment of the Company's indebtedness under the Term Loan Agreement.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/73887/000119312519144723/d740871d8k.htm"
+   },
+   {
+    "document": "8-K 2019-05-13",
+    "page": 4,
+    "quote": "For information on the impact of the Chapter 11 Cases on the Company's secured and unsecured indebtedness, see Items 1.01 and 2.04 herein.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/73887/000119312519144723/d740871d8k.htm"
+   }
+  ],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": [
+   "Couldn't refinance (maturity wall)"
+  ]
+ },
+ "0000075208|2012-11-14": {
+  "by_year": {
+   "2008-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 12.6,
+    "fiscal_year": "FY ending 2008-12-31",
+    "interest_coverage": 12.8
+   },
+   "2009-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -7.4,
+    "fiscal_year": "FY ending 2009-12-31",
+    "interest_coverage": 5.8,
+    "leverage": 7.0
+   },
+   "2010-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -4.5,
+    "fiscal_year": "FY ending 2010-12-31",
+    "interest_coverage": 1.8,
+    "leverage": 16.5
+   },
+   "2011-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -1.9,
+    "fiscal_year": "FY ending 2011-12-31",
+    "interest_coverage": 0.5,
+    "leverage": "n.m."
+   },
+   "2012-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 3.5,
+    "fiscal_year": "FY ending 2012-12-31",
+    "interest_coverage": 4.1,
+    "leverage": 0.0
+   },
+   "2013-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2013-12-31",
+    "leverage": 4.7
+   },
+   "2014-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 2.5,
+    "fiscal_year": "FY ending 2014-12-31",
+    "interest_coverage": 2.6,
+    "leverage": 2.7
+   },
+   "2015-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 3.9,
+    "fiscal_year": "FY ending 2015-12-31",
+    "interest_coverage": 3.9,
+    "leverage": 3.0
+   },
+   "2016-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 3.7,
+    "fiscal_year": "FY ending 2016-12-31",
+    "interest_coverage": 3.7,
+    "leverage": 3.3
+   },
+   "2017-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 2.6,
+    "fiscal_year": "FY ending 2017-12-31",
+    "interest_coverage": 2.6,
+    "leverage": 4.6
+   },
+   "2018-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 2.4,
+    "fiscal_year": "FY ending 2018-12-31",
+    "interest_coverage": 2.4,
+    "leverage": 4.6
+   },
+   "2019-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -1.4,
+    "fiscal_year": "FY ending 2019-12-31",
+    "interest_coverage": 3.2,
+    "leverage": 4.1
+   },
+   "2020-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2020-12-31",
+    "interest_coverage": 4.9,
+    "leverage": 3.7
+   },
+   "2021-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 0.9,
+    "fiscal_year": "FY ending 2021-12-31",
+    "interest_coverage": 1.1,
+    "leverage": 13.8
+   },
+   "2022-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 3.9,
+    "fiscal_year": "FY ending 2022-12-31",
+    "interest_coverage": 4.0,
+    "leverage": 3.2
+   },
+   "2023-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 4.3,
+    "fiscal_year": "FY ending 2023-12-31",
+    "interest_coverage": 5.3,
+    "leverage": 2.5
+   }
+  },
+  "checked": true,
+  "default_type": "Chapter 11",
+  "documents": [
+   {
+    "name": "8-K 2012-11-15",
+    "url": "https://www.sec.gov/Archives/edgar/data/75208/000007520812000032/chapter11form8-k.htm",
+    "what": "8-K filed 2012-11-15"
+   },
+   {
+    "name": "8-K 2012-11-15 press release (chapter11form8-kex991.htm)",
+    "url": "https://www.sec.gov/Archives/edgar/data/75208/000007520812000032/chapter11form8-kex991.htm",
+    "what": "press release filed with a 8-K on 2012-11-15"
+   },
+   {
+    "name": "10-Q filed 2012-08-07",
+    "url": "https://www.sec.gov/Archives/edgar/data/75208/000114420412043220/v318283_10q.htm",
+    "what": "last 10-Q before the default"
+   },
+   {
+    "name": "10-K filed 2012-02-29",
+    "url": "https://www.sec.gov/Archives/edgar/data/75208/000114420412011875/v303067_10k.htm",
+    "what": "last 10-K before the default"
+   }
+  ],
+  "figures": {
+   "ebitda_from": "operating income",
+   "fccr": -1.9,
+   "fiscal_year": "FY ending 2011-12-31",
+   "interest_coverage": 0.5,
+   "leverage": "n.m."
+  },
+  "main_reason": "Ran out of cash",
+  "method": "key sentences from the filings (no AI)",
+  "method_version": 5,
+  "paragraph": "Commences Chapter 11 Process to Reduce Debt and Other Financial Obligations and Create Solid Financial Foundation Company Intends to Continue Serving Customers and Partners Without Interruption New York, NY – November 14, 2012 - Overseas Shipholding Group, Inc. Ray has served as Principal Officer of Nortel Networks Inc. and its U.S.-based affiliates (“Nortel”), certain of which filed for Chapter 11 bankruptcy protection. Ray joined Enron and Nortel after they began their Chapter 11 bankruptcy proceedings. Section 8 – Other Events Item 8.01 Other Events In light of the events described above in Item 1.03, the semi-annual interest payment on the 8.750% Debentures due 2013, which was scheduled to be paid on December 1, 2012, will not be paid pending the outcome of the Debtors’ Chapter 11 cases.",
+  "quotes": [
+   {
+    "document": "8-K 2012-11-15 press release (chapter11form8-kex991.htm)",
+    "page": 1,
+    "quote": "Commences Chapter 11 Process to Reduce Debt and Other Financial Obligations and Create Solid Financial Foundation Company Intends to Continue Serving Customers and Partners Without Interruption New York, NY – November 14, 2012 - Overseas Shipholding Group, Inc.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/75208/000007520812000032/chapter11form8-kex991.htm"
+   },
+   {
+    "document": "8-K 2012-11-15",
+    "page": 3,
+    "quote": "Ray has served as Principal Officer of Nortel Networks Inc. and its U.S.-based affiliates (“Nortel”), certain of which filed for Chapter 11 bankruptcy protection.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/75208/000007520812000032/chapter11form8-k.htm"
+   },
+   {
+    "document": "8-K 2012-11-15",
+    "page": 3,
+    "quote": "Ray joined Enron and Nortel after they began their Chapter 11 bankruptcy proceedings.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/75208/000007520812000032/chapter11form8-k.htm"
+   },
+   {
+    "document": "8-K 2012-11-15",
+    "page": 3,
+    "quote": "Section 8 – Other Events Item 8.01 Other Events In light of the events described above in Item 1.03, the semi-annual interest payment on the 8.750% Debentures due 2013, which was scheduled to be paid on December 1, 2012, will not be paid pending the outcome of the Debtors’ Chapter 11 cases.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/75208/000007520812000032/chapter11form8-k.htm"
+   }
+  ],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": [
+   "High costs vs. competitors (labor, pensions)"
+  ]
+ },
+ "0000318996|2016-10-01": {
+  "by_year": {
+   "2008-12-31": {
+    "ebitda_from": "profit before tax + interest",
+    "fccr": 2.9,
+    "fiscal_year": "FY ending 2008-12-31",
+    "interest_coverage": 8.1
+   },
+   "2009-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -2.5,
+    "fiscal_year": "FY ending 2009-12-31",
+    "interest_coverage": 0.8,
+    "leverage": 17.3
+   },
+   "2010-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -1.3,
+    "fiscal_year": "FY ending 2010-12-31",
+    "interest_coverage": 3.0,
+    "leverage": 3.4
+   },
+   "2011-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 1.2,
+    "fiscal_year": "FY ending 2011-12-31",
+    "interest_coverage": 9.7,
+    "leverage": 1.9
+   },
+   "2012-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -0.5,
+    "fiscal_year": "FY ending 2012-12-31",
+    "interest_coverage": 7.9,
+    "leverage": 2.0
+   },
+   "2013-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 1.7,
+    "fiscal_year": "FY ending 2013-12-31",
+    "interest_coverage": 4.6,
+    "leverage": 3.0
+   },
+   "2014-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -0.0,
+    "fiscal_year": "FY ending 2014-12-31",
+    "interest_coverage": 2.9,
+    "leverage": 4.7
+   },
+   "2015-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 5.6,
+    "fiscal_year": "FY ending 2015-12-31",
+    "interest_coverage": 6.2,
+    "leverage": 2.2
+   },
+   "2017-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -0.9,
+    "fiscal_year": "FY ending 2017-12-31",
+    "interest_coverage": -0.4,
+    "leverage": "n.m."
+   },
+   "2018-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -0.4,
+    "fiscal_year": "FY ending 2018-12-31",
+    "interest_coverage": 0.7,
+    "leverage": 10.3
+   },
+   "2019-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -0.8,
+    "fiscal_year": "FY ending 2019-12-31",
+    "interest_coverage": -0.3,
+    "leverage": "n.m."
+   }
+  },
+  "checked": true,
+  "default_type": "Chapter 11 (pre-arranged)",
+  "documents": [
+   {
+    "name": "8-K 2016-10-25",
+    "url": "https://www.sec.gov/Archives/edgar/data/318996/000119312516746789/d255499d8k.htm",
+    "what": "8-K filed 2016-10-25"
+   },
+   {
+    "name": "8-K 2016-10-25 press release (d255499dex991.htm)",
+    "url": "https://www.sec.gov/Archives/edgar/data/318996/000119312516746789/d255499dex991.htm",
+    "what": "press release filed with a 8-K on 2016-10-25"
+   },
+   {
+    "name": "10-Q filed 2016-08-15",
+    "url": "https://www.sec.gov/Archives/edgar/data/318996/000031899616000048/keg10-q6302016.htm",
+    "what": "last 10-Q before the default"
+   },
+   {
+    "name": "10-K filed 2016-03-04",
+    "url": "https://www.sec.gov/Archives/edgar/data/318996/000031899616000031/keg10-k12312015.htm",
+    "what": "last 10-K before the default"
+   }
+  ],
+  "figures": {
+   "ebitda_from": "operating income",
+   "fccr": 5.6,
+   "fiscal_year": "FY ending 2015-12-31",
+   "interest_coverage": 6.2,
+   "leverage": 2.2
+  },
+  "main_reason": "Ran out of cash",
+  "method": "key sentences from the filings (no AI)",
+  "method_version": 5,
+  "paragraph": "Direct operating expenses Our direct operating expenses decreased $54.8 million, or 4.9%, to $1.06 billion (74.2% of revenues) for the year ended December 31, 2014, compared to $1.11 billion (70.0% of revenues) for the year ended December 31, 2013 as a result of lower variable costs, such as cost attributable to direct labor and equipment, due to reduced activity levels. The decrease is primarily attributable to decreases in capital expenditures and lower amortization related to intangible assets. The subsidiary Debtors in these chapter 11 cases are Misr Key Energy Investments, LLC, Key Energy Services, LLC, and Misr Key Energy Services, LLC. The Company issued a press release announcing the filing of the chapter 11 cases, as described above in Item 1.03.",
+  "quotes": [
+   {
+    "document": "10-K filed 2016-03-04",
+    "page": 35,
+    "quote": "Direct operating expenses Our direct operating expenses decreased $54.8 million, or 4.9%, to $1.06 billion (74.2% of revenues) for the year ended December 31, 2014, compared to $1.11 billion (70.0% of revenues) for the year ended December 31, 2013 as a result of lower variable costs, such as cost attributable to direct labor and equipment, due to reduced activity levels.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/318996/000031899616000031/keg10-k12312015.htm"
+   },
+   {
+    "document": "10-K filed 2016-03-04",
+    "page": 35,
+    "quote": "The decrease is primarily attributable to decreases in capital expenditures and lower amortization related to intangible assets.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/318996/000031899616000031/keg10-k12312015.htm"
+   },
+   {
+    "document": "8-K 2016-10-25",
+    "page": 2,
+    "quote": "The subsidiary Debtors in these chapter 11 cases are Misr Key Energy Investments, LLC, Key Energy Services, LLC, and Misr Key Energy Services, LLC.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/318996/000119312516746789/d255499d8k.htm"
+   },
+   {
+    "document": "8-K 2016-10-25",
+    "page": 3,
+    "quote": "The Company issued a press release announcing the filing of the chapter 11 cases, as described above in Item 1.03.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/318996/000119312516746789/d255499d8k.htm"
+   }
+  ],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": []
+ },
+ "0000716006|2023-08-06": {
+  "by_year": {
+   "2009-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -4.1,
+    "fiscal_year": "FY ending 2009-12-31",
+    "interest_coverage": -3.9
+   },
+   "2010-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -0.2,
+    "fiscal_year": "FY ending 2010-12-31",
+    "interest_coverage": -0.1,
+    "leverage": "n.m."
+   },
+   "2011-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -0.1,
+    "fiscal_year": "FY ending 2011-12-31",
+    "interest_coverage": 0.4,
+    "leverage": 23.6
+   },
+   "2012-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 0.9,
+    "fiscal_year": "FY ending 2012-12-31",
+    "interest_coverage": 1.4,
+    "leverage": 6.6
+   },
+   "2013-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 0.8,
+    "fiscal_year": "FY ending 2013-12-31",
+    "interest_coverage": 1.2,
+    "leverage": 6.7
+   },
+   "2014-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 0.9,
+    "fiscal_year": "FY ending 2014-12-31",
+    "interest_coverage": 1.4,
+    "leverage": 5.3
+   },
+   "2015-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 1.4,
+    "fiscal_year": "FY ending 2015-12-31",
+    "interest_coverage": 2.4,
+    "leverage": 4.2
+   },
+   "2016-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 1.8,
+    "fiscal_year": "FY ending 2016-12-31",
+    "interest_coverage": 2.7,
+    "leverage": 3.5
+   },
+   "2017-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 1.4,
+    "fiscal_year": "FY ending 2017-12-31",
+    "interest_coverage": 2.4,
+    "leverage": 3.7
+   },
+   "2018-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 1.4,
+    "fiscal_year": "FY ending 2018-12-31",
+    "interest_coverage": 2.7,
+    "leverage": 3.0
+   },
+   "2019-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 0.3,
+    "fiscal_year": "FY ending 2019-12-31",
+    "interest_coverage": 1.6,
+    "leverage": 4.9
+   },
+   "2020-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 0.4,
+    "fiscal_year": "FY ending 2020-12-31",
+    "interest_coverage": 1.4,
+    "leverage": 6.4
+   },
+   "2021-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -1.7,
+    "fiscal_year": "FY ending 2021-12-31",
+    "interest_coverage": 1.6,
+    "leverage": 6.3
+   },
+   "2022-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 0.9,
+    "fiscal_year": "FY ending 2022-12-31",
+    "interest_coverage": 2.1,
+    "leverage": 4.5
+   }
+  },
+  "checked": true,
+  "default_type": "Chapter 11",
+  "documents": [
+   {
+    "name": "8-K 2023-08-07",
+    "url": "https://www.sec.gov/Archives/edgar/data/716006/000119312523204370/d483482d8k.htm",
+    "what": "8-K filed 2023-08-07"
+   },
+   {
+    "name": "8-K 2023-08-07 press release (d483482dex991.htm)",
+    "url": "https://www.sec.gov/Archives/edgar/data/716006/000119312523204370/d483482dex991.htm",
+    "what": "press release filed with a 8-K on 2023-08-07"
+   },
+   {
+    "name": "10-Q filed 2023-05-03",
+    "url": "https://www.sec.gov/Archives/edgar/data/716006/000095017023017145/yell-20230331.htm",
+    "what": "last 10-Q before the default"
+   },
+   {
+    "name": "10-K filed 2023-02-09",
+    "url": "https://www.sec.gov/Archives/edgar/data/716006/000095017023002332/yell-20221231.htm",
+    "what": "last 10-K before the default"
+   }
+  ],
+  "figures": {
+   "ebitda_from": "operating income",
+   "fccr": 0.9,
+   "fiscal_year": "FY ending 2022-12-31",
+   "interest_coverage": 2.1,
+   "leverage": 4.5
+  },
+  "main_reason": "High costs vs. competitors (labor, pensions)",
+  "method": "key sentences from the filings (no AI)",
+  "method_version": 5,
+  "paragraph": "As a result of legal challenges, the order is not currently being enforced. Excluding fuel surcharge revenue, consolidated operating revenue declined due to shipping volume decreases. Yellow made it clear to IBT leadership that their blockade of One Yellow severely constrained Yellow's cash flow and its ability to refinance debt. Yellow was forced to take measures to preserve liquidity to give IBT leaders more time to finally engage.",
+  "quotes": [
+   {
+    "document": "10-K filed 2023-02-09",
+    "page": 22,
+    "quote": "As a result of legal challenges, the order is not currently being enforced.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/716006/000095017023002332/yell-20221231.htm"
+   },
+   {
+    "document": "10-Q filed 2023-05-03",
+    "page": 17,
+    "quote": "Excluding fuel surcharge revenue, consolidated operating revenue declined due to shipping volume decreases.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/716006/000095017023017145/yell-20230331.htm"
+   },
+   {
+    "document": "8-K 2023-08-07 press release (d483482dex991.htm)",
+    "page": 2,
+    "quote": "Yellow made it clear to IBT leadership that their blockade of One Yellow severely constrained Yellow's cash flow and its ability to refinance debt.",
+    "supports": "Couldn't refinance (maturity wall)",
+    "url": "https://www.sec.gov/Archives/edgar/data/716006/000119312523204370/d483482dex991.htm"
+   },
+   {
+    "document": "8-K 2023-08-07 press release (d483482dex991.htm)",
+    "page": 2,
+    "quote": "Yellow was forced to take measures to preserve liquidity to give IBT leaders more time to finally engage.",
+    "supports": "Ran out of cash",
+    "url": "https://www.sec.gov/Archives/edgar/data/716006/000119312523204370/d483482dex991.htm"
+   }
+  ],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": [],
+  "summary": {
+   "main_reason": "High costs vs. competitors (labor, pensions)",
+   "method": "written by Claude on claude.ai from the filing pages; every quote checked word for word by the app",
+   "quotes": [
+    {
+     "document": "10-Q filed 2023-05-03",
+     "page": 9,
+     "quote": "On or before the maturation of debt in 2024, the Company will require substantial additional liquidity to satisfy these debt obligations.",
+     "url": "https://www.sec.gov/Archives/edgar/data/716006/000095017023017145/yell-20230331.htm"
+    },
+    {
+     "document": "8-K 2023-08-07 press release (d483482dex991.htm)",
+     "page": 2,
+     "quote": "Unfortunately, despite Phase One's approval and success, IBT leadership implemented a nine-month blockade, halting the remainder of Yellow's business plan.",
+     "url": "https://www.sec.gov/Archives/edgar/data/716006/000119312523204370/d483482dex991.htm"
+    },
+    {
+     "document": "8-K 2023-08-07 press release (d483482dex991.htm)",
+     "page": 2,
+     "quote": "Yellow made it clear to IBT leadership that their blockade of One Yellow severely constrained Yellow's cash flow and its ability to refinance debt.",
+     "url": "https://www.sec.gov/Archives/edgar/data/716006/000119312523204370/d483482dex991.htm"
+    }
+   ],
+   "secondary_reasons": [
+    "Couldn't refinance (maturity wall)"
+   ],
+   "summary": "Yellow was one of the largest US less-than-truckload carriers, with a unionized workforce under the Teamsters (IBT) and heavy debt, pension and lease obligations, including a CARES Act loan. In early 2023 it warned that it would need substantial new liquidity to repay debt maturing in 2024. Its plan to cut costs by merging its regional networks (One Yellow) needed union approval; after the first phase, IBT leadership blocked the rest for nine months, which the company says starved its cash flow and its ability to refinance. When the union then announced a strike, customers left, the company stopped operating and filed for Chapter 11 in August 2023 to wind down the business and sell its assets.",
+   "written_on": "2026-12-10"
+  }
+ },
+ "0000798949|2020-06-14": {
+  "checked": true,
+  "default_type": "Chapter 11 (pre-arranged)",
+  "documents": [
+   {
+    "name": "8-K 2020-05-26",
+    "url": "https://www.sec.gov/Archives/edgar/data/798949/000079894920000037/unt-20200522.htm",
+    "what": "8-K filed 2020-05-26"
+   },
+   {
+    "name": "10-Q filed 2019-11-08",
+    "url": "https://www.sec.gov/Archives/edgar/data/798949/000079894919000034/unt-20190930.htm",
+    "what": "last 10-Q before the default"
+   },
+   {
+    "name": "10-K filed 2020-03-16",
+    "url": "https://www.sec.gov/Archives/edgar/data/798949/000079894920000010/unt-20191231.htm",
+    "what": "last 10-K before the default"
+   }
+  ],
+  "main_reason": "Couldn't refinance (maturity wall)",
+  "method": "key sentences from the filings (no AI)",
+  "method_version": 3,
+  "paragraph": "The purpose of the restructuring discussions is to extend the maturity profile of our outstanding indebtedness and eliminate short to medium-term refinancing and related risks associated with our capital structure. In addition, the October 18, 2023 scheduled maturity date of the loans under the Unit credit agreement will accelerate to November 16, 2020 to the extent that, on or before that date, all the 2021 Senior Notes are not repurchased, redeemed, or refinanced with indebtedness having a maturity date at least six months following October 18, 2023 (the “Credit Agreement Extension Condition”). The October 18, 2023 scheduled maturity date of the loans under the Unit credit agreement will accelerate to November 16, 2020 to the extent that, on or before that date, all the Notes are not repurchased, redeemed, or refinanced with indebtedness having a maturity date at least six months following October 18, 2023 (the Credit Agreement Extension Condition). The purpose of the Exchange Offer is to extend the maturity profile of our outstanding indebtedness and eliminate short to medium-term refinancing and related risks associated with our capital structure.",
+  "quotes": [
+   {
+    "document": "10-K filed 2020-03-16",
+    "page": 38,
+    "quote": "The purpose of the restructuring discussions is to extend the maturity profile of our outstanding indebtedness and eliminate short to medium-term refinancing and related risks associated with our capital structure.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/798949/000079894920000010/unt-20191231.htm"
+   },
+   {
+    "document": "10-K filed 2020-03-16",
+    "page": 63,
+    "quote": "In addition, the October 18, 2023 scheduled maturity date of the loans under the Unit credit agreement will accelerate to November 16, 2020 to the extent that, on or before that date, all the 2021 Senior Notes are not repurchased, redeemed, or refinanced with indebtedness having a maturity date at least six months following October 18, 2023 (the “Credit Agreement Extension Condition”).",
+    "supports": "Couldn't refinance (maturity wall)",
+    "url": "https://www.sec.gov/Archives/edgar/data/798949/000079894920000010/unt-20191231.htm"
+   },
+   {
+    "document": "10-Q filed 2019-11-08",
+    "page": 57,
+    "quote": "The October 18, 2023 scheduled maturity date of the loans under the Unit credit agreement will accelerate to November 16, 2020 to the extent that, on or before that date, all the Notes are not repurchased, redeemed, or refinanced with indebtedness having a maturity date at least six months following October 18, 2023 (the Credit Agreement Extension Condition).",
+    "supports": "Couldn't refinance (maturity wall)",
+    "url": "https://www.sec.gov/Archives/edgar/data/798949/000079894919000034/unt-20190930.htm"
+   },
+   {
+    "document": "10-Q filed 2019-11-08",
+    "page": 79,
+    "quote": "The purpose of the Exchange Offer is to extend the maturity profile of our outstanding indebtedness and eliminate short to medium-term refinancing and related risks associated with our capital structure.",
+    "supports": "Aggressive liability-management deal",
+    "url": "https://www.sec.gov/Archives/edgar/data/798949/000079894919000034/unt-20190930.htm"
+   }
+  ],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": [
+   "Ran out of cash",
+   "Commodity price swing"
+  ]
+ },
+ "0000813781|2013-06-10": {
+  "checked": true,
+  "default_type": "Chapter 11",
+  "documents": [
+   {
+    "name": "8-K 2013-06-10",
+    "url": "https://www.sec.gov/Archives/edgar/data/813781/000119312513253602/d551809d8k.htm",
+    "what": "8-K filed 2013-06-10"
+   },
+   {
+    "name": "8-K 2013-06-10 press release (d551809dex992.htm)",
+    "url": "https://www.sec.gov/Archives/edgar/data/813781/000119312513253602/d551809dex992.htm",
+    "what": "press release filed with a 8-K on 2013-06-10"
+   },
+   {
+    "name": "8-K 2013-06-10 press release (d551809dex991.htm)",
+    "url": "https://www.sec.gov/Archives/edgar/data/813781/000119312513253602/d551809dex991.htm",
+    "what": "press release filed with a 8-K on 2013-06-10"
+   },
+   {
+    "name": "10-Q filed 2013-02-06",
+    "url": "https://www.sec.gov/Archives/edgar/data/813781/000081378113000010/fy2013-20121231q3.htm",
+    "what": "last 10-Q before the default"
+   },
+   {
+    "name": "10-K filed 2012-06-07",
+    "url": "https://www.sec.gov/Archives/edgar/data/813781/000119312512263450/d330401d10k.htm",
+    "what": "last 10-K before the default"
+   }
+  ],
+  "main_reason": "Ran out of cash",
+  "method": "key sentences from the filings (no AI)",
+  "method_version": 3,
+  "paragraph": "The Company’s liquidity needs arise primarily from the funding of working capital, and obligations on indebtedness and capital expenditures. Recently, our profitability has been impacted by unprecedented increases in our product costs — driven primarily by the market price of scrap lead in North America – as well as operational challenges in the U.S. and Europe which we have been unable to fully offset. The decrease is primarily due to lower third-party lead margins in the Americas, combined with higher commodity costs and manufacturing inefficiencies due to lower production and certain plant related operational issues in Europe and the Americas. The decline is primarily the result of higher spent battery costs coupled with lower LME based escalator pricing, higher commodity costs, and manufacturing inefficiencies.",
+  "quotes": [
+   {
+    "document": "10-Q filed 2013-02-06",
+    "page": 31,
+    "quote": "The Company’s liquidity needs arise primarily from the funding of working capital, and obligations on indebtedness and capital expenditures.",
+    "supports": "Ran out of cash",
+    "url": "https://www.sec.gov/Archives/edgar/data/813781/000081378113000010/fy2013-20121231q3.htm"
+   },
+   {
+    "document": "8-K 2013-06-10 press release (d551809dex991.htm)",
+    "page": 1,
+    "quote": "Recently, our profitability has been impacted by unprecedented increases in our product costs — driven primarily by the market price of scrap lead in North America – as well as operational challenges in the U.S. and Europe which we have been unable to fully offset.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/813781/000119312513253602/d551809dex991.htm"
+   },
+   {
+    "document": "8-K 2013-06-10 press release (d551809dex992.htm)",
+    "page": 1,
+    "quote": "The decrease is primarily due to lower third-party lead margins in the Americas, combined with higher commodity costs and manufacturing inefficiencies due to lower production and certain plant related operational issues in Europe and the Americas.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/813781/000119312513253602/d551809dex992.htm"
+   },
+   {
+    "document": "8-K 2013-06-10 press release (d551809dex992.htm)",
+    "page": 2,
+    "quote": "The decline is primarily the result of higher spent battery costs coupled with lower LME based escalator pricing, higher commodity costs, and manufacturing inefficiencies.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/813781/000119312513253602/d551809dex992.htm"
+   }
+  ],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": []
+ },
+ "0000816159|2023-10-24": {
+  "by_year": {
+   "2008-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 3.6,
+    "fiscal_year": "FY ending 2008-12-31",
+    "interest_coverage": 5.1
+   },
+   "2009-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 4.2,
+    "fiscal_year": "FY ending 2009-12-31",
+    "interest_coverage": 6.2,
+    "leverage": 0.9
+   },
+   "2010-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 5.8,
+    "fiscal_year": "FY ending 2010-12-31",
+    "interest_coverage": 7.7,
+    "leverage": 0.6
+   },
+   "2011-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 5.5,
+    "fiscal_year": "FY ending 2011-12-31",
+    "interest_coverage": 8.3,
+    "leverage": 1.6
+   },
+   "2012-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 10.9,
+    "fiscal_year": "FY ending 2012-12-31",
+    "interest_coverage": 12.2,
+    "leverage": 1.6
+   },
+   "2013-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 6.6,
+    "fiscal_year": "FY ending 2013-12-31",
+    "interest_coverage": 9.9,
+    "leverage": 2.6
+   },
+   "2014-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 6.6,
+    "fiscal_year": "FY ending 2014-12-31",
+    "interest_coverage": 12.1,
+    "leverage": 1.9
+   },
+   "2015-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 6.1,
+    "fiscal_year": "FY ending 2015-12-31",
+    "interest_coverage": 12.9,
+    "leverage": 2.2
+   },
+   "2016-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 6.0,
+    "fiscal_year": "FY ending 2016-12-31",
+    "interest_coverage": 8.9,
+    "leverage": 2.9
+   }
+  },
+  "checked": false,
+  "default_type": "",
+  "documents": [],
+  "error": "no 8-K, 10-K or 10-Q from around the default was found under this company's SEC record (companies that moved or renamed sometimes file under a new one)",
+  "figures": {},
+  "main_reason": "",
+  "method_version": 5,
+  "paragraph": "",
+  "quotes": [],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": []
+ },
+ "0000842294|2013-05-15": {
+  "by_year": {
+   "2009-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 9.1,
+    "fiscal_year": "FY ending 2009-12-31",
+    "interest_coverage": 9.1
+   },
+   "2010-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 11.8,
+    "fiscal_year": "FY ending 2010-12-31",
+    "interest_coverage": 11.8,
+    "leverage": 2.6
+   },
+   "2011-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -0.9,
+    "fiscal_year": "FY ending 2011-12-31",
+    "interest_coverage": -0.9,
+    "leverage": "n.m."
+   }
+  },
+  "checked": false,
+  "default_type": "",
+  "documents": [
+   {
+    "name": "6-K 2013-05-23",
+    "url": "https://www.sec.gov/Archives/edgar/data/842294/000091957413003669/d1385393_6-k.htm",
+    "what": "6-K filed 2013-05-23"
+   },
+   {
+    "name": "20-F filed 2012-03-30",
+    "url": "https://www.sec.gov/Archives/edgar/data/842294/000091957412002595/d1277626_20-f.htm",
+    "what": "last 10-K before the default"
+   }
+  ],
+  "figures": {
+   "ebitda_from": "operating income",
+   "fccr": -0.9,
+   "fiscal_year": "FY ending 2011-12-31",
+   "interest_coverage": -0.9,
+   "leverage": "n.m."
+  },
+  "main_reason": "",
+  "method": "key sentences from the filings (no AI)",
+  "method_version": 5,
+  "paragraph": "When the market value of a vessel declines, it reduces our ability to refinance the outstanding debt or obtain future financing.",
+  "quotes": [
+   {
+    "document": "20-F filed 2012-03-30",
+    "page": 47,
+    "quote": "When the market value of a vessel declines, it reduces our ability to refinance the outstanding debt or obtain future financing.",
+    "supports": "Couldn't refinance (maturity wall)",
+    "url": "https://www.sec.gov/Archives/edgar/data/842294/000091957412002595/d1277626_20-f.htm"
+   }
+  ],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": []
+ },
+ "0000874499|2020-11-13": {
+  "by_year": {
+   "2009-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2009-12-31"
+   },
+   "2010-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2010-12-31",
+    "leverage": 0.6
+   },
+   "2011-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2011-12-31",
+    "leverage": 0.0
+   },
+   "2012-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2012-12-31",
+    "leverage": 1.6
+   },
+   "2013-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -36.2,
+    "fiscal_year": "FY ending 2013-12-31",
+    "interest_coverage": 10.0,
+    "leverage": 1.7
+   },
+   "2014-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2014-12-31",
+    "leverage": 1.4
+   },
+   "2015-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -22.2,
+    "fiscal_year": "FY ending 2015-12-31",
+    "interest_coverage": 8.7,
+    "leverage": 2.1
+   },
+   "2016-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -9.9,
+    "fiscal_year": "FY ending 2016-12-31",
+    "interest_coverage": 1.5,
+    "leverage": 17.4
+   },
+   "2017-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -1.4,
+    "fiscal_year": "FY ending 2017-12-31",
+    "interest_coverage": 8.4,
+    "leverage": 2.3
+   },
+   "2018-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 0.1,
+    "fiscal_year": "FY ending 2018-12-31",
+    "interest_coverage": 6.5,
+    "leverage": 2.4
+   },
+   "2019-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 1.2,
+    "fiscal_year": "FY ending 2019-12-31",
+    "interest_coverage": 6.3,
+    "leverage": 2.3
+   },
+   "2020-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -1.1,
+    "fiscal_year": "FY ending 2020-12-31",
+    "interest_coverage": 2.0,
+    "leverage": 9.6
+   },
+   "2022-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 5.9,
+    "fiscal_year": "FY ending 2022-12-31",
+    "interest_coverage": 13.6,
+    "leverage": 0.9
+   },
+   "2023-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2023-12-31",
+    "leverage": 0.5
+   },
+   "2024-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 0.1,
+    "fiscal_year": "FY ending 2024-12-31",
+    "interest_coverage": 7.7,
+    "leverage": 1.5
+   },
+   "2025-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 6.9,
+    "fiscal_year": "FY ending 2025-12-31",
+    "interest_coverage": 16.7,
+    "leverage": 0.9
+   }
+  },
+  "checked": true,
+  "default_type": "Chapter 11 (pre-arranged)",
+  "documents": [
+   {
+    "name": "8-K 2020-11-16",
+    "url": "https://www.sec.gov/Archives/edgar/data/874499/000121390020037077/ea129804-8k_gulfport.htm",
+    "what": "8-K filed 2020-11-16"
+   },
+   {
+    "name": "8-K 2020-11-16 press release (ea129804ex99-1_gulfport.htm)",
+    "url": "https://www.sec.gov/Archives/edgar/data/874499/000121390020037077/ea129804ex99-1_gulfport.htm",
+    "what": "press release filed with a 8-K on 2020-11-16"
+   },
+   {
+    "name": "10-Q filed 2020-11-09",
+    "url": "https://www.sec.gov/Archives/edgar/data/874499/000162828020016083/gpor-20200930.htm",
+    "what": "last 10-Q before the default"
+   },
+   {
+    "name": "10-K filed 2020-02-27",
+    "url": "https://www.sec.gov/Archives/edgar/data/874499/000162828020002453/gpor-12312019x10k.htm",
+    "what": "last 10-K before the default"
+   }
+  ],
+  "figures": {
+   "ebitda_from": "operating income",
+   "fccr": 1.2,
+   "fiscal_year": "FY ending 2019-12-31",
+   "interest_coverage": 6.3,
+   "leverage": 2.3
+  },
+  "main_reason": "Ran out of cash",
+  "method": "key sentences from the filings (no AI)",
+  "method_version": 5,
+  "paragraph": "Considering the factors above, there is substantial doubt about the Company’s ability to maintain, repay, refinance or restructure its $ 2.1 billion of long-term debt. As a result of these uncertainties and other factors, management has concluded that there is substantial doubt about the Company's ability to continue as a going concern over the next twelve months from the issuance of these financial statements. Due to the decreased demand for oil and natural gas as a result of the COVID-19 pandemic and other factors and the accompanying decrease in commodity prices, there is substantial doubt our ability to maintain, repay, refinance or restructure our $2.1 billion of long-term debt. Considering the decreased demand for oil and natural gas products as a result of the COVID-19 pandemic and the accompanying decrease in commodity prices, there is substantial doubt about the Company’s ability to maintain, repay, refinance or restructure its $2.1 billion of long-term debt.",
+  "quotes": [
+   {
+    "document": "10-Q filed 2020-11-09",
+    "page": 15,
+    "quote": "Considering the factors above, there is substantial doubt about the Company’s ability to maintain, repay, refinance or restructure its $ 2.1 billion of long-term debt.",
+    "supports": "Couldn't refinance (maturity wall)",
+    "url": "https://www.sec.gov/Archives/edgar/data/874499/000162828020016083/gpor-20200930.htm"
+   },
+   {
+    "document": "10-Q filed 2020-11-09",
+    "page": 16,
+    "quote": "As a result of these uncertainties and other factors, management has concluded that there is substantial doubt about the Company's ability to continue as a going concern over the next twelve months from the issuance of these financial statements.",
+    "supports": "Ran out of cash",
+    "url": "https://www.sec.gov/Archives/edgar/data/874499/000162828020016083/gpor-20200930.htm"
+   },
+   {
+    "document": "10-Q filed 2020-11-09",
+    "page": 66,
+    "quote": "Due to the decreased demand for oil and natural gas as a result of the COVID-19 pandemic and other factors and the accompanying decrease in commodity prices, there is substantial doubt our ability to maintain, repay, refinance or restructure our $2.1 billion of long-term debt.",
+    "supports": "Outside shock (e.g. COVID)",
+    "url": "https://www.sec.gov/Archives/edgar/data/874499/000162828020016083/gpor-20200930.htm"
+   },
+   {
+    "document": "10-Q filed 2020-11-09",
+    "page": 76,
+    "quote": "Considering the decreased demand for oil and natural gas products as a result of the COVID-19 pandemic and the accompanying decrease in commodity prices, there is substantial doubt about the Company’s ability to maintain, repay, refinance or restructure its $2.1 billion of long-term debt.",
+    "supports": "Outside shock (e.g. COVID)",
+    "url": "https://www.sec.gov/Archives/edgar/data/874499/000162828020016083/gpor-20200930.htm"
+   }
+  ],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": [
+   "Outside shock (e.g. COVID)",
+   "Couldn't refinance (maturity wall)"
+  ]
+ },
+ "0000895126|2020-06-28": {
+  "checked": true,
+  "default_type": "Chapter 11 (pre-arranged)",
+  "documents": [
+   {
+    "name": "8-K 2020-06-29",
+    "url": "https://www.sec.gov/Archives/edgar/data/895126/000110465920077745/tm2023599-1_8k.htm",
+    "what": "8-K filed 2020-06-29"
+   },
+   {
+    "name": "8-K 2020-06-29 press release (tm2023599d1_ex99-1.htm)",
+    "url": "https://www.sec.gov/Archives/edgar/data/895126/000110465920077745/tm2023599d1_ex99-1.htm",
+    "what": "press release filed with a 8-K on 2020-06-29"
+   },
+   {
+    "name": "10-Q filed 2020-05-11",
+    "url": "https://www.sec.gov/Archives/edgar/data/895126/000089512620000115/chk-2020033110q.htm",
+    "what": "last 10-Q before the default"
+   },
+   {
+    "name": "10-K filed 2020-02-27",
+    "url": "https://www.sec.gov/Archives/edgar/data/895126/000089512620000061/chk-2019123110k.htm",
+    "what": "last 10-K before the default"
+   }
+  ],
+  "main_reason": "Commodity price swing",
+  "method": "key sentences from the filings (no AI)",
+  "method_version": 3,
+  "paragraph": "As a result of these uncertainties and the likelihood of a restructuring or reorganization, management has concluded that there is substantial doubt about the Company’s ability to continue as a going concern. Impairments During the Current Quarter, the decrease in demand for crude oil primarily due to COVID-19 and sharp decline in commodity prices related to the combined impact of falling demand and recent increases in production from OPEC+ resulted in decreases in current and expected long-term crude oil and NGL sale prices. The financing package will provide Chesapeake the capital necessary to fund its operations during the Court-supervised Chapter 11 reorganization proceedings. The RSA contemplates that the Company will implement the Restructuring through the Chapter 11 Cases (as defined below) pursuant to a consensual plan of reorganization (the “Plan”) and the various related transactions set forth in or contemplated by the RSA and the Restructuring Term Sheet.",
+  "quotes": [
+   {
+    "document": "10-Q filed 2020-05-11",
+    "page": 20,
+    "quote": "As a result of these uncertainties and the likelihood of a restructuring or reorganization, management has concluded that there is substantial doubt about the Company’s ability to continue as a going concern.",
+    "supports": "Ran out of cash",
+    "url": "https://www.sec.gov/Archives/edgar/data/895126/000089512620000115/chk-2020033110q.htm"
+   },
+   {
+    "document": "10-Q filed 2020-05-11",
+    "page": 39,
+    "quote": "Impairments During the Current Quarter, the decrease in demand for crude oil primarily due to COVID-19 and sharp decline in commodity prices related to the combined impact of falling demand and recent increases in production from OPEC+ resulted in decreases in current and expected long-term crude oil and NGL sale prices.",
+    "supports": "Commodity price swing",
+    "url": "https://www.sec.gov/Archives/edgar/data/895126/000089512620000115/chk-2020033110q.htm"
+   },
+   {
+    "document": "8-K 2020-06-29 press release (tm2023599d1_ex99-1.htm)",
+    "page": 1,
+    "quote": "The financing package will provide Chesapeake the capital necessary to fund its operations during the Court-supervised Chapter 11 reorganization proceedings.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/895126/000110465920077745/tm2023599d1_ex99-1.htm"
+   },
+   {
+    "document": "8-K 2020-06-29",
+    "page": 2,
+    "quote": "The RSA contemplates that the Company will implement the Restructuring through the Chapter 11 Cases (as defined below) pursuant to a consensual plan of reorganization (the “Plan”) and the various related transactions set forth in or contemplated by the RSA and the Restructuring Term Sheet.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/895126/000110465920077745/tm2023599-1_8k.htm"
+   }
+  ],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": [
+   "Outside shock (e.g. COVID)",
+   "Ran out of cash"
+  ]
+ },
+ "0000895419|2025-06-30": {
+  "checked": true,
+  "default_type": "Chapter 7 (liquidation)",
+  "documents": [
+   {
+    "name": "8-K 2025-07-01",
+    "url": "https://www.sec.gov/Archives/edgar/data/895419/000119312525153145/d755867d8k.htm",
+    "what": "8-K filed 2025-07-01"
+   },
+   {
+    "name": "8-K 2025-07-01 press release (d755867dex991.htm)",
+    "url": "https://www.sec.gov/Archives/edgar/data/895419/000119312525153145/d755867dex991.htm",
+    "what": "press release filed with a 8-K on 2025-07-01"
+   },
+   {
+    "name": "8-K 2025-07-01 press release (d755867dex992.htm)",
+    "url": "https://www.sec.gov/Archives/edgar/data/895419/000119312525153145/d755867dex992.htm",
+    "what": "press release filed with a 8-K on 2025-07-01"
+   },
+   {
+    "name": "10-Q filed 2025-05-09",
+    "url": "https://www.sec.gov/Archives/edgar/data/895419/000089541925000071/wolf-20250330.htm",
+    "what": "last 10-Q before the default"
+   },
+   {
+    "name": "10-K filed 2024-08-22",
+    "url": "https://www.sec.gov/Archives/edgar/data/895419/000089541924000062/wolf-20240630.htm",
+    "what": "last 10-K before the default"
+   }
+  ],
+  "main_reason": "Ran out of cash",
+  "method": "key sentences from the filings (no AI)",
+  "method_version": 3,
+  "paragraph": "substantial doubt about Wolfspeed's ability to continue as a going concern; and other factors discussed in Wolfspeed's filings with the Securities and Exchange Commission (the “SEC”), including Wolfspeed's report on Form 10-K for the fiscal year ended June 30, 2024, and subsequent reports filed with the SEC. KEY EVENTS LEADING TO COMMENCEMENT OF CHAPTER 11 CASES Challenges Facing Debtors' Business Formation of Special Committee and Special Committee Investigation Prepetition Restructuring Efforts Restructuring Support Agreement and Plan V. Through the Plan, the Company intends to substantially de-lever its capital structure on the terms set forth in the RSA through a prepackaged chapter 11 bankruptcy case (the “Restructuring”). On June 27, 2025, prior to commencing the Chapter 11 Cases, the Company commenced solicitation for approval of the Plan by eligible claimholders by transmitting its disclosure statement (the “Disclosure Statement”) and related solicitation materials and anticipates completing solicitation during the Chapter 11 Cases.",
+  "quotes": [
+   {
+    "document": "8-K 2025-07-01 press release (d755867dex992.htm)",
+    "page": 4,
+    "quote": "substantial doubt about Wolfspeed's ability to continue as a going concern; and other factors discussed in Wolfspeed's filings with the Securities and Exchange Commission (the “SEC”), including Wolfspeed's report on Form 10-K for the fiscal year ended June 30, 2024, and subsequent reports filed with the SEC.",
+    "supports": "Ran out of cash",
+    "url": "https://www.sec.gov/Archives/edgar/data/895419/000119312525153145/d755867dex992.htm"
+   },
+   {
+    "document": "8-K 2025-07-01 press release (d755867dex991.htm)",
+    "page": 7,
+    "quote": "KEY EVENTS LEADING TO COMMENCEMENT OF CHAPTER 11 CASES Challenges Facing Debtors' Business Formation of Special Committee and Special Committee Investigation Prepetition Restructuring Efforts Restructuring Support Agreement and Plan V.",
+    "supports": "Fraud or accounting",
+    "url": "https://www.sec.gov/Archives/edgar/data/895419/000119312525153145/d755867dex991.htm"
+   },
+   {
+    "document": "8-K 2025-07-01",
+    "page": 2,
+    "quote": "Through the Plan, the Company intends to substantially de-lever its capital structure on the terms set forth in the RSA through a prepackaged chapter 11 bankruptcy case (the “Restructuring”).",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/895419/000119312525153145/d755867d8k.htm"
+   },
+   {
+    "document": "8-K 2025-07-01",
+    "page": 2,
+    "quote": "On June 27, 2025, prior to commencing the Chapter 11 Cases, the Company commenced solicitation for approval of the Plan by eligible claimholders by transmitting its disclosure statement (the “Disclosure Statement”) and related solicitation materials and anticipates completing solicitation during the Chapter 11 Cases.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/895419/000119312525153145/d755867d8k.htm"
+   }
+  ],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": [
+   "Couldn't refinance (maturity wall)"
+  ]
+ },
+ "0000906326|2013-08-14": {
+  "by_year": {},
+  "checked": false,
+  "default_type": "",
+  "documents": [],
+  "error": "no 8-K, 10-K or 10-Q from around the default was found under this company's SEC record (companies that moved or renamed sometimes file under a new one)",
+  "figures": {},
+  "main_reason": "",
+  "method_version": 5,
+  "paragraph": "",
+  "quotes": [],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": []
+ },
+ "0000921549|2010-06-21": {
+  "by_year": {},
+  "checked": true,
+  "default_type": "Missed interest payment",
+  "documents": [
+   {
+    "name": "8-K 2010-06-17",
+    "url": "https://www.sec.gov/Archives/edgar/data/921549/000095012310058804/h73911e8vk.htm",
+    "what": "8-K filed 2010-06-17"
+   },
+   {
+    "name": "10-Q filed 2010-05-10",
+    "url": "https://www.sec.gov/Archives/edgar/data/921549/000095012310046705/h72822e10vq.htm",
+    "what": "last 10-Q before the default"
+   },
+   {
+    "name": "10-K filed 2010-03-16",
+    "url": "https://www.sec.gov/Archives/edgar/data/921549/000095012310025299/h70103e10vk.htm",
+    "what": "last 10-K before the default"
+   }
+  ],
+  "figures": {},
+  "main_reason": "Ran out of cash",
+  "method": "key sentences from the filings (no AI)",
+  "method_version": 5,
+  "paragraph": "Trico Shipping has entered into a Forbearance Agreement with the lenders under the Trico Shipping Working Capital Facility, pursuant to which the lenders have agreed not to accelerate the outstanding indebtedness thereunder or exercise any rights and remedies with regard to the guaranties or the collateral relating thereto so long as, and subject to certain other conditions, the 8.125% Notes have not been accelerated. However, unless and until the Working Capital Forbearance is executed, if the 8.125% Notes are accelerated, then the lenders under the Trico Shipping Working Capital Facility have the ability to accelerate the outstanding indebtedness under the Trico Shipping Working Capital Facility. During the Forbearance Period, the existing grace period for late interest payments on the notes will be reduced from 30 days to 5 days. During the Forbearance Period, Trico Shipping, the Subsidiary Guarantors and Trico Supply AS will be subject to a monthly minimum liquidity covenant and Trico Supply AS will be subject to an EBITDA (preceding twelve-months) covenant.",
+  "quotes": [
+   {
+    "document": "8-K 2010-06-17",
+    "page": 3,
+    "quote": "Trico Shipping has entered into a Forbearance Agreement with the lenders under the Trico Shipping Working Capital Facility, pursuant to which the lenders have agreed not to accelerate the outstanding indebtedness thereunder or exercise any rights and remedies with regard to the guaranties or the collateral relating thereto so long as, and subject to certain other conditions, the 8.125% Notes have not been accelerated.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/921549/000095012310058804/h73911e8vk.htm"
+   },
+   {
+    "document": "8-K 2010-06-17",
+    "page": 3,
+    "quote": "However, unless and until the Working Capital Forbearance is executed, if the 8.125% Notes are accelerated, then the lenders under the Trico Shipping Working Capital Facility have the ability to accelerate the outstanding indebtedness under the Trico Shipping Working Capital Facility.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/921549/000095012310058804/h73911e8vk.htm"
+   },
+   {
+    "document": "8-K 2010-06-17",
+    "page": 4,
+    "quote": "During the Forbearance Period, the existing grace period for late interest payments on the notes will be reduced from 30 days to 5 days.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/921549/000095012310058804/h73911e8vk.htm"
+   },
+   {
+    "document": "8-K 2010-06-17",
+    "page": 4,
+    "quote": "During the Forbearance Period, Trico Shipping, the Subsidiary Guarantors and Trico Supply AS will be subject to a monthly minimum liquidity covenant and Trico Supply AS will be subject to an EBITDA (preceding twelve-months) covenant.",
+    "supports": "Ran out of cash",
+    "url": "https://www.sec.gov/Archives/edgar/data/921549/000095012310058804/h73911e8vk.htm"
+   }
+  ],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": [
+   "Couldn't refinance (maturity wall)"
+  ]
+ },
+ "0000946842|2011-04-01": {
+  "by_year": {},
+  "checked": true,
+  "default_type": "Chapter 11",
+  "documents": [
+   {
+    "name": "8-K 2011-04-07",
+    "url": "https://www.sec.gov/Archives/edgar/data/946842/000089968111000129/ambassadors-8k_040711.htm",
+    "what": "8-K filed 2011-04-07"
+   },
+   {
+    "name": "8-K 2011-04-07 press release (ambassadors-ex991_040711.htm)",
+    "url": "https://www.sec.gov/Archives/edgar/data/946842/000089968111000129/ambassadors-ex991_040711.htm",
+    "what": "press release filed with a 8-K on 2011-04-07"
+   },
+   {
+    "name": "8-K 2011-04-07 press release (ambassadors-ex992_040711.htm)",
+    "url": "https://www.sec.gov/Archives/edgar/data/946842/000089968111000129/ambassadors-ex992_040711.htm",
+    "what": "press release filed with a 8-K on 2011-04-07"
+   },
+   {
+    "name": "10-Q filed 2010-11-15",
+    "url": "https://www.sec.gov/Archives/edgar/data/946842/000095012310105581/c07981e10vq.htm",
+    "what": "last 10-Q before the default"
+   },
+   {
+    "name": "10-K filed 2010-03-31",
+    "url": "https://www.sec.gov/Archives/edgar/data/946842/000095012310030723/a54938e10vk.htm",
+    "what": "last 10-K before the default"
+   }
+  ],
+  "figures": {},
+  "main_reason": "Couldn't refinance (maturity wall)",
+  "method": "key sentences from the filings (no AI)",
+  "method_version": 5,
+  "paragraph": "Liquidity and Capital Resources Due to the global downturn in the economy and other factors, we have restructured our long term indebtedness, restructured our operations, and obtained additional sources of financing. The decrease in other expense is primarily attributed to a $0.6 million reduction in interest expense attributable to the 2009 Exchange Offer, whereby we reduced our outstanding indebtedness under the Convertible Notes, offset by an increase in interest expense related to borrowings under the Credit Facility. The filing of the Chapter 11 Case described in Item 1.03 above constituted an event of default under the terms of the Company’s 2010 Credit Agreement. Subsidiaries would be stayed as a result of the filing of the Chapter 11 Case, but any efforts to enforce such obligations against the Company’s foreign subsidiaries would not be stayed.",
+  "quotes": [
+   {
+    "document": "10-K filed 2010-03-31",
+    "page": 29,
+    "quote": "Liquidity and Capital Resources Due to the global downturn in the economy and other factors, we have restructured our long term indebtedness, restructured our operations, and obtained additional sources of financing.",
+    "supports": "Ran out of cash",
+    "url": "https://www.sec.gov/Archives/edgar/data/946842/000095012310030723/a54938e10vk.htm"
+   },
+   {
+    "document": "10-Q filed 2010-11-15",
+    "page": 20,
+    "quote": "The decrease in other expense is primarily attributed to a $0.6 million reduction in interest expense attributable to the 2009 Exchange Offer, whereby we reduced our outstanding indebtedness under the Convertible Notes, offset by an increase in interest expense related to borrowings under the Credit Facility.",
+    "supports": "Aggressive liability-management deal",
+    "url": "https://www.sec.gov/Archives/edgar/data/946842/000095012310105581/c07981e10vq.htm"
+   },
+   {
+    "document": "8-K 2011-04-07",
+    "page": 4,
+    "quote": "The filing of the Chapter 11 Case described in Item 1.03 above constituted an event of default under the terms of the Company’s 2010 Credit Agreement.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/946842/000089968111000129/ambassadors-8k_040711.htm"
+   },
+   {
+    "document": "8-K 2011-04-07",
+    "page": 4,
+    "quote": "Subsidiaries would be stayed as a result of the filing of the Chapter 11 Case, but any efforts to enforce such obligations against the Company’s foreign subsidiaries would not be stayed.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/946842/000089968111000129/ambassadors-8k_040711.htm"
+   }
+  ],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": [
+   "Ran out of cash"
+  ]
+ },
+ "0001039184|2011-11-15": {
+  "by_year": {},
+  "checked": true,
+  "default_type": "Chapter 7 (liquidation)",
+  "documents": [
+   {
+    "name": "8-K 2011-11-16",
+    "url": "https://www.sec.gov/Archives/edgar/data/1039184/000119312511313979/d257223d8k.htm",
+    "what": "8-K filed 2011-11-16"
+   },
+   {
+    "name": "8-K 2011-11-16 press release (d257223dex991.htm)",
+    "url": "https://www.sec.gov/Archives/edgar/data/1039184/000119312511313979/d257223dex991.htm",
+    "what": "press release filed with a 8-K on 2011-11-16"
+   },
+   {
+    "name": "8-K 2011-11-22 press release (d259934dex991.htm)",
+    "url": "https://www.sec.gov/Archives/edgar/data/1039184/000119312511319279/d259934dex991.htm",
+    "what": "press release filed with a 8-K on 2011-11-22"
+   },
+   {
+    "name": "10-Q filed 2011-08-15",
+    "url": "https://www.sec.gov/Archives/edgar/data/1039184/000119312511222639/d10q.htm",
+    "what": "last 10-Q before the default"
+   },
+   {
+    "name": "10-K filed 2011-03-31",
+    "url": "https://www.sec.gov/Archives/edgar/data/1039184/000119312511085037/d10k.htm",
+    "what": "last 10-K before the default"
+   }
+  ],
+  "figures": {},
+  "main_reason": "Couldn't refinance (maturity wall)",
+  "method": "key sentences from the filings (no AI)",
+  "method_version": 5,
+  "paragraph": "This represented a decrease of $0.9 million, which resulted primarily from an increase in accounts receivable of $1.4 million as a result of an increase in revenue combined with lower write-offs and recoveries in 2010. Salaries, wages, and benefits decreased by $0.6 million or 7.1% primarily due to reductions in force in 2010 and less driver payroll as a result of a shift from company employed drivers to purchased transportation. This decrease of $18.2 million resulted primarily from higher cash outflows as a result of higher fuel costs due to an increase in market prices and dry-docking costs of approximately $6.9 million for the Company's two ro/ro and one TBC vessels that underwent required regulatory dry-docking in 2011. The Company believes that any efforts to enforce the payment or other obligations under these instruments are stayed as a result of the Bankruptcy Filing.",
+  "quotes": [
+   {
+    "document": "10-K filed 2011-03-31",
+    "page": 26,
+    "quote": "This represented a decrease of $0.9 million, which resulted primarily from an increase in accounts receivable of $1.4 million as a result of an increase in revenue combined with lower write-offs and recoveries in 2010.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1039184/000119312511085037/d10k.htm"
+   },
+   {
+    "document": "10-Q filed 2011-08-15",
+    "page": 15,
+    "quote": "Salaries, wages, and benefits decreased by $0.6 million or 7.1% primarily due to reductions in force in 2010 and less driver payroll as a result of a shift from company employed drivers to purchased transportation.",
+    "supports": "High costs vs. competitors (labor, pensions)",
+    "url": "https://www.sec.gov/Archives/edgar/data/1039184/000119312511222639/d10q.htm"
+   },
+   {
+    "document": "10-Q filed 2011-08-15",
+    "page": 15,
+    "quote": "This decrease of $18.2 million resulted primarily from higher cash outflows as a result of higher fuel costs due to an increase in market prices and dry-docking costs of approximately $6.9 million for the Company's two ro/ro and one TBC vessels that underwent required regulatory dry-docking in 2011.",
+    "supports": "Litigation or regulation",
+    "url": "https://www.sec.gov/Archives/edgar/data/1039184/000119312511222639/d10q.htm"
+   },
+   {
+    "document": "8-K 2011-11-16",
+    "page": 2,
+    "quote": "The Company believes that any efforts to enforce the payment or other obligations under these instruments are stayed as a result of the Bankruptcy Filing.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1039184/000119312511313979/d257223d8k.htm"
+   }
+  ],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": [
+   "Ran out of cash",
+   "Too much debt / LBO"
+  ]
+ },
+ "0001044299|2012-05-31": {
+  "by_year": {},
+  "checked": false,
+  "default_type": "",
+  "documents": [],
+  "error": "no 8-K, 10-K or 10-Q from around the default was found under this company's SEC record (companies that moved or renamed sometimes file under a new one)",
+  "figures": {},
+  "main_reason": "",
+  "method_version": 5,
+  "paragraph": "",
+  "quotes": [],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": []
+ },
+ "0001047716|2020-05-26": {
+  "by_year": {},
+  "checked": false,
+  "default_type": "Chapter 11",
+  "documents": [
+   {
+    "name": "6-K 2020-05-26",
+    "url": "https://www.sec.gov/Archives/edgar/data/1047716/000121390020013387/ea122318-6k_latamairlines.htm",
+    "what": "6-K filed 2020-05-26"
+   },
+   {
+    "name": "6-K 2020-05-28 press release (ea122412ex99-1_latam.htm)",
+    "url": "https://www.sec.gov/Archives/edgar/data/1047716/000121390020013562/ea122412ex99-1_latam.htm",
+    "what": "press release filed with a 6-K on 2020-05-28"
+   },
+   {
+    "name": "6-K 2020-05-26 press release (ea122318ex99-1_latamairlines.htm)",
+    "url": "https://www.sec.gov/Archives/edgar/data/1047716/000121390020013387/ea122318ex99-1_latamairlines.htm",
+    "what": "press release filed with a 6-K on 2020-05-26"
+   },
+   {
+    "name": "20-F filed 2020-03-19",
+    "url": "https://www.sec.gov/Archives/edgar/data/1047716/000121390020006807/f20f2019_latamairlines.htm",
+    "what": "last 10-K before the default"
+   }
+  ],
+  "figures": {},
+  "main_reason": "",
+  "method": "key sentences from the filings (no AI)",
+  "method_version": 5,
+  "paragraph": "",
+  "quotes": [],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": []
+ },
+ "0001062781|2016-05-31": {
+  "by_year": {
+   "2011-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -1.1,
+    "fiscal_year": "FY ending 2011-12-31",
+    "interest_coverage": 1.7
+   },
+   "2012-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -0.5,
+    "fiscal_year": "FY ending 2012-12-31",
+    "interest_coverage": 1.0,
+    "leverage": 12.6
+   },
+   "2013-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -1.6,
+    "fiscal_year": "FY ending 2013-12-31",
+    "interest_coverage": 2.3,
+    "leverage": 6.4
+   },
+   "2014-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -0.2,
+    "fiscal_year": "FY ending 2014-12-31",
+    "interest_coverage": 1.4,
+    "leverage": 9.2
+   },
+   "2015-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 1.0,
+    "fiscal_year": "FY ending 2015-12-31",
+    "interest_coverage": 1.6,
+    "leverage": 7.9
+   }
+  },
+  "checked": true,
+  "default_type": "",
+  "documents": [
+   {
+    "name": "6-K 2016-05-13",
+    "url": "https://www.sec.gov/Archives/edgar/data/1062781/000117184316010028/f6k_051216.htm",
+    "what": "6-K filed 2016-05-13"
+   },
+   {
+    "name": "20-F filed 2016-04-18",
+    "url": "https://www.sec.gov/Archives/edgar/data/1062781/000091957416012502/d7119984_20-f.htm",
+    "what": "last 10-K before the default"
+   }
+  ],
+  "figures": {
+   "ebitda_from": "operating income",
+   "fccr": 1.0,
+   "fiscal_year": "FY ending 2015-12-31",
+   "interest_coverage": 1.6,
+   "leverage": 7.9
+  },
+  "main_reason": "Ran out of cash",
+  "method": "key sentences from the filings (no AI)",
+  "method_version": 5,
+  "paragraph": "We are currently in negotiations with our lenders to obtain debt maturity extensions or restructuring of our debt agreements, including the Notes and our credit facilities and loan agreements, as well as extensions on the current forbearance agreements and waivers. We cannot guarantee that we will be able to obtain our lenders' consent to extend the current forbearance agreements and waivers or that our efforts to extend the maturity of or restructure our debt agreements will be successful. Under this standstill agreement, IFC agreed until the Forbearance Termination Date (as defined below) to forbear from exercising any of its rights, powers and remedies against the Borrowers and UABL as guarantor of the IFC $35.0 Million Loan with respect to the Event of Default that occurred under the IFC $35.0 Million Loan as a result of the Company's failure to make a payment under the 2021 Notes. Under this standstill agreement, OFID agreed until the Forbearance Termination Date (as defined below) to forbear from exercising any of its rights, powers and remedies against the Borrowers and the Company and UABL as guarantors of the OFID $10.0 Million Loan with respect to the Event of Default that occurred under the OFID $10.0 Million Loan as a result of the Company's failure to make a payment under the 2021 Notes.",
+  "quotes": [
+   {
+    "document": "20-F filed 2016-04-18",
+    "page": 23,
+    "quote": "We are currently in negotiations with our lenders to obtain debt maturity extensions or restructuring of our debt agreements, including the Notes and our credit facilities and loan agreements, as well as extensions on the current forbearance agreements and waivers.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1062781/000091957416012502/d7119984_20-f.htm"
+   },
+   {
+    "document": "20-F filed 2016-04-18",
+    "page": 23,
+    "quote": "We cannot guarantee that we will be able to obtain our lenders' consent to extend the current forbearance agreements and waivers or that our efforts to extend the maturity of or restructure our debt agreements will be successful.",
+    "supports": "Couldn't refinance (maturity wall)",
+    "url": "https://www.sec.gov/Archives/edgar/data/1062781/000091957416012502/d7119984_20-f.htm"
+   },
+   {
+    "document": "20-F filed 2016-04-18",
+    "page": 123,
+    "quote": "Under this standstill agreement, IFC agreed until the Forbearance Termination Date (as defined below) to forbear from exercising any of its rights, powers and remedies against the Borrowers and UABL as guarantor of the IFC $35.0 Million Loan with respect to the Event of Default that occurred under the IFC $35.0 Million Loan as a result of the Company's failure to make a payment under the 2021 Notes.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1062781/000091957416012502/d7119984_20-f.htm"
+   },
+   {
+    "document": "20-F filed 2016-04-18",
+    "page": 126,
+    "quote": "Under this standstill agreement, OFID agreed until the Forbearance Termination Date (as defined below) to forbear from exercising any of its rights, powers and remedies against the Borrowers and the Company and UABL as guarantors of the OFID $10.0 Million Loan with respect to the Event of Default that occurred under the OFID $10.0 Million Loan as a result of the Company's failure to make a payment under the 2021 Notes.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1062781/000091957416012502/d7119984_20-f.htm"
+   }
+  ],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": [
+   "Couldn't refinance (maturity wall)"
+  ]
+ },
+ "0001131227|2020-04-01": {
+  "by_year": {
+   "2008-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2008-12-31"
+   },
+   "2009-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 8.7,
+    "fiscal_year": "FY ending 2009-12-31",
+    "interest_coverage": 9.3,
+    "leverage": 3.8
+   },
+   "2010-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 3.0,
+    "fiscal_year": "FY ending 2010-12-31",
+    "interest_coverage": 3.4,
+    "leverage": 4.0
+   },
+   "2011-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 1.8,
+    "fiscal_year": "FY ending 2011-12-31",
+    "interest_coverage": 2.3,
+    "leverage": 5.6
+   },
+   "2012-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 3.3,
+    "fiscal_year": "FY ending 2012-12-31",
+    "interest_coverage": 3.6,
+    "leverage": 5.2
+   },
+   "2013-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 3.2,
+    "fiscal_year": "FY ending 2013-12-31",
+    "interest_coverage": 4.8,
+    "leverage": 4.7
+   },
+   "2014-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 6.0,
+    "fiscal_year": "FY ending 2014-12-31",
+    "interest_coverage": 7.8,
+    "leverage": 4.5
+   },
+   "2015-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 3.5,
+    "fiscal_year": "FY ending 2015-12-31",
+    "interest_coverage": 5.7,
+    "leverage": 4.7
+   },
+   "2016-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 0.2,
+    "fiscal_year": "FY ending 2016-12-31",
+    "interest_coverage": 0.6,
+    "leverage": 37.6
+   },
+   "2017-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 0.2,
+    "fiscal_year": "FY ending 2017-12-31",
+    "interest_coverage": 0.2,
+    "leverage": "n.m."
+   },
+   "2018-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 0.1,
+    "fiscal_year": "FY ending 2018-12-31",
+    "interest_coverage": 0.2,
+    "leverage": "n.m."
+   },
+   "2019-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -0.1,
+    "fiscal_year": "FY ending 2019-12-31",
+    "interest_coverage": -0.1,
+    "leverage": "n.m."
+   }
+  },
+  "checked": true,
+  "default_type": "Chapter 11 (pre-arranged)",
+  "documents": [
+   {
+    "name": "8-K 2020-05-22",
+    "url": "https://www.sec.gov/Archives/edgar/data/1131227/000119312520150309/d909640d8k.htm",
+    "what": "8-K filed 2020-05-22"
+   },
+   {
+    "name": "8-K 2020-05-19 press release (d921788dex991.htm)",
+    "url": "https://www.sec.gov/Archives/edgar/data/1131227/000119312520146048/d921788dex991.htm",
+    "what": "press release filed with a 8-K on 2020-05-19"
+   },
+   {
+    "name": "8-K 2020-05-22 press release (d909640dex991.htm)",
+    "url": "https://www.sec.gov/Archives/edgar/data/1131227/000119312520150309/d909640dex991.htm",
+    "what": "press release filed with a 8-K on 2020-05-22"
+   },
+   {
+    "name": "10-Q filed 2019-11-12",
+    "url": "https://www.sec.gov/Archives/edgar/data/1131227/000113122719000064/q10-q09302019.htm",
+    "what": "last 10-Q before the default"
+   },
+   {
+    "name": "10-K filed 2019-02-28",
+    "url": "https://www.sec.gov/Archives/edgar/data/1131227/000113122719000015/hos10k12312018.htm",
+    "what": "last 10-K before the default"
+   }
+  ],
+  "figures": {
+   "ebitda_from": "operating income",
+   "fccr": -0.1,
+   "fiscal_year": "FY ending 2019-12-31",
+   "interest_coverage": -0.1,
+   "leverage": "n.m."
+  },
+  "main_reason": "Commodity price swing",
+  "method": "key sentences from the filings (no AI)",
+  "method_version": 5,
+  "paragraph": "During the second quarter of 2016, we identified indicators of impairment relating to our vessels as a result of operating losses occurring for the first time in the our history due to the rapid decline in market conditions. As previously announced, pursuant to a restructuring support agreement, the Company has the support of secured lenders holding approximately 83% of the Company's aggregate secured indebtedness and unsecured noteholders holding approximately 79% of the Company's aggregate unsecured notes outstanding for the Plan. Proposed Joint Prepackaged Chapter 11 Plan of Reorganization As previously disclosed, effective April 13, 2020, Hornbeck Offshore Services, Inc. Based on the currently contemplated Plan, the Company expects that stockholders will receive no recovery at the end of the Chapter 11 Cases, consistent with legal priorities.",
+  "quotes": [
+   {
+    "document": "10-Q filed 2019-11-12",
+    "page": 24,
+    "quote": "During the second quarter of 2016, we identified indicators of impairment relating to our vessels as a result of operating losses occurring for the first time in the our history due to the rapid decline in market conditions.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1131227/000113122719000064/q10-q09302019.htm"
+   },
+   {
+    "document": "8-K 2020-05-19 press release (d921788dex991.htm)",
+    "page": 1,
+    "quote": "As previously announced, pursuant to a restructuring support agreement, the Company has the support of secured lenders holding approximately 83% of the Company's aggregate secured indebtedness and unsecured noteholders holding approximately 79% of the Company's aggregate unsecured notes outstanding for the Plan.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1131227/000119312520146048/d921788dex991.htm"
+   },
+   {
+    "document": "8-K 2020-05-22",
+    "page": 2,
+    "quote": "Proposed Joint Prepackaged Chapter 11 Plan of Reorganization As previously disclosed, effective April 13, 2020, Hornbeck Offshore Services, Inc.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1131227/000119312520150309/d909640d8k.htm"
+   },
+   {
+    "document": "8-K 2020-05-22",
+    "page": 5,
+    "quote": "Based on the currently contemplated Plan, the Company expects that stockholders will receive no recovery at the end of the Chapter 11 Cases, consistent with legal priorities.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1131227/000119312520150309/d909640d8k.htm"
+   }
+  ],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": [
+   "Ran out of cash"
+  ]
+ },
+ "0001159154|2010-01-05": {
+  "by_year": {
+   "2009-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -3.6,
+    "fiscal_year": "FY ending 2009-12-31",
+    "interest_coverage": -3.8
+   },
+   "2010-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -1.9,
+    "fiscal_year": "FY ending 2010-12-31",
+    "interest_coverage": -2.3,
+    "leverage": 7.4
+   },
+   "2011-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -1.3,
+    "fiscal_year": "FY ending 2011-12-31",
+    "interest_coverage": -2.1,
+    "leverage": 8.3
+   },
+   "2012-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 2.9,
+    "fiscal_year": "FY ending 2012-12-31",
+    "interest_coverage": 3.2,
+    "leverage": 5.3
+   },
+   "2013-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -1.0,
+    "fiscal_year": "FY ending 2013-12-31",
+    "interest_coverage": 3.2,
+    "leverage": 6.0
+   },
+   "2014-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -1.8,
+    "fiscal_year": "FY ending 2014-12-31",
+    "interest_coverage": 3.0,
+    "leverage": 6.5
+   },
+   "2015-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -1.6,
+    "fiscal_year": "FY ending 2015-12-31",
+    "interest_coverage": 2.3,
+    "leverage": 8.9
+   }
+  },
+  "checked": true,
+  "default_type": "",
+  "documents": [
+   {
+    "name": "8-K 2010-03-01",
+    "url": "https://www.sec.gov/Archives/edgar/data/1159154/000114420410010500/v175630_8k.htm",
+    "what": "8-K filed 2010-03-01"
+   },
+   {
+    "name": "8-K 2010-02-25 press release (v175443_ex99-1.htm)",
+    "url": "https://www.sec.gov/Archives/edgar/data/1159154/000114420410009805/v175443_ex99-1.htm",
+    "what": "press release filed with a 8-K on 2010-02-25"
+   },
+   {
+    "name": "10-Q filed 2009-11-09",
+    "url": "https://www.sec.gov/Archives/edgar/data/1159154/000114420409057597/v165250_10q.htm",
+    "what": "last 10-Q before the default"
+   },
+   {
+    "name": "10-K filed 2009-03-16",
+    "url": "https://www.sec.gov/Archives/edgar/data/1159154/000115915409000008/form10k.htm",
+    "what": "last 10-K before the default"
+   }
+  ],
+  "figures": {
+   "ebitda_from": "operating income",
+   "fccr": -3.6,
+   "fiscal_year": "FY ending 2009-12-31",
+   "interest_coverage": -3.8
+  },
+  "main_reason": "Revenue collapse or industry decline",
+  "method": "key sentences from the filings (no AI)",
+  "method_version": 5,
+  "paragraph": "Excluding reimbursement for fuel expense, which is a pass-through cost to our Partners, fixed-fee service revenues decreased $17.6 million, or 6.2% for 2009 as a result of the reduction in block hours flown under fixed-fee services. The $56.8 million decrease in operating cash flows is primarily attributable to the lower operating margin associated with our branded operations and the related reductions in on our net income period over period of $46.1 million. However, excluding fuel reimbursement from our partners, fixed-fee service revenues decreased $35.8 million, or 12.5% for the fourth quarter of 2009 due to a reduction in block hours. Fourth Quarter 2009 Highlights Fixed-Fee Segment Total fixed-fee service revenues of $266.7 million declined $67.8 million from prior year’s fourth quarter.",
+  "quotes": [
+   {
+    "document": "10-Q filed 2009-11-09",
+    "page": 40,
+    "quote": "Excluding reimbursement for fuel expense, which is a pass-through cost to our Partners, fixed-fee service revenues decreased $17.6 million, or 6.2% for 2009 as a result of the reduction in block hours flown under fixed-fee services.",
+    "supports": "Revenue collapse or industry decline",
+    "url": "https://www.sec.gov/Archives/edgar/data/1159154/000114420409057597/v165250_10q.htm"
+   },
+   {
+    "document": "10-Q filed 2009-11-09",
+    "page": 44,
+    "quote": "The $56.8 million decrease in operating cash flows is primarily attributable to the lower operating margin associated with our branded operations and the related reductions in on our net income period over period of $46.1 million.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1159154/000114420409057597/v165250_10q.htm"
+   },
+   {
+    "document": "8-K 2010-02-25 press release (v175443_ex99-1.htm)",
+    "page": 2,
+    "quote": "However, excluding fuel reimbursement from our partners, fixed-fee service revenues decreased $35.8 million, or 12.5% for the fourth quarter of 2009 due to a reduction in block hours.",
+    "supports": "Revenue collapse or industry decline",
+    "url": "https://www.sec.gov/Archives/edgar/data/1159154/000114420410009805/v175443_ex99-1.htm"
+   },
+   {
+    "document": "8-K 2010-02-25 press release (v175443_ex99-1.htm)",
+    "page": 2,
+    "quote": "Fourth Quarter 2009 Highlights Fixed-Fee Segment Total fixed-fee service revenues of $266.7 million declined $67.8 million from prior year’s fourth quarter.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1159154/000114420410009805/v175443_ex99-1.htm"
+   }
+  ],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": [
+   "Litigation or regulation"
+  ]
+ },
+ "0001170565|2019-07-01": {
+  "checked": true,
+  "default_type": "Debt accelerated",
+  "documents": [
+   {
+    "name": "10-Q filed 2008-11-03",
+    "url": "https://www.sec.gov/Archives/edgar/data/1170565/000095012908005405/h64714e10vq.htm",
+    "what": "last 10-Q before the default"
+   },
+   {
+    "name": "10-K filed 2009-02-24",
+    "url": "https://www.sec.gov/Archives/edgar/data/1170565/000095012909000543/h65817e10vk.htm",
+    "what": "last 10-K before the default"
+   }
+  ],
+  "main_reason": "Commodity price swing",
+  "method": "key sentences from the filings (no AI)",
+  "method_version": 2,
+  "paragraph": "As a result of the maturity of the world's oil and natural gas reservoirs, accelerating production decline rates and the focus on complex deepwater prospects, technology has become increasingly critical to the marketplace. Due to the uncertainty with respect to the timing of future cash flows associated with our unrecognized tax benefits at December 31, 2008, we are unable to make reasonably reliable estimates of the period of cash settlement with the respective taxing authorities. In addition, we updated our goodwill impairment test in December 2008 as a result of a decline in our share price experienced during the fourth quarter. In addition, the Company updated its goodwill impairment test in December 2008 as a result of the decline in its Common Share price during the fourth quarter of 2008.",
+  "quotes": [
+   {
+    "document": "10-K filed 2009-02-24",
+    "page": 5,
+    "quote": "As a result of the maturity of the world's oil and natural gas reservoirs, accelerating production decline rates and the focus on complex deepwater prospects, technology has become increasingly critical to the marketplace.",
+    "supports": "Couldn't refinance (maturity wall)",
+    "url": "https://www.sec.gov/Archives/edgar/data/1170565/000095012909000543/h65817e10vk.htm"
+   },
+   {
+    "document": "10-K filed 2009-02-24",
+    "page": 33,
+    "quote": "Due to the uncertainty with respect to the timing of future cash flows associated with our unrecognized tax benefits at December 31, 2008, we are unable to make reasonably reliable estimates of the period of cash settlement with the respective taxing authorities.",
+    "supports": "Litigation or regulation",
+    "url": "https://www.sec.gov/Archives/edgar/data/1170565/000095012909000543/h65817e10vk.htm"
+   },
+   {
+    "document": "10-K filed 2009-02-24",
+    "page": 35,
+    "quote": "In addition, we updated our goodwill impairment test in December 2008 as a result of a decline in our share price experienced during the fourth quarter.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1170565/000095012909000543/h65817e10vk.htm"
+   },
+   {
+    "document": "10-K filed 2009-02-24",
+    "page": 58,
+    "quote": "In addition, the Company updated its goodwill impairment test in December 2008 as a result of the decline in its Common Share price during the fourth quarter of 2008.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1170565/000095012909000543/h65817e10vk.htm"
+   }
+  ],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": []
+ },
+ "0001220754|2025-08-20": {
+  "by_year": {
+   "2009-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 3.0,
+    "fiscal_year": "FY ending 2009-12-31",
+    "interest_coverage": 3.2
+   },
+   "2010-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 3.7,
+    "fiscal_year": "FY ending 2010-12-31",
+    "interest_coverage": 4.3,
+    "leverage": 2.3
+   },
+   "2011-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 3.8,
+    "fiscal_year": "FY ending 2011-12-31",
+    "interest_coverage": 4.9,
+    "leverage": 3.0
+   },
+   "2012-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 4.3,
+    "fiscal_year": "FY ending 2012-12-31",
+    "interest_coverage": 5.5,
+    "leverage": 3.1
+   },
+   "2013-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 7.2,
+    "fiscal_year": "FY ending 2013-12-31",
+    "interest_coverage": 8.7,
+    "leverage": 2.0
+   },
+   "2014-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 5.2,
+    "fiscal_year": "FY ending 2014-12-31",
+    "interest_coverage": 7.3,
+    "leverage": 7.3
+   },
+   "2015-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 2.7,
+    "fiscal_year": "FY ending 2015-12-31",
+    "interest_coverage": 4.8,
+    "leverage": 3.8
+   },
+   "2016-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 2.1,
+    "fiscal_year": "FY ending 2016-12-31",
+    "interest_coverage": 6.3,
+    "leverage": 0.1
+   },
+   "2017-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2017-12-31",
+    "leverage": 0.0
+   },
+   "2018-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2018-12-31",
+    "leverage": 0.0
+   },
+   "2019-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2019-12-31",
+    "leverage": 0.0
+   },
+   "2020-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2020-12-31",
+    "leverage": 3.3
+   },
+   "2021-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 3.9,
+    "fiscal_year": "FY ending 2021-12-31",
+    "interest_coverage": 4.6,
+    "leverage": 6.6
+   },
+   "2022-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 2.1,
+    "fiscal_year": "FY ending 2022-12-31",
+    "interest_coverage": 2.7,
+    "leverage": 6.3
+   },
+   "2023-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 1.6,
+    "fiscal_year": "FY ending 2023-12-31",
+    "interest_coverage": 2.3,
+    "leverage": 6.8
+   },
+   "2024-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 1.2,
+    "fiscal_year": "FY ending 2024-12-31",
+    "interest_coverage": 1.6,
+    "leverage": 10.6
+   }
+  },
+  "checked": true,
+  "default_type": "Chapter 7 (liquidation)",
+  "documents": [
+   {
+    "name": "8-K 2025-08-21",
+    "url": "https://www.sec.gov/Archives/edgar/data/1220754/000143774925027478/modv20250818_8k.htm",
+    "what": "8-K filed 2025-08-21"
+   },
+   {
+    "name": "10-Q filed 2025-05-09",
+    "url": "https://www.sec.gov/Archives/edgar/data/1220754/000122075425000036/modv-20250331.htm",
+    "what": "last 10-Q before the default"
+   },
+   {
+    "name": "10-K filed 2025-03-06",
+    "url": "https://www.sec.gov/Archives/edgar/data/1220754/000122075425000008/modv-20241231.htm",
+    "what": "last 10-K before the default"
+   }
+  ],
+  "figures": {
+   "ebitda_from": "operating income",
+   "fccr": 1.2,
+   "fiscal_year": "FY ending 2024-12-31",
+   "interest_coverage": 1.6,
+   "leverage": 10.6
+  },
+  "main_reason": "Ran out of cash",
+  "method": "key sentences from the filings (no AI)",
+  "method_version": 5,
+  "paragraph": "There can be no assurance that we will be able to payoff timely, refinance or extend our Notes due 2029 or our indebtedness under our Credit Agreement or incur any additional indebtedness on terms that are acceptable to us, or at all. Any additional indebtedness would increase the risk that we may be unable to generate cash sufficient to pay amounts due in respect of such indebtedness, and the risks that we already face as a result of our leverage would intensify. The Incremental Term Loan is a short-term facility with a maturity date of January 10, 2026 and, as a result of the factors described above, the Company is likely to require additional liquidity in order to satisfy its existing debt obligations due within one year from the date of the issuance of these unaudited condensed consolidated financial statements. Upon consummation, the Restructuring will affect a significant deleveraging of the Company’s capital structure by reducing the Company’s total funded debt (including accrued but unpaid interest) by approximately $1.1 billion.",
+  "quotes": [
+   {
+    "document": "10-K filed 2025-03-06",
+    "page": 61,
+    "quote": "There can be no assurance that we will be able to payoff timely, refinance or extend our Notes due 2029 or our indebtedness under our Credit Agreement or incur any additional indebtedness on terms that are acceptable to us, or at all.",
+    "supports": "Couldn't refinance (maturity wall)",
+    "url": "https://www.sec.gov/Archives/edgar/data/1220754/000122075425000008/modv-20241231.htm"
+   },
+   {
+    "document": "10-K filed 2025-03-06",
+    "page": 61,
+    "quote": "Any additional indebtedness would increase the risk that we may be unable to generate cash sufficient to pay amounts due in respect of such indebtedness, and the risks that we already face as a result of our leverage would intensify.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1220754/000122075425000008/modv-20241231.htm"
+   },
+   {
+    "document": "10-Q filed 2025-05-09",
+    "page": 13,
+    "quote": "The Incremental Term Loan is a short-term facility with a maturity date of January 10, 2026 and, as a result of the factors described above, the Company is likely to require additional liquidity in order to satisfy its existing debt obligations due within one year from the date of the issuance of these unaudited condensed consolidated financial statements.",
+    "supports": "Ran out of cash",
+    "url": "https://www.sec.gov/Archives/edgar/data/1220754/000122075425000036/modv-20250331.htm"
+   },
+   {
+    "document": "8-K 2025-08-21",
+    "page": 2,
+    "quote": "Upon consummation, the Restructuring will affect a significant deleveraging of the Company’s capital structure by reducing the Company’s total funded debt (including accrued but unpaid interest) by approximately $1.1 billion.",
+    "supports": "Too much debt / LBO",
+    "url": "https://www.sec.gov/Archives/edgar/data/1220754/000143774925027478/modv20250818_8k.htm"
+   }
+  ],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": [
+   "Litigation or regulation",
+   "Couldn't refinance (maturity wall)"
+  ]
+ },
+ "0001311486|2014-03-25": {
+  "checked": false,
+  "default_type": "Chapter 11",
+  "documents": [
+   {
+    "name": "8-K 2014-03-27",
+    "url": "https://www.sec.gov/Archives/edgar/data/1311486/000117184314001435/f8k_032614.htm",
+    "what": "8-K filed 2014-03-27"
+   },
+   {
+    "name": "10-Q filed 2013-11-12",
+    "url": "https://www.sec.gov/Archives/edgar/data/1311486/000117184313004560/f10q_110713.htm",
+    "what": "last 10-Q before the default"
+   },
+   {
+    "name": "10-K filed 2013-03-05",
+    "url": "https://www.sec.gov/Archives/edgar/data/1311486/000117184313000868/f10k_030513.htm",
+    "what": "last 10-K before the default"
+   }
+  ],
+  "main_reason": "",
+  "method": "key sentences from the filings (no AI)",
+  "method_version": 3,
+  "paragraph": "Our ability to make payments on and to refinance our indebtedness, and to fund planned capital expenditures depends in part on our ability to generate cash in the future.",
+  "quotes": [
+   {
+    "document": "10-K filed 2013-03-05",
+    "page": 50,
+    "quote": "Our ability to make payments on and to refinance our indebtedness, and to fund planned capital expenditures depends in part on our ability to generate cash in the future.",
+    "supports": "Couldn't refinance (maturity wall)",
+    "url": "https://www.sec.gov/Archives/edgar/data/1311486/000117184313000868/f10k_030513.htm"
+   }
+  ],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": []
+ },
+ "0001326200|2014-03-20": {
+  "by_year": {
+   "2008-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2008-12-31",
+    "interest_coverage": 5.8
+   },
+   "2009-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2009-12-31",
+    "interest_coverage": 4.8,
+    "leverage": 4.3
+   },
+   "2010-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2010-12-31",
+    "interest_coverage": 4.6,
+    "leverage": 5.0
+   },
+   "2011-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 2.8,
+    "fiscal_year": "FY ending 2011-12-31",
+    "interest_coverage": 2.9,
+    "leverage": 6.1
+   },
+   "2012-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 0.8,
+    "fiscal_year": "FY ending 2012-12-31",
+    "interest_coverage": 0.8,
+    "leverage": 20.3
+   },
+   "2013-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 0.8,
+    "fiscal_year": "FY ending 2013-12-31",
+    "interest_coverage": 0.8,
+    "leverage": 2.2
+   },
+   "2015-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -3.7,
+    "fiscal_year": "FY ending 2015-12-31",
+    "interest_coverage": -3.7,
+    "leverage": "n.m."
+   },
+   "2016-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -1.4,
+    "fiscal_year": "FY ending 2016-12-31",
+    "interest_coverage": -1.4,
+    "leverage": "n.m."
+   },
+   "2017-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 2.1,
+    "fiscal_year": "FY ending 2017-12-31",
+    "interest_coverage": 2.1,
+    "leverage": 8.1
+   },
+   "2018-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 3.8,
+    "fiscal_year": "FY ending 2018-12-31",
+    "interest_coverage": 3.8,
+    "leverage": 4.4
+   },
+   "2019-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 2.1,
+    "fiscal_year": "FY ending 2019-12-31",
+    "interest_coverage": 2.2,
+    "leverage": 6.9
+   },
+   "2020-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -6.4,
+    "fiscal_year": "FY ending 2020-12-31",
+    "interest_coverage": -6.2,
+    "leverage": "n.m."
+   },
+   "2021-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 16.7,
+    "fiscal_year": "FY ending 2021-12-31",
+    "interest_coverage": 16.8,
+    "leverage": 1.0
+   },
+   "2022-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2022-12-31",
+    "leverage": 0.8
+   },
+   "2023-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 6.6,
+    "fiscal_year": "FY ending 2023-12-31",
+    "interest_coverage": 6.9,
+    "leverage": 3.3
+   },
+   "2024-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 11.5,
+    "fiscal_year": "FY ending 2024-12-31",
+    "interest_coverage": 11.7,
+    "leverage": 0.6
+   },
+   "2025-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 6.6,
+    "fiscal_year": "FY ending 2025-12-31",
+    "interest_coverage": 6.8,
+    "leverage": 2.4
+   }
+  },
+  "checked": true,
+  "default_type": "Chapter 7 (liquidation)",
+  "documents": [
+   {
+    "name": "8-K 2014-04-21",
+    "url": "https://www.sec.gov/Archives/edgar/data/1326200/000114036114017156/form8k.htm",
+    "what": "8-K filed 2014-04-21"
+   },
+   {
+    "name": "8-K 2014-04-16 press release (ex99_1.htm)",
+    "url": "https://www.sec.gov/Archives/edgar/data/1326200/000114036114016913/ex99_1.htm",
+    "what": "press release filed with a 8-K on 2014-04-16"
+   },
+   {
+    "name": "8-K 2014-04-16 press release (ex99_2.htm)",
+    "url": "https://www.sec.gov/Archives/edgar/data/1326200/000114036114016913/ex99_2.htm",
+    "what": "press release filed with a 8-K on 2014-04-16"
+   },
+   {
+    "name": "10-Q filed 2013-11-08",
+    "url": "https://www.sec.gov/Archives/edgar/data/1326200/000114036113041422/form10q.htm",
+    "what": "last 10-Q before the default"
+   },
+   {
+    "name": "10-K filed 2013-03-01",
+    "url": "https://www.sec.gov/Archives/edgar/data/1326200/000110465913016817/a12-30347_110k.htm",
+    "what": "last 10-K before the default"
+   }
+  ],
+  "figures": {
+   "ebitda_from": "operating income",
+   "fccr": 0.8,
+   "fiscal_year": "FY ending 2013-12-31",
+   "interest_coverage": 0.8,
+   "leverage": 2.2
+  },
+  "main_reason": "Revenue collapse or industry decline",
+  "method": "key sentences from the filings (no AI)",
+  "method_version": 5,
+  "paragraph": "GENERAL ASSUMPTIONS Overview of the Liquidation Process The Debtors prepared this Liquidation Analysis in connection with its solicitation of votes to accept or reject its Plan, which contemplates a prepackaged chapter 11 case of Genco Shipping & Trading Limited (“ Genco ”), along with 57 of its direct and indirect subsidiaries (the “ Debtor Subsidiaries ”). In connection with the development of the Plan, and for purposes of determining whether the Plan satisfies this feasibility standard, the Company’s management has, through the development of the Financial Projections, analyzed the Debtors’ ability to meet its obligations under the Plan and to maintain sufficient liquidity and capital resources to conduct its business subsequent to its emergence from these Chapter 11 Cases. A Chapter 11 proceeding is viewed as a significant threat to the continuing operations of our international business. Further, the aforementioned facilities shall receive one-time “catch-up” payments in lieu of amortization payments foregone during the pendency of the chapter 11 cases.",
+  "quotes": [
+   {
+    "document": "8-K 2014-04-16 press release (ex99_2.htm)",
+    "page": 2,
+    "quote": "GENERAL ASSUMPTIONS Overview of the Liquidation Process The Debtors prepared this Liquidation Analysis in connection with its solicitation of votes to accept or reject its Plan, which contemplates a prepackaged chapter 11 case of Genco Shipping & Trading Limited (“ Genco ”), along with 57 of its direct and indirect subsidiaries (the “ Debtor Subsidiaries ”).",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1326200/000114036114016913/ex99_2.htm"
+   },
+   {
+    "document": "8-K 2014-04-16 press release (ex99_1.htm)",
+    "page": 2,
+    "quote": "In connection with the development of the Plan, and for purposes of determining whether the Plan satisfies this feasibility standard, the Company’s management has, through the development of the Financial Projections, analyzed the Debtors’ ability to meet its obligations under the Plan and to maintain sufficient liquidity and capital resources to conduct its business subsequent to its emergence from these Chapter 11 Cases.",
+    "supports": "Ran out of cash",
+    "url": "https://www.sec.gov/Archives/edgar/data/1326200/000114036114016913/ex99_1.htm"
+   },
+   {
+    "document": "8-K 2014-04-16 press release (ex99_1.htm)",
+    "page": 2,
+    "quote": "A Chapter 11 proceeding is viewed as a significant threat to the continuing operations of our international business.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1326200/000114036114016913/ex99_1.htm"
+   },
+   {
+    "document": "8-K 2014-04-16 press release (ex99_1.htm)",
+    "page": 8,
+    "quote": "Further, the aforementioned facilities shall receive one-time “catch-up” payments in lieu of amortization payments foregone during the pendency of the chapter 11 cases.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1326200/000114036114016913/ex99_1.htm"
+   }
+  ],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": []
+ },
+ "0001382298|2022-08-14": {
+  "by_year": {
+   "2010-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2010-12-31",
+    "interest_coverage": 8.5
+   },
+   "2011-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2011-12-31",
+    "interest_coverage": 10.8,
+    "leverage": 5.2
+   },
+   "2012-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 6.5,
+    "fiscal_year": "FY ending 2012-12-31",
+    "interest_coverage": 8.4,
+    "leverage": 4.4
+   },
+   "2013-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -0.9,
+    "fiscal_year": "FY ending 2013-12-31",
+    "interest_coverage": 6.3,
+    "leverage": 6.0
+   },
+   "2014-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 3.2,
+    "fiscal_year": "FY ending 2014-12-31",
+    "interest_coverage": 5.2,
+    "leverage": 5.3
+   },
+   "2015-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -0.3,
+    "fiscal_year": "FY ending 2015-12-31",
+    "interest_coverage": 5.1,
+    "leverage": 5.4
+   },
+   "2016-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 1.7,
+    "fiscal_year": "FY ending 2016-12-31",
+    "interest_coverage": 3.8,
+    "leverage": 6.0
+   },
+   "2017-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -2.2,
+    "fiscal_year": "FY ending 2017-12-31",
+    "interest_coverage": 1.3,
+    "leverage": 16.1
+   },
+   "2018-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 1.3,
+    "fiscal_year": "FY ending 2018-12-31",
+    "interest_coverage": 2.4,
+    "leverage": 6.4
+   },
+   "2019-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 0.2,
+    "fiscal_year": "FY ending 2019-12-31",
+    "interest_coverage": 1.3,
+    "leverage": 12.3
+   }
+  },
+  "checked": true,
+  "default_type": "Chapter 11 (pre-arranged)",
+  "documents": [
+   {
+    "name": "6-K 2022-08-15",
+    "url": "https://www.sec.gov/Archives/edgar/data/1382298/000110465922090406/tm2223383d1_6k.htm",
+    "what": "6-K filed 2022-08-15"
+   },
+   {
+    "name": "6-K 2022-08-15 press release (tm2223383d1_ex99-2.htm)",
+    "url": "https://www.sec.gov/Archives/edgar/data/1382298/000110465922090406/tm2223383d1_ex99-2.htm",
+    "what": "press release filed with a 6-K on 2022-08-15"
+   },
+   {
+    "name": "6-K 2022-08-15 press release (tm2223383d1_ex99-1.htm)",
+    "url": "https://www.sec.gov/Archives/edgar/data/1382298/000110465922090406/tm2223383d1_ex99-1.htm",
+    "what": "press release filed with a 6-K on 2022-08-15"
+   },
+   {
+    "name": "20-F filed 2022-03-09",
+    "url": "https://www.sec.gov/Archives/edgar/data/1382298/000138229822000006/too-20211231.htm",
+    "what": "last 10-K before the default"
+   }
+  ],
+  "figures": {},
+  "main_reason": "Outside shock (e.g. COVID)",
+  "method": "key sentences from the filings (no AI)",
+  "method_version": 5,
+  "paragraph": "The decrease in general and administrative expenses was primarily due to the weakening of the NOK during 2020, compared to 2019, a decrease in travel expenses as a result of the COVID-19 pandemic and a decrease in legal fees due to a high number of dispute settlements occurring during 2019 partially offset by an increase in consulting fees during 2020. Revenues decreased by $29 million for 2020, compared to 2019, primarily due to lower utilization and charter rates in the towage fleet as a result of decreased demand in the offshore market. Primarily as a result of the working capital deficit and committed capital expenditures, during the one-year period from December 31, 2021, we will need to obtain additional sources of financing, in addition to amounts generated from operations, to meet our obligations and commitments and minimum liquidity requirements under our financial covenants in our credit facilities. The proceeds of the DIP Facility will primarily be used to fund the Company Parties’ working capital needs as debtors in the Chapter 11 Cases and to pay certain enumerated professional fees and expenses pursuant to the Chapter 11 Cases.",
+  "quotes": [
+   {
+    "document": "20-F filed 2022-03-09",
+    "page": 87,
+    "quote": "The decrease in general and administrative expenses was primarily due to the weakening of the NOK during 2020, compared to 2019, a decrease in travel expenses as a result of the COVID-19 pandemic and a decrease in legal fees due to a high number of dispute settlements occurring during 2019 partially offset by an increase in consulting fees during 2020.",
+    "supports": "Outside shock (e.g. COVID)",
+    "url": "https://www.sec.gov/Archives/edgar/data/1382298/000138229822000006/too-20211231.htm"
+   },
+   {
+    "document": "20-F filed 2022-03-09",
+    "page": 97,
+    "quote": "Revenues decreased by $29 million for 2020, compared to 2019, primarily due to lower utilization and charter rates in the towage fleet as a result of decreased demand in the offshore market.",
+    "supports": "Revenue collapse or industry decline",
+    "url": "https://www.sec.gov/Archives/edgar/data/1382298/000138229822000006/too-20211231.htm"
+   },
+   {
+    "document": "20-F filed 2022-03-09",
+    "page": 100,
+    "quote": "Primarily as a result of the working capital deficit and committed capital expenditures, during the one-year period from December 31, 2021, we will need to obtain additional sources of financing, in addition to amounts generated from operations, to meet our obligations and commitments and minimum liquidity requirements under our financial covenants in our credit facilities.",
+    "supports": "Ran out of cash",
+    "url": "https://www.sec.gov/Archives/edgar/data/1382298/000138229822000006/too-20211231.htm"
+   },
+   {
+    "document": "6-K 2022-08-15",
+    "page": 3,
+    "quote": "The proceeds of the DIP Facility will primarily be used to fund the Company Parties’ working capital needs as debtors in the Chapter 11 Cases and to pay certain enumerated professional fees and expenses pursuant to the Chapter 11 Cases.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1382298/000110465922090406/tm2223383d1_6k.htm"
+   }
+  ],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": [
+   "Revenue collapse or industry decline",
+   "Ran out of cash"
+  ]
+ },
+ "0001397867|2012-02-05": {
+  "by_year": {},
+  "checked": true,
+  "default_type": "Chapter 11",
+  "documents": [
+   {
+    "name": "8-K 2012-02-06",
+    "url": "https://www.sec.gov/Archives/edgar/data/1397867/000139786712000005/glah8krefebprelease.txt",
+    "what": "8-K filed 2012-02-06"
+   },
+   {
+    "name": "10-Q filed 2011-11-14",
+    "url": "https://www.sec.gov/Archives/edgar/data/1397867/000110465911063899/a11-25932_110q.htm",
+    "what": "last 10-Q before the default"
+   },
+   {
+    "name": "10-K filed 2011-03-29",
+    "url": "https://www.sec.gov/Archives/edgar/data/1397867/000110465911017469/a11-8646_110k.htm",
+    "what": "last 10-K before the default"
+   }
+  ],
+  "figures": {},
+  "main_reason": "Couldn't refinance (maturity wall)",
+  "method": "key sentences from the filings (no AI)",
+  "method_version": 5,
+  "paragraph": "Corporate general and administrative expense decreased $33.3 million primarily due to recognizing $31.2 million in expense in 2008 related to our guarantee of certain ATA aircraft leases. During the first nine months of 2011, a decline in non-fuel AMC rates and entitlement for 2011, capital expenditure requirements and a decline in anticipated commercial cargo demand and yields had a negative impact on the Company's liquidity and financial position. During the first nine months of 2011, a decline in non-fuel AMC rates and entitlement for 2011, our capital expenditure requirements and a decline in anticipated commercial cargo demands and yields had a negative impact on our liquidity and financial position. Other current liabilities decreased primarily due to lower accrued maintenance costs and timing of interest expense accrual.",
+  "quotes": [
+   {
+    "document": "10-K filed 2011-03-29",
+    "page": 68,
+    "quote": "Corporate general and administrative expense decreased $33.3 million primarily due to recognizing $31.2 million in expense in 2008 related to our guarantee of certain ATA aircraft leases.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1397867/000110465911017469/a11-8646_110k.htm"
+   },
+   {
+    "document": "10-Q filed 2011-11-14",
+    "page": 7,
+    "quote": "During the first nine months of 2011, a decline in non-fuel AMC rates and entitlement for 2011, capital expenditure requirements and a decline in anticipated commercial cargo demand and yields had a negative impact on the Company's liquidity and financial position.",
+    "supports": "Ran out of cash",
+    "url": "https://www.sec.gov/Archives/edgar/data/1397867/000110465911063899/a11-25932_110q.htm"
+   },
+   {
+    "document": "10-Q filed 2011-11-14",
+    "page": 41,
+    "quote": "During the first nine months of 2011, a decline in non-fuel AMC rates and entitlement for 2011, our capital expenditure requirements and a decline in anticipated commercial cargo demands and yields had a negative impact on our liquidity and financial position.",
+    "supports": "Ran out of cash",
+    "url": "https://www.sec.gov/Archives/edgar/data/1397867/000110465911063899/a11-25932_110q.htm"
+   },
+   {
+    "document": "10-Q filed 2011-11-14",
+    "page": 42,
+    "quote": "Other current liabilities decreased primarily due to lower accrued maintenance costs and timing of interest expense accrual.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1397867/000110465911063899/a11-25932_110q.htm"
+   }
+  ],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": []
+ },
+ "0001405073|2019-11-18": {
+  "by_year": {
+   "2009-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 8.4,
+    "fiscal_year": "FY ending 2009-12-31",
+    "interest_coverage": 8.8
+   },
+   "2010-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 15.1,
+    "fiscal_year": "FY ending 2010-12-31",
+    "interest_coverage": 15.3,
+    "leverage": 0.0
+   },
+   "2011-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2011-12-31",
+    "leverage": 0.7
+   },
+   "2012-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -47.7,
+    "fiscal_year": "FY ending 2012-12-31",
+    "interest_coverage": 15.0,
+    "leverage": 1.5
+   },
+   "2013-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -12.5,
+    "fiscal_year": "FY ending 2013-12-31",
+    "interest_coverage": 8.6,
+    "leverage": 2.1
+   },
+   "2014-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -10.0,
+    "fiscal_year": "FY ending 2014-12-31",
+    "interest_coverage": 8.0,
+    "leverage": 2.3
+   },
+   "2015-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -3.8,
+    "fiscal_year": "FY ending 2015-12-31",
+    "interest_coverage": 2.3,
+    "leverage": 8.7
+   },
+   "2016-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 0.5,
+    "fiscal_year": "FY ending 2016-12-31",
+    "interest_coverage": 1.3,
+    "leverage": 14.6
+   },
+   "2017-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 0.2,
+    "fiscal_year": "FY ending 2017-12-31",
+    "interest_coverage": 2.4,
+    "leverage": 7.3
+   },
+   "2018-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 0.6,
+    "fiscal_year": "FY ending 2018-12-31",
+    "interest_coverage": 2.5,
+    "leverage": 6.1
+   }
+  },
+  "checked": true,
+  "default_type": "Chapter 7 (liquidation)",
+  "documents": [
+   {
+    "name": "8-K 2019-11-19",
+    "url": "https://www.sec.gov/Archives/edgar/data/1405073/000156459019043786/arex-8k_20191118.htm",
+    "what": "8-K filed 2019-11-19"
+   },
+   {
+    "name": "8-K 2019-11-19 press release",
+    "url": "https://www.sec.gov/Archives/edgar/data/1405073/000156459019043786/arex-ex991_6.htm",
+    "what": "press release filed with a 8-K on 2019-11-19"
+   },
+   {
+    "name": "10-Q filed 2019-11-18",
+    "url": "https://www.sec.gov/Archives/edgar/data/1405073/000156459019043769/arex-10q_20190930.htm",
+    "what": "last 10-Q before the default"
+   },
+   {
+    "name": "10-K filed 2019-03-18",
+    "url": "https://www.sec.gov/Archives/edgar/data/1405073/000156459019008275/arex-10k_20181231.htm",
+    "what": "last 10-K before the default"
+   }
+  ],
+  "figures": {
+   "ebitda_from": "operating income",
+   "fccr": 0.6,
+   "fiscal_year": "FY ending 2018-12-31",
+   "interest_coverage": 2.5,
+   "leverage": 6.1
+  },
+  "main_reason": "Ran out of cash",
+  "method": "key sentences from the filings (no AI)",
+  "method_version": 5,
+  "paragraph": "We are continuing to minimize our capital expenditures, reduce costs and maximize cash flows from operations to improve our liquidity; however, our business and liquidity outlook has adversely changed as a result of prolonged commodity price declines and the events of default under our revolving credit facility. Commences Voluntary Chapter 11 Case with Support of Lenders and Continues Exploring Strategic Alternatives; Receives $16.5 million Financing Commitment to Bolster Liquidity Fort Worth, Texas, November 18, 2019 – Approach Resources Inc. The Company expects to use its available cash along with proceeds of the DIP financing to pay the expenses of Chapter 11 and to provide additional liquidity. The Company will continue to operate without interruption and anticipates having sufficient liquidity to timely pay all employees, vendors and suppliers for services and products provided during the Chapter 11 process.",
+  "quotes": [
+   {
+    "document": "10-Q filed 2019-11-18",
+    "page": 33,
+    "quote": "We are continuing to minimize our capital expenditures, reduce costs and maximize cash flows from operations to improve our liquidity; however, our business and liquidity outlook has adversely changed as a result of prolonged commodity price declines and the events of default under our revolving credit facility.",
+    "supports": "Commodity price swing",
+    "url": "https://www.sec.gov/Archives/edgar/data/1405073/000156459019043769/arex-10q_20190930.htm"
+   },
+   {
+    "document": "8-K 2019-11-19 press release",
+    "page": 1,
+    "quote": "Commences Voluntary Chapter 11 Case with Support of Lenders and Continues Exploring Strategic Alternatives; Receives $16.5 million Financing Commitment to Bolster Liquidity Fort Worth, Texas, November 18, 2019 – Approach Resources Inc.",
+    "supports": "Ran out of cash",
+    "url": "https://www.sec.gov/Archives/edgar/data/1405073/000156459019043786/arex-ex991_6.htm"
+   },
+   {
+    "document": "8-K 2019-11-19 press release",
+    "page": 1,
+    "quote": "The Company expects to use its available cash along with proceeds of the DIP financing to pay the expenses of Chapter 11 and to provide additional liquidity.",
+    "supports": "Ran out of cash",
+    "url": "https://www.sec.gov/Archives/edgar/data/1405073/000156459019043786/arex-ex991_6.htm"
+   },
+   {
+    "document": "8-K 2019-11-19 press release",
+    "page": 1,
+    "quote": "The Company will continue to operate without interruption and anticipates having sufficient liquidity to timely pay all employees, vendors and suppliers for services and products provided during the Chapter 11 process.",
+    "supports": "Ran out of cash",
+    "url": "https://www.sec.gov/Archives/edgar/data/1405073/000156459019043786/arex-ex991_6.htm"
+   }
+  ],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": [
+   "Commodity price swing",
+   "Too much debt / LBO"
+  ]
+ },
+ "0001405419|2010-11-04": {
+  "by_year": {},
+  "checked": true,
+  "default_type": "Chapter 11",
+  "documents": [
+   {
+    "name": "8-K 2010-11-05",
+    "url": "https://www.sec.gov/Archives/edgar/data/1405419/000135448810003388/gia_8k.htm",
+    "what": "8-K filed 2010-11-05"
+   },
+   {
+    "name": "8-K 2010-11-05 press release (gia_ex991.htm)",
+    "url": "https://www.sec.gov/Archives/edgar/data/1405419/000135448810003388/gia_ex991.htm",
+    "what": "press release filed with a 8-K on 2010-11-05"
+   },
+   {
+    "name": "10-Q filed 2010-08-23",
+    "url": "https://www.sec.gov/Archives/edgar/data/1405419/000135448810002725/gia_10q.htm",
+    "what": "last 10-Q before the default"
+   },
+   {
+    "name": "10-K filed 2010-04-15",
+    "url": "https://www.sec.gov/Archives/edgar/data/1405419/000135448810001197/gia_10k.htm",
+    "what": "last 10-K before the default"
+   }
+  ],
+  "figures": {},
+  "main_reason": "Ran out of cash",
+  "method": "key sentences from the filings (no AI)",
+  "method_version": 5,
+  "paragraph": "Pursuant to the terms of the Proposal Agreement, the parties have agreed to undertake a financial restructuring of the Company’s indebtedness and other obligations through a solicitation of votes for a chapter 11 plan of reorganization of the Company. Specifically, the Company was not in compliance with Section 1003(a)(i) of the Company Guide because, for the 2008 fiscal year, the Company had stockholders’ equity of less than $2,000,000 and losses from continuing operations, and/or net losses in two out of its three most recent fiscal years. The Company and its management do not believe that prior to its Chapter 11 filing any such default has occurred in connection with the Sah-Vul Loan and will vigorously dispute any such claim, if made. The Company also believes that the inability or unwillingness of Sah-Vul to have exercised its additional $1.0 million funding option has directly resulted in the Company being required to file for protection under Chapter 11 at this time.",
+  "quotes": [
+   {
+    "document": "8-K 2010-11-05",
+    "page": 3,
+    "quote": "Pursuant to the terms of the Proposal Agreement, the parties have agreed to undertake a financial restructuring of the Company’s indebtedness and other obligations through a solicitation of votes for a chapter 11 plan of reorganization of the Company.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1405419/000135448810003388/gia_8k.htm"
+   },
+   {
+    "document": "8-K 2010-11-05",
+    "page": 5,
+    "quote": "Specifically, the Company was not in compliance with Section 1003(a)(i) of the Company Guide because, for the 2008 fiscal year, the Company had stockholders’ equity of less than $2,000,000 and losses from continuing operations, and/or net losses in two out of its three most recent fiscal years.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1405419/000135448810003388/gia_8k.htm"
+   },
+   {
+    "document": "8-K 2010-11-05",
+    "page": 5,
+    "quote": "The Company and its management do not believe that prior to its Chapter 11 filing any such default has occurred in connection with the Sah-Vul Loan and will vigorously dispute any such claim, if made.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1405419/000135448810003388/gia_8k.htm"
+   },
+   {
+    "document": "8-K 2010-11-05",
+    "page": 5,
+    "quote": "The Company also believes that the inability or unwillingness of Sah-Vul to have exercised its additional $1.0 million funding option has directly resulted in the Company being required to file for protection under Chapter 11 at this time.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1405419/000135448810003388/gia_8k.htm"
+   }
+  ],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": []
+ },
+ "0001441567|2014-03-17": {
+  "checked": false,
+  "default_type": "",
+  "documents": [
+   {
+    "name": "10-Q filed 2012-08-08",
+    "url": "https://www.sec.gov/Archives/edgar/data/1441567/000144156712000010/modl6301210q.htm",
+    "what": "last 10-Q before the default"
+   }
+  ],
+  "main_reason": "",
+  "method": "key sentences from the filings (no AI)",
+  "method_version": 3,
+  "paragraph": "",
+  "quotes": [],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": []
+ },
+ "0001443799|2011-11-17": {
+  "by_year": {
+   "2009-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2009-12-31",
+    "interest_coverage": 4.1,
+    "leverage": 6.6
+   },
+   "2010-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -5.5,
+    "fiscal_year": "FY ending 2010-12-31",
+    "interest_coverage": 1.1,
+    "leverage": 14.2
+   },
+   "2011-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -0.6,
+    "fiscal_year": "FY ending 2011-12-31",
+    "interest_coverage": 0.2
+   },
+   "2013-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2013-12-31",
+    "interest_coverage": -0.6
+   },
+   "2014-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -5.6,
+    "fiscal_year": "FY ending 2014-12-31",
+    "interest_coverage": 0.8,
+    "leverage": 25.7
+   },
+   "2015-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -3.7,
+    "fiscal_year": "FY ending 2015-12-31",
+    "interest_coverage": 3.9,
+    "leverage": 4.8
+   },
+   "2016-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2016-12-31",
+    "interest_coverage": 7.5,
+    "leverage": 7.0
+   },
+   "2017-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2017-12-31",
+    "interest_coverage": 0.3,
+    "leverage": "n.m."
+   }
+  },
+  "checked": true,
+  "default_type": "Chapter 11 (pre-arranged)",
+  "documents": [
+   {
+    "name": "8-K 2011-11-17",
+    "url": "https://www.sec.gov/Archives/edgar/data/1443799/000114036111054212/form8k.htm",
+    "what": "8-K filed 2011-11-17"
+   },
+   {
+    "name": "8-K 2011-11-17 press release",
+    "url": "https://www.sec.gov/Archives/edgar/data/1443799/000114036111054212/ex99_1.htm",
+    "what": "press release filed with a 8-K on 2011-11-17"
+   },
+   {
+    "name": "10-Q filed 2011-08-08",
+    "url": "https://www.sec.gov/Archives/edgar/data/1443799/000110465911044810/a11-14084_110q.htm",
+    "what": "last 10-Q before the default"
+   },
+   {
+    "name": "10-K filed 2011-03-30",
+    "url": "https://www.sec.gov/Archives/edgar/data/1443799/000110465911017700/a11-2137_110k.htm",
+    "what": "last 10-K before the default"
+   }
+  ],
+  "figures": {
+   "ebitda_from": "operating income",
+   "fccr": -5.5,
+   "fiscal_year": "FY ending 2010-12-31",
+   "interest_coverage": 1.1,
+   "leverage": 14.2
+  },
+  "main_reason": "Ran out of cash",
+  "method": "key sentences from the filings (no AI)",
+  "method_version": 5,
+  "paragraph": "Under the terms of the agreement, General Maritime expects to substantially reduce its funded indebtedness and enhance its liquidity profile. Substantially all of the Company’s subsidiaries – with the exception of those in Portugal, Russia and Singapore as well as certain inactive subsidiaries– have also commenced Chapter 11 cases. The restructuring agreement contemplates the negotiation of definitive documents by December 2011, and provides that the transaction be implemented pursuant to a Chapter 11 plan for General Maritime that must become effective by April 2012. Investors are cautioned that they could lose some or all of their investment as a result of the Plan and the Chapter 11 Cases described above.",
+  "quotes": [
+   {
+    "document": "8-K 2011-11-17 press release",
+    "page": 2,
+    "quote": "Under the terms of the agreement, General Maritime expects to substantially reduce its funded indebtedness and enhance its liquidity profile.",
+    "supports": "Ran out of cash",
+    "url": "https://www.sec.gov/Archives/edgar/data/1443799/000114036111054212/ex99_1.htm"
+   },
+   {
+    "document": "8-K 2011-11-17 press release",
+    "page": 2,
+    "quote": "Substantially all of the Company’s subsidiaries – with the exception of those in Portugal, Russia and Singapore as well as certain inactive subsidiaries– have also commenced Chapter 11 cases.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1443799/000114036111054212/ex99_1.htm"
+   },
+   {
+    "document": "8-K 2011-11-17 press release",
+    "page": 3,
+    "quote": "The restructuring agreement contemplates the negotiation of definitive documents by December 2011, and provides that the transaction be implemented pursuant to a Chapter 11 plan for General Maritime that must become effective by April 2012.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1443799/000114036111054212/ex99_1.htm"
+   },
+   {
+    "document": "8-K 2011-11-17",
+    "page": 8,
+    "quote": "Investors are cautioned that they could lose some or all of their investment as a result of the Plan and the Chapter 11 Cases described above.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1443799/000114036111054212/form8k.htm"
+   }
+  ],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": []
+ },
+ "0001498710|2024-11-18": {
+  "by_year": {
+   "2009-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 2.2,
+    "fiscal_year": "FY ending 2009-12-31",
+    "interest_coverage": 2.5
+   },
+   "2010-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 1.4,
+    "fiscal_year": "FY ending 2010-12-31",
+    "interest_coverage": 1.5,
+    "leverage": 0.2
+   },
+   "2011-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 5.6,
+    "fiscal_year": "FY ending 2011-12-31",
+    "interest_coverage": 6.1,
+    "leverage": 0.0
+   },
+   "2012-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2012-12-31",
+    "leverage": 0.0
+   },
+   "2013-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2013-12-31",
+    "leverage": 0.0
+   },
+   "2014-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2014-12-31",
+    "leverage": 0.4
+   },
+   "2015-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2015-12-31",
+    "leverage": 1.1
+   },
+   "2016-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 0.1,
+    "fiscal_year": "FY ending 2016-12-31",
+    "interest_coverage": 13.1,
+    "leverage": 1.9
+   },
+   "2017-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -1.7,
+    "fiscal_year": "FY ending 2017-12-31",
+    "interest_coverage": 9.3,
+    "leverage": 2.9
+   },
+   "2018-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -0.9,
+    "fiscal_year": "FY ending 2018-12-31",
+    "interest_coverage": 6.3,
+    "leverage": 4.2
+   },
+   "2019-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 5.3,
+    "fiscal_year": "FY ending 2019-12-31",
+    "interest_coverage": 7.2,
+    "leverage": 3.0
+   },
+   "2020-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2020-12-31",
+    "interest_coverage": -1.7,
+    "leverage": "n.m."
+   },
+   "2021-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2021-12-31",
+    "interest_coverage": 1.5,
+    "leverage": 13.5
+   },
+   "2022-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2022-12-31",
+    "interest_coverage": -2.0,
+    "leverage": "n.m."
+   },
+   "2023-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2023-12-31",
+    "interest_coverage": -1.0,
+    "leverage": "n.m."
+   },
+   "2024-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2024-12-31",
+    "interest_coverage": -3.6,
+    "leverage": "n.m."
+   }
+  },
+  "checked": true,
+  "default_type": "Chapter 11 (pre-arranged)",
+  "documents": [
+   {
+    "name": "8-K 2024-11-18",
+    "url": "https://www.sec.gov/Archives/edgar/data/1498710/000095010324016405/dp220813_8k.htm",
+    "what": "8-K filed 2024-11-18"
+   },
+   {
+    "name": "8-K 2024-11-18 press release (dp220813_ex9901.htm)",
+    "url": "https://www.sec.gov/Archives/edgar/data/1498710/000095010324016405/dp220813_ex9901.htm",
+    "what": "press release filed with a 8-K on 2024-11-18"
+   },
+   {
+    "name": "8-K 2024-11-18 press release (dp220813_ex9902.htm)",
+    "url": "https://www.sec.gov/Archives/edgar/data/1498710/000095010324016405/dp220813_ex9902.htm",
+    "what": "press release filed with a 8-K on 2024-11-18"
+   },
+   {
+    "name": "10-Q filed 2024-08-01",
+    "url": "https://www.sec.gov/Archives/edgar/data/1498710/000149871024000192/save-20240630.htm",
+    "what": "last 10-Q before the default"
+   },
+   {
+    "name": "10-K filed 2024-02-09",
+    "url": "https://www.sec.gov/Archives/edgar/data/1498710/000149871024000117/save-20231231.htm",
+    "what": "last 10-K before the default"
+   }
+  ],
+  "figures": {
+   "ebitda_from": "operating income",
+   "fiscal_year": "FY ending 2023-12-31",
+   "interest_coverage": -1.0,
+   "leverage": "n.m."
+  },
+  "main_reason": "Couldn't refinance (maturity wall)",
+  "method": "key sentences from the filings (no AI)",
+  "method_version": 5,
+  "paragraph": "In addition, the decrease was attributable to lower simulator rent expense, period over period, due to a decrease in pilot and flight attendant training in the current year. The decrease in tax rate, as compared to the prior year period, is primarily due to an adjustment in tax expense, driven by a change in the annualized effective tax rate. The Restructuring Support Agreement and the proposed pre-arranged plan of reorganization (the “Plan”) attached thereto contemplate the equitization of $410 million of outstanding Senior Secured Notes and $385 million of outstanding Convertible Notes, as well as a backstopped $350 million new money equity raise upon emergence from the Chapter 11 Cases, as described in greater detail below. The Restructuring Support Agreement includes certain milestones for the progress of the Chapter 11 Cases, which include the dates by which Spirit is required to, among other things, obtain certain court orders and consummate the transactions contemplated therein.",
+  "quotes": [
+   {
+    "document": "10-Q filed 2024-08-01",
+    "page": 44,
+    "quote": "In addition, the decrease was attributable to lower simulator rent expense, period over period, due to a decrease in pilot and flight attendant training in the current year.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1498710/000149871024000192/save-20240630.htm"
+   },
+   {
+    "document": "10-Q filed 2024-08-01",
+    "page": 44,
+    "quote": "The decrease in tax rate, as compared to the prior year period, is primarily due to an adjustment in tax expense, driven by a change in the annualized effective tax rate.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1498710/000149871024000192/save-20240630.htm"
+   },
+   {
+    "document": "8-K 2024-11-18",
+    "page": 1,
+    "quote": "The Restructuring Support Agreement and the proposed pre-arranged plan of reorganization (the “Plan”) attached thereto contemplate the equitization of $410 million of outstanding Senior Secured Notes and $385 million of outstanding Convertible Notes, as well as a backstopped $350 million new money equity raise upon emergence from the Chapter 11 Cases, as described in greater detail below.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1498710/000095010324016405/dp220813_8k.htm"
+   },
+   {
+    "document": "8-K 2024-11-18",
+    "page": 2,
+    "quote": "The Restructuring Support Agreement includes certain milestones for the progress of the Chapter 11 Cases, which include the dates by which Spirit is required to, among other things, obtain certain court orders and consummate the transactions contemplated therein.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1498710/000095010324016405/dp220813_8k.htm"
+   }
+  ],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": []
+ },
+ "0001498710|2025-08-29": {
+  "by_year": {
+   "2009-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 2.2,
+    "fiscal_year": "FY ending 2009-12-31",
+    "interest_coverage": 2.5
+   },
+   "2010-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 1.4,
+    "fiscal_year": "FY ending 2010-12-31",
+    "interest_coverage": 1.5,
+    "leverage": 0.2
+   },
+   "2011-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 5.6,
+    "fiscal_year": "FY ending 2011-12-31",
+    "interest_coverage": 6.1,
+    "leverage": 0.0
+   },
+   "2012-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2012-12-31",
+    "leverage": 0.0
+   },
+   "2013-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2013-12-31",
+    "leverage": 0.0
+   },
+   "2014-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2014-12-31",
+    "leverage": 0.4
+   },
+   "2015-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2015-12-31",
+    "leverage": 1.1
+   },
+   "2016-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 0.1,
+    "fiscal_year": "FY ending 2016-12-31",
+    "interest_coverage": 13.1,
+    "leverage": 1.9
+   },
+   "2017-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -1.7,
+    "fiscal_year": "FY ending 2017-12-31",
+    "interest_coverage": 9.3,
+    "leverage": 2.9
+   },
+   "2018-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -0.9,
+    "fiscal_year": "FY ending 2018-12-31",
+    "interest_coverage": 6.3,
+    "leverage": 4.2
+   },
+   "2019-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 5.3,
+    "fiscal_year": "FY ending 2019-12-31",
+    "interest_coverage": 7.2,
+    "leverage": 3.0
+   },
+   "2020-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2020-12-31",
+    "interest_coverage": -1.7,
+    "leverage": "n.m."
+   },
+   "2021-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2021-12-31",
+    "interest_coverage": 1.5,
+    "leverage": 13.5
+   },
+   "2022-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2022-12-31",
+    "interest_coverage": -2.0,
+    "leverage": "n.m."
+   },
+   "2023-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2023-12-31",
+    "interest_coverage": -1.0,
+    "leverage": "n.m."
+   },
+   "2024-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2024-12-31",
+    "interest_coverage": -3.6,
+    "leverage": "n.m."
+   }
+  },
+  "checked": true,
+  "default_type": "Chapter 11",
+  "documents": [
+   {
+    "name": "8-K 2025-08-29",
+    "url": "https://www.sec.gov/Archives/edgar/data/1498710/000095010325011031/dp233724_8k.htm",
+    "what": "8-K filed 2025-08-29"
+   },
+   {
+    "name": "8-K 2025-08-29 press release",
+    "url": "https://www.sec.gov/Archives/edgar/data/1498710/000095010325011031/dp233724_ex9901.htm",
+    "what": "press release filed with a 8-K on 2025-08-29"
+   },
+   {
+    "name": "10-Q filed 2025-08-11",
+    "url": "https://www.sec.gov/Archives/edgar/data/1498710/000149871025000037/save-20250630.htm",
+    "what": "last 10-Q before the default"
+   },
+   {
+    "name": "10-K filed 2025-03-03",
+    "url": "https://www.sec.gov/Archives/edgar/data/1498710/000149871025000008/save-20241231.htm",
+    "what": "last 10-K before the default"
+   }
+  ],
+  "figures": {
+   "ebitda_from": "operating income",
+   "fiscal_year": "FY ending 2024-12-31",
+   "interest_coverage": -3.6,
+   "leverage": "n.m."
+  },
+  "main_reason": "Ran out of cash",
+  "method": "key sentences from the filings (no AI)",
+  "method_version": 5,
+  "paragraph": "As contemplated under the terms of the Restructuring Support Agreement, no recovery is expected for holders of our common stock in the Chapter 11 Cases. Because of the uncertainty of successfully completing the initiatives to comply with the minimum liquidity covenants and of the outcome of discussions with Company stakeholders, management has concluded there is substantial doubt as to the Company’s ability to continue as a going concern within 12 months from the date these financial statements are issued. Bankruptcy Liquidity As a result of the Chapter 11 Cases, we canceled $1.6 billion of our liabilities subject to compromise and terminated the applicable agreements governing such obligations. Press Release On August 29, 2025, Spirit issued a press release announcing the filing of the Chapter 11 Cases.",
+  "quotes": [
+   {
+    "document": "10-K filed 2025-03-03",
+    "page": 30,
+    "quote": "As contemplated under the terms of the Restructuring Support Agreement, no recovery is expected for holders of our common stock in the Chapter 11 Cases.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1498710/000149871025000008/save-20241231.htm"
+   },
+   {
+    "document": "10-Q filed 2025-08-11",
+    "page": 21,
+    "quote": "Because of the uncertainty of successfully completing the initiatives to comply with the minimum liquidity covenants and of the outcome of discussions with Company stakeholders, management has concluded there is substantial doubt as to the Company’s ability to continue as a going concern within 12 months from the date these financial statements are issued.",
+    "supports": "Ran out of cash",
+    "url": "https://www.sec.gov/Archives/edgar/data/1498710/000149871025000037/save-20250630.htm"
+   },
+   {
+    "document": "10-Q filed 2025-08-11",
+    "page": 70,
+    "quote": "Bankruptcy Liquidity As a result of the Chapter 11 Cases, we canceled $1.6 billion of our liabilities subject to compromise and terminated the applicable agreements governing such obligations.",
+    "supports": "Ran out of cash",
+    "url": "https://www.sec.gov/Archives/edgar/data/1498710/000149871025000037/save-20250630.htm"
+   },
+   {
+    "document": "8-K 2025-08-29",
+    "page": 3,
+    "quote": "Press Release On August 29, 2025, Spirit issued a press release announcing the filing of the Chapter 11 Cases.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1498710/000095010325011031/dp233724_8k.htm"
+   }
+  ],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": []
+ },
+ "0001518403|2019-09-11": {
+  "by_year": {
+   "2009-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -5.9,
+    "fiscal_year": "FY ending 2009-12-31",
+    "interest_coverage": 1.3
+   },
+   "2010-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -0.0,
+    "fiscal_year": "FY ending 2010-12-31",
+    "interest_coverage": 4.0,
+    "leverage": 3.4
+   },
+   "2011-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 0.5,
+    "fiscal_year": "FY ending 2011-12-31",
+    "interest_coverage": 6.4,
+    "leverage": 2.3
+   },
+   "2012-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -1.8,
+    "fiscal_year": "FY ending 2012-12-31",
+    "interest_coverage": 3.6,
+    "leverage": 4.2
+   },
+   "2013-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -2.7,
+    "fiscal_year": "FY ending 2013-12-31",
+    "interest_coverage": 3.0,
+    "leverage": 4.9
+   },
+   "2014-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 6.3,
+    "fiscal_year": "FY ending 2014-12-31",
+    "interest_coverage": 6.7,
+    "leverage": 2.1
+   },
+   "2015-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 3.3,
+    "fiscal_year": "FY ending 2015-12-31",
+    "interest_coverage": 4.0,
+    "leverage": 3.0
+   },
+   "2016-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 0.1,
+    "fiscal_year": "FY ending 2016-12-31",
+    "interest_coverage": 0.3,
+    "leverage": 29.3
+   },
+   "2017-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 1.2,
+    "fiscal_year": "FY ending 2017-12-31",
+    "interest_coverage": 2.3,
+    "leverage": 5.4
+   }
+  },
+  "checked": true,
+  "default_type": "Chapter 7 (liquidation)",
+  "documents": [
+   {
+    "name": "8-K 2019-09-12",
+    "url": "https://www.sec.gov/Archives/edgar/data/1518403/000151840319000041/amh_8-kx91219.htm",
+    "what": "8-K filed 2019-09-12"
+   },
+   {
+    "name": "10-Q filed 2019-08-28",
+    "url": "https://www.sec.gov/Archives/edgar/data/1518403/000151840319000038/altms-063019x10q.htm",
+    "what": "last 10-Q before the default"
+   },
+   {
+    "name": "10-K filed 2019-05-17",
+    "url": "https://www.sec.gov/Archives/edgar/data/1518403/000151840319000021/altms_20181231x10k.htm",
+    "what": "last 10-K before the default"
+   }
+  ],
+  "figures": {
+   "ebitda_from": "operating income",
+   "fccr": 1.2,
+   "fiscal_year": "FY ending 2017-12-31",
+   "interest_coverage": 2.3,
+   "leverage": 5.4
+  },
+  "main_reason": "Ran out of cash",
+  "method": "key sentences from the filings (no AI)",
+  "method_version": 5,
+  "paragraph": "Going Concern As a result of the recent decrease in our forecasted production levels, increased operating costs, and pressures created by lower commodity prices, in the absence of one or more deleveraging transactions, we do not anticipate compliance with the consolidated total leverage ratio covenant in the Alta Mesa RBL as early as the measurement date of June 30, 2019. Our liquidity and ability to comply with debt covenants under the Alta Mesa RBL have been negatively impacted by the recent decrease in forecasted production levels and increased operating costs, in addition to the pressures created by lower commodity prices in late 2018 and early 2019. As a result of the recent decrease in our forecasted production levels, increased operating costs, and pressures created by lower commodity prices, in the absence of one or more deleveraging transactions, we do not anticipate maintaining compliance with the consolidated total leverage ratio covenant in the Alta Mesa RBL as early as the measurement date of June 30, 2019. As a result of our updated forecasted production levels and pressures created by lower commodity prices, in the absence of one or more deleveraging transactions, we do not anticipate maintaining compliance with the consolidated total leverage ratio covenant in the Alta Mesa RBL as early as the measurement date of September 30, 2019.",
+  "quotes": [
+   {
+    "document": "10-K filed 2019-05-17",
+    "page": 9,
+    "quote": "Going Concern As a result of the recent decrease in our forecasted production levels, increased operating costs, and pressures created by lower commodity prices, in the absence of one or more deleveraging transactions, we do not anticipate compliance with the consolidated total leverage ratio covenant in the Alta Mesa RBL as early as the measurement date of June 30, 2019.",
+    "supports": "Commodity price swing",
+    "url": "https://www.sec.gov/Archives/edgar/data/1518403/000151840319000021/altms_20181231x10k.htm"
+   },
+   {
+    "document": "10-K filed 2019-05-17",
+    "page": 17,
+    "quote": "Our liquidity and ability to comply with debt covenants under the Alta Mesa RBL have been negatively impacted by the recent decrease in forecasted production levels and increased operating costs, in addition to the pressures created by lower commodity prices in late 2018 and early 2019.",
+    "supports": "Commodity price swing",
+    "url": "https://www.sec.gov/Archives/edgar/data/1518403/000151840319000021/altms_20181231x10k.htm"
+   },
+   {
+    "document": "10-K filed 2019-05-17",
+    "page": 48,
+    "quote": "As a result of the recent decrease in our forecasted production levels, increased operating costs, and pressures created by lower commodity prices, in the absence of one or more deleveraging transactions, we do not anticipate maintaining compliance with the consolidated total leverage ratio covenant in the Alta Mesa RBL as early as the measurement date of June 30, 2019.",
+    "supports": "Commodity price swing",
+    "url": "https://www.sec.gov/Archives/edgar/data/1518403/000151840319000021/altms_20181231x10k.htm"
+   },
+   {
+    "document": "10-Q filed 2019-08-28",
+    "page": 27,
+    "quote": "As a result of our updated forecasted production levels and pressures created by lower commodity prices, in the absence of one or more deleveraging transactions, we do not anticipate maintaining compliance with the consolidated total leverage ratio covenant in the Alta Mesa RBL as early as the measurement date of September 30, 2019.",
+    "supports": "Commodity price swing",
+    "url": "https://www.sec.gov/Archives/edgar/data/1518403/000151840319000038/altms-063019x10q.htm"
+   }
+  ],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": [
+   "Commodity price swing",
+   "Too much debt / LBO"
+  ]
+ },
+ "0001573166|2019-04-15": {
+  "by_year": {
+   "2011-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -2.0,
+    "fiscal_year": "FY ending 2011-12-31",
+    "interest_coverage": 5.6
+   },
+   "2012-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -5.7,
+    "fiscal_year": "FY ending 2012-12-31",
+    "interest_coverage": 4.1,
+    "leverage": 5.8
+   },
+   "2013-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": -0.3,
+    "fiscal_year": "FY ending 2013-12-31",
+    "interest_coverage": 6.0,
+    "leverage": 3.6
+   },
+   "2014-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 6.5,
+    "fiscal_year": "FY ending 2014-12-31",
+    "interest_coverage": 6.2,
+    "leverage": 3.0
+   },
+   "2015-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 1.6,
+    "fiscal_year": "FY ending 2015-12-31",
+    "interest_coverage": 1.6,
+    "leverage": 8.7
+   },
+   "2016-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 0.9,
+    "fiscal_year": "FY ending 2016-12-31",
+    "interest_coverage": 0.9,
+    "leverage": 14.8
+   },
+   "2017-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2017-12-31",
+    "interest_coverage": 1.9,
+    "leverage": 7.7
+   },
+   "2018-12-31": {
+    "ebitda_from": "operating income",
+    "fiscal_year": "FY ending 2018-12-31",
+    "interest_coverage": 1.5,
+    "leverage": 7.5
+   }
+  },
+  "checked": true,
+  "default_type": "Chapter 11 (pre-arranged)",
+  "documents": [
+   {
+    "name": "8-K 2019-04-15",
+    "url": "https://www.sec.gov/Archives/edgar/data/1573166/000110465919021379/a19-8336_18k.htm",
+    "what": "8-K filed 2019-04-15"
+   },
+   {
+    "name": "10-Q filed 2018-11-02",
+    "url": "https://www.sec.gov/Archives/edgar/data/1573166/000155837018008305/jone-20180930x10q.htm",
+    "what": "last 10-Q before the default"
+   },
+   {
+    "name": "10-K filed 2019-02-28",
+    "url": "https://www.sec.gov/Archives/edgar/data/1573166/000155837019001358/jone-20181231x10k.htm",
+    "what": "last 10-K before the default"
+   }
+  ],
+  "figures": {
+   "ebitda_from": "operating income",
+   "fiscal_year": "FY ending 2018-12-31",
+   "interest_coverage": 1.5,
+   "leverage": 7.5
+  },
+  "main_reason": "Ran out of cash",
+  "method": "key sentences from the filings (no AI)",
+  "method_version": 5,
+  "paragraph": "As a result of extremely challenging current market conditions and our significant indebtedness, we believe we will require a significant restructuring of our balance sheet within the next twelve months in order to continue as a going concern in the near term. This decrease of 35.1%, from 104.8 MMBoe as of December 31, 2017, was primarily caused by a reduction in proved undeveloped locations due to an anticipated reduction in future capital spending as a result of the Company’s limited capital resources available to fund our drilling program. The average realized natural gas price, excluding the effects of commodity derivative instruments, decreased from $2.15 per Mcf for the nine months ended September 30, 2017 to $1.45 per Mcf for the nine months ended September 30, 2018, or 32.6%, due to changes in the production mix as a result of increased production in the Merge and associated sales contracts. During 2017, JEH did not generate taxable income, therefore we did not make any additional tax payments nor did JEH make any additional tax distributions other than those made as a result of 2016 JEH taxable income.",
+  "quotes": [
+   {
+    "document": "10-K filed 2019-02-28",
+    "page": 36,
+    "quote": "As a result of extremely challenging current market conditions and our significant indebtedness, we believe we will require a significant restructuring of our balance sheet within the next twelve months in order to continue as a going concern in the near term.",
+    "supports": "Ran out of cash",
+    "url": "https://www.sec.gov/Archives/edgar/data/1573166/000155837019001358/jone-20181231x10k.htm"
+   },
+   {
+    "document": "10-K filed 2019-02-28",
+    "page": 71,
+    "quote": "This decrease of 35.1%, from 104.8 MMBoe as of December 31, 2017, was primarily caused by a reduction in proved undeveloped locations due to an anticipated reduction in future capital spending as a result of the Company’s limited capital resources available to fund our drilling program.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1573166/000155837019001358/jone-20181231x10k.htm"
+   },
+   {
+    "document": "10-Q filed 2018-11-02",
+    "page": 67,
+    "quote": "The average realized natural gas price, excluding the effects of commodity derivative instruments, decreased from $2.15 per Mcf for the nine months ended September 30, 2017 to $1.45 per Mcf for the nine months ended September 30, 2018, or 32.6%, due to changes in the production mix as a result of increased production in the Merge and associated sales contracts.",
+    "supports": "Commodity price swing",
+    "url": "https://www.sec.gov/Archives/edgar/data/1573166/000155837018008305/jone-20180930x10q.htm"
+   },
+   {
+    "document": "10-Q filed 2018-11-02",
+    "page": 71,
+    "quote": "During 2017, JEH did not generate taxable income, therefore we did not make any additional tax payments nor did JEH make any additional tax distributions other than those made as a result of 2016 JEH taxable income.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1573166/000155837018008305/jone-20180930x10q.htm"
+   }
+  ],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": [
+   "Commodity price swing"
+  ]
+ },
+ "0001575969|2020-05-10": {
+  "by_year": {},
+  "checked": true,
+  "default_type": "Chapter 11",
+  "documents": [
+   {
+    "name": "6-K 2020-05-11",
+    "url": "https://www.sec.gov/Archives/edgar/data/1575969/000119312520138153/d927835d6k.htm",
+    "what": "6-K filed 2020-05-11"
+   },
+   {
+    "name": "6-K 2020-05-11 press release",
+    "url": "https://www.sec.gov/Archives/edgar/data/1575969/000119312520138153/d927835dex991.htm",
+    "what": "press release filed with a 6-K on 2020-05-11"
+   },
+   {
+    "name": "20-F filed 2019-04-29",
+    "url": "https://www.sec.gov/Archives/edgar/data/1575969/000119312519123060/d655738d20f.htm",
+    "what": "last 10-K before the default"
+   }
+  ],
+  "figures": {},
+  "main_reason": "Outside shock (e.g. COVID)",
+  "method": "key sentences from the filings (no AI)",
+  "method_version": 5,
+  "paragraph": "We experienced an increase in revenue in 2018, primarily as a result of an increase in passenger revenue mainly due to an increase in average fare across our network and an increase in loyalty revenue. In the past, however, we experienced a decrease in revenue, primarily as a result of lower yields, which were caused by increased competition, new competitors and the depreciation of the Colombian peso against the U.S. dollar (which caused the dollar-equivalent amount of our revenue earned in Colombian pesos to decrease). Our interest income was $10.1 million in 2018, representing a 25.3% decrease from $13.5 million in 2017, primarily as a result of variations associated with changes in investment balances by investment funds such as BGT Pactual, Occirenta and Ultraserfinco and due to a lower volume of bond and CDT balances. As a result of the Company's filing for Chapter 11 protection, amounts owed under various debt instruments have been automatically accelerated.",
+  "quotes": [
+   {
+    "document": "20-F filed 2019-04-29",
+    "page": 23,
+    "quote": "We experienced an increase in revenue in 2018, primarily as a result of an increase in passenger revenue mainly due to an increase in average fare across our network and an increase in loyalty revenue.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1575969/000119312519123060/d655738d20f.htm"
+   },
+   {
+    "document": "20-F filed 2019-04-29",
+    "page": 23,
+    "quote": "In the past, however, we experienced a decrease in revenue, primarily as a result of lower yields, which were caused by increased competition, new competitors and the depreciation of the Colombian peso against the U.S. dollar (which caused the dollar-equivalent amount of our revenue earned in Colombian pesos to decrease).",
+    "supports": "Revenue collapse or industry decline",
+    "url": "https://www.sec.gov/Archives/edgar/data/1575969/000119312519123060/d655738d20f.htm"
+   },
+   {
+    "document": "20-F filed 2019-04-29",
+    "page": 143,
+    "quote": "Our interest income was $10.1 million in 2018, representing a 25.3% decrease from $13.5 million in 2017, primarily as a result of variations associated with changes in investment balances by investment funds such as BGT Pactual, Occirenta and Ultraserfinco and due to a lower volume of bond and CDT balances.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1575969/000119312519123060/d655738d20f.htm"
+   },
+   {
+    "document": "6-K 2020-05-11",
+    "page": 2,
+    "quote": "As a result of the Company's filing for Chapter 11 protection, amounts owed under various debt instruments have been automatically accelerated.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1575969/000119312520138153/d927835d6k.htm"
+   }
+  ],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": [
+   "Ran out of cash"
+  ]
+ },
+ "0001655780|2017-07-01": {
+  "by_year": {
+   "2014-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 0.3,
+    "fiscal_year": "FY ending 2014-12-31",
+    "interest_coverage": 0.9
+   },
+   "2015-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 0.5,
+    "fiscal_year": "FY ending 2015-12-31",
+    "interest_coverage": 1.2,
+    "leverage": 8.6
+   },
+   "2016-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 0.9,
+    "fiscal_year": "FY ending 2016-12-31",
+    "interest_coverage": 1.3,
+    "leverage": 7.7
+   }
+  },
+  "checked": true,
+  "default_type": "Distressed exchange",
+  "documents": [
+   {
+    "name": "8-K 2017-07-07",
+    "url": "https://www.sec.gov/Archives/edgar/data/1655780/000155837017005058/f8-k.htm",
+    "what": "8-K filed 2017-07-07"
+   },
+   {
+    "name": "8-K 2017-07-07 press release (ex-99d1.htm)",
+    "url": "https://www.sec.gov/Archives/edgar/data/1655780/000155837017005058/ex-99d1.htm",
+    "what": "press release filed with a 8-K on 2017-07-07"
+   },
+   {
+    "name": "8-K 2017-06-30 press release (ex-99d1.htm)",
+    "url": "https://www.sec.gov/Archives/edgar/data/1655780/000155837017005020/ex-99d1.htm",
+    "what": "press release filed with a 8-K on 2017-06-30"
+   },
+   {
+    "name": "10-Q filed 2017-05-10",
+    "url": "https://www.sec.gov/Archives/edgar/data/1655780/000155837017004154/jchc-20170331x10q.htm",
+    "what": "last 10-Q before the default"
+   },
+   {
+    "name": "10-K filed 2017-03-22",
+    "url": "https://www.sec.gov/Archives/edgar/data/1655780/000155837017002020/jchc-20161231x10k.htm",
+    "what": "last 10-K before the default"
+   }
+  ],
+  "figures": {
+   "ebitda_from": "operating income",
+   "fccr": 0.9,
+   "fiscal_year": "FY ending 2016-12-31",
+   "interest_coverage": 1.3,
+   "leverage": 7.7
+  },
+  "main_reason": "Too much debt / LBO",
+  "method": "key sentences from the filings (no AI)",
+  "method_version": 5,
+  "paragraph": "Terminal Closures In the fourth quarter of 2015, management made the determination to close two Canadian terminals due to continued losses attributable to those locations. As a result of our substantial indebtedness, a significant portion of our cash flow will be required to pay interest and principal on our indebtedness outstanding from time to time. In addition, the Exchange Transactions will decrease the Company’s annual interest expense by over $9.8 million, and the financing for the Exchange Transactions will effectively extend the maturity date of our old bond debt by an additional three years until 2023. This deleveraging event is a critical milestone in the Company’s efforts to create a healthy and sustainable balance sheet for all of our constituencies — including our lenders and investors, employees, unions, owners, and most importantly, our customers.” Concurrently with the Offers (as defined below), the Company completed the issuance and sale of $227.5 million of a new series of 13.75% Senior Secured Notes due 2023 (the “New Secured Notes”).",
+  "quotes": [
+   {
+    "document": "10-K filed 2017-03-22",
+    "page": 7,
+    "quote": "Terminal Closures In the fourth quarter of 2015, management made the determination to close two Canadian terminals due to continued losses attributable to those locations.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1655780/000155837017002020/jchc-20161231x10k.htm"
+   },
+   {
+    "document": "10-K filed 2017-03-22",
+    "page": 24,
+    "quote": "As a result of our substantial indebtedness, a significant portion of our cash flow will be required to pay interest and principal on our indebtedness outstanding from time to time.",
+    "supports": "Too much debt / LBO",
+    "url": "https://www.sec.gov/Archives/edgar/data/1655780/000155837017002020/jchc-20161231x10k.htm"
+   },
+   {
+    "document": "8-K 2017-07-07 press release (ex-99d1.htm)",
+    "page": 1,
+    "quote": "In addition, the Exchange Transactions will decrease the Company’s annual interest expense by over $9.8 million, and the financing for the Exchange Transactions will effectively extend the maturity date of our old bond debt by an additional three years until 2023.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1655780/000155837017005058/ex-99d1.htm"
+   },
+   {
+    "document": "8-K 2017-07-07 press release (ex-99d1.htm)",
+    "page": 1,
+    "quote": "This deleveraging event is a critical milestone in the Company’s efforts to create a healthy and sustainable balance sheet for all of our constituencies — including our lenders and investors, employees, unions, owners, and most importantly, our customers.” Concurrently with the Offers (as defined below), the Company completed the issuance and sale of $227.5 million of a new series of 13.75% Senior Secured Notes due 2023 (the “New Secured Notes”).",
+    "supports": "Too much debt / LBO",
+    "url": "https://www.sec.gov/Archives/edgar/data/1655780/000155837017005058/ex-99d1.htm"
+   }
+  ],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": [
+   "Couldn't refinance (maturity wall)",
+   "High costs vs. competitors (labor, pensions)"
+  ]
+ },
+ "0001655780|2019-08-06": {
+  "by_year": {
+   "2014-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 0.3,
+    "fiscal_year": "FY ending 2014-12-31",
+    "interest_coverage": 0.9
+   },
+   "2015-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 0.5,
+    "fiscal_year": "FY ending 2015-12-31",
+    "interest_coverage": 1.2,
+    "leverage": 8.6
+   },
+   "2016-12-31": {
+    "ebitda_from": "operating income",
+    "fccr": 0.9,
+    "fiscal_year": "FY ending 2016-12-31",
+    "interest_coverage": 1.3,
+    "leverage": 7.7
+   }
+  },
+  "checked": false,
+  "default_type": "",
+  "documents": [],
+  "error": "no 8-K, 10-K or 10-Q from around the default was found under this company's SEC record (companies that moved or renamed sometimes file under a new one)",
+  "figures": {},
+  "main_reason": "",
+  "method_version": 5,
+  "paragraph": "",
+  "quotes": [],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": []
+ },
+ "0001657853|2020-05-22": {
+  "by_year": {
+   "2014-12-31": {
+    "ebitda_from": "profit before tax + interest",
+    "fiscal_year": "FY ending 2014-12-31"
+   },
+   "2015-12-31": {
+    "ebitda_from": "profit before tax + interest",
+    "fiscal_year": "FY ending 2015-12-31",
+    "leverage": 33.1
+   },
+   "2016-12-31": {
+    "ebitda_from": "profit before tax + interest",
+    "fiscal_year": "FY ending 2016-12-31",
+    "leverage": "n.m."
+   },
+   "2017-12-31": {
+    "ebitda_from": "profit before tax + interest",
+    "fiscal_year": "FY ending 2017-12-31",
+    "leverage": "n.m."
+   },
+   "2018-12-31": {
+    "ebitda_from": "profit before tax + interest",
+    "fiscal_year": "FY ending 2018-12-31",
+    "leverage": "n.m."
+   },
+   "2019-12-31": {
+    "ebitda_from": "profit before tax + interest",
+    "fiscal_year": "FY ending 2019-12-31",
+    "leverage": "n.m."
+   },
+   "2020-12-31": {
+    "ebitda_from": "profit before tax + interest",
+    "fccr": -26.5,
+    "fiscal_year": "FY ending 2020-12-31",
+    "interest_coverage": -25.1,
+    "leverage": "n.m."
+   },
+   "2021-12-31": {
+    "ebitda_from": "profit before tax + interest",
+    "fiscal_year": "FY ending 2021-12-31",
+    "leverage": 12.4
+   },
+   "2022-12-31": {
+    "ebitda_from": "profit before tax + interest",
+    "fiscal_year": "FY ending 2022-12-31",
+    "leverage": 5.4
+   },
+   "2023-12-31": {
+    "ebitda_from": "profit before tax + interest",
+    "fiscal_year": "FY ending 2023-12-31",
+    "leverage": 36.1
+   },
+   "2024-12-31": {
+    "ebitda_from": "profit before tax + interest",
+    "fiscal_year": "FY ending 2024-12-31",
+    "leverage": "n.m."
+   },
+   "2025-12-31": {
+    "ebitda_from": "profit before tax + interest",
+    "fiscal_year": "FY ending 2025-12-31",
+    "leverage": "n.m."
+   }
+  },
+  "checked": true,
+  "default_type": "Chapter 11",
+  "documents": [
+   {
+    "name": "8-K 2020-05-26",
+    "url": "https://www.sec.gov/Archives/edgar/data/1657853/000110465920065674/tm2020858d1_8k.htm",
+    "what": "8-K filed 2020-05-26"
+   },
+   {
+    "name": "8-K 2020-05-26 press release (tm2020858d1_ex99-1.htm)",
+    "url": "https://www.sec.gov/Archives/edgar/data/1657853/000110465920065674/tm2020858d1_ex99-1.htm",
+    "what": "press release filed with a 8-K on 2020-05-26"
+   },
+   {
+    "name": "10-Q filed 2020-05-11",
+    "url": "https://www.sec.gov/Archives/edgar/data/1657853/000165785320000049/hghthcq12020form10-q.htm",
+    "what": "last 10-Q before the default"
+   },
+   {
+    "name": "10-K filed 2020-02-25",
+    "url": "https://www.sec.gov/Archives/edgar/data/1657853/000165785320000007/hghthc201910-k.htm",
+    "what": "last 10-K before the default"
+   }
+  ],
+  "figures": {
+   "ebitda_from": "profit before tax + interest",
+   "fiscal_year": "FY ending 2019-12-31",
+   "leverage": "n.m."
+  },
+  "main_reason": "Ran out of cash",
+  "method": "key sentences from the filings (no AI)",
+  "method_version": 5,
+  "paragraph": "While such discussions were ongoing, to preserve liquidity, on April 27, 2020, Hertz did not make certain payments in accordance with the Operating Lease. As a result of the amortization event, and notwithstanding the Forbearance Agreement, proceeds from the sales of vehicles that collateralize the notes issued by HVF II must be applied to the payment of principal and interest under those notes and will not be available to finance new vehicle acquisitions for Hertz. If our business does not recover quickly and we are unable to successfully restructure our substantial indebtedness, obtain further waivers or forbearance or raise additional capital, there is substantial doubt that we will be able to continue as a going concern. As a result of the adverse impact from COVID-19 and the uncertainty about the timing and strength of recovery in our markets, Hertz did not make certain payments in accordance with the Operating Lease, pursuant to which Hertz leases vehicles used in its U.S. rental car operations.",
+  "quotes": [
+   {
+    "document": "10-Q filed 2020-05-11",
+    "page": 24,
+    "quote": "While such discussions were ongoing, to preserve liquidity, on April 27, 2020, Hertz did not make certain payments in accordance with the Operating Lease.",
+    "supports": "Ran out of cash",
+    "url": "https://www.sec.gov/Archives/edgar/data/1657853/000165785320000049/hghthcq12020form10-q.htm"
+   },
+   {
+    "document": "10-Q filed 2020-05-11",
+    "page": 44,
+    "quote": "As a result of the amortization event, and notwithstanding the Forbearance Agreement, proceeds from the sales of vehicles that collateralize the notes issued by HVF II must be applied to the payment of principal and interest under those notes and will not be available to finance new vehicle acquisitions for Hertz.",
+    "supports": "",
+    "url": "https://www.sec.gov/Archives/edgar/data/1657853/000165785320000049/hghthcq12020form10-q.htm"
+   },
+   {
+    "document": "10-Q filed 2020-05-11",
+    "page": 65,
+    "quote": "If our business does not recover quickly and we are unable to successfully restructure our substantial indebtedness, obtain further waivers or forbearance or raise additional capital, there is substantial doubt that we will be able to continue as a going concern.",
+    "supports": "Ran out of cash",
+    "url": "https://www.sec.gov/Archives/edgar/data/1657853/000165785320000049/hghthcq12020form10-q.htm"
+   },
+   {
+    "document": "10-Q filed 2020-05-11",
+    "page": 65,
+    "quote": "As a result of the adverse impact from COVID-19 and the uncertainty about the timing and strength of recovery in our markets, Hertz did not make certain payments in accordance with the Operating Lease, pursuant to which Hertz leases vehicles used in its U.S. rental car operations.",
+    "supports": "Outside shock (e.g. COVID)",
+    "url": "https://www.sec.gov/Archives/edgar/data/1657853/000165785320000049/hghthcq12020form10-q.htm"
+   }
+  ],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": [
+   "Outside shock (e.g. COVID)",
+   "Couldn't refinance (maturity wall)"
+  ]
+ },
+ "0002060486|2024-01-25": {
+  "by_year": {},
+  "checked": false,
+  "default_type": "",
+  "documents": [],
+  "error": "no 8-K, 10-K or 10-Q from around the default was found under this company's SEC record (companies that moved or renamed sometimes file under a new one)",
+  "figures": {},
+  "main_reason": "",
+  "method_version": 5,
+  "paragraph": "",
+  "quotes": [],
+  "researched_on": "2026-12-10",
+  "secondary_reasons": []
+ }
+}

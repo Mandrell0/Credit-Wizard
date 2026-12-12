@@ -46,9 +46,9 @@ def refinancing_estimate(cap: CapitalStructure, target: Optional[Instrument] = N
                          premium: float = FIXED_OVER_FLOATING_PREMIUM,
                          bloomberg_ytw: Optional[float] = None) -> Optional[RefinancingEstimate]:
     target = target or next_large_maturity(cap)
-    if target is None:
+    if target is None or target.rate is None:      # no coupon on the maturing debt: nothing to compare with
         return None
-    latest = next((i for i in cap.instruments if i.is_latest_secured_borrowing), None)
+    latest = next((i for i in cap.instruments if i.is_latest_secured_borrowing and i.rate is not None), None)
     if latest is None:
         secured_floating = [i for i in cap.instruments if i.secured and i.rate_type == "floating" and i.rate]
         latest = secured_floating[0] if secured_floating else None
@@ -98,7 +98,7 @@ def new_debt_rates(cap: CapitalStructure, sofr: float, market_adjustment: float 
     - optional extra spread if leverage is now materially higher than at issue."""
     rates = {}
     for i in cap.instruments:
-        if i.rate_type == "floating" and i.sofr_margin is not None:
+        if i.rate_type == "floating" and i.sofr_margin is not None and sofr is not None:
             r = sofr + i.sofr_margin + leverage_spread
             rates[f"secured_floating_{i.id}"] = NewDebtRate(
                 f"Secured floating (like {i.name})", r,

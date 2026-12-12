@@ -288,6 +288,54 @@ def _payout_share(s) -> tuple:
     return sum(y.total or 0 for y in proj) / gen, sum(y.debt_repaid or 0 for y in proj) / gen
 
 
+def capacity_reading(s, terms) -> list:
+    """What the new debt capacity means for this company, in plain sentences (no good/bad label): how big the
+    room is and where it comes from, what leverage would become if it were all used, how much could rank ahead
+    of us, and whether management is likely to use it."""
+    k = _ltm(s.periods)
+    if not k:
+        return []
+    c, q = s.capacity[k], s.pdata[k]
+    e = q.ebitda.get(s.bases[k])
+    if c.value is None or not e:
+        return []
+    name = terms.company
+    out = [f"The bond's rules would let {name} add about {money(c.value)} of debt ({k}), {times(c.value / e, 1)} "
+           "its EBITDA."]
+    parts = {"ratio debt": c.ratio_debt or 0, "the bank-loan basket": c.credit_facilities_left or 0,
+             "the general basket": c.general_basket_left or 0}
+    main, amt = max(parts.items(), key=lambda kv: kv[1])
+    bond_cov = None
+    for cov in terms.covenants:
+        if cov.family == "coverage" and cov.is_our_bond and cov.active:
+            bond_cov = cov
+            break
+    if main == "ratio debt" and bond_cov and q.interest:
+        out.append(f"Most of it ({money(amt)}) is ratio debt: EBITDA covers interest {times(e / q.interest, 1)} "
+                   f"against the {times(bond_cov.limit, 1)} the bond requires, so its debt test barely holds "
+                   f"{name} back today.")
+    elif amt:
+        out.append(f"Most of it ({money(amt)}) comes from {main}, a fixed allowance that does not depend on "
+                   "earnings.")
+    if q.total_debt is not None:
+        out.append(f"If it were all used, leverage would go from {times(q.total_debt / e, 1)} to "
+                   f"{times((q.total_debt + c.value) / e, 1)}. That is the worst case the bond allows, not a "
+                   "forecast.")
+    sec = c.bank_secured_room if c.bank_secured_room is not None else c.secured
+    if sec is not None and c.value > 0:
+        out.append(f"Up to {money(sec)} ({pct(min(sec / c.value, 1), 0)} of the room) could be secured and repaid "
+                   "before us" + ("; the banks' secured test is the real limit there" if c.bank_secured_room
+                                  is not None else "") + ". The rest would rank alongside our notes.")
+    to_holders, to_debt = _payout_share(s)
+    if to_holders is not None and to_holders > (to_debt or 0):
+        out.append(f"Management plans to send {pct(to_holders, 0)} of its cash to shareholders, so some of this "
+                   "room could well fund buybacks or acquisitions.")
+    elif to_debt is not None:
+        out.append(f"Management plans to put {pct(to_debt, 0)} of its cash into paying down debt, so it does not "
+                   "look set to use the room now, but nothing in the bond would stop it.")
+    return out
+
+
 def capacity(s, terms) -> list:
     ks = s.periods
     k = _ltm(ks)
@@ -302,13 +350,23 @@ def capacity(s, terms) -> list:
                    + (f", about {times(turns, 1)} of EBITDA" if turns else "")
                    + f": ratio debt {money(c.ratio_debt)} + bank-loan basket {money(c.credit_facilities_left)} "
                      f"+ general basket {money(c.general_basket_left)}.")
-    proj = _projected(ks)
-    if proj and s.capacity[proj[-1]].value is not None and c.value is not None:
-        v = s.capacity[proj[-1]].value
-        out.append(f"It {'grows' if v > c.value else 'shrinks'} to {money(v)} by {proj[-1]} as EBITDA "
-                   f"{'rises' if v > c.value else 'falls'}. For bondholders more room is worse: it is debt that "
-                   "could rank beside or ahead of us" + (", and the room is getting wider." if v > c.value else
-                                                         ", though the room is narrowing."))
+    proj = [x for x in _projected(ks) if s.capacity[x].value is not None]
+    if proj and c.value is not None:
+        last, v = proj[-1], s.capacity[proj[-1]].value
+        low = min(proj, key=lambda x: s.capacity[x].value)
+        e_low, e_last = s.pdata[low].ebitda.get(s.bases[low]), s.pdata[last].ebitda.get(s.bases[last])
+        if low != last and s.capacity[low].value < min(c.value, v):
+            path = (f"It falls to {money(s.capacity[low].value)} in {low}"
+                    + (f" as EBITDA drops to {money(e_low)}" if e_low and e and e_low < e else "")
+                    + f", then {'recovers to' if v > s.capacity[low].value else 'stays low at'} {money(v)} by "
+                      f"{last}.")
+        else:
+            moved = ("rises" if e_last > e else "falls") if e_last and e else None
+            path = (f"It {'grows' if v > c.value else 'shrinks'} to {money(v)} by {last}"
+                    + (f" as EBITDA {moved}." if moved else "."))
+        out.append(path + " For bondholders more room is worse: it is debt that could rank beside or ahead of "
+                   "us" + (", and the room ends wider than today." if v > c.value else
+                           ", though the room ends narrower than today."))
     if c.secured is not None:
         bank = (f"; the banks' tighter secured test allows {money(c.bank_secured_room)}, the practical limit"
                 if c.bank_secured_room is not None else "")

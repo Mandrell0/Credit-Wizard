@@ -55,7 +55,7 @@ def test_a_document_can_be_read_again(tmp_path):
     companies, unread = X.group_companies([doc], tmp_path)
     assert len(companies) == 1 and unread == []
     companies, unread = X.group_companies([doc], tmp_path, again={doc.fingerprint})
-    assert companies == [] and unread == [doc]
+    assert len(companies) == 1 and unread == [doc]      # the saved reading is used until the new one is in
 
 
 @pytest.mark.parametrize("text,value,fmt", [

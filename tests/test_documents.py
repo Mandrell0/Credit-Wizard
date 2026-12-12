@@ -70,7 +70,7 @@ def test_search_finds_a_phrase_on_the_right_pages(docs):
 
 def test_every_saved_citation_is_on_its_page(docs):
     checks = D.check_citations(bundle(), list(docs.values()))
-    assert len(checks) == 33
+    assert len(checks) == 71
     assert all(c.result == D.FOUND for c in checks), [c.text for c in checks if c.result != D.FOUND]
 
 
@@ -119,3 +119,18 @@ def test_type_guess_uses_titles_not_body_text():
     assert D.guess_type("UNITED STATES SECURITIES AND EXCHANGE COMMISSION Form 10-K") == "10k"
     assert D.guess_type("x " * 2000 + "REVOLVING CREDIT AGREEMENT") == "other"     # too far down: not a title
     assert D.guess_date("Form 10-Q For the quarterly period ended June 30, 2026", "10q") == "2026-06-30"
+
+
+def test_quotes_are_checked_against_saved_copies_of_files_read_before(tmp_path):
+    doc = D.Document(name="Old Indenture.pdf", fingerprint="abc", doc_type="indenture", date=None,
+                     pages=[D.Page(1, "The Issuer shall not permit the Fixed Charge Coverage Ratio to fall.", "x")],
+                     reader="pdfium")
+    D.save(doc, tmp_path)
+    saved = D.saved_documents(tmp_path)
+    b = {"terms": {"documents": {"indenture": {"file": "Old Indenture.pdf", "type": "indenture"},
+                                 "revolver": {"file": "Someone else's CA.pdf", "type": "revolver"}},
+                   "covenants": [{"source": {"document": "indenture", "page": 1,
+                                             "quote": "shall not permit the Fixed Charge Coverage Ratio"}},
+                                 {"source": {"document": "revolver", "page": 1, "quote": "anything"}}]}}
+    results = {c.document: c.result for c in D.check_citations(b, [], saved)}
+    assert results == {"indenture": D.FOUND, "revolver": D.NO_DOCUMENT}    # matched by file name only

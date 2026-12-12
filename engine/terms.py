@@ -74,6 +74,17 @@ class OtherTerm:
 
 
 @dataclass
+class HandbookTerm:
+    """A term from the covenant handbook's checklist (Milestone 8): what the document says, and how the reader
+    compared it with the handbook's typical term (tighter / standard / looser / not_comparable)."""
+    id: str
+    text: str
+    comparison: str
+    source: Source
+    document: str = ""
+
+
+@dataclass
 class CovenantTerms:
     company: str
     documents: dict
@@ -84,6 +95,9 @@ class CovenantTerms:
     definitions: dict
     other_terms: dict
     tiered_notes: list
+    handbook_terms: list = field(default_factory=list)
+    handbook_missing: list = field(default_factory=list)   # checklist ids looked for and not found
+    handbook_read: bool = False     # the documents were read with the checklist (prompt version 4 or later)
 
     @property
     def bond_maturity(self) -> dt.date:
@@ -215,61 +229,115 @@ def load_terms(path) -> CovenantTerms:
     return terms_from_dict(json.loads(Path(path).read_text(encoding="utf-8")), str(path))
 
 
-def terms_from_dict(raw: dict, where: str = "terms") -> CovenantTerms:
-    """Build terms from a dict (a JSON file, or the tables typed into the screen)."""
+def _lenient(problems, label: str, fn, default=None):
+    """Strict (problems is None): let the error stop the load. Lenient: note it in plain English and go on."""
+    if problems is None:
+        return fn()
+    try:
+        return fn()
+    except (TermsError, KeyError, ValueError, TypeError) as e:
+        reason = str(e).strip("'") if not isinstance(e, KeyError) else f"'{str(e).strip(chr(39))}' is missing"
+        problems.append(f"{label}: {reason}")
+        return default
+
+
+def _source_or_blank(raw, docs, where, problems) -> Source:
+    """The term's source; in lenient mode a missing one is noted and left blank (no page or quote to check)."""
+    if problems is None:
+        return _source(raw, docs, where)
+    try:
+        return _source(raw, docs, where)
+    except TermsError as e:
+        problems.append(f"{e} It is used anyway; check it against the document.")
+        doc = (raw or {}).get("document", "")
+        return Source(docs.get(doc, {}).get("short_name", doc), None, (raw or {}).get("section", ""),
+                      (raw or {}).get("quote", ""))
+
+
+def terms_from_dict(raw: dict, where: str = "terms", problems: Optional[list] = None) -> CovenantTerms:
+    """Build terms from a dict (a JSON file, or the tables typed into the screen).
+    problems=None: any gap stops the load (files we keep). A list: skip or keep each bad item, noting why."""
     docs = _documents(raw)
-    for key in ("company", "our_bond", "covenants"):
+    for key in ("company", "our_bond"):
         if key not in raw:
             raise TermsError(f"{where} is missing '{key}'.")
     for key in ("name", "maturity_date"):
         if not raw["our_bond"].get(key):
-            raise TermsError(f"Our bond is missing '{key}'.")
+            raise TermsError(f"Our bond is missing its {key.replace('_', ' ')}, which every result depends on.")
+    if "covenants" not in raw:
+        if problems is None:
+            raise TermsError(f"{where} is missing 'covenants'.")
+        problems.append("No covenants were found, so covenant tests and permissions are skipped.")
 
-    covenants = []
-    for c in raw["covenants"]:
-        where = f"covenant '{c.get('id', '?')}'"
+    def covenant(c):
+        w = f"covenant '{c.get('id', '?')}'"
         for key in ("id", "name", "document", "family", "direction", "limit", "kind"):
-            if key not in c:
-                raise TermsError(f"{where}: missing '{key}'.")
+            if c.get(key) in (None, ""):
+                raise TermsError(f"{w}: its {key} is missing, so it is left out")
         if c["direction"] not in ("min", "max"):
-            raise TermsError(f"{where}: direction must be 'min' or 'max'.")
-        covenants.append(Covenant(
+            raise TermsError(f"{w}: direction must be 'min' or 'max', so it is left out")
+        return Covenant(
             id=c["id"], name=c["name"], document=c["document"], family=c["family"],
             direction=c["direction"], limit=float(c["limit"]), kind=c["kind"],
-            source=_source(c.get("source"), docs, where), active=c.get("active", True),
+            source=_source_or_blank(c.get("source"), docs, w, problems), active=c.get("active", True),
             strict=c.get("strict", False), is_our_bond=c.get("is_our_bond", False),
             also_in=c.get("also_in", []), frequency=c.get("frequency"), detail=c.get("detail", ""),
             inactive_reason=c.get("inactive_reason", ""), permission_text=c.get("permission_text", ""),
             cash_cap=c.get("cash_netting_cap"),
-        ))
+        )
+
+    covenants = [x for x in (_lenient(problems, f"Covenant '{c.get('name') or c.get('id', '?')}'",
+                                      lambda c=c: covenant(c)) for c in raw.get("covenants", [])) if x]
+
+    def basket(b):
+        if b.get("greater_of_amount") in (None, ""):
+            raise TermsError("its dollar amount is missing, so it is left out")
+        return Basket(
+            id=b["id"], name=b["name"], greater_of_amount=float(b["greater_of_amount"]),
+            ebitda_pct=b.get("ebitda_pct"), add_on=float(b.get("add_on", 0) or 0),
+            formula_text=b.get("formula_text", ""), can_be_secured=b.get("can_be_secured", False),
+            source=_source_or_blank(b.get("source"), docs, f"basket '{b['id']}'", problems),
+        )
 
     baskets = {}
     for b in raw.get("baskets", []):
-        baskets[b["id"]] = Basket(
-            id=b["id"], name=b["name"], greater_of_amount=float(b["greater_of_amount"]),
-            ebitda_pct=b.get("ebitda_pct"), add_on=float(b.get("add_on", 0)),
-            formula_text=b.get("formula_text", ""), can_be_secured=b.get("can_be_secured", False),
-            source=_source(b.get("source"), docs, f"basket '{b['id']}'"),
-        )
+        x = _lenient(problems, f"Basket '{b.get('name') or b.get('id', '?')}'", lambda b=b: basket(b))
+        if x:
+            baskets[x.id] = x
 
-    definitions = {
-        d["id"]: OtherTerm(id=d["id"], name=d["id"], text=d["text"],
-                           source=_source(d.get("source"), docs, f"definition '{d['id']}'"))
-        for d in raw.get("definitions", [])
-    }
-    other = {
-        o["id"]: OtherTerm(id=o["id"], name=o["name"], text=o["text"], amount=o.get("amount"),
-                           source=_source(o.get("source"), docs, f"term '{o['id']}'"))
-        for o in raw.get("other_terms", [])
-    }
+    definitions = {}
+    for d in raw.get("definitions", []):
+        x = _lenient(problems, f"Definition '{d.get('id', '?')}'", lambda d=d: OtherTerm(
+            id=d["id"], name=d["id"], text=d["text"],
+            source=_source_or_blank(d.get("source"), docs, f"definition '{d['id']}'", problems)))
+        if x:
+            definitions[x.id] = x
+    other = {}
+    for o in raw.get("other_terms", []):
+        x = _lenient(problems, f"Term '{o.get('name') or o.get('id', '?')}'", lambda o=o: OtherTerm(
+            id=o["id"], name=o["name"], text=o["text"], amount=o.get("amount"),
+            source=_source_or_blank(o.get("source"), docs, f"term '{o['id']}'", problems)))
+        if x:
+            other[x.id] = x
+
+    handbook = []
+    for h in raw.get("handbook_terms", []):
+        x = _lenient(problems, f"Term '{h.get('id', '?')}'", lambda h=h: HandbookTerm(
+            id=h["id"], text=h["text"], comparison=h.get("comparison") or "not_comparable",
+            source=_source_or_blank(h.get("source"), docs, f"term '{h['id']}'", problems),
+            document=(h.get("source") or {}).get("document", "")))
+        if x:
+            handbook.append(x)
 
     our_bond = dict(raw["our_bond"])
-    our_bond["source_obj"] = _source(our_bond.get("source"), docs, "our_bond")
+    our_bond["source_obj"] = _source_or_blank(our_bond.get("source"), docs, "our_bond", problems)
 
     return CovenantTerms(
         company=raw["company"], documents=docs, our_bond=our_bond, covenants=covenants,
         baskets=baskets, basket_usage=raw.get("basket_usage", {}), definitions=definitions,
-        other_terms=other, tiered_notes=raw.get("tiered_notes", []),
+        other_terms=other, tiered_notes=raw.get("tiered_notes", []), handbook_terms=handbook,
+        handbook_missing=list(raw.get("handbook_missing", [])),
+        handbook_read=bool(raw.get("handbook_read", "handbook_terms" in raw)),
     )
 
 
@@ -281,25 +349,43 @@ def load_capital_structure(path) -> CapitalStructure:
     return capital_structure_from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
 
 
-def capital_structure_from_dict(raw: dict) -> CapitalStructure:
+def capital_structure_from_dict(raw: dict, problems: Optional[list] = None) -> CapitalStructure:
+    """The 10-Q debt table. problems=None: any gap stops the load. A list: skip or fill each gap, noting why."""
     docs = _documents(raw)
-    instruments = []
-    for i in raw["instruments"]:
-        where = f"instrument '{i.get('id', '?')}'"
-        instruments.append(Instrument(
-            id=i["id"], name=i["name"], principal=float(i["principal"]),
-            maturity_date=_date(i.get("maturity_date")), rate_type=i.get("rate_type", "fixed"),
-            rate=i.get("rate"), secured=i.get("secured"), source=_source(i.get("source"), docs, where),
+
+    def instrument(i):
+        w = f"instrument '{i.get('id', '?')}'"
+        if i.get("principal") in (None, ""):
+            raise TermsError("its amount outstanding is missing, so it is left out of the debt totals")
+        return Instrument(
+            id=i.get("id") or i.get("name"), name=i.get("name") or i.get("id"), principal=float(i["principal"]),
+            maturity_date=_date(i.get("maturity_date")), rate_type=i.get("rate_type") or "fixed",
+            rate=i.get("rate"), secured=i.get("secured"), source=_source_or_blank(i.get("source"), docs, w, problems),
             basket=i.get("basket"), is_revolver=i.get("is_revolver", False),
             commitment=float(i.get("commitment", 0) or 0), sofr_margin=i.get("sofr_margin"),
             springing=i.get("springing"), is_our_bond=i.get("is_our_bond", False),
             is_latest_secured_borrowing=i.get("is_latest_secured_borrowing", False),
             maturity_year_only=i.get("maturity_year_only", False), note=i.get("note", ""),
-        ))
+        )
+
+    instruments = [x for x in (_lenient(problems, f"Debt '{i.get('name') or i.get('id', '?')}'",
+                                         lambda i=i: instrument(i)) for i in raw.get("instruments", [])) if x]
+    as_of, cash = raw.get("as_of"), raw.get("cash")
+    if problems is not None:
+        if not instruments:
+            problems.append("The debt table is empty, so debt-based results (leverage, liquidity, recovery, "
+                            "capacity) are skipped or shown as n.a.")
+        if not as_of:
+            as_of = dt.date.today().isoformat()
+            problems.append("The debt table has no 'as of' date; today's date is used.")
+        if cash in (None, ""):
+            cash = 0
+            problems.append("Cash is missing from the debt table; $0 is used, so net leverage looks higher than "
+                            "it is.")
     return CapitalStructure(
-        company=raw["company"], as_of=dt.date.fromisoformat(raw["as_of"]), cash=float(raw["cash"]),
+        company=raw.get("company", ""), as_of=dt.date.fromisoformat(as_of), cash=float(cash),
         instruments=instruments, buybacks=raw.get("buybacks", {}),
-        source=_source(raw.get("source"), docs, "capital structure"),
+        source=_source_or_blank(raw.get("source"), docs, "capital structure", problems),
     )
 
 

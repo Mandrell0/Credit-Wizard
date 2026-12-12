@@ -1,0 +1,14 @@
+{
+ "sm energy": {
+  "cik": "0000893538",
+  "edgar_name": "SM Energy Co",
+  "sic": "1311",
+  "sic_name": "Crude Petroleum & Natural Gas"
+ },
+ "xpo": {
+  "cik": "0001166003",
+  "edgar_name": "XPO, Inc.",
+  "sic": "4700",
+  "sic_name": "Transportation Services"
+ }
+}

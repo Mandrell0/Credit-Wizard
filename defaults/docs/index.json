@@ -1,0 +1,74 @@
+[
+ {
+  "company": "TRAILER BRIDGE INC",
+  "default_date": "2011-11-16",
+  "10k_filed": "2011-03-31",
+  "period": "2010-12-31",
+  "url": "https://www.sec.gov/Archives/edgar/data/1039184/000119312511085037/d10k.htm",
+  "text": "trailer_bridge_inc_10k_2010.txt",
+  "pages": 64
+ },
+ {
+  "company": "General Maritime Corp / MI",
+  "default_date": "2011-11-17",
+  "10k_filed": "2011-03-30",
+  "period": "2010-12-31",
+  "url": "https://www.sec.gov/Archives/edgar/data/1443799/000110465911017700/a11-2137_110k.htm",
+  "text": "general_maritime_corp_mi_10k_2010.txt",
+  "pages": 156
+ },
+ {
+  "company": "AMR CORP  (AAL)",
+  "default_date": "2011-11-29",
+  "10k_filed": "2011-02-16",
+  "period": "2010-12-31",
+  "url": "https://www.sec.gov/Archives/edgar/data/6201/000095012311014726/d78201e10vk.htm",
+  "text": "amr_corp_aal_10k_2010.txt",
+  "pages": 103
+ },
+ {
+  "company": "Global Aviation Holdings Inc.",
+  "default_date": "2012-02-06",
+  "10k_filed": "2011-03-29",
+  "period": "2010-12-31",
+  "url": "https://www.sec.gov/Archives/edgar/data/1397867/000110465911017469/a11-8646_110k.htm",
+  "text": "global_aviation_holdings_inc_10k_2010.txt",
+  "pages": 130
+ },
+ {
+  "company": "OVERSEAS SHIPHOLDING GROUP INC",
+  "default_date": "2012-11-15",
+  "10k_filed": "2012-02-29",
+  "period": "2011-12-31",
+  "url": "https://www.sec.gov/Archives/edgar/data/75208/000114420412011875/v303067_10k.htm",
+  "text": "overseas_shipholding_group_inc_10k_2011.txt",
+  "pages": 127
+ },
+ {
+  "company": "HERTZ GLOBAL HOLDINGS, INC  (HTZ, HTZWW)",
+  "default_date": "2020-05-26",
+  "10k_filed": "2020-02-25",
+  "period": "2019-12-31",
+  "url": "https://www.sec.gov/Archives/edgar/data/1657853/000165785320000007/hghthc201910-k.htm",
+  "text": "hertz_global_holdings_inc_htz__10k_2019.txt",
+  "pages": 186
+ },
+ {
+  "company": "Spirit Airlines, Inc.  (SAVE)",
+  "default_date": "2024-11-18",
+  "10k_filed": "2024-02-09",
+  "period": "2023-12-31",
+  "url": "https://www.sec.gov/Archives/edgar/data/1498710/000149871024000117/save-20231231.htm",
+  "text": "spirit_airlines_inc_save_10k_2023.txt",
+  "pages": 127
+ },
+ {
+  "company": "ModivCare Inc  (MODV)",
+  "default_date": "2025-08-21",
+  "10k_filed": "2025-03-06",
+  "period": "2024-12-31",
+  "url": "https://www.sec.gov/Archives/edgar/data/1220754/000122075425000008/modv-20241231.htm",
+  "text": "modivcare_inc_modv_10k_2024.txt",
+  "pages": 137
+ }
+]

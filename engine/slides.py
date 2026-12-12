@@ -503,6 +503,10 @@ class Section:
     chart: Optional[dict] = None                         # {"categories", "series"}: lines picked on screen
 
 
+# The covenants go on two compact slides ("Covenants: key findings", "Covenant tests and headroom"). These more
+# detailed covenant sections stay in the list, unticked, for anyone who wants them.
+COVENANT_DETAIL = ("Covenant scorecard", "FCCR", "What the bond lets", "Covenant test:")
+
 # Sections shown for every scenario on one slide (base rows, then the downside rows, line by line)
 MERGE_SCENARIOS = ("FCCR", "Covenant test:")
 
@@ -555,14 +559,19 @@ def sections(tables: list, notes: Optional[dict] = None, charts: Optional[dict] 
         key = f"All scenarios | {title}" if merge else f"{sheet} | {title}"
         if key not in by_key:
             name = title + ("" if not scenario else " (all scenarios)" if merge else f" ({sheet})")
+            default = (not scenario or merge or sheet == scenarios[0]) and sheet != "Terms and sources"
+            if title.startswith(COVENANT_DETAIL):   # covered by the two compact covenant slides: unticked
+                default = False
             sec = Section(key, name, _short_title(title), "" if merge or not scenario else sheet, [],
-                          default=(not scenario or merge or sheet == scenarios[0]) and sheet != "Terms and sources")
+                          default=default)
             note = notes.get(f"{sheet} | {title}", [])
             if isinstance(note, dict):
                 sec.commentary, sec.row_commentary = list(note.get("lines", [])), list(note.get("per_row", []))
             else:
                 sec.commentary = list(note)
             sec.chart = charts.get(title)
+            if sec.chart and sec.chart.get("series"):     # a graph switched on: the user wants this slide
+                sec.default = True
             by_key[key] = sec
             out.append(sec)
         by_key[key].tables.append(t)
@@ -615,7 +624,7 @@ def _slide_table(t: dict) -> dict:
             rr["label"] = f"{r['label']}\n{r['formula']}"
         rows.append(rr)
     return {"first": t.get("first", ""), "columns": [t["columns"][j] for j in keep], "rows": rows,
-            "per_slide": t.get("rows_per_slide")}
+            "per_slide": t.get("rows_per_slide"), "left": bool(t.get("slide_left"))}
 
 
 def blocks_for(sec: Section, detail: str) -> list:
@@ -1078,7 +1087,7 @@ def _draw_table(slide, style: Style, top: float, b: Block, rows_idx: list, palet
             bg, fg = palette.get(c.get("color") or "", (None, None))
             put(tbl.cell(k, j), texts[i][j], (fg or style.text).lstrip("#"), bold=total,
                 fill=(bg.lstrip("#") if bg else stripe),
-                align=PP_ALIGN.LEFT if len(texts[i][j]) > 40 else PP_ALIGN.CENTER)
+                align=PP_ALIGN.LEFT if len(texts[i][j]) > 40 or b.data.get("left") else PP_ALIGN.CENTER)
         tbl.rows[k].height = Inches(heights[i])
 
 

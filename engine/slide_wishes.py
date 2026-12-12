@@ -188,7 +188,7 @@ def read_reply(reply: str, secs: list) -> Optional[Plan]:
         understood.append(sec.name + (f" ({', '.join(changes)})" if changes else ""))
     for n in data.get("notes") or []:
         if str(n).strip():
-            problems.append(f"Claude's note: {str(n).strip()}")
+            problems.append(f"The AI's note: {str(n).strip()}")
     if not requests:
         problems.append("The reply picked no slides that exist, so the ticks in the list are used instead.")
     return Plan(requests, understood, problems, str(data.get("request") or ""))

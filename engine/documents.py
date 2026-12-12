@@ -372,7 +372,7 @@ class CitationCheck:
         if self.result == OTHER_PAGE:
             return f"⚠ Not on p.{self.page}; found on p." + ", ".join(map(str, self.found_on))
         if self.result == NO_DOCUMENT:
-            return "– Document not uploaded"
+            return "– Document not uploaded or read before"
         return "✗ Not found in the document"
 
 
@@ -407,21 +407,38 @@ def collect_sources(obj, out=None) -> list:
     return out
 
 
-def match_documents(doc_info: dict, docs: list) -> dict:
-    """terms-file document key -> the uploaded Document it refers to: same file name first, then same type."""
+def saved_documents(folder: Optional[Path]) -> dict:
+    """{file name: Document} for every PDF read before, from its saved text copy, so quotes can be checked
+    without uploading the file again."""
+    out = {}
+    if folder is None or not Path(folder).is_dir():
+        return out
+    for p in sorted(Path(folder).glob("*.json")):
+        doc = load(folder, p.stem)
+        if doc is not None:
+            out.setdefault(doc.name, doc)
+    return out
+
+
+def match_documents(doc_info: dict, docs: list, saved: Optional[dict] = None) -> dict:
+    """terms-file document key -> the Document it refers to: an uploaded file of the same name first, then an
+    uploaded file of the same type, then the saved copy of a file of the same name read in an earlier session
+    (by name only, so another company's document is never used)."""
     out = {}
     for key, info in (doc_info or {}).items():
         same_name = [d for d in docs if d.name == info.get("file")]
         same_type = [d for d in docs if d.doc_type == (info.get("type") or "")]
         if same_name or same_type:
             out[key] = (same_name or same_type)[0]
+        elif saved and info.get("file") in saved:
+            out[key] = saved[info["file"]]
     return out
 
 
-def check_citations(bundle: dict, docs: list) -> list:
-    """Check every saved quote against the uploaded documents."""
+def check_citations(bundle: dict, docs: list, saved: Optional[dict] = None) -> list:
+    """Check every saved quote against the uploaded documents (or their saved copies)."""
     info = (bundle.get("terms") or {}).get("documents") or {}
-    matched = match_documents(info, docs)
+    matched = match_documents(info, docs, saved)
     seen, out = set(), []
     for s in collect_sources(bundle):
         key = s.get("document")

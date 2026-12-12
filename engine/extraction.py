@@ -24,8 +24,11 @@ from pathlib import Path
 from typing import Optional
 
 from . import documents as D
+from .categories import BANK as BANK_GROUP, CATEGORIES, PENDING
 
-PROMPT_VERSION = 3            # 2: liability management blockers added; 3: removed again
+PROMPT_VERSION = 5            # 2: liability management blockers added; 3: removed again;
+                              # 4: the covenant handbook checklist (handbook_terms), J.Crew and Serta included
+                              # 5: definitions picked by topic too (e.g. "Consolidated Coverage Ratio" = the FCCR)
 FREE, BUTTON = "free", "button"          # BUTTON: answers saved by the API version, removed 2026-11-28
 USED_TYPES = ("indenture", "revolver", "term_loan", "10q", "10k")     # documents the AI step reads
 BANK_TYPES = ("revolver", "term_loan")
@@ -66,25 +69,44 @@ RATIOS = ["Fixed Charge Coverage Ratio", "Interest Coverage Ratio", "Consolidate
           "Secured Leverage Ratio", "Consolidated Secured Leverage Ratio", "Consolidated Total Leverage Ratio"]
 BOND_DEFS = RATIOS + ["Fixed Charges", "Cumulative Credit", "Permitted Liens", "Credit Facilities",
                       "Credit Facility", "Investment Grade Rating", "Fall-Away Event", "Covenant Suspension Event",
-                      "Suspension Event"]
+                      "Suspension Event", "Change of Control", "Permitted Holders", "Consolidated Net Income",
+                      "Consolidated EBITDA", "EBITDA", "Permitted Investments", "Unrestricted Subsidiary",
+                      "Applicable Premium", "Designated Non-cash Consideration"]
 BANK_DEFS = RATIOS + ["Consolidated Total Debt", "Consolidated Secured Debt", "Consolidated Net Debt",
                       "Unrestricted Cash", "Termination Date", "Maturity Date", "Revolving Termination Date",
                       "Fall-Away Event",
                       "Specified Equity Contribution", "Cure Amount", "Liquidity", "Aggregate Commitments",
                       "Revolving Commitment", "Revolving Commitments", "Term Loan Commitment",
                       "Term Loan Commitments", "Commitment", "Commitments", "Applicable Rate", "Applicable Margin",
-                      "Qualifying Acquisition", "Material Acquisition"]
+                      "Qualifying Acquisition", "Material Acquisition", "Change of Control", "Unrestricted Subsidiary",
+                      "Excess Cash Flow", "Incremental Cap", "Prepayment Disposition", "Material Intellectual Property"]
+# Definitions are also picked by what they are about, whatever the document calls them (SM Energy's FCCR is the
+# "Consolidated Coverage Ratio", Gartner's the "Consolidated Fixed Charge Coverage Ratio").
+BOND_DEF_WORDS = re.compile(r"coverage ratio|leverage ratio|debt to .*ratio|ebitda|fixed charges|interest expense|"
+                            r"net income|permitted liens?$|permitted investments?$|unrestricted subsidiar|"
+                            r"change of control|credit facilit|cumulative credit|applicable premium|"
+                            r"investment grade|suspension|fall-away|permitted holders|designated non-cash", re.I)
+BANK_DEF_WORDS = re.compile(r"coverage ratio|leverage ratio|debt to .*ratio|ebitda|fixed charges|interest expense|"
+                            r"net debt|total debt|secured debt|commitments?$|applicable (rate|margin)|maturity date|"
+                            r"termination date|change of control|unrestricted subsidiar|excess cash flow|"
+                            r"incremental|cure amount|equity contribution|^liquidity$", re.I)
 BOND_SECTIONS = (r"incurrence of indebtedness|limitation on indebtedness|indebtedness and|restricted payments|"
                  r"^liens|limitation on liens|asset sales?|asset dispositions?|events? of default|change of control|"
-                 r"fall-away|suspension|investment grade")
-BANK_SECTIONS = r"financial covenants?|financial condition covenants?|right to cure|equity cure|cure right"
+                 r"fall-away|suspension|investment grade|redemption|transactions with affiliates|merge|"
+                 r"consolidat|^reports|reports and other information|payment restrictions|with consent of|"
+                 r"unrestricted subsidiar")
+BANK_SECTIONS = (r"financial covenants?|financial condition covenants?|right to cure|equity cure|cure right|"
+                 r"incremental|prepayments?|events? of default|amendments and waivers|amendments, waivers|"
+                 r"change of control|unrestricted subsidiar")
+NOTE_REDEMPTION = re.compile(r"may redeem (?:the|all|some|up to)[\s\S]{0,1500}?\d{2,3}\.\d{2,3}%", re.I)
 FILING_WORDS = re.compile(r"senior (?:secured )?notes due|revolving credit|term loan|debentures|share repurchase|"
                           r"repurchase program|liquidity and capital resources|balance sheets|total debt|"
                           r"finance leases", re.I)
 
 HEADING = re.compile(r"^[ \t]*(?:SECTION|Section)?[ \t]*(\d{1,2}\.\d{1,2})\.?[ \t]+([A-Z][^\n]{2,140})$", re.M)
 # "X" means ... / "X" shall mean ... / "X" has the meaning ... / "X": ... (colon style, e.g. JPMorgan forms)
-DEFINITION = re.compile(r"[“\"]([A-Z][^”\"\n]{1,80})[”\"](?:\s+(?:means|shall mean|has the meaning)|\s*:)")
+DEFINITION = re.compile(r"[“\"]\s*([A-Z][^”\"\n]{1,80})[”\"](?:(?:,? at any time,)?\s+(?:means|shall mean|has the meaning)"
+                        r"|\s*:)")
 # A heading followed by its text on the same line: "7.1 Financial Condition Covenant. Permit the ..."
 INLINE_HEADING = re.compile(r"^[ \t]*(?:SECTION|Section)?[ \t]*(\d{1,2}\.\d{1,2})\.?[ \t]+([A-Z][^.\n]{2,80})\.[ \t]",
                             re.M)
@@ -145,6 +167,8 @@ def relevant_pages(doc) -> dict:
         faces = [p.number for p in doc.pages if NOTE_FACE.search(p.text)]
         for n in faces[:2]:
             keep.setdefault(n, "form of note (exact maturity date)")
+        for n in [p.number for p in doc.pages if NOTE_REDEMPTION.search(p.text)][:4]:
+            keep.setdefault(n, "redemption (call) prices")
     heads = sorted([m for m in HEADING.finditer(text) if _title_like(m.group(2))] +
                    [m for m in INLINE_HEADING.finditer(text) if _title_like(m.group(2))], key=lambda m: m.start())
     for i, m in enumerate(heads):
@@ -152,9 +176,11 @@ def relevant_pages(doc) -> dict:
             end = heads[i + 1].start() if i + 1 < len(heads) else len(text)
             span(m.start(), end, f"Section {m.group(1)} {m.group(2).strip()[:60]}", 10)
     wanted = {t.lower() for t in (BOND_DEFS if bond else BANK_DEFS)}
+    words = BOND_DEF_WORDS if bond else BANK_DEF_WORDS
     defs = list(DEFINITION.finditer(text))
     for i, m in enumerate(defs):
-        if m.group(1).strip().lower() in wanted:
+        name = m.group(1).strip()
+        if name.lower() in wanted or words.search(name):
             end = defs[i + 1].start() if i + 1 < len(defs) else m.end() + 3000
             span(m.start(), end, f"Definition of “{m.group(1).strip()}”", 6)
     return dict(sorted(keep.items()))
@@ -280,6 +306,26 @@ OTHER_IDS = {
     "other_term": "anything else important for a bondholder",
 }
 
+GROUP_OF = {cid: group for cid, _, group, _, _ in CATEGORIES}
+HANDBOOK_IDS = {tid: (name, typical, "credit agreement" if GROUP_OF[cid] == BANK_GROUP or tid == "soft_call"
+                      else "indenture or credit agreement" if tid == "serta_blocker" else "indenture")
+                for cid, tid, name, typical in PENDING}
+HANDBOOK_HINTS = {
+    "jcrew_blocker": "a rule stopping valuable assets (e.g. material intellectual property) being moved to, or held "
+                     "by, unrestricted subsidiaries",
+    "serta_blocker": "a rule that loans or notes (or their liens) cannot be subordinated, or the payment waterfall "
+                     "changed, without the consent of each affected lender or holder",
+    "builder_dings": "which restricted payment baskets reduce the builder basket (and whether the general basket does)",
+    "revolver_fully_drawn": "whether unused revolving commitments count as debt in the secured leverage test",
+    "ebitda_addbacks": "which cash one-off costs are added back, and whether that is capped",
+    "call_schedule": "first call date and the call prices by year (often in the form of note, 'Redemption')",
+    "soft_call": "a prepayment premium (e.g. 1%) if term loans are repriced soon after closing",
+    "mfn": "a most-favoured-nation clause on the margin of new incremental loans",
+}
+HANDBOOK_ITEM = _obj({"id": {"type": "string", "enum": list(HANDBOOK_IDS)}, "text": STR,
+                      "comparison": {"type": "string", "enum": ["tighter", "standard", "looser", "not_comparable"]},
+                      "source": _src()})
+
 COVENANT = _obj({
     "id": {"type": "string", "enum": list(COVENANT_IDS)}, "name": STR, "document": STR,
     "family": {"type": "string", "enum": ["coverage", "secured_leverage", "total_leverage", "gross_leverage"]},
@@ -312,6 +358,8 @@ SCHEMA = _obj({
     "definitions": {"type": "array", "items": DEFINITION_ITEM},
     "other_terms": {"type": "array", "items": OTHER},
     "debt": _null(DEBT),
+    "handbook_terms": {"type": "array", "items": HANDBOOK_ITEM},
+    "handbook_missing": {"type": "array", "items": {"type": "string", "enum": list(HANDBOOK_IDS)}},
     "not_found": {"type": "array", "items": STR},
 })
 
@@ -320,9 +368,18 @@ def _id_list(ids: dict) -> str:
     return "\n".join(f"    - {k}: {v}" for k, v in ids.items())
 
 
+HANDBOOK_PAGE = re.compile(r"\s*\(p\.[^)]*\)")
+
+
+def _handbook_list() -> str:
+    """One line per checklist term; the handbook's page numbers are dropped (the reader does not have it)."""
+    return "\n".join(f"    - {tid} ({where}): {name}{' (' + HANDBOOK_HINTS[tid] + ')' if tid in HANDBOOK_HINTS else ''}."
+                     f" Typical: {HANDBOOK_PAGE.sub('', typical)}" for tid, (name, typical, where) in HANDBOOK_IDS.items())
+
+
 def instructions(mode: str) -> str:
     """The same instructions and answer layout for both versions."""
-    text = f"""INSTRUCTIONS FOR CLAUDE
+    text = f"""INSTRUCTIONS FOR THE AI
 
 You are helping a student-managed high yield bond fund analyse the covenants of a company's debt. Read the
 document text below. It is split into pages, each marked <page document="KEY" number="N">. Pull out the terms
@@ -380,6 +437,14 @@ true when only the year is given (then use December 31 of that year). buybacks: 
 size, the total bought back under it to date (cumulative_program), the amount bought this year to date
 (year_to_date), and the dividend per share (0 if the company pays none).
 
+handbook_terms: the covenant checklist below. For each term that applies to this type of document (shown in
+brackets), say what the document says in one or two plain sentences ("text", with the numbers), and compare it
+with the typical term given: "tighter" (protects the bondholder more), "standard", "looser" (protects the
+bondholder less) or "not_comparable". Each needs a source like every other item. A term can appear once per
+document. List the ids of terms that apply to this document but are not in it in "handbook_missing" (for example
+no J.Crew blocker). A 10-Q or 10-K has none of these: give two empty lists.
+{_handbook_list()}
+
 company: the company's name.
 """
     text += f"""
@@ -423,7 +488,7 @@ def _ok_type(value, want) -> bool:
 
 
 # Fields added after the first version. An older reply (or saved answer) without them is still fine.
-MAY_BE_MISSING = {"cash_netting_cap"}
+MAY_BE_MISSING = {"cash_netting_cap", "handbook_terms", "handbook_missing"}
 
 
 def validate(value, schema: dict = SCHEMA, where: str = "answer", out: Optional[list] = None) -> list:
@@ -497,13 +562,13 @@ def parse_answer(parts) -> dict:
         raise AnswerError(["The answer box is empty."], PASTE_MESSAGE)
     joined = "".join(texts) if len(texts) > 1 else texts[0]
     if "follow the instructions at the top of the attached file" in joined and "{" not in joined:
-        raise AnswerError(["This is the message to send to Claude, not Claude's reply. Paste it into claude.ai "
-                           "(with the document's file attached), wait for Claude's answer, then copy Claude's "
+        raise AnswerError(["This is the message to send to the AI, not its reply. Paste it into your AI chat "
+                           "(with the document's file attached), wait for the AI's answer, then copy that "
                            "answer into this box."], PASTE_MESSAGE)
     if "DOCUMENTS IN THIS FILE" in joined or "<page document=" in joined:
-        raise AnswerError(["This is the file the app made FOR claude.ai (step 1), not Claude's answer. Attach that file in a "
-                           "claude.ai chat and send the message, then bring back what Claude writes (it starts with "
-                           "{): paste it here, or upload it if Claude gave it as a file. If this file is in the "
+        raise AnswerError(["This is the file the app made FOR the AI (step 1), not the AI's answer. Attach that file in "
+                           "your AI chat and send the message, then bring back what the AI writes (it starts with "
+                           "{): paste it here, or upload it if the AI gave it as a file. If this file is in the "
                            "upload box, remove it there (the x next to its name)."],
                           PASTE_MESSAGE)
     candidates = [_json_part(joined), _json_part("".join(_strip(t) for t in texts)),
@@ -517,12 +582,12 @@ def parse_answer(parts) -> dict:
             err = e
     if data is None:
         if "{" not in joined:
-            raise AnswerError(["The pasted text has no JSON in it. Claude may have put its answer in a panel or a "
+            raise AnswerError(["The pasted text has no JSON in it. The AI may have put its answer in a panel or a "
                                "file instead of the reply: if so, open it and copy from there, or download the "
-                               "file and upload it below the answer box. Otherwise, paste this message to Claude."],
+                               "file and upload it below the answer box. Otherwise, paste this message to the AI."],
                               NO_JSON_MESSAGE)
         if joined.count("{") > joined.count("}"):
-            raise AnswerError(["The answer stops partway through (Claude probably ran out of room)."],
+            raise AnswerError(["The answer stops partway through (the AI probably ran out of room)."],
                               "Please continue the JSON exactly where you stopped, with no other text.")
         raise AnswerError([f"The answer is not valid JSON ({err.msg} near character {err.pos})."],
                           "Your answer was not valid JSON. Please send the whole answer again as one JSON object "
@@ -533,9 +598,9 @@ def parse_answer(parts) -> dict:
         raise AnswerError(["The answer should be one JSON object { ... }."], PASTE_MESSAGE)
     if _is_layout(data):
         raise AnswerError(["This is the answer layout from the instructions (a description of the sections, like "
-                           "\"type\": \"object\"), not the extracted terms. Either Claude sent the layout back "
+                           "\"type\": \"object\"), not the extracted terms. Either the AI sent the layout back "
                            "instead of filling it in, or the pasted text came from the instructions rather than "
-                           "Claude's reply."],
+                           "the AI's reply."],
                           "You sent back the layout (the JSON schema) instead of an answer that follows it. Please "
                           "read the documents in the attached file and send the extracted terms as one JSON object "
                           "whose top-level keys are " + ", ".join(SCHEMA["required"]) + " (for example "
@@ -562,7 +627,10 @@ def parse_answer(parts) -> dict:
 def merge(answers: list) -> dict:
     """Combine answers (one per document or per piece of a document) into one."""
     out = {"company": "", "our_bond": None, "bonds": [], "covenants": [], "baskets": [], "definitions": [],
-           "other_terms": [], "debt": None, "not_found": []}
+           "other_terms": [], "debt": None, "not_found": [], "handbook_terms": [], "handbook_missing": []}
+    # read with the checklist: every answer from an indenture or credit agreement has it (10-Q answers do not count)
+    contracts = [a for a in answers if a.get("our_bond") or a.get("covenants") or a.get("baskets")]
+    out["handbook_read"] = bool(contracts) and all("handbook_terms" in a for a in contracts)
     for a in answers:
         out["company"] = out["company"] or a.get("company") or ""
         out["our_bond"] = out["our_bond"] or a.get("our_bond")
@@ -585,7 +653,14 @@ def merge(answers: list) -> dict:
             for item in a.get(group, []):
                 if item["id"].startswith("other_") or not any(x["id"] == item["id"] for x in out[group]):
                     out[group].append(dict(item))
+        for h in a.get("handbook_terms") or []:
+            if not any(x["id"] == h["id"] and x["source"]["document"] == h["source"]["document"]
+                       for x in out["handbook_terms"]):
+                out["handbook_terms"].append(dict(h))
+        out["handbook_missing"] += [m for m in a.get("handbook_missing") or [] if m not in out["handbook_missing"]]
         out["not_found"] += [n for n in a.get("not_found", []) if n not in out["not_found"]]
+    found = {h["id"] for h in out["handbook_terms"]}
+    out["handbook_missing"] = [m for m in out["handbook_missing"] if m not in found]
     return out
 
 
@@ -709,7 +784,9 @@ def to_bundle(answer: dict, keyed: dict) -> dict:
                               (answer.get("our_bond") or {}).get("maturity_date"))],
              "covenants": covenants,
              "baskets": baskets, "basket_usage": {}, "definitions": definitions, "other_terms": others,
-             "not_found": answer.get("not_found", [])}
+             "not_found": answer.get("not_found", []),
+             "handbook_terms": answer.get("handbook_terms", []), "handbook_missing": answer.get("handbook_missing", []),
+             "handbook_read": answer.get("handbook_read", "handbook_terms" in answer)}
     if any(b["id"] == "general_debt" for b in baskets):
         terms["basket_usage"]["general_debt"] = {
             "used": 0, "source_note": "Assumed unused; filings rarely say which basket each instrument uses."}
@@ -751,14 +828,14 @@ def loadable(bundle: dict) -> list:
     if not bundle["terms"].get("our_bond"):
         return ["No bond (indenture) was found, so the results cannot be calculated. Upload the indenture and "
                 "run the extraction again."]
-    problems = []
+    problems = []          # only gaps nothing can run without; smaller ones are skipped and listed on Results
     try:
-        terms_from_dict(bundle["terms"], "extracted terms")
+        terms_from_dict(bundle["terms"], "extracted terms", problems=[])
     except (TermsError, KeyError, TypeError, ValueError, AttributeError) as e:
         problems.append(f"Covenant terms: {e}")
     if bundle.get("capital_structure"):
         try:
-            capital_structure_from_dict(bundle["capital_structure"])
+            capital_structure_from_dict(bundle["capital_structure"], problems=[])
         except (TermsError, KeyError, TypeError, ValueError, AttributeError) as e:
             problems.append(f"Debt table: {e}")
     return problems
@@ -766,11 +843,11 @@ def loadable(bundle: dict) -> list:
 
 # =================================================================== quote checks
 
-def check_quotes(bundle: dict, docs: list) -> dict:
+def check_quotes(bundle: dict, docs: list, saved: Optional[dict] = None) -> dict:
     """Check every quote against the PDFs. A quote found on another page gets its page corrected (the cited
     page is kept as page_cited); a quote found nowhere is marked unverified. Returns counts."""
     info = bundle["terms"]["documents"]
-    matched = D.match_documents(info, docs)
+    matched = D.match_documents(info, docs, saved)
     counts = {D.FOUND: 0, "corrected": 0, D.NOT_FOUND: 0, D.NO_DOCUMENT: 0}
     for s in D.collect_sources(bundle):
         doc = matched.get(s.get("document"))
@@ -785,7 +862,7 @@ def check_quotes(bundle: dict, docs: list) -> dict:
 
 
 CHECK_TEXT = {D.FOUND: "✓ quote on p.{page}", "corrected": "⚠ cited p.{cited}; quote is on p.{page} (corrected)",
-              D.NOT_FOUND: "✗ quote not found: unverified", D.NO_DOCUMENT: "– document not uploaded"}
+              D.NOT_FOUND: "✗ quote not found: unverified", D.NO_DOCUMENT: "– document not uploaded or read before"}
 
 
 def check_text(src: dict) -> str:
@@ -855,6 +932,8 @@ def rows(bundle: dict) -> list:
                        o["source"]))
     for d in t["definitions"]:
         out.append(Row("Definitions", d.get("name") or d["id"], d["text"], d["source"]))
+    for h in t.get("handbook_terms", []):
+        out.append(Row("Handbook checklist", HANDBOOK_IDS.get(h["id"], (h["id"],))[0], h["text"], h["source"]))
     if cap:
         for i in cap["instruments"]:
             out.append(Row("Debt (10-Q)", i["name"], instrument_value(i), i["source"]))
@@ -1008,9 +1087,14 @@ class Run:
 
     @property
     def label(self) -> str:
-        how = "Free (claude.ai)" if self.mode == FREE else f"Button ({self.model})"
+        how = f"Free ({self.reader})" if self.mode == FREE else f"Button ({self.model})"
         cost = f", ${self.cost:.2f}" if self.mode == BUTTON else ""
         return f"{how}, {self.created[:16].replace('T', ' ')}{cost}"
+
+    @property
+    def reader(self) -> str:
+        """The AI that wrote the answer: readings saved before the choice was added were all Claude."""
+        return reader_name(self.model)
 
     @property
     def run_id(self) -> str:
@@ -1074,8 +1158,17 @@ def result_from(answer: dict, keyed: dict, docs: list) -> dict:
     return {"bundle": bundle, "counts": counts, "problems": loadable(bundle)}
 
 
-def free_run(answer: dict, keyed: dict) -> Run:
-    return Run(FREE, "claude.ai", dt.datetime.now().isoformat(timespec="seconds"), fingerprints(keyed), answer)
+# The AI chats a document can be read with (free route). Claude is preferred; the app checks every reply the same
+# way whichever AI wrote it.
+AI_CHOICES = ("Claude", "ChatGPT", "Gemini", "Microsoft Copilot", "Other")
+
+
+def reader_name(model: str) -> str:
+    return "Claude" if model in ("", "claude.ai") or (model or "").startswith("claude-") else model
+
+
+def free_run(answer: dict, keyed: dict, reader: str = "Claude") -> Run:
+    return Run(FREE, reader, dt.datetime.now().isoformat(timespec="seconds"), fingerprints(keyed), answer)
 
 
 # =================================================================== one document at a time, grouped by company
@@ -1102,6 +1195,33 @@ def same_company(a: str, b: str) -> bool:
     return wa[:n] == wb[:n]
 
 
+# Each document is read on its own, so its "not found" list also names terms that belong in another kind of
+# document ("no indenture is included", "no bank maintenance tests in this indenture"). When that other document
+# has been read, those are not gaps.
+_ELSEWHERE = {
+    "indenture": re.compile(r"no indenture|not an indenture|our_bond is null|no bond\b|indenture[- ]style|"
+                            r"indenture (covenants|baskets|ratio)", re.I),
+    "bank": re.compile(r"no credit agreement|indenture only|bank maintenance|bank (leverage|covenant)|"
+                       r"credit agreement (feature|terms)|\(bank agreement feature\)|no bank", re.I),
+    "10q": re.compile(r"debt table|cash balance|buybacks? (information|are|is)|not a 10-?[QK]|"
+                      r"not (applicable|available)[^.]*10-?[QK]", re.I),
+}
+
+
+def real_gaps(not_found: list, doc_types: set) -> tuple:
+    """(the AI's "not found" notes that are real gaps, how many were left out because another document that was
+    read covers them)."""
+    covered = set()
+    if "indenture" in doc_types:
+        covered.add("indenture")
+    if doc_types & set(BANK_TYPES):
+        covered.add("bank")
+    if doc_types & {"10q", "10k"}:
+        covered.add("10q")
+    keep = [n for n in not_found if not any(_ELSEWHERE[k].search(str(n)) for k in covered)]
+    return keep, len(not_found) - len(keep)
+
+
 def document_file(doc) -> str:
     """The claude.ai file for ONE document: the instructions, then that document's relevant pages."""
     return build_file({doc.doc_type: doc})[0]
@@ -1117,8 +1237,8 @@ def saved_document_run(folder: Path, doc) -> Optional[Run]:
     return runs[0] if runs else None
 
 
-def free_document_run(answer: dict, doc) -> Run:
-    return free_run(answer, {doc.doc_type: doc})
+def free_document_run(answer: dict, doc, reader: str = "Claude") -> Run:
+    return free_run(answer, {doc.doc_type: doc}, reader)
 
 
 @dataclass
@@ -1140,9 +1260,10 @@ def group_companies(docs: list, folder: Path, again=frozenset()) -> tuple:
     for d in docs:
         if d.doc_type not in USED_TYPES:
             continue
-        run = None if d.fingerprint in again else saved_document_run(folder, d)
+        run = saved_document_run(folder, d)
+        if run is None or d.fingerprint in again:
+            unread.append(d)            # to read (again): a saved reading is still used until the new one is saved
         if run is None:
-            unread.append(d)
             continue
         name = (run.answer.get("company") or "").strip() or "Unnamed company"
         home = next((c for c in companies if same_company(c.name, name)), None)

@@ -1,0 +1,27 @@
+{
+ "about": "What happens if XPO breaks a covenant test. Each item quotes the document and gives the PDF page number. Used by engine/breach.py under each covenant test on the Results tab.",
+ "company": "XPO, Inc.",
+ "items": [
+  {"applies_to": ["maintenance"], "text": "Missing a bank test is an event of default under the revolver (and Term Loan A, which has the same tests).",
+   "source": {"document": "revolver", "page": 133, "section": "9.1(d)",
+              "quote": "any covenant, condition or agreement contained in Section 5.1(f), 6.1(a) (solely as to Borrower) or 6.15 or in Section 7"}},
+  {"applies_to": ["maintenance"], "text": "From the day it fails until it is cured, the banks do not have to lend any new money on the revolver, so XPO loses its back-up cash.",
+   "source": {"document": "revolver", "page": 132, "section": "7.13(d)",
+              "quote": "no Lender shall be under any obligation to make any Loans or advances hereunder"}},
+  {"applies_to": ["maintenance"], "text": "If it is not cured, the banks can cancel the revolver and demand everything they lent back at once.",
+   "source": {"document": "revolver", "page": 135, "section": "9.2(b)",
+              "quote": "terminate the Commitments in full"}},
+  {"applies_to": ["maintenance"], "text": "XPO can cure a miss by bringing in new equity that counts as EBITDA, but only five times over the life of the loans.",
+   "source": {"document": "revolver", "page": 132, "section": "7.13(d)",
+              "quote": "shall not be exercised more than five times during the term of this Agreement"}},
+  {"applies_to": ["maintenance"], "text": "It only becomes a default on our notes if the banks actually accelerate (or other debt goes unpaid) above $140mm: cross-acceleration, not cross-default.",
+   "source": {"document": "indenture", "page": 85, "section": "6.01(e)",
+              "quote": "if the total amount of such Indebtedness unpaid or accelerated exceeds $140 million"}},
+  {"applies_to": ["incurrence"], "text": "Not a default. Below the limit XPO simply cannot borrow new 'ratio debt'.",
+   "source": {"document": "indenture", "page": 59, "section": "4.03(a)",
+              "quote": "Incur any Indebtedness (including Acquired Indebtedness) or issue any shares of Disqualified Stock"}},
+  {"applies_to": ["incurrence"], "text": "It can still borrow under the fixed allowances (baskets), such as the bank-loan basket.",
+   "source": {"document": "indenture", "page": 59, "section": "4.03(b)",
+              "quote": "The limitations set forth in Section 4.03(a) shall not apply to"}}
+ ]
+}

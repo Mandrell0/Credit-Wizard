@@ -58,7 +58,7 @@ def test_the_credit_format_is_read(template):
 def test_base_and_downside_share_one_slide_line_by_line():
     secs = deck.sections(TABLES)
     cov = next(x for x in secs if x.title == "Covenant test: Interest coverage ratio")   # reference dropped
-    assert cov.default and cov.subtitle == "Base case vs. Downside case"
+    assert not cov.default and cov.subtitle == "Base case vs. Downside case"     # unticked: on the tests slide
     assert sum(x.title == cov.title for x in secs) == 1
     labels = [r["label"] for r in cov.tables[0]["rows"]]
     assert labels[:2] == ["Line 0 (base)", "Line 0 (downside)"] and len(labels) == 6
@@ -299,3 +299,18 @@ def test_the_check_moves_things_back_onto_the_slide_and_reports(template):
     s.tally = deck.Counter()
     deck.check_deck(prs, s)
     assert deck._inches(tb)[0] + deck._inches(tb)[2] <= s.slide_w + 0.01 and s.tally["moved"] == 1
+
+
+def test_detailed_covenant_sections_start_unticked():
+    def t(sheet, title):
+        return {"sheet": sheet, "title": title, "first": "", "columns": ["LTM"],
+                "rows": [{"label": "x", "formula": "", "cls": "", "cells": [{"text": "1.0x"}]}]}
+    secs = deck.sections([t("Covenant terms", "Covenants: key findings"),
+                          t("Covenant terms", "Covenant tests and headroom"),
+                          t("Covenant terms", "Covenant scorecard"),
+                          t("Base case", "FCCR (fixed charge coverage)"),
+                          t("Base case", "Covenant test: Interest coverage ratio"),
+                          t("Base case", "What the bond lets XPO do: payouts"),
+                          t("Base case", "Free cash flow")])
+    on = {s.title for s in secs if s.default}
+    assert on == {"Covenants: key findings", "Covenant tests and headroom", "Free cash flow"}

@@ -7,8 +7,6 @@ Any number of scenario files can be passed (Base, Downside, and later more).
 
 from __future__ import annotations
 
-import datetime as dt
-
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -64,6 +62,7 @@ class ScenarioResult:
     expected_loss: object = None
     payout_rows: list = field(default_factory=list)
     zscores: dict = field(default_factory=dict)         # formula -> {period: ZScore}
+    problems: list = field(default_factory=list)        # parts that could not be worked out, in plain English
 
 
 @dataclass
@@ -79,27 +78,38 @@ class AnalysisResult:
     open_items: list
     capacity_rate: float = 0.0
     capacity_rate_text: str = ""
+    problems: list = field(default_factory=list)        # parts that could not be worked out, in plain English
+
+
+def plain_reason(e: Exception) -> str:
+    """A short plain reason for a failure; most come from a blank input."""
+    text = str(e)
+    if isinstance(e, TypeError) and "NoneType" in text:
+        return "a number it needs is empty"
+    if isinstance(e, ZeroDivisionError):
+        return "a number it divides by is zero or empty"
+    if isinstance(e, KeyError):
+        return f"'{text.strip(chr(39))}' is missing"
+    return text or type(e).__name__
+
+
+def _attempt(problems: list, what: str, fn, default=None):
+    """Run one part of the analysis; if it fails, note why and carry on with the default."""
+    try:
+        return fn()
+    except Exception as e:          # noqa: BLE001 - any failure in one part must not stop the others
+        problems.append(f"{what} could not be worked out: {plain_reason(e)}.")
+        return default
 
 
 def open_items(terms: CovenantTerms, cap: CapitalStructure, sp: dict, opts: Options) -> list:
-    """What is still missing or may be out of date, from the inputs themselves (nothing company-specific)."""
+    """What was not found in the documents or models. Values the user types in (Bloomberg DRSK and yield, the S&P
+    report) are not listed: their own boxes ask for them."""
     out = []
-    if opts.default_prob is None:
-        out.append("Bloomberg DRSK default rate not entered, so the expected loss is not worked out.")
-    if opts.bond_ytw is None:
-        out.append(f"Yield to worst on the {terms.bond_short_name} not entered (Bloomberg YAS); the expected yield "
-                   "uses the coupon instead.")
-    pub = (sp or {}).get("published") or {}
-    if pub.get("unsecured_recovery_grade") in (None, "", "n.a."):
-        out.append("S&P's recovery rating on our bond not entered.")
-    date = str(((sp or {}).get("source") or {}).get("date") or "")[:10]
-    try:
-        old = dt.date.fromisoformat(date) < cap.as_of - dt.timedelta(days=365)
-    except ValueError:
-        old = False
-    if old:
-        out.append(f"The S&P report ({date}) is more than a year older than the {cap.as_of:%m/%d/%Y} 10-Q; debt may "
-                   "have changed since, so check for a newer report.")
+    no_rate = [i.name for i in cap.instruments if i.rate is None]
+    if no_rate:
+        out.append("No interest rate found for " + ", ".join(no_rate) + ". Enter them in the Rate % column of the "
+                   "debt table; until then refinancing and anything built on these rates is skipped.")
     if not any(c.kind == "maintenance" and c.active for c in terms.covenants):
         out.append("No bank maintenance test was found. If the company has a revolver or term loan, read its credit "
                    "agreement too.")
@@ -121,6 +131,7 @@ def analyze_scenario(model: TeamModel, terms: CovenantTerms, cap: CapitalStructu
     pdata = calc.build_period_data(model, res.ebitda, cap)
     res.pdata = pdata
 
+    P = res.problems
     for k in periods:
         pd = pdata[k]
         bases = [b for b in (CREDIT, REPORTED, ISSUER, SUGGESTED) if pd.ebitda.get(b) is not None]
@@ -128,41 +139,48 @@ def analyze_scenario(model: TeamModel, terms: CovenantTerms, cap: CapitalStructu
         res.bases[k] = basis
         if note:
             res.choice_notes.append(note)
-        res.fccr[k] = {
+        res.fccr[k] = _attempt(P, f"FCCR ({k})", lambda: {
             "credit": calc.credit_fccr(pd, model.scenario_kind, basis=basis),
             "credit_team": calc.credit_fccr(pd, model.scenario_kind),     # always CREDIT (Output-tab check)
             "indenture": calc.indenture_fccr(pd, terms, basis),
             "indenture_reported": calc.indenture_fccr(pd, terms, REPORTED),
-        }
-        res.sensitivity[k] = rate_shock(pd, terms, cap, model.scenario_kind, opts.shock_bp, opts.shock_mode, basis)
-        res.covenant_tests[k] = calc.covenant_tests(pd, terms, bases)
-        res.permissions[k] = calc.permission_checks(pd, terms, basis)
-        res.capacity[k] = calc.debt_capacity(pd, terms, cap, basis, capacity_rate, rate_text)
+        }, {})
+        res.sensitivity[k] = _attempt(P, f"Rate sensitivity ({k})", lambda: rate_shock(
+            pd, terms, cap, model.scenario_kind, opts.shock_bp, opts.shock_mode, basis))
+        res.covenant_tests[k] = _attempt(P, f"Covenant tests ({k})", lambda: calc.covenant_tests(pd, terms, bases), [])
+        res.permissions[k] = _attempt(P, f"What the bond lets the company do ({k})",
+                                      lambda: calc.permission_checks(pd, terms, basis), [])
+        res.capacity[k] = _attempt(P, f"New debt capacity ({k})", lambda: calc.debt_capacity(
+            pd, terms, cap, basis, capacity_rate, rate_text))
 
-    res.liquidity = calc.liquidity_vs_maturities(model, cap, terms, opts.assume_revolver_extended)
+    res.liquidity = _attempt(P, "Liquidity vs. maturities", lambda: calc.liquidity_vs_maturities(
+        model, cap, terms, opts.assume_revolver_extended), [])
 
     ltm = "LTM" if "LTM" in pdata else periods[0]
-    extra_secured = (res.capacity[ltm].secured if ltm in res.capacity else 0.0) or 0.0
-    res.recovery = [
+    extra_secured = (res.capacity[ltm].secured if res.capacity.get(ltm) else 0.0) or 0.0
+    res.recovery = _attempt(P, "Recovery (S&P method)", lambda: [
         run_recovery(cap, sp, "today", 0.0, opts.recovery_ebitda, opts.recovery_multiple),
         run_recovery(cap, sp, "issuer maxes out secured debt capacity", extra_secured,
                      opts.recovery_ebitda, opts.recovery_multiple),
-    ]
+    ], [])
 
-    if opts.default_prob is not None:
+    if opts.default_prob is not None and res.recovery:
         coupon = terms.our_bond.get("coupon") or 0.0
         y, label = (opts.bond_ytw, "yield to worst") if opts.bond_ytw is not None else (coupon, "coupon")
-        res.expected_loss = expected_loss(opts.default_prob, res.recovery[0].recovery_pct, y, opts.position,
-                                          yield_label=label)
+        res.expected_loss = _attempt(P, "Expected loss", lambda: expected_loss(
+            opts.default_prob, res.recovery[0].recovery_pct, y, opts.position, yield_label=label))
+    elif opts.default_prob is not None:
+        P.append("Expected loss could not be worked out: it needs the recovery, which is missing.")
 
     rp_status, tnl = {}, {}
     for k in periods:
-        for m in res.permissions[k]:
+        for m in res.permissions.get(k) or []:
             if m.label.lower().startswith("unlimited restricted payments"):
                 rp_status[k], tnl[k] = m.color, m.value
-    res.payout_note = payout_note(model, cap, rp_status, tnl)
-    res.payout_rows = payout_table(model, rp_status, tnl, cap)
-    res.zscores = {f: z_scores(model, periods, f) for f in (Z_DOUBLE_PRIME, Z_ORIGINAL)}
+    res.payout_note = _attempt(P, "Dividends and buybacks note", lambda: payout_note(model, cap, rp_status, tnl))
+    res.payout_rows = _attempt(P, "Dividends and buybacks", lambda: payout_table(model, rp_status, tnl, cap), [])
+    res.zscores = _attempt(P, "Altman Z-score", lambda: {f: z_scores(model, periods, f)
+                                                         for f in (Z_DOUBLE_PRIME, Z_ORIGINAL)}, {})
     return res
 
 
@@ -180,17 +198,29 @@ def analyze(models_or_paths: list, terms: CovenantTerms, cap: CapitalStructure, 
         p0 = first.projected[0].key
         sofr = first.value("sofr", p0) if first.lines.get("sofr") else None
         sofr_text = f"your model's SOFR for {p0}"
-        if sofr is None:
-            raise ValueError("No SOFR given and none found in the model; please enter SOFR.")
-    rates = new_debt_rates(cap, sofr, opts.market_adjustment, opts.leverage_spread)
+    problems = []
+    if sofr is None:
+        problems.append("No SOFR found in your model, so new floating-rate debt (bank loans) cannot be priced. "
+                        "Add a SOFR row to the model to include it.")
+        sofr_text = "not found"
+    rates = _attempt(problems, "New-debt rates", lambda: new_debt_rates(cap, sofr, opts.market_adjustment,
+                                                                         opts.leverage_spread), {})
     unsecured = rates.get("unsecured_fixed")
     capacity_rate = unsecured.rate if unsecured else 0.0
     rate_text = f"New-debt rate built as: {unsecured.built_from} (SOFR {pct(sofr, 2)} from the {sofr_text})." \
         if unsecured else ""
 
-    scenarios = [analyze_scenario(m, terms, cap, sp, opts, capacity_rate, rate_text) for m in models]
+    scenarios = []
+    for m in models:
+        s = _attempt(problems, f"The {m.scenario_name or 'scenario'} model", lambda: analyze_scenario(
+            m, terms, cap, sp, opts, capacity_rate, rate_text))
+        if s is not None:
+            scenarios.append(s)
+    if not scenarios:
+        raise ValueError(" ".join(problems) or "None of the models could be analysed.")
 
-    refi = refinancing_estimate(cap, premium=opts.refi_premium, bloomberg_ytw=opts.bloomberg_ytw)
+    refi = _attempt(problems, "Refinancing the next large maturity", lambda: refinancing_estimate(
+        cap, premium=opts.refi_premium, bloomberg_ytw=opts.bloomberg_ytw))
 
     # Springing covenants only if the documents have one (XPO does not).
     springing = [c for c in terms.covenants if c.kind == "springing"]
@@ -206,39 +236,44 @@ def analyze(models_or_paths: list, terms: CovenantTerms, cap: CapitalStructure, 
                 f"('{m.output_debt_title}'); the {cap.as_of:%m/%d/%Y} 10-Q shows {money(cap.total_debt)}, "
                 "which the app uses.")
 
-    base = scenarios[0]
-    ltm = "LTM" if "LTM" in base.periods else base.periods[0]
-    rp = next((m for m in base.permissions[ltm] if m.label.lower().startswith("unlimited restricted")), None)
-    sec_main = next((c for c in terms.covenants if c.family == "secured_leverage" and c.kind == "maintenance"), None)
-    icr_main = next((c for c in terms.covenants if c.family == "coverage" and c.kind == "maintenance"), None)
-    tot_main = next((c for c in terms.covenants if c.family in ("total_leverage", "gross_leverage")
-                     and c.kind == "maintenance" and c.active), None)
-    rp_cov = next((c for c in terms.covenants if c.id == "bond_unlimited_rp"), None)
-    ltm_ebitda = base.ebitda[ltm].credit
-    ltm_tests = {t.family: t for t in base.covenant_tests.get(ltm, [])}
-    def _ltm(family):
-        t = ltm_tests.get(family)
-        m = t.results.get(CREDIT) if t else None
-        return m.display if m else "n.a."
-    liens_cov = next((c for c in terms.covenants if c.family == "secured_leverage" and c.is_our_bond), None)
-    context = {
-        "ltm_secured_net_leverage": _ltm("secured_leverage"),
-        "ltm_interest_coverage": _ltm("coverage"),
-        "liens_limit": times(liens_cov.limit) if liens_cov else "n.a.",
-        "secured_limit": times(sec_main.limit) if sec_main else "n.a.",
-        "icr_limit": times(icr_main.limit) if icr_main else "n.a.",
-        "bank_total_limit": times(tot_main.limit) if tot_main else "n.a.",
-        "ltm_bank_total_leverage": _ltm(tot_main.family) if tot_main else "n.a.",
-        "ltm_total_net_leverage": rp.display.split(" ")[0] if rp else "n.a.",
-        "rp_limit": times(rp_cov.limit) if rp_cov else "n.a.",
-        "secured_debt": money(cap.secured_debt),
-        "sp_recovery_grade": sp["published"]["unsecured_recovery_grade"],
-        "general_debt_basket": money(terms.baskets["general_debt"].size(ltm_ebitda)) if "general_debt" in terms.baskets else "n.a.",
-        "general_rp_basket": money(terms.baskets["general_rp"].size(ltm_ebitda)) if "general_rp" in terms.baskets else "n.a.",
-        "jv_basket": money(terms.baskets["jv_unrestricted_investments"].size(ltm_ebitda))
-        if "jv_unrestricted_investments" in terms.baskets else "n.a.",
-    }
-    notes = tiered_notes(terms, context)
+    def _notes():
+        base = scenarios[0]
+        ltm = "LTM" if "LTM" in base.periods else base.periods[0]
+        rp = next((m for m in base.permissions[ltm] if m.label.lower().startswith("unlimited restricted")), None)
+        sec_main = next((c for c in terms.covenants if c.family == "secured_leverage" and c.kind == "maintenance"), None)
+        icr_main = next((c for c in terms.covenants if c.family == "coverage" and c.kind == "maintenance"), None)
+        tot_main = next((c for c in terms.covenants if c.family in ("total_leverage", "gross_leverage")
+                         and c.kind == "maintenance" and c.active), None)
+        rp_cov = next((c for c in terms.covenants if c.id == "bond_unlimited_rp"), None)
+        ltm_ebitda = base.ebitda[ltm].credit
+        ltm_tests = {t.family: t for t in base.covenant_tests.get(ltm, [])}
+        def _ltm(family):
+            t = ltm_tests.get(family)
+            m = t.results.get(CREDIT) if t else None
+            return m.display if m else "n.a."
+        liens_cov = next((c for c in terms.covenants if c.family == "secured_leverage" and c.is_our_bond), None)
+        context = {
+            "ltm_secured_net_leverage": _ltm("secured_leverage"),
+            "ltm_interest_coverage": _ltm("coverage"),
+            "liens_limit": times(liens_cov.limit) if liens_cov else "n.a.",
+            "secured_limit": times(sec_main.limit) if sec_main else "n.a.",
+            "icr_limit": times(icr_main.limit) if icr_main else "n.a.",
+            "bank_total_limit": times(tot_main.limit) if tot_main else "n.a.",
+            "ltm_bank_total_leverage": _ltm(tot_main.family) if tot_main else "n.a.",
+            "ltm_total_net_leverage": rp.display.split(" ")[0] if rp else "n.a.",
+            "rp_limit": times(rp_cov.limit) if rp_cov else "n.a.",
+            "secured_debt": money(cap.secured_debt),
+            "sp_recovery_grade": sp["published"]["unsecured_recovery_grade"],
+            "general_debt_basket": money(terms.baskets["general_debt"].size(ltm_ebitda)) if "general_debt" in terms.baskets else "n.a.",
+            "general_rp_basket": money(terms.baskets["general_rp"].size(ltm_ebitda)) if "general_rp" in terms.baskets else "n.a.",
+            "jv_basket": money(terms.baskets["jv_unrestricted_investments"].size(ltm_ebitda))
+            if "jv_unrestricted_investments" in terms.baskets else "n.a.",
+        }
+        return tiered_notes(terms, context)
+
+    notes = _attempt(problems, "The notes on covenant terms", _notes, [])
 
     return AnalysisResult(terms.company, scenarios, refi, rates, notes, springing or None,
-                          springing_note, data_notes, open_items(terms, cap, sp, opts), capacity_rate, rate_text)
+                          springing_note, data_notes, _attempt(problems, "The list of open items",
+                                                               lambda: open_items(terms, cap, sp, opts), []),
+                          capacity_rate, rate_text, problems)
