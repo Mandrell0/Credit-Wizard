@@ -575,7 +575,7 @@ a suggested fix. **It only reads your model; it never changes it.**
    which income statement and balance sheet lines to keep separate or combine.
 3. **The assumptions** (ready): every projection against management's guidance from the earnings call, the
    investor presentation and the 10-Q (in line, more optimistic, more cautious, or no guidance), each with the
-   page and quote; and what to split out or keep together, with the reasons.
+   page and quote.
 4. **Ask a question** about your model or the filings, answered through your AI chat (free)."""
 
 MODEL_NEEDS = """**Coming later:** an "Ask a question" box about your model or the filings."""
@@ -619,7 +619,11 @@ def show_findings(res) -> None:
     if not total:
         st.success("No problems found by these checks.")
     else:
-        counts = [f"{len(fs)} {g[0].lower() + g[1:]}" for g, _, fs in groups]
+        one = {"Errors": "error", "Projections that stop or fall to zero": "projection that stops or falls to zero",
+               "Rows that do not link up": "row that does not link up",
+               "Things to label or make consistent": "thing to label or make consistent"}
+        counts = [f"{len(fs)} " + (one[g] if len(fs) == 1 and g in one else g[0].lower() + g[1:])
+                  for g, _, fs in groups]
         note(f"{total} suggestion{'s' if total != 1 else ''}: " + "; ".join(counts) + ".")
     if any(f.group == mreview.LINE[0] for f in res.findings):
         st.caption("Margins projected outside their past range are checked against management's guidance in "
@@ -1103,46 +1107,6 @@ def show_guidance_section(data: bytes, name: str, got, review_res, ups: list, sa
             verdict_table(group)
 
 
-SPLIT_NOTE = """**How the calls are made.** Split something out only if it is big (a segment of about 15% of revenue
-or more, a cost of about 20% of the segment's revenue or more) or behaves differently from the rest (a
-different margin, a different growth rate, or a cost whose share of revenue moves). Everything else stays
-together: a student model should stay lean, so the calls lean towards keeping things consolidated."""
-
-
-def show_split_section(got) -> None:
-    st.subheader("What to split out and what to keep together")
-    if got is None:
-        st.info("This needs the 10-K comparison above first (the segment numbers come from the 10-Ks).")
-        return
-    h, comp = got[:2]
-    calls = assume.split_calls(h, comp)
-    if not calls:
-        st.info("The 10-Ks give no segment numbers to judge from.")
-        return
-    change = [c for c in calls if not c.agrees]
-    note(f"{len(calls) - len(change)} of {len(calls)} already done the suggested way"
-         + (f"; {len(change)} to look at." if change else "."))
-    st.markdown(md(SPLIT_NOTE))
-    head = "".join(f"<th>{x}</th>" for x in ("Item", "Size", "How it behaves", "Call", "Why"))
-    arrow = "<span class='arw'>▸</span>"
-    for kind in ("Segment", "Revenue split", "Cost", "Operating measure", "Corporate"):
-        group = [c for c in calls if c.kind == kind]
-        if not group:
-            continue
-        title = {"Segment": "Segments", "Revenue split": "Pieces of revenue", "Cost": "Costs by segment",
-                 "Operating measure": "Operating measures (volumes and prices)", "Corporate": "Corporate"}[kind]
-        todo = sum(not c.agrees for c in group)
-        with st.expander(f"{title} ({len(group)}" + (f", {todo} to look at)" if todo else ")"),
-                         expanded=bool(todo) or kind == "Segment"):
-            rows = "".join(
-                f"<tr><td class='lab'>{esc(c.item)}{tip(arrow, 'In your model: ' + c.in_model)}"
-                f"</td><td class='wrap'>{esc(c.size)}</td><td class='wrap'>{esc(c.behaviour)}</td>"
-                f"<td class='wrap'><b>{esc(c.call)}</b></td><td class='wrap'>{esc(c.why)}. In your model: "
-                f"{esc(c.in_model)}.</td></tr>" for c in group)
-            st.markdown(f"<table class='ct findings splits'><thead><tr>{head}</tr></thead><tbody>{rows}</tbody>"
-                        "</table>", unsafe_allow_html=True)
-
-
 SEG_INTRO = """Each segment's revenue is built from **volume × price** where the 10-Ks give a volume and a price
 (found automatically: the pair whose product, times a steady factor, gives the reported revenue every year), otherwise
 from the growth of each piece the 10-Ks report (e.g. by country). **Light blue rows are inputs**: the app's starting
@@ -1346,16 +1310,14 @@ def show_modeling_function() -> None:
             return
         with st.spinner("Checking the model..."):
             res = review_model(data, name)
+        show_findings(res)                    # errors in the model first
+        st.divider()
         got = show_tenk_section(data, name, tenks or [], bool(ss.get("seg_sample")))
         st.divider()
         show_statement_section(data, name, got)
         st.divider()
         st.header("More checks")
-        show_findings(res)
-        st.divider()
         show_guidance_section(data, name, got, res, guides or [], bool(ss.get("gd_sample")))
-        st.divider()
-        show_split_section(got)
         with st.expander("What this function checks"):
             st.markdown(MODEL_PURPOSE)
 

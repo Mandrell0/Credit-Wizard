@@ -1,4 +1,4 @@
-<svg viewBox="0 0 900 500" xmlns="http://www.w3.org/2000/svg" aria-label="A wizard casts a spell that turns a pile of documents into a slide deck on a laptop, then says: Bang, Baby!">
+<svg viewBox="0 0 900 500" xmlns="http://www.w3.org/2000/svg" aria-label="A wizard casts a spell with his wand that turns a pile of documents into a slide deck on a laptop, then says: Bang, Baby!">
   <style>
 * {transform-box:fill-box}
 .cw-tilt {transform-box:view-box}
@@ -6,33 +6,55 @@
 @keyframes cw-gone {from {opacity:1} to {opacity:0}}
 .cw-star {fill:#fff; animation:cw-twinkle 1.6s ease-in-out infinite}
 @keyframes cw-twinkle {0%,100% {opacity:.15} 50% {opacity:1}}
-.cw-wizard {transform-origin:50% 100%; animation:cw-popin .55s cubic-bezier(.2,1.6,.4,1) .05s both}
+.cw-wizard {transform-origin:50% 100%; animation:cw-popin .55s cubic-bezier(.2,1.5,.4,1) .05s both}
 @keyframes cw-popin {from {transform:translateY(50px) scale(.3); opacity:0} to {transform:none; opacity:1}}
-.cw-eye {transform-origin:50% 50%; animation:cw-blink 2.6s .7s infinite}
+.cw-eye {transform-origin:50% 50%; animation:cw-blink 2.8s .9s infinite}
 @keyframes cw-blink {0%,90%,100% {transform:scaleY(1)} 94% {transform:scaleY(.1)}}
-.cw-mouth {transform-origin:50% 0; transform:scaleY(.2); animation:cw-shout .3s ease-out 2.3s forwards}
+.cw-mouth {transform-origin:50% 0; transform:scaleY(.15); animation:cw-shout .3s ease-out 2.3s forwards}
 @keyframes cw-shout {to {transform:scaleY(1)}}
 .cw-arm {transform-box:view-box; transform-origin:276px 304px; transform:rotate(34deg);
-  animation:cw-raise .4s ease-out .55s forwards, cw-flick .25s ease-in-out 1.0s}
+  animation:cw-raise .4s cubic-bezier(.3,1.4,.5,1) .55s forwards, cw-flick .22s ease-in-out 0.97s}
 @keyframes cw-raise {to {transform:rotate(0deg)}}
-@keyframes cw-flick {0%,100% {transform:rotate(0)} 50% {transform:rotate(-8deg)}}
-.cw-flame {transform-origin:50% 100%; animation:cw-flare .3s ease-in-out .75s 5 alternate}
-@keyframes cw-flare {from {transform:scale(1); filter:drop-shadow(0 0 3px #ffb040)}
-  to {transform:scale(1.5); filter:drop-shadow(0 0 12px #ffe08a)}}
-.cw-flame-in {transform-origin:50% 100%; animation:cw-lick .5s ease-in-out infinite alternate}
-@keyframes cw-lick {from {transform:scaleX(1) skewX(0)} to {transform:scaleX(.85) skewX(-6deg)}}
-.cw-beam {stroke-dasharray:700; stroke-dashoffset:700; opacity:0;
-  animation:cw-zap .5s ease-in 1.05s forwards, cw-gone .3s ease-out 1.75s forwards}
-.cw-beam.glow {filter:blur(5px)}
+@keyframes cw-flick {0%,100% {transform:rotate(0)} 50% {transform:rotate(-7deg)}}
+.cw-gem {animation:cw-gem 1.2s ease-in-out infinite alternate}
+@keyframes cw-gem {from {opacity:.55} to {opacity:1}}
+.cw-tip {transform-origin:50% 50%; transform:scale(.4); opacity:.6;
+  animation:cw-charge .3s ease-in .75s forwards, cw-pulse .16s ease-in-out 1.05s 6 alternate,
+  cw-rest .4s ease-out 1.90s forwards}
+@keyframes cw-charge {to {transform:scale(1.25); opacity:1}}
+@keyframes cw-pulse {from {transform:scale(1.25)} to {transform:scale(1.7)}}
+@keyframes cw-rest {to {transform:scale(.6); opacity:.7}}
+.cw-swirl {transform-box:view-box; transform-origin:405px 211px; opacity:0;
+  animation:cw-swirl .32s ease-in .72s forwards}
+@keyframes cw-swirl {0% {opacity:0; transform:rotate(0) scale(2.2)} 30% {opacity:1}
+  100% {opacity:0; transform:rotate(320deg) scale(.1)}}
+.cw-beam {stroke-dasharray:820; stroke-dashoffset:820; opacity:0;
+  animation:cw-zap 0.45s cubic-bezier(.4,0,.6,1) 1.05s forwards, cw-gone .35s ease-out 1.82s forwards}
+.cw-beam.s1 {animation-delay:1.09s, 1.80s}
+.cw-beam.s2 {animation-delay:1.13s, 1.78s}
 @keyframes cw-zap {0% {opacity:1} 100% {stroke-dashoffset:0; opacity:1}}
-.cw-spark {opacity:0; animation:cw-fly-spark .7s ease-in calc(1.05s + var(--d)) forwards}
-@keyframes cw-fly-spark {0% {opacity:0; transform:translate(0,0) scale(.4)} 15% {opacity:1}
-  100% {opacity:0; transform:translate(var(--x), var(--y)) scale(1.3) rotate(200deg)}}
-.cw-pile-label {opacity:0; animation:cw-fade .3s ease-out .35s forwards, cw-gone .3s ease-out 1.55s forwards}
-.cw-pile {animation:cw-shake .08s linear 1.3s 4}
+.cw-shimmer {animation:cw-shim .12s linear 1.05s 6 alternate}
+@keyframes cw-shim {from {stroke-width:3} to {stroke-width:5}}
+.cw-glit {opacity:0; transform-origin:50% 50%; animation:cw-glit .55s ease-out var(--d) forwards}
+@keyframes cw-glit {0% {opacity:0; transform:scale(.2) rotate(0)} 25% {opacity:1; transform:scale(1.3) rotate(45deg)}
+  100% {opacity:0; transform:scale(.4) rotate(140deg) translateY(10px)}}
+.cw-hitglow {transform-origin:50% 50%; transform:scale(0); opacity:0; animation:cw-hit .65s ease-out 1.47s forwards}
+@keyframes cw-hit {0% {transform:scale(.2); opacity:1} 60% {opacity:.9} 100% {transform:scale(2.6); opacity:0}}
+.cw-ring {transform-origin:50% 50%; transform:scale(.1); opacity:0; animation:cw-ring .75s ease-out 1.50s forwards}
+.cw-ring.r2 {animation-delay:1.60s}
+@keyframes cw-ring {0% {transform:scale(.1); opacity:1} 100% {transform:scale(1); opacity:0}}
+.cw-rays {transform-origin:50% 50%; transform:scale(0) rotate(0); opacity:0; animation:cw-rays .7s ease-out 1.50s forwards}
+@keyframes cw-rays {0% {transform:scale(.2) rotate(0); opacity:1} 100% {transform:scale(1.9) rotate(30deg); opacity:0}}
+.cw-spark {opacity:0; animation:cw-fly .85s cubic-bezier(.1,.7,.3,1) calc(1.50s + var(--d)) forwards}
+@keyframes cw-fly {0% {opacity:1; transform:translate(0,0) scale(1.2)}
+  100% {opacity:0; transform:translate(var(--x), var(--y)) scale(.3)}}
+.cw-paperglow {opacity:0; animation:cw-pglow .35s ease-in-out 1.45s 2 alternate}
+@keyframes cw-pglow {to {opacity:.8}}
+.cw-pile-label {opacity:0; animation:cw-fade .3s ease-out .35s forwards, cw-gone .3s ease-out 1.4s forwards}
+.cw-pile {animation:cw-shake .07s linear 1.45s 3}
 @keyframes cw-shake {0%,100% {transform:translate(0,0)} 25% {transform:translate(-3px,1px)}
   75% {transform:translate(3px,-1px)}}
-.cw-sheet {transform-origin:50% 50%; animation:cw-scatter .6s cubic-bezier(.5,0,.8,.6) calc(1.6s + var(--d)) forwards}
+.cw-sheet {transform-origin:50% 50%; animation:cw-scatter .6s cubic-bezier(.5,0,.8,.6) calc(1.62s + var(--d)) forwards}
 @keyframes cw-scatter {to {transform:translate(var(--x), var(--y)) rotate(var(--r)) scale(.15); opacity:0}}
 .cw-flash {transform-origin:50% 50%; transform:scale(0); opacity:0; animation:cw-boom .5s ease-out 1.85s forwards}
 @keyframes cw-boom {0% {transform:scale(0); opacity:1} 100% {transform:scale(9); opacity:0}}
@@ -47,33 +69,64 @@
 @keyframes cw-wiggle {0%,100% {transform:rotate(0)} 50% {transform:rotate(-3deg)}}
 </style>
   <defs>
-    <linearGradient id="cw-beam-grad" x1="0" x2="1" y1="0" y2="0">
-      <stop offset="0" stop-color="#fff3a8"/><stop offset=".5" stop-color="#ffb040"/>
-      <stop offset="1" stop-color="#ff7ad9"/>
+    <filter id="cw-soft" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="1.6"/></filter>
+    <filter id="cw-glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="7"/></filter>
+    <filter id="cw-glow2" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.5"/></filter>
+    <linearGradient id="cw-magic" gradientUnits="userSpaceOnUse" x1="405" y1="0" x2="726" y2="0">
+      <stop offset="0" stop-color="#7ff6ff"/><stop offset=".35" stop-color="#b98bff"/>
+      <stop offset=".7" stop-color="#ff5fd8"/><stop offset="1" stop-color="#ffd95a"/>
     </linearGradient>
+    <radialGradient id="cw-tipglow">
+      <stop offset="0" stop-color="#ffffff"/><stop offset=".3" stop-color="#d9fbff"/>
+      <stop offset=".6" stop-color="#7ff6ff" stop-opacity=".6"/><stop offset="1" stop-color="#b98bff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="cw-hitgrad">
+      <stop offset="0" stop-color="#ffffff"/><stop offset=".25" stop-color="#fff3b0"/>
+      <stop offset=".55" stop-color="#ff5fd8" stop-opacity=".7"/><stop offset="1" stop-color="#7f4dff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="cw-paper-tint">
+      <stop offset="0" stop-color="#fff6d0" stop-opacity=".9"/><stop offset=".4" stop-color="#ff8af0" stop-opacity=".55"/>
+      <stop offset="1" stop-color="#7f4dff" stop-opacity="0"/>
+    </radialGradient>
     <radialGradient id="cw-flash-grad">
       <stop offset="0" stop-color="#fffbe0"/><stop offset=".5" stop-color="#ffd34d" stop-opacity=".8"/>
       <stop offset="1" stop-color="#ff7ad9" stop-opacity="0"/>
     </radialGradient>
     <linearGradient id="cw-robe" x1="0" x2="1">
-      <stop offset="0" stop-color="#4a73c0"/><stop offset=".55" stop-color="#3a62ad"/>
-      <stop offset="1" stop-color="#2a4a8a"/>
+      <stop offset="0" stop-color="#5b88d8"/><stop offset=".45" stop-color="#3d66b2"/>
+      <stop offset="1" stop-color="#223f7a"/>
+    </linearGradient>
+    <linearGradient id="cw-sleeve" x1="0" x2="0" y1="0" y2="1">
+      <stop offset="0" stop-color="#4d79c8"/><stop offset="1" stop-color="#2b4c8e"/>
+    </linearGradient>
+    <linearGradient id="cw-under" x1="0" x2="1">
+      <stop offset="0" stop-color="#7a5bbd"/><stop offset="1" stop-color="#4a3383"/>
     </linearGradient>
     <linearGradient id="cw-hat" x1="0" x2="1">
-      <stop offset="0" stop-color="#8a6cc8"/><stop offset=".5" stop-color="#6f52ad"/>
-      <stop offset="1" stop-color="#55408e"/>
+      <stop offset="0" stop-color="#a383de"/><stop offset=".45" stop-color="#7356b2"/>
+      <stop offset="1" stop-color="#4a3780"/>
     </linearGradient>
     <linearGradient id="cw-gold" x1="0" x2="1" y1="0" y2="1">
-      <stop offset="0" stop-color="#f3d27a"/><stop offset=".5" stop-color="#c9a04a"/>
+      <stop offset="0" stop-color="#fbe39a"/><stop offset=".5" stop-color="#d1a84e"/>
       <stop offset="1" stop-color="#8a6a26"/>
     </linearGradient>
-    <linearGradient id="cw-fire" x1="0" x2="0" y1="1" y2="0">
-      <stop offset="0" stop-color="#ff7a1a"/><stop offset=".6" stop-color="#ffb040"/>
-      <stop offset="1" stop-color="#ffe08a" stop-opacity=".6"/>
+    <linearGradient id="cw-wood" x1="0" x2="1">
+      <stop offset="0" stop-color="#9a6436"/><stop offset=".5" stop-color="#7a4a22"/>
+      <stop offset="1" stop-color="#4f2e12"/>
+    </linearGradient>
+    <radialGradient id="cw-skin" cx=".42" cy=".38" r=".7">
+      <stop offset="0" stop-color="#fbdcbf"/><stop offset=".7" stop-color="#efbf98"/>
+      <stop offset="1" stop-color="#dca07a"/>
+    </radialGradient>
+    <linearGradient id="cw-beard" x1="0" x2="0" y1="0" y2="1">
+      <stop offset="0" stop-color="#fafafc"/><stop offset=".6" stop-color="#e2e2ea"/>
+      <stop offset="1" stop-color="#bdbdcb"/>
+    </linearGradient>
+    <linearGradient id="cw-belt" x1="0" x2="0" y1="0" y2="1">
+      <stop offset="0" stop-color="#8d5a2b"/><stop offset="1" stop-color="#5c3615"/>
     </linearGradient>
   </defs>
 
-  <!-- night sky -->
   <circle class="cw-star" cx="60" cy="40" r="2" style="animation-delay:.2s"/>
   <circle class="cw-star" cx="420" cy="30" r="1.6" style="animation-delay:.8s"/>
   <circle class="cw-star" cx="600" cy="70" r="2.2" style="animation-delay:.4s"/>
@@ -83,82 +136,161 @@
   <circle class="cw-star" cx="470" cy="420" r="1.7" style="animation-delay:.3s"/>
   <path d="M846 92a26 26 0 1 1-22-36 20 20 0 1 0 22 36z" fill="#f6e7a6" opacity=".9"/>
 
-  <!-- the wizard (after the Credit Wizard logo) -->
   <g class="cw-wizard">
-    <ellipse cx="240" cy="460" rx="120" ry="12" fill="#000" opacity=".35"/>
-    <!-- staff -->
-    <line x1="148" y1="456" x2="180" y2="128" stroke="#7a4a22" stroke-width="9" stroke-linecap="round"/>
-    <line x1="148" y1="456" x2="180" y2="128" stroke="#5a3416" stroke-width="9" stroke-dasharray="6 14"/>
-    <rect x="171" y="122" width="18" height="9" rx="2" fill="url(#cw-gold)" transform="rotate(6 180 126)"/>
-    <path d="M182 58 L199 98 L188 126 L174 126 L165 98 Z" fill="url(#cw-gold)" stroke="#7a5a1e" stroke-width="2"/>
-    <path d="M182 64 L182 122" stroke="#fff3c4" stroke-width="2" opacity=".6"/>
+    <ellipse cx="240" cy="462" rx="122" ry="12" fill="#000" opacity=".35"/>
+
+    <!-- staff: twisted wood with a gold spearhead -->
+    <line x1="156" y1="458" x2="184" y2="126" stroke="url(#cw-wood)" stroke-width="10" stroke-linecap="round"/>
+    <path d="M157 440 l8 -8 M158 410 l8 -8 M161 380 l8 -8 M163 350 l8 -8 M166 320 l8 -8 M168 290 l8 -8
+             M171 260 l8 -8 M173 230 l8 -8 M176 200 l8 -8 M178 170 l8 -8 M181 145 l6 -6"
+          stroke="#3e220c" stroke-width="2.2" stroke-linecap="round" opacity=".7"/>
+    <line x1="152" y1="456" x2="180" y2="128" stroke="#c48a55" stroke-width="1.6" opacity=".5"/>
+    <rect x="174" y="120" width="21" height="10" rx="3" fill="url(#cw-gold)" stroke="#6d5016" stroke-width="1"
+          class="cw-tilt" transform="rotate(5 184 125)"/>
+    <path d="M186 54 L204 96 L193 124 L178 124 L168 96 Z" fill="url(#cw-gold)" stroke="#6d5016" stroke-width="2"/>
+    <path d="M186 60 L186 120 M186 60 L199 96 M186 60 L173 96" stroke="#fff5cf" stroke-width="1.4" opacity=".55"/>
+    <circle class="cw-gem" cx="186" cy="100" r="4.2" fill="#7ff6ff" stroke="#2c6f8c" stroke-width="1"/>
+
     <!-- robe -->
-    <path d="M182 456 L204 292 Q240 268 278 292 L306 456 Q244 470 182 456 Z" fill="url(#cw-robe)"/>
-    <path d="M226 300 L256 300 L268 454 L214 454 Z" fill="#5d4396"/>
-    <path d="M226 300 L214 454 M256 300 L268 454" stroke="url(#cw-gold)" stroke-width="3" fill="none"/>
-    <path d="M241 372 l7 14 -7 14 -7 -14 z M241 410 l5 10 -5 10 -5 -10 z" fill="url(#cw-gold)"/>
-    <path d="M182 456 Q244 470 306 456" stroke="#24407a" stroke-width="5" fill="none" stroke-linecap="round"/>
-    <ellipse cx="220" cy="459" rx="15" ry="7" fill="#6b3f1d"/>
-    <ellipse cx="268" cy="459" rx="15" ry="7" fill="#6b3f1d"/>
-    <!-- hood behind the shoulders -->
-    <path d="M206 290 Q240 256 276 290 Q262 280 240 278 Q220 280 206 290 Z" fill="#2a4a8a"/>
+    <path d="M180 458 Q184 382 202 296 Q240 270 280 296 Q296 380 306 458 Q243 472 180 458 Z" fill="url(#cw-robe)"/>
+    <g stroke="#162c5c" stroke-width="2.4" fill="none" opacity=".35" stroke-linecap="round">
+      <path d="M200 330 Q194 400 192 456"/><path d="M212 360 Q206 410 206 458"/>
+      <path d="M286 330 Q292 400 294 456"/><path d="M276 372 Q281 420 282 458"/>
+    </g>
+    <path d="M190 330 Q186 400 186 450" stroke="#8fb2ee" stroke-width="2" fill="none" opacity=".35"/>
+    <path d="M226 300 Q221 380 214 458 L270 458 Q262 380 256 300 Z" fill="url(#cw-under)"/>
+    <path d="M226 300 Q221 380 214 458 M256 300 Q262 380 270 458" stroke="url(#cw-gold)" stroke-width="3.2" fill="none"/>
+    <g fill="none" stroke="url(#cw-gold)" stroke-width="1.6" stroke-linecap="round">
+      <path d="M241 364 q-9 8 0 16 q9 8 0 16 q-9 8 0 16 q9 8 0 16 q-9 8 0 16"/>
+      <path d="M236 372 q-5 0 -6 -5 M246 388 q5 0 6 -5 M236 404 q-5 0 -6 -5 M246 420 q5 0 6 -5 M236 436 q-5 0 -6 -5"/>
+    </g>
+    <path d="M182 458 Q243 472 304 458" stroke="url(#cw-gold)" stroke-width="5" fill="none" stroke-linecap="round"/>
+    <path d="M182 452 Q243 466 304 452" stroke="#1d3770" stroke-width="2" fill="none" opacity=".6"/>
+    <path d="M198 459 Q214 451 230 458 Q224 467 205 465 Q194 464 198 459 Z" fill="#5c3615"/>
+    <path d="M254 458 Q270 451 286 459 Q290 465 279 465 Q260 467 254 458 Z" fill="#5c3615"/>
+
+    <!-- hood and shoulders -->
+    <path d="M202 294 Q240 258 280 294 Q263 304 241 304 Q219 304 202 294 Z" fill="#203c76"/>
+    <path d="M206 292 Q240 266 276 292" stroke="url(#cw-gold)" stroke-width="2" fill="none" opacity=".8"/>
+
     <!-- belt -->
-    <path d="M206 336 Q241 344 280 336 L280 348 Q241 356 206 348 Z" fill="#7a4a22"/>
-    <circle cx="242" cy="346" r="10" fill="url(#cw-gold)" stroke="#7a5a1e" stroke-width="1.5"/>
-    <circle cx="242" cy="346" r="4.5" fill="#c9a04a" stroke="#7a5a1e" stroke-width="1"/>
-    <!-- staff arm -->
-    <path d="M212 294 Q182 318 160 370 L194 384 Q204 344 228 314 Z" fill="url(#cw-robe)"/>
-    <path d="M156 362 L196 378 L192 392 L150 376 Z" fill="#2a4a8a"/>
-    <circle cx="162" cy="372" r="10" fill="#f0c9a0"/>
+    <path d="M205 336 Q241 346 279 336 L280 350 Q241 360 204 350 Z" fill="url(#cw-belt)"/>
+    <path d="M205 339 Q241 349 279 339 M204 347 Q241 357 280 347" stroke="#b07a40" stroke-width="1" fill="none"/>
+    <circle cx="242" cy="347" r="10.5" fill="url(#cw-gold)" stroke="#6d5016" stroke-width="1.5"/>
+    <circle cx="242" cy="347" r="5" fill="none" stroke="#6d5016" stroke-width="1.3"/>
+    <circle cx="239" cy="344" r="2" fill="#fff5cf" opacity=".8"/>
+
+    <!-- staff arm: bell sleeve and a hand round the staff -->
+    <path d="M212 296 Q186 316 168 356 Q160 374 148 386 L198 394 Q200 360 226 316 Z" fill="url(#cw-sleeve)"/>
+    <path d="M212 300 Q194 326 184 360" stroke="#162c5c" stroke-width="2" fill="none" opacity=".4"/>
+    <path d="M148 386 Q172 398 198 394 Q192 380 176 377 Q158 377 148 386 Z" fill="#162a58"/>
+    <path d="M148 386 Q172 398 198 394" stroke="url(#cw-gold)" stroke-width="3" fill="none"/>
+    <path d="M153 362 Q164 355 176 361 L178 380 Q166 388 155 381 Z" fill="url(#cw-skin)" stroke="#c98d6a" stroke-width="1"/>
+    <path d="M155 367 Q166 364 177 367 M155 372 Q166 369 177.5 372 M155.5 377 Q166 374 177.5 377"
+          stroke="#c48765" stroke-width="1.1" fill="none"/>
+    <path d="M176 362 Q183 366 179 372 Q174 370 172 365 Z" fill="url(#cw-skin)" stroke="#c98d6a" stroke-width="1"/>
+
     <!-- head -->
-    <path d="M216 198 L192 182 L214 216 Z M266 198 L290 182 L268 216 Z" fill="#e8b88e"/>
-    <circle cx="241" cy="204" r="28" fill="#f0c9a0"/>
-    <ellipse class="cw-mouth" cx="241" cy="232" rx="6" ry="7" fill="#5a2a20"/>
-    <path d="M212 208 Q208 282 228 330 Q241 348 256 330 Q276 282 270 208 Q258 232 241 228 Q224 232 212 208 Z" fill="#e4e4ea"/>
-    <path d="M222 252 Q226 290 236 318 M241 240 L241 330 M260 252 Q256 290 246 318" stroke="#b8b8c6" stroke-width="2" fill="none"/>
-    <path d="M222 224 Q241 212 260 224 Q252 234 241 228 Q230 234 222 224 Z" fill="#d6d6e0"/>
-    <ellipse cx="241" cy="213" rx="6" ry="7" fill="#e2a882"/>
+    <path d="M218 198 Q201 186 193 180 Q201 202 216 218 Z" fill="url(#cw-skin)" stroke="#d29775" stroke-width="1"/>
+    <path d="M264 198 Q281 186 289 180 Q281 202 266 218 Z" fill="url(#cw-skin)" stroke="#d29775" stroke-width="1"/>
+    <path d="M214 196 Q203 189 198 186 M268 196 Q279 189 284 186" stroke="#c98d6a" stroke-width="1.2" fill="none"/>
+    <path d="M215 205 Q215 172 241 172 Q267 172 267 205 Q267 236 241 241 Q215 236 215 205 Z" fill="url(#cw-skin)"/>
+    <ellipse cx="241" cy="186" rx="27" ry="6" fill="#7a4a2e" opacity=".22"/>
+    <ellipse cx="225" cy="216" rx="6.5" ry="4.5" fill="#ee9a8a" opacity=".45"/>
+    <ellipse cx="257" cy="216" rx="6.5" ry="4.5" fill="#ee9a8a" opacity=".45"/>
+    <path d="M219 202 l-4 -1.5 M219 205.5 l-4 1 M263 202 l4 -1.5 M263 205.5 l4 1" stroke="#c48765"
+          stroke-width="1" stroke-linecap="round"/>
     <g class="cw-eye">
-      <ellipse cx="230" cy="200" rx="4.6" ry="3.8" fill="#fff"/><circle cx="230" cy="200" r="2.6" fill="#3d7fd0"/>
-      <circle cx="230" cy="200" r="1.1" fill="#1a1a2a"/>
+      <path d="M223.5 203 Q230 197.5 236.5 203 Q230 207.5 223.5 203 Z" fill="#fff"/>
+      <circle cx="230.5" cy="203" r="2.6" fill="#3a78c9"/><circle cx="230.5" cy="203" r="1.2" fill="#14141f"/>
+      <circle cx="231.4" cy="202" r=".7" fill="#fff"/>
+      <path d="M223 202.6 Q230 196.5 237 202.6" stroke="#7d4f3c" stroke-width="1.3" fill="none"/>
     </g>
     <g class="cw-eye">
-      <ellipse cx="252" cy="200" rx="4.6" ry="3.8" fill="#fff"/><circle cx="252" cy="200" r="2.6" fill="#3d7fd0"/>
-      <circle cx="252" cy="200" r="1.1" fill="#1a1a2a"/>
+      <path d="M245.5 203 Q252 197.5 258.5 203 Q252 207.5 245.5 203 Z" fill="#fff"/>
+      <circle cx="251.5" cy="203" r="2.6" fill="#3a78c9"/><circle cx="251.5" cy="203" r="1.2" fill="#14141f"/>
+      <circle cx="252.4" cy="202" r=".7" fill="#fff"/>
+      <path d="M245 202.6 Q252 196.5 259 202.6" stroke="#7d4f3c" stroke-width="1.3" fill="none"/>
     </g>
-    <path d="M220 194 Q229 184 238 192 M244 192 Q253 184 262 194" stroke="#cfcfda" stroke-width="5"
-          stroke-linecap="round" fill="none"/>
+    <g stroke-linecap="round" fill="none">
+      <path d="M218 197 Q228 186 239 194 M243 194 Q254 186 264 197" stroke="#8d8d9e" stroke-width="7.5"/>
+      <path d="M218 197 Q228 186 239 194" stroke="#f4f4f8" stroke-width="5.5"/>
+      <path d="M243 194 Q254 186 264 197" stroke="#f4f4f8" stroke-width="5.5"/>
+      <path d="M218 197 q-6 -2 -9 -8 M264 197 q6 -2 9 -8" stroke="#8d8d9e" stroke-width="5"/>
+      <path d="M218 197 q-6 -2 -9 -8 M264 197 q6 -2 9 -8" stroke="#f4f4f8" stroke-width="3"/>
+      <path d="M225 208.5 q5 2.5 10 0 M247 208.5 q5 2.5 10 0" stroke="#d29775" stroke-width="1"/>
+      <path d="M222 194 Q229 189 236 193 M246 193 Q253 189 260 194" stroke="#b9b9c8" stroke-width="1.2"/>
+    </g>
+    <path d="M241 202 Q237.5 213 235.5 218.5 Q241 224 246.5 218.5 Q244.5 213 241 202 Z" fill="#e7ab86"/>
+    <path d="M236.5 218 Q239 220.5 241 219.5 M245.5 218 Q243 220.5 241 219.5" stroke="#b97858" stroke-width="1.2" fill="none"/>
+    <path d="M240 206 Q239 212 238.5 215" stroke="#fde6d0" stroke-width="1.4" fill="none" stroke-linecap="round"/>
+
+    <!-- beard and moustache -->
+    <path d="M213 211 Q205 250 215 291 Q224 323 241 346 Q258 323 267 291 Q277 250 269 211 Q264 226 254 229
+             Q247 231 241 230 Q235 231 228 229 Q218 226 213 211 Z" fill="url(#cw-beard)"/>
+    <path d="M217 238 Q213 280 229 320 Q222 284 225 250 Z" fill="#d4d4df"/>
+    <path d="M265 238 Q269 280 253 320 Q260 284 257 250 Z" fill="#d4d4df"/>
+    <path d="M236 300 Q241 330 241 346 Q246 328 248 300 Z" fill="#cdcdd9"/>
+    <g stroke="#a9a9ba" stroke-width="1.1" fill="none" stroke-linecap="round">
+      <path d="M222 246 Q222 280 232 312"/><path d="M230 244 Q230 290 238 330"/><path d="M241 242 L241 340"/>
+      <path d="M252 244 Q252 290 244 330"/><path d="M260 246 Q260 280 250 312"/>
+    </g>
+    <ellipse class="cw-mouth" cx="241" cy="233" rx="5.5" ry="6.5" fill="#5a1f1a"/>
+    <path d="M241 221 Q231 216 222 222 Q216 228 208 225 Q215 233 227 230 Q236 228 241 227 Z" fill="#f1f1f6"/>
+    <path d="M241 221 Q251 216 260 222 Q266 228 274 225 Q267 233 255 230 Q246 228 241 227 Z" fill="#f1f1f6"/>
+    <path d="M238 224 Q228 222 216 227 M244 224 Q254 222 266 227" stroke="#b9b9c8" stroke-width="1" fill="none"/>
+
     <!-- hat -->
-    <ellipse cx="241" cy="180" rx="64" ry="13" fill="#4a3780"/>
-    <path d="M196 178 Q214 132 230 92 Q238 62 224 40 Q256 44 266 78 Q274 128 288 178 Z" fill="url(#cw-hat)"/>
-    <path d="M224 40 Q236 48 238 64" stroke="#4a3780" stroke-width="2" fill="none"/>
-    <path d="M199 166 Q242 156 285 166 L288 178 Q242 168 196 178 Z" fill="#a8743a"/>
-    <path d="M242 156 L251 167 L242 178 L233 167 Z" fill="url(#cw-gold)" stroke="#7a5a1e" stroke-width="1.5"/>
-    <!-- flame arm: raises and casts the spell -->
+    <ellipse cx="241" cy="181" rx="67" ry="13.5" fill="#43317a"/>
+    <path d="M176 182 Q241 196 306 182" stroke="#2f2259" stroke-width="2.5" fill="none" opacity=".7"/>
+    <path d="M197 178 Q213 134 229 94 Q236 70 228 52 Q222 40 206 40 Q228 30 246 46 Q262 64 266 96 Q274 136 286 178 Z"
+          fill="url(#cw-hat)"/>
+    <path d="M206 40 Q222 40 228 52 Q236 70 229 94 Q234 88 238 70 Q236 50 220 42 Z" fill="#5b4396" opacity=".55"/>
+    <path d="M214 150 Q228 120 236 100 M262 120 Q268 150 276 172" stroke="#3b2a70" stroke-width="2" fill="none" opacity=".5"/>
+    <path d="M220 140 Q230 110 238 92" stroke="#c3a8f0" stroke-width="2" fill="none" opacity=".35"/>
+    <path d="M200 166 Q243 156 284 166 L287 178 Q243 168 197 178 Z" fill="url(#cw-belt)"/>
+    <path d="M200 168 Q243 158 284 168" stroke="#d1a84e" stroke-width="1.2" fill="none" opacity=".8"/>
+    <path d="M242 155 L252 167 L242 179 L232 167 Z" fill="url(#cw-gold)" stroke="#6d5016" stroke-width="1.5"/>
+    <circle cx="242" cy="167" r="3.4" fill="#7ff6ff" class="cw-gem"/>
+
+    <!-- wand arm: raises, then casts -->
     <g class="cw-arm">
-      <path d="M266 292 L330 266 L342 292 L280 322 Z" fill="url(#cw-robe)"/>
-      <path d="M322 258 L348 252 L356 292 L334 298 Z" fill="#2a4a8a"/>
-      <circle cx="352" cy="270" r="11" fill="#f0c9a0"/>
-      <g class="cw-flame">
-        <path d="M352 262 C336 246 356 232 348 206 C374 222 382 248 364 262 Z" fill="url(#cw-fire)"/>
-        <path class="cw-flame-in" d="M354 261 C346 250 358 240 354 224 C368 238 368 252 360 261 Z" fill="#ffe9a8"/>
+      <path d="M266 292 Q300 270 330 256 L348 290 Q312 304 282 324 Z" fill="url(#cw-sleeve)"/>
+      <path d="M276 300 Q302 286 326 274" stroke="#162c5c" stroke-width="2" fill="none" opacity=".4"/>
+      <path d="M324 250 Q342 240 354 247 L362 292 Q348 300 334 298 Z" fill="url(#cw-sleeve)"/>
+      <path d="M354 247 Q366 268 362 292 Q352 282 348 266 Q348 254 354 247 Z" fill="#162a58"/>
+      <path d="M354 247 Q366 268 362 292" stroke="url(#cw-gold)" stroke-width="3" fill="none"/>
+      <!-- the wand: dark polished wood, a gold-banded handle, a glowing tip -->
+      <line x1="345" y1="285" x2="363" y2="263" stroke="#2e1a0c" stroke-width="7.5" stroke-linecap="round"/>
+      <line x1="361" y1="265" x2="385" y2="236" stroke="#4a2a14" stroke-width="4" stroke-linecap="round"/>
+      <line x1="384" y1="237" x2="404" y2="212" stroke="#5a341a" stroke-width="2.6" stroke-linecap="round"/>
+      <line x1="362" y1="262" x2="402" y2="214" stroke="#b07a4a" stroke-width=".9" opacity=".6"/>
+      <path d="M347.5 278 l5 4 M355 269 l5 4 M359.5 263.5 l5 4" stroke="url(#cw-gold)" stroke-width="2.2"
+            stroke-linecap="round"/>
+      <path d="M350 262 Q360 256 368 263 L369 279 Q358 286 349 279 Z" fill="url(#cw-skin)" stroke="#c98d6a" stroke-width="1"/>
+      <path d="M350 267 Q359 264 368.5 267 M349.5 272 Q359 269 369 272 M350 277 Q359 274 369 276.5"
+            stroke="#c48765" stroke-width="1.1" fill="none"/>
+      <path d="M366 262 Q374 262 373 269 Q368 270 364 266 Z" fill="url(#cw-skin)" stroke="#c98d6a" stroke-width="1"/>
+      <g class="cw-tip">
+        <circle cx="405" cy="211" r="16" fill="url(#cw-tipglow)"/>
+        <circle cx="405" cy="211" r="3.2" fill="#fff"/>
+        <path d="M405 199 L406.3 209.7 L417 211 L406.3 212.3 L405 223 L403.7 212.3 L393 211 L403.7 209.7 Z"
+              fill="#fff" opacity=".9"/>
       </g>
+      <g class="cw-swirl"><circle cx="421.0" cy="211.0" r="2.2" fill="#fff"/><circle cx="413.0" cy="224.85640646055103" r="2.2" fill="#7ff6ff"/><circle cx="397.0" cy="224.85640646055103" r="2.2" fill="#ff8af0"/><circle cx="389.0" cy="211.0" r="2.2" fill="#ffe27a"/><circle cx="397.0" cy="197.14359353944897" r="2.2" fill="#b98bff"/><circle cx="413.0" cy="197.14359353944897" r="2.2" fill="#fff"/></g>
     </g>
   </g>
 
-  <!-- the spell -->
-  <path class="cw-beam glow" d="M356 222 C440 110 520 300 600 240 S700 210 728 300" stroke="#ffb040"
-        stroke-width="16" fill="none" stroke-linecap="round"/>
-  <path class="cw-beam" d="M356 222 C440 110 520 300 600 240 S700 210 728 300" stroke="url(#cw-beam-grad)"
-        stroke-width="6" fill="none" stroke-linecap="round"/>
-  <g fill="#fff3a8">
-    <path class="cw-spark" style="--d:.03s; --x:360px; --y:70px" d="M356 222l3 7 7 3-7 3-3 7-3-7-7-3 7-3z"/>
-    <path class="cw-spark" style="--d:.1s; --x:340px; --y:10px" d="M356 222l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"/>
-    <path class="cw-spark" style="--d:.18s; --x:390px; --y:100px" d="M356 222l3 7 7 3-7 3-3 7-3-7-7-3 7-3z"/>
-    <path class="cw-spark" style="--d:.25s; --x:320px; --y:120px" d="M356 222l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"/>
-    <path class="cw-spark" style="--d:.32s; --x:370px; --y:40px" d="M356 222l3 7 7 3-7 3-3 7-3-7-7-3 7-3z"/>
-    <path class="cw-spark" style="--d:.4s; --x:350px; --y:85px" d="M356 222l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"/>
-  </g>
+  <!-- the spell: charges at the wand tip, a glowing beam with twisting strands and glitter, a burst on the papers -->
+  <path class="cw-beam" d="M405 211 C470 118 540 300 610 232 S700 222 726 296" stroke="#a24dff" stroke-width="30" fill="none" stroke-linecap="round"
+        filter="url(#cw-glow)" opacity=".8"/>
+  <path class="cw-beam" d="M405 211 C470 118 540 300 610 232 S700 222 726 296" stroke="url(#cw-magic)" stroke-width="13" fill="none" stroke-linecap="round"
+        filter="url(#cw-glow2)"/>
+  <path class="cw-beam s1" d="M405 211 C455 150 525 268 602 250 S690 196 726 296" stroke="#7ff6ff" stroke-width="3" fill="none" stroke-linecap="round"/>
+  <path class="cw-beam s2" d="M405 211 C486 96 560 322 618 220 S712 246 726 296" stroke="#ff8af0" stroke-width="3" fill="none" stroke-linecap="round"/>
+  <path class="cw-beam cw-shimmer" d="M405 211 C470 118 540 300 610 232 S700 222 726 296" stroke="#ffffff" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+  <circle r="6" fill="#ffffff" opacity="0" filter="url(#cw-soft)"><animateMotion path="M405 211 C470 118 540 300 610 232 S700 222 726 296" begin="1.05s" dur="0.45s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines=".4 0 .6 1"/><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.1;.85;1" begin="1.05s" dur="0.5s" fill="freeze"/></circle><circle r="4" fill="#7ff6ff" opacity="0" filter="url(#cw-soft)"><animateMotion path="M405 211 C470 118 540 300 610 232 S700 222 726 296" begin="1.11s" dur="0.45s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines=".4 0 .6 1"/><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.1;.85;1" begin="1.11s" dur="0.5s" fill="freeze"/></circle><circle r="4" fill="#ff8af0" opacity="0" filter="url(#cw-soft)"><animateMotion path="M405 211 C470 118 540 300 610 232 S700 222 726 296" begin="1.17s" dur="0.45s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines=".4 0 .6 1"/><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.1;.85;1" begin="1.17s" dur="0.5s" fill="freeze"/></circle><circle r="3" fill="#ffe27a" opacity="0" filter="url(#cw-soft)"><animateMotion path="M405 211 C470 118 540 300 610 232 S700 222 726 296" begin="1.23s" dur="0.45s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines=".4 0 .6 1"/><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.1;.85;1" begin="1.23s" dur="0.5s" fill="freeze"/></circle>
+  <path class="cw-glit" style="--d:1.077s" fill="#ffffff" d="M417.6 172.1l1.44 4.96 4.96 1.44-4.96 1.44-1.44 4.96-1.44-4.96-4.96-1.44 4.96-1.44z"/><path class="cw-glit" style="--d:1.102s" fill="#7ff6ff" d="M454.0 180.7l0.99 3.41 3.41 0.99-3.41 0.99-0.99 3.41-0.99-3.41-3.41-0.99 3.41-0.99z"/><path class="cw-glit" style="--d:1.127s" fill="#ff8af0" d="M467.7 177.9l0.99 3.41 3.41 0.99-3.41 0.99-0.99 3.41-0.99-3.41-3.41-0.99 3.41-0.99z"/><path class="cw-glit" style="--d:1.153s" fill="#ffe27a" d="M504.6 201.1l1.44 4.96 4.96 1.44-4.96 1.44-1.44 4.96-1.44-4.96-4.96-1.44 4.96-1.44z"/><path class="cw-glit" style="--d:1.178s" fill="#b98bff" d="M518.7 210.1l0.99 3.41 3.41 0.99-3.41 0.99-0.99 3.41-0.99-3.41-3.41-0.99 3.41-0.99z"/><path class="cw-glit" style="--d:1.203s" fill="#ffffff" d="M533.0 236.3l0.99 3.41 3.41 0.99-3.41 0.99-0.99 3.41-0.99-3.41-3.41-0.99 3.41-0.99z"/><path class="cw-glit" style="--d:1.228s" fill="#7ff6ff" d="M570.4 233.3l1.44 4.96 4.96 1.44-4.96 1.44-1.44 4.96-1.44-4.96-4.96-1.44 4.96-1.44z"/><path class="cw-glit" style="--d:1.253s" fill="#ff8af0" d="M584.8 244.7l0.99 3.41 3.41 0.99-3.41 0.99-0.99 3.41-0.99-3.41-3.41-0.99 3.41-0.99z"/><path class="cw-glit" style="--d:1.279s" fill="#ffe27a" d="M622.3 218.4l0.99 3.41 3.41 0.99-3.41 0.99-0.99 3.41-0.99-3.41-3.41-0.99 3.41-0.99z"/><path class="cw-glit" style="--d:1.304s" fill="#b98bff" d="M634.5 210.5l1.44 4.96 4.96 1.44-4.96 1.44-1.44 4.96-1.44-4.96-4.96-1.44 4.96-1.44z"/><path class="cw-glit" style="--d:1.329s" fill="#ffffff" d="M643.5 193.9l0.99 3.41 3.41 0.99-3.41 0.99-0.99 3.41-0.99-3.41-3.41-0.99 3.41-0.99z"/><path class="cw-glit" style="--d:1.354s" fill="#7ff6ff" d="M672.8 203.8l0.99 3.41 3.41 0.99-3.41 0.99-0.99 3.41-0.99-3.41-3.41-0.99 3.41-0.99z"/><path class="cw-glit" style="--d:1.379s" fill="#ff8af0" d="M676.7 197.3l1.44 4.96 4.96 1.44-4.96 1.44-1.44 4.96-1.44-4.96-4.96-1.44 4.96-1.44z"/><path class="cw-glit" style="--d:1.405s" fill="#ffe27a" d="M701.9 221.5l0.99 3.41 3.41 0.99-3.41 0.99-0.99 3.41-0.99-3.41-3.41-0.99 3.41-0.99z"/><path class="cw-glit" style="--d:1.430s" fill="#b98bff" d="M702.7 227.3l0.99 3.41 3.41 0.99-3.41 0.99-0.99 3.41-0.99-3.41-3.41-0.99 3.41-0.99z"/><path class="cw-glit" style="--d:1.455s" fill="#ffffff" d="M702.7 256.0l1.44 4.96 4.96 1.44-4.96 1.44-1.44 4.96-1.44-4.96-4.96-1.44 4.96-1.44z"/>
 
   <!-- thousands of pages: each document's name sits on its own sheet -->
   <text class="cw-pile-label" x="728" y="182" text-anchor="middle" fill="#cfc9f2"
@@ -205,7 +337,17 @@
       </g>
     </g>
   </g>
+  <ellipse class="cw-paperglow" cx="726" cy="296" rx="110" ry="120" fill="url(#cw-paper-tint)"/>
   <circle class="cw-flash" cx="728" cy="300" r="22" fill="url(#cw-flash-grad)"/>
+
+
+  <g>
+    <circle class="cw-hitglow" cx="726" cy="296" r="48" fill="url(#cw-hitgrad)"/>
+    <circle class="cw-ring" cx="726" cy="296" r="130" fill="none" stroke="#ff8af0" stroke-width="6"/>
+    <circle class="cw-ring r2" cx="726" cy="296" r="105" fill="none" stroke="#7ff6ff" stroke-width="4"/>
+    <g class="cw-rays"><line x1="726" y1="296" x2="820.1" y2="309.2" stroke="#fff6c8" stroke-width="4" stroke-linecap="round"/><line x1="726" y1="296" x2="775.9" y2="329.3" stroke="#ff8af0" stroke-width="2.5" stroke-linecap="round"/><line x1="726" y1="296" x2="774.3" y2="377.8" stroke="#7ff6ff" stroke-width="4" stroke-linecap="round"/><line x1="726" y1="296" x2="731.1" y2="355.8" stroke="#fff6c8" stroke-width="2.5" stroke-linecap="round"/><line x1="726" y1="296" x2="692.2" y2="384.8" stroke="#ff8af0" stroke-width="4" stroke-linecap="round"/><line x1="726" y1="296" x2="682.4" y2="337.2" stroke="#7ff6ff" stroke-width="2.5" stroke-linecap="round"/><line x1="726" y1="296" x2="635.5" y2="324.9" stroke="#fff6c8" stroke-width="4" stroke-linecap="round"/><line x1="726" y1="296" x2="666.6" y2="287.6" stroke="#ff8af0" stroke-width="2.5" stroke-linecap="round"/><line x1="726" y1="296" x2="647.0" y2="243.3" stroke="#7ff6ff" stroke-width="4" stroke-linecap="round"/><line x1="726" y1="296" x2="695.5" y2="244.3" stroke="#fff6c8" stroke-width="2.5" stroke-linecap="round"/><line x1="726" y1="296" x2="718.0" y2="201.3" stroke="#ff8af0" stroke-width="4" stroke-linecap="round"/><line x1="726" y1="296" x2="747.4" y2="239.9" stroke="#7ff6ff" stroke-width="2.5" stroke-linecap="round"/><line x1="726" y1="296" x2="795.0" y2="230.7" stroke="#fff6c8" stroke-width="4" stroke-linecap="round"/><line x1="726" y1="296" x2="783.2" y2="277.7" stroke="#ff8af0" stroke-width="2.5" stroke-linecap="round"/></g>
+    <circle class="cw-spark" cx="726" cy="296" r="4.2" fill="#ffffff" style="--d:0.00s; --x:120px; --y:10px"/><circle class="cw-spark" cx="726" cy="296" r="3" fill="#7ff6ff" style="--d:0.03s; --x:135px; --y:63px"/><circle class="cw-spark" cx="726" cy="296" r="3" fill="#ff8af0" style="--d:0.06s; --x:126px; --y:126px"/><circle class="cw-spark" cx="726" cy="296" r="4.2" fill="#ffe27a" style="--d:0.09s; --x:87px; --y:188px"/><circle class="cw-spark" cx="726" cy="296" r="3" fill="#b98bff" style="--d:0.00s; --x:13px; --y:145px"/><circle class="cw-spark" cx="726" cy="296" r="3" fill="#ffffff" style="--d:0.03s; --x:-45px; --y:169px"/><circle class="cw-spark" cx="726" cy="296" r="4.2" fill="#7ff6ff" style="--d:0.06s; --x:-117px; --y:167px"/><circle class="cw-spark" cx="726" cy="296" r="3" fill="#ff8af0" style="--d:0.09s; --x:-117px; --y:82px"/><circle class="cw-spark" cx="726" cy="296" r="3" fill="#ffe27a" style="--d:0.00s; --x:-166px; --y:45px"/><circle class="cw-spark" cx="726" cy="296" r="4.2" fill="#b98bff" style="--d:0.03s; --x:-200px; --y:-18px"/><circle class="cw-spark" cx="726" cy="296" r="3" fill="#ffffff" style="--d:0.06s; --x:-127px; --y:-59px"/><circle class="cw-spark" cx="726" cy="296" r="3" fill="#7ff6ff" style="--d:0.09s; --x:-120px; --y:-120px"/><circle class="cw-spark" cx="726" cy="296" r="4.2" fill="#ff8af0" style="--d:0.00s; --x:-84px; --y:-179px"/><circle class="cw-spark" cx="726" cy="296" r="3" fill="#ffe27a" style="--d:0.03s; --x:-12px; --y:-136px"/><circle class="cw-spark" cx="726" cy="296" r="3" fill="#b98bff" style="--d:0.06s; --x:43px; --y:-160px"/><circle class="cw-spark" cx="726" cy="296" r="4.2" fill="#ffffff" style="--d:0.09s; --x:112px; --y:-160px"/><circle class="cw-spark" cx="726" cy="296" r="3" fill="#7ff6ff" style="--d:0.00s; --x:110px; --y:-77px"/><circle class="cw-spark" cx="726" cy="296" r="3" fill="#ff8af0" style="--d:0.03s; --x:157px; --y:-42px"/>
+  </g>
 
   <!-- the deck -->
   <g class="cw-laptop">

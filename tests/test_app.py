@@ -737,9 +737,8 @@ def test_which_function_question_switches_between_the_bond_and_modeling_help():
     assert not at.exception, at.exception
     assert [t.label for t in at.tabs] == ["Check the model against the 10-Ks", "Segment analysis"]
     assert [s.value for s in at.tabs[0].subheader] == [
-        "Against the 10-Ks", "Income statement and balance sheet: keep separate or combine",
-        "Suggestions for XPO_CREDIT_Underwriting_Model Base.xlsx", "Against management's guidance",
-        "What to split out and what to keep together"]
+        "Suggestions for XPO_CREDIT_Underwriting_Model Base.xlsx", "Against the 10-Ks",
+        "Income statement and balance sheet: keep separate or combine", "Against management's guidance"]
     assert [h.value for h in at.tabs[0].header] == ["More checks"]
     tables = " ".join(str(m.value) for m in at.markdown if "ct findings" in str(m.value))
     assert "Dividends % of Net Income" in tables and "#REF!" in tables
@@ -814,9 +813,9 @@ def test_the_projections_are_checked_against_the_xpo_sample_guidance():
     assert not at.exception, at.exception
     labels = [e.label for e in at.expander]
     assert "Outside guidance: more cautious than management (4)" in labels
-    assert "In line with guidance (11)" in labels and "Segments (2)" in labels
+    assert "In line with guidance (11)" in labels and "Segments (2)" not in labels     # split section removed
     html_ = " ".join(str(m.value) for m in at.markdown)
-    assert "Revenue CAGR of 6% to 8%" in html_ and "Keep it split ✓" in html_
+    assert "Revenue CAGR of 6% to 8%" in html_ and "Keep it split ✓" not in html_
     assert not any("Projections out of line with history" in e.label for e in at.expander)   # moved, see above
 
 

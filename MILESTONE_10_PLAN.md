@@ -119,3 +119,77 @@ e. Excel download with formulas.
   combined).
 - Volume x price is found for XPO LTL and SM Energy and reproduces the reported revenue in the actual years.
 - Editing an input recalculates the table; the Excel file's formulas give the same numbers as the app.
+
+## Addendum (2026-12-12): projections the CREDIT way, a cost build tab, links — PROPOSED, waiting for approval
+
+User feedback: "we use days receivable for accounts receivable and days payable for accounts payable. Same with
+inventory... do a more in depth dive into the XPO and SM Energy models to figure out how we typically project line
+items, what schedules we use... add an additional tab that breaks down the costs... hyper links for the revenue and
+cost build outs... a simple projection vs. a more accurate projection and recommend which one... When hovering over
+the recommended projection, explain why." Also: remove the whole "What to split out" section (done).
+
+### What CREDIT's models do (read from the formulas of the XPO model, the SM Energy / Civitas model and the 2026
+### Underwriting CREDIT template)
+
+Income statement
+- Revenue: growth % fed by a segment build. XPO: shipments/day x weight x working days x price per cwt + fuel
+  surcharge (diesel regression); Europe by country x FX. SM: production x realized price by product (oil, gas, NGL),
+  realized = futures curve x realized-to-NYMEX margin (average), production growth % input. Best/weak cases +/- a step.
+- Cost of sales: template and SM: through gross margin % (cost = revenue x margin - revenue). XPO: each line as % of
+  revenue, fed by a segment cost build (purchased transportation % of segment revenue; LTL fuel = fuel cost per cwt
+  x diesel price x cwt; non-fuel % of revenue; LTL salaries = last year x (1 + wage inflation) x staffed-shipments
+  growth x (1 - productivity); Europe costs % of revenue; corporate flat $).
+- SG&A, R&D: % of revenue (scenario rows).
+- D&A: PP&E schedule. Depreciation = % of capex (template, SM) or % of beginning PP&E (XPO); other D&A (intangibles)
+  = % of revenue; capex = % of revenue.
+- Special items: % of revenue (XPO 0.5%). SM exploration, impairment, derivative gain: 3-year average x 1.03.
+- Interest expense: debt schedule (average balance x rate; revolver at SOFR + spread). Interest income: average cash
+  x rate.
+- Other income / expense: held flat (template) or held at the history average / zero (XPO, SM).
+- Taxes: effective rate x pretax profit, rate = 5-year average (XPO) or set (SM).
+- Stock-based comp and EBITDA add-backs: grow with revenue.
+
+Balance sheet
+- Cash: from the cash flow statement; revolver is the plug above a minimum cash balance.
+- Accounts receivable: days sales outstanding (DSO, average of past years) x revenue / 365.
+- Inventory: days inventory outstanding (DIO) x cost of sales / 365.
+- Accounts payable: days payable outstanding (DPO) x cost of sales / 365.
+- Other current assets, accrued & other current liabilities, deferred revenue, other non-current assets and
+  liabilities: grow with revenue (XPO holds other non-current assets flat).
+- PP&E: schedule (beginning + capex - depreciation).
+- Goodwill & intangibles, other comprehensive income: held flat.
+- Operating lease asset and liabilities: grow at a set rate (XPO) / flat.
+- Deferred tax assets and liabilities: % of revenue (stepped).
+- Current portion and long-term debt: debt schedule (repay last year's current portion; issuance/retirement as % of
+  beginning debt; current portion as % of total debt).
+- Common stock / APIC: last year + stock comp - buybacks. Treasury stock: buybacks as % of net income.
+- Retained earnings: schedule (last year + net income - dividends at a payout ratio).
+
+### d1. "How to project each line", from those models
+- Every line gets a **Simple** way and a **More accurate** way, and one is **Recommended** (highlighted); hovering
+  over the recommended one says why (what CREDIT's models do and when the simple way is good enough). Examples:
+  receivables: simple = grow with revenue, accurate = days receivable (DSO) -> recommended accurate; inventory and
+  payables: days of cost of sales (DIO, DPO); D&A: % of revenue vs PP&E schedule -> schedule; revenue: growth % vs
+  the Revenue build tab -> build; cost of sales lines: % of revenue vs the Cost build tab; SG&A: % of revenue
+  (simple, recommended unless it is mostly labour); goodwill: hold flat (one way only).
+- A column "Your model" reads the projected formula of each line in the uploaded model and says what it does
+  (days, % of revenue, grows with revenue, flat, schedule, hard-coded), with a tick when it matches the recommended
+  way.
+- The engine table replaces statements.METHODS; the keep/combine layout's projection column uses the recommended way.
+
+### d2. Cost build tab
+- Tabs: "Check the model against the 10-Ks", "Revenue build" (today's "Segment analysis"), "Cost build".
+- For each segment, each cost line the 10-K reports for that segment (XPO: salaries, purchased transportation, fuel
+  & supplies, operating taxes, insurance, gains on sales, pension, other), projected like the XPO model: salaries =
+  wage inflation x volume (from the revenue build) less productivity when there is a volume, otherwise % of segment
+  revenue; other lines % of segment revenue (3-year average); gains, pension and other held at zero or flat;
+  corporate flat. Segment profit (adjusted EBITDA / operating ratio) and totals mapped to the model's income
+  statement lines. Management's margin / operating-ratio guidance aims the starting projections like revenue
+  guidance does. Editable inputs, reset, chart, hovers with the 10-K page and quote.
+
+### d3. Links
+- In the check tab, the Revenue line and the cost lines of "How to project each line" (and the keep/combine table)
+  link to the Revenue build and Cost build tabs (a link that opens the tab; tabs only run when open, which also
+  makes the page quicker).
+
+### e. Excel download (unchanged): revenue and cost builds with live formulas, light-blue inputs, no notes.
