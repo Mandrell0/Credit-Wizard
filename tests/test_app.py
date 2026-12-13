@@ -414,6 +414,16 @@ def test_folder_option_reads_every_pdf(monkeypatch, tmp_path):
 
 # ------------------------------------------------------------ Milestone 5: the Review tab
 
+def test_the_sample_documents_come_already_read(monkeypatch, tmp_path):
+    monkeypatch.delenv("CREDIT_NO_SAMPLE_READINGS", raising=False)                # as on the live app
+    at = ai_app(monkeypatch, tmp_path, samples=True)                              # an empty reading folder
+    assert not at.exception, at.exception
+    assert not any(t.label.startswith("Read your documents first") for t in at.tabs)
+    assert [t.label for t in at.tabs][0] == "Home"
+    assert any("All 4 documents read." in str(m.value) for m in at.sidebar.markdown)
+    assert len(list(tmp_path.glob("*.json"))) == 4                                 # the shipped readings, copied in
+
+
 def read_xpo_with_two_open_items(monkeypatch, tmp_path):
     import json
     from extraction_helpers import _all_sources

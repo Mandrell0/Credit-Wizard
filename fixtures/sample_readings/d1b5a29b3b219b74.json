@@ -1,0 +1,319 @@
+{
+ "mode": "button",
+ "model": "claude-opus-5-5",
+ "created": "2026-11-28T11:09:23",
+ "fingerprints": {
+  "10q": "4cfaa90bf79b9f078ad6"
+ },
+ "answer": {
+  "company": "XPO, Inc.",
+  "our_bond": null,
+  "covenants": [],
+  "baskets": [],
+  "definitions": [],
+  "other_terms": [
+   {
+    "id": "fall_away",
+    "name": "Term Loan A covenants and security fall away at investment grade",
+    "amount": null,
+    "text": "Some Term Loan A covenants end or are amended once the company has investment grade ratings from at least two rating agencies. At that point all guarantees and liens securing the facility are released. This is a bank facility provision, not an indenture provision.",
+    "source": {
+     "document": "10q",
+     "page": 26,
+     "section": "Note 6 Debt: Term Loan A Facility",
+     "quote": "will terminate or be amended, and all guarantees and liens securing the facility will be released ... investment grade ratings from at least two rating agencies"
+    }
+   },
+   {
+    "id": "other_term",
+    "name": "Term Loan A margin step-down",
+    "amount": null,
+    "text": "Term Loan A pays Term SOFR + 1.25% (or ABR + 0.25%). On or after September 30, 2026, the SOFR margin falls by 0.125% if the company reaches a leverage ratio defined in the credit agreement. The ratio level is not disclosed.",
+    "source": {
+     "document": "10q",
+     "page": 26,
+     "section": "Note 6 Debt: Term Loan A Facility",
+     "quote": "1.25%, which, on or after September 30, 2026, shall be reduced by 0.125% upon achievement of a leverage ratio"
+    }
+   },
+   {
+    "id": "other_term",
+    "name": "Term Loan A amortization",
+    "amount": null,
+    "text": "In the third year of the facility, Term Loan A amortizes in quarterly installments of 5% of the original principal per year. Prepayments can reduce this.",
+    "source": {
+     "document": "10q",
+     "page": 26,
+     "section": "Note 6 Debt: Term Loan A Facility",
+     "quote": "In the third year of the facility, the Term Loan A Facility is subject to amortization ... equal to 5% of the original principal amount per annum"
+    }
+   },
+   {
+    "id": "other_term",
+    "name": "Term Loan B margin step-down",
+    "amount": null,
+    "text": "The 2026 Term Loan B pays Term SOFR + 1.50% (or ABR + 0.50%). After November 29, 2026, the margin falls by 0.125% if the company reaches a leverage ratio defined in the credit agreement. The ratio level is not disclosed.",
+    "source": {
+     "document": "10q",
+     "page": 26,
+     "section": "Note 6 Debt: Term Loan B Facility",
+     "quote": "1.50%, which, after November 29, 2026, shall be reduced by 0.125% upon achievement of a leverage ratio"
+    }
+   },
+   {
+    "id": "other_term",
+    "name": "October 2026 Term Loan B prepayment",
+    "amount": 75000,
+    "text": "In October 2026 the company used cash on hand to repay $75 million of the 2026 Term Loan B. That amount was shown as current debt at September 30, 2026. Total term loan repayments from cash were $275 million year to date as of October 29, 2026.",
+    "source": {
+     "document": "10q",
+     "page": 28,
+     "section": "Note 6 Debt: Term Loan B Facility",
+     "quote": "In October 2026, we used cash on hand to repay $75 million of outstanding principal under the 2026 Term Loan B Facility"
+    }
+   },
+   {
+    "id": "other_term",
+    "name": "European receivables securitization program",
+    "amount": 227000,
+    "text": "The European business sells trade receivables under a securitization program of up to \u20ac200 million (about $227 million). The program was fully used at September 30, 2026, had a 3.95% weighted average rate and expires in March 2029. It sits outside the debt table.",
+    "source": {
+     "document": "10q",
+     "page": 12,
+     "section": "Note 1: Trade Receivables Securitization and Factoring Programs",
+     "quote": "is \u20ac200 million (approximately $227 million as of September 30, 2026). As of September 30, 2026, the maximum amount available under the program was utilized."
+    }
+   },
+   {
+    "id": "other_term",
+    "name": "Secured letter of credit facility",
+    "amount": 200000,
+    "text": "The company has a $200 million uncommitted, secured evergreen letter of credit facility. $131 million of letters of credit were outstanding under it at September 30, 2026.",
+    "source": {
+     "document": "10q",
+     "page": 26,
+     "section": "Note 6 Debt: Letters of Credit Facility",
+     "quote": "$131 million in aggregate face amount of letters of credit outstanding under our $200 million uncommitted secured evergreen letter of credit facility"
+    }
+   },
+   {
+    "id": "other_term",
+    "name": "Possible divestiture of European business",
+    "amount": null,
+    "text": "The Board's earlier authorization to sell the European business remains in effect. There is no assurance a sale will happen or on what terms. Bondholders should watch how asset sale proceeds would be used.",
+    "source": {
+     "document": "10q",
+     "page": 32,
+     "section": "MD&A: European Transportation Segment",
+     "quote": "The previously announced authorization by our Board of Directors to divest the European business remains in effect."
+    }
+   },
+   {
+    "id": "other_term",
+    "name": "Covenant compliance",
+    "amount": null,
+    "text": "The company says it complied with the covenants of all its debt agreements at September 30, 2026. This includes the revolver and Term Loan A financial covenants. The actual ratio levels are not disclosed.",
+    "source": {
+     "document": "10q",
+     "page": 43,
+     "section": "MD&A: Loan Covenants and Compliance",
+     "quote": "As of September 30, 2026, we were in compliance with the covenants and other provisions of our debt agreements."
+    }
+   }
+  ],
+  "debt": {
+   "as_of": "2026-09-30",
+   "cash": 260000,
+   "cash_source": {
+    "document": "10q",
+    "page": 4,
+    "section": "Condensed Consolidated Balance Sheets",
+    "quote": "Cash and cash equivalents $ 260 $ 310"
+   },
+   "instruments": [
+    {
+     "name": "Revolving Credit Facility",
+     "principal": 0,
+     "commitment": 600000,
+     "maturity_date": "2030-04-30",
+     "maturity_year_only": false,
+     "rate_type": "floating",
+     "rate": null,
+     "sofr_margin": null,
+     "secured": null,
+     "bank_facility": true,
+     "is_revolver": true,
+     "source": {
+      "document": "10q",
+      "page": 26,
+      "section": "Note 6 Debt: Revolving Credit Facility",
+      "quote": "revolving credit commitments in an aggregate amount of $600 million ... The maturity date of the Revolving Credit Facility is April 30, 2030."
+     }
+    },
+    {
+     "name": "Term Loan A Facility",
+     "principal": 500000,
+     "commitment": null,
+     "maturity_date": "2029-05-29",
+     "maturity_year_only": false,
+     "rate_type": "floating",
+     "rate": 0.0494,
+     "sofr_margin": 0.0125,
+     "secured": true,
+     "bank_facility": true,
+     "is_revolver": false,
+     "source": {
+      "document": "10q",
+      "page": 24,
+      "section": "Note 6 Debt",
+      "quote": "Term loan A facility $ 500 $ 499 $ \u2014 $ \u2014"
+     }
+    },
+    {
+     "name": "2026 Term Loan B Facility (Term B-4)",
+     "principal": 285000,
+     "commitment": null,
+     "maturity_date": "2031-02-01",
+     "maturity_year_only": false,
+     "rate_type": "floating",
+     "rate": 0.0519,
+     "sofr_margin": 0.015,
+     "secured": true,
+     "bank_facility": true,
+     "is_revolver": false,
+     "source": {
+      "document": "10q",
+      "page": 24,
+      "section": "Note 6 Debt",
+      "quote": "Term loan B facility 285 283 985 978"
+     }
+    },
+    {
+     "name": "6.25% senior secured notes due 2028",
+     "principal": 830000,
+     "commitment": null,
+     "maturity_date": "2028-12-31",
+     "maturity_year_only": true,
+     "rate_type": "fixed",
+     "rate": 0.0625,
+     "sofr_margin": null,
+     "secured": true,
+     "bank_facility": false,
+     "is_revolver": false,
+     "source": {
+      "document": "10q",
+      "page": 24,
+      "section": "Note 6 Debt",
+      "quote": "6.25% senior secured notes due 2028 830 826 830 825"
+     }
+    },
+    {
+     "name": "7.125% senior notes due 2031",
+     "principal": 450000,
+     "commitment": null,
+     "maturity_date": "2031-12-31",
+     "maturity_year_only": true,
+     "rate_type": "fixed",
+     "rate": 0.07125,
+     "sofr_margin": null,
+     "secured": null,
+     "bank_facility": false,
+     "is_revolver": false,
+     "source": {
+      "document": "10q",
+      "page": 24,
+      "section": "Note 6 Debt",
+      "quote": "7.125% senior notes due 2031 450 447 450 446"
+     }
+    },
+    {
+     "name": "7.125% senior notes due 2032",
+     "principal": 585000,
+     "commitment": null,
+     "maturity_date": "2032-12-31",
+     "maturity_year_only": true,
+     "rate_type": "fixed",
+     "rate": 0.07125,
+     "sofr_margin": null,
+     "secured": null,
+     "bank_facility": false,
+     "is_revolver": false,
+     "source": {
+      "document": "10q",
+      "page": 24,
+      "section": "Note 6 Debt",
+      "quote": "7.125% senior notes due 2032 585 578 585 577"
+     }
+    },
+    {
+     "name": "6.70% senior debentures due 2034",
+     "principal": 300000,
+     "commitment": null,
+     "maturity_date": "2034-12-31",
+     "maturity_year_only": true,
+     "rate_type": "fixed",
+     "rate": 0.067,
+     "sofr_margin": null,
+     "secured": null,
+     "bank_facility": false,
+     "is_revolver": false,
+     "source": {
+      "document": "10q",
+      "page": 24,
+      "section": "Note 6 Debt",
+      "quote": "6.70% senior debentures due 2034 300 234 300 230"
+     }
+    },
+    {
+     "name": "Finance leases and other debt",
+     "principal": 257000,
+     "commitment": null,
+     "maturity_date": null,
+     "maturity_year_only": false,
+     "rate_type": "fixed",
+     "rate": null,
+     "sofr_margin": null,
+     "secured": null,
+     "bank_facility": false,
+     "is_revolver": false,
+     "source": {
+      "document": "10q",
+      "page": 24,
+      "section": "Note 6 Debt",
+      "quote": "Finance leases and other debt 257 257 257 257"
+     }
+    }
+   ],
+   "buybacks": {
+    "program_size": 750000,
+    "cumulative_program": 375000,
+    "year_to_date": 250000,
+    "dividend_per_share": 0,
+    "source": {
+     "document": "10q",
+     "page": 28,
+     "section": "Note 7 Stockholders' Equity: Share Repurchases",
+     "quote": "authorized repurchases of up to $750 million ... reflecting $375 million of cumulative repurchases to date under the program"
+    }
+   }
+  },
+  "not_found": [
+   "No indenture is included, so our_bond, the indenture ratio tests, baskets, definitions, cross-acceleration and change of control put are not available.",
+   "The 10-Q says the company complied with the revolver and Term Loan A financial covenants, but it does not state the covenant types or ratio levels, so no covenant limits are reported.",
+   "The leverage ratio levels that trigger the Term Loan A and Term Loan B margin step-downs are not disclosed.",
+   "No equity cure, springing maturity or asset sale proceeds thresholds are disclosed.",
+   "The year-to-date buyback figure of $250 million comes from the same Note 7 paragraph (page 28): 'In the first nine months of 2026, we repurchased 1.3 million shares ... aggregate value of $250 million'.",
+   "Dividend per share is set to 0 based on the statements of changes in equity, which show no dividends. The filing does not say this outright.",
+   "The filing does not say whether the 7.125% 2031 notes, 7.125% 2032 notes, 6.70% 2034 debentures or the revolver are secured. Only the 2028 notes are labelled 'senior secured'.",
+   "The revolver's interest rate and SOFR margin are not stated. Rate type is shown as floating as is typical, but the filing does not confirm this.",
+   "The interest rate terms of finance leases and other debt are not stated. Rate type is shown as fixed as is typical, but the filing does not confirm this."
+  ]
+ },
+ "send": "whole",
+ "input_tokens": 41574,
+ "output_tokens": 5868,
+ "cost": 0.2837,
+ "seconds": 47.4,
+ "notes": [],
+ "prompt_version": 1
+}

@@ -3322,6 +3322,21 @@ def saved_documents() -> dict:
     return _saved_documents(names)
 
 
+SAMPLE_READINGS = ROOT / "fixtures" / "sample_readings"
+
+
+def seed_sample_readings() -> None:
+    """The sample documents come already read: their saved readings ship with the app (the reading folder itself
+    is not kept online), so they are copied in when missing. CREDIT_NO_SAMPLE_READINGS=1 (tests) leaves them
+    unread, to try the reading steps."""
+    if os.environ.get("CREDIT_NO_SAMPLE_READINGS") or not SAMPLE_READINGS.exists():
+        return
+    EXTRACT_CACHE.mkdir(parents=True, exist_ok=True)
+    for f in SAMPLE_READINGS.glob("*.json"):
+        if not (EXTRACT_CACHE / f.name).exists():
+            (EXTRACT_CACHE / f.name).write_bytes(f.read_bytes())
+
+
 def load_documents() -> tuple:
     files = [(f.name, f.getvalue()) for f in (ss.get("doc_uploads") or [])]
     folder_problem = ""
@@ -3331,6 +3346,7 @@ def load_documents() -> tuple:
         files += [(n, d) for n, d in found if n not in names]
     if not files and ss.get("use_sample_docs", False):
         files = [f for pre in fixture_prefixes() for f in sample_documents(load_fixture_bundle(pre)["terms"])]
+        seed_sample_readings()
     docs, problems = [], [folder_problem] if folder_problem else []
     if files:
         with st.spinner("Reading the documents..."):

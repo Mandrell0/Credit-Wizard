@@ -1,0 +1,270 @@
+{
+ "mode": "button",
+ "model": "claude-opus-5-5",
+ "created": "2026-11-28T13:58:37",
+ "fingerprints": {
+  "revolver": "9ffd3f3a5daca6080c8c"
+ },
+ "answer": {
+  "company": "XPO, Inc.",
+  "our_bond": null,
+  "covenants": [
+   {
+    "id": "bank_secured_net_leverage",
+    "name": "Maximum Consolidated Secured Net Leverage Ratio (revolver)",
+    "document": "revolver",
+    "family": "secured_leverage",
+    "direction": "max",
+    "limit": 3.0,
+    "kind": "maintenance",
+    "frequency": "quarterly",
+    "active": true,
+    "inactive_reason": "",
+    "strict": true,
+    "detail": "Secured debt minus unrestricted cash, divided by EBITDA, may not be above 3.00x at the end of each fiscal quarter, starting with the quarter ending 2025-03-31. This test is secured leverage, not first-lien leverage. The text says 'greater than', so it is flagged strict, but a ratio of exactly 3.00x still complies. Step-up: after a 'Qualifying Acquisition' (buying a business for at least $400,000 thousand), the limit rises to 3.50x for the quarter of the deal and the next three quarters, then returns to 3.00x. Only two step-ups are allowed over the life of the facility, with at least two quarters without a step-up in between. The test only applies before a Fall-Away Event (investment grade ratings), after which the 4.00x total net leverage test replaces it. Under 9.1(d), no default arises until the 10th day after quarterly financials are due, and the breach can be fixed with an equity cure.",
+    "source": {
+     "document": "revolver",
+     "page": 131,
+     "section": "7.13(a)",
+     "quote": "Borrower shall not permit the Consolidated Secured Net Leverage Ratio to be greater than 3.00:1.00"
+    }
+   },
+   {
+    "id": "bank_total_net_leverage",
+    "name": "Maximum Consolidated Total Net Leverage Ratio after Fall-Away (revolver)",
+    "document": "revolver",
+    "family": "total_leverage",
+    "direction": "max",
+    "limit": 4.0,
+    "kind": "maintenance",
+    "frequency": "quarterly",
+    "active": false,
+    "inactive_reason": "Only applies on and after a Fall-Away Event, which requires investment grade ratings on the loans and on XPO's corporate family rating from at least two rating agencies.",
+    "strict": true,
+    "detail": "Once the Fall-Away Event happens, the secured leverage test stops and total debt minus unrestricted cash, divided by EBITDA, may not be above 4.00x at each quarter end. The text says 'greater than', so it is flagged strict, but exactly 4.00x complies. No acquisition step-up is stated for this test.",
+    "source": {
+     "document": "revolver",
+     "page": 131,
+     "section": "7.13(b)",
+     "quote": "On and after the occurrence of a Fall-Away Event ... Consolidated Total Net Leverage Ratio to be greater than 4.00:1.00"
+    }
+   },
+   {
+    "id": "bank_interest_coverage",
+    "name": "Minimum Interest Coverage Ratio (revolver)",
+    "document": "revolver",
+    "family": "coverage",
+    "direction": "min",
+    "limit": 2.0,
+    "kind": "maintenance",
+    "frequency": "quarterly",
+    "active": true,
+    "inactive_reason": "",
+    "strict": true,
+    "detail": "EBITDA divided by consolidated interest expense (excluding amortization or write-off of deferred financing costs) must not fall below 2.00x at the end of every fiscal quarter. The text says 'less than', so it is flagged strict, but exactly 2.00x complies. This test applies both before and after a Fall-Away Event.",
+    "source": {
+     "document": "revolver",
+     "page": 131,
+     "section": "7.13(c)",
+     "quote": "Borrower shall not permit the Interest Coverage Ratio to be less than 2.00:1.00 on and as of the last day of any Fiscal Quarter."
+    }
+   }
+  ],
+  "baskets": [],
+  "definitions": [
+   {
+    "id": "bank_secured_leverage_definition",
+    "name": "Consolidated Secured Net Leverage Ratio (revolver)",
+    "text": "Secured debt of XPO and its restricted subsidiaries, minus unrestricted cash and cash equivalents, divided by EBITDA for the latest four fiscal quarters for which internal financial statements are available. The wording oddly refers to the date 'additional Indebtedness is Incurred', which reads like language copied from an incurrence test.",
+    "source": {
+     "document": "revolver",
+     "page": 24,
+     "section": "Definitions: Consolidated Secured Net Leverage Ratio",
+     "quote": "the ratio of (i) Secured Indebtedness of such Person and its Restricted Subsidiaries ... less the amount of cash and Cash Equivalents"
+    }
+   },
+   {
+    "id": "bank_total_leverage_definition",
+    "name": "Consolidated Total Net Leverage Ratio (revolver)",
+    "text": "Consolidated Total Indebtedness, minus unrestricted cash and cash equivalents, divided by EBITDA for the applicable Test Period. This ratio also sets the loan pricing grid.",
+    "source": {
+     "document": "revolver",
+     "page": 25,
+     "section": "Definitions: Consolidated Total Net Leverage Ratio",
+     "quote": "the ratio of (i) Consolidated Total Indebtedness of such Person and its Restricted Subsidiaries ... to (ii) EBITDA of such Person for the applicable Test Period"
+    }
+   },
+   {
+    "id": "other_definition",
+    "name": "Consolidated Total Indebtedness (revolver)",
+    "text": "The debt counted in total leverage. It is the principal of borrowed money and bankers' acceptances, excluding undrawn letters of credit, plus disqualified stock and preferred stock of subsidiaries at their liquidation preference.",
+    "source": {
+     "document": "revolver",
+     "page": 25,
+     "section": "Definitions: Consolidated Total Indebtedness",
+     "quote": "aggregate principal amount of all outstanding Indebtedness of Borrower and the Restricted Subsidiaries (excluding any undrawn letters of credit)"
+    }
+   },
+   {
+    "id": "interest_coverage_definition",
+    "name": "Interest Coverage Ratio (revolver)",
+    "text": "EBITDA divided by consolidated interest expense, excluding amortization or write-off of deferred financing costs. Acquisitions, disposals and similar events in the period are treated as if they happened at the start of the period. Expected cost savings and synergies realisable within 18 months may be added, and these add-backs are not limited by the 20% cap in the EBITDA definition. For the quarterly covenant test, events after the end of the test period are not given pro forma effect.",
+    "source": {
+     "document": "revolver",
+     "page": 42,
+     "section": "Definitions: Interest Coverage Ratio",
+     "quote": "the ratio of EBITDA of such Person for such period to the Consolidated Interest Expense (excluding amortization or write-off of deferred financing costs)"
+    }
+   },
+   {
+    "id": "other_definition",
+    "name": "Fixed Charge Coverage Ratio (revolver, used for permissions, not a maintenance test)",
+    "text": "EBITDA divided by Fixed Charges, calculated pro forma for debt incurred or repaid and for acquisitions and disposals. Synergies expected within 18 months may be added and are not subject to the 20% EBITDA cap. Revolver interest is based on the average daily balance.",
+    "source": {
+     "document": "revolver",
+     "page": 36,
+     "section": "Definitions: Fixed Charge Coverage Ratio",
+     "quote": "the ratio of EBITDA of such Person for such period to the Fixed Charges of such Person for such period."
+    }
+   },
+   {
+    "id": "other_definition",
+    "name": "Fixed Charges (revolver)",
+    "text": "Consolidated interest expense, excluding amortization or write-off of deferred financing costs, plus cash dividends on preferred stock or disqualified stock.",
+    "source": {
+     "document": "revolver",
+     "page": 38,
+     "section": "Definitions: Fixed Charges",
+     "quote": "Consolidated Interest Expense (excluding amortization or write-off of deferred financing costs) of such Person for such period, and (2) all cash dividend payments"
+    }
+   },
+   {
+    "id": "rp_builder",
+    "name": "Cumulative Credit (revolver restricted payments builder)",
+    "text": "The builder basket grows with several items. These are 100% of cash and fair market value of property contributed as equity after closing; 100% of debt or disqualified stock converted into equity; 100% of proceeds from selling or getting repaid on restricted investments and unrestricted subsidiaries; and the fair market value of unrestricted subsidiaries redesignated as restricted. Investments over $62.5 million (in $ thousands, 62500) are valued by the Board. The net income component (clauses 1 to 3) is not on the pages provided.",
+    "source": {
+     "document": "revolver",
+     "page": 27,
+     "section": "Definitions: Cumulative Credit, clauses (4)-(7)",
+     "quote": "100% of the aggregate amount of contributions to the capital of Borrower received in cash"
+    }
+   }
+  ],
+  "other_terms": [
+   {
+    "id": "equity_cure",
+    "name": "Equity cure right (revolver)",
+    "amount": null,
+    "text": "If a financial covenant is breached, investors may put cash equity into XPO up to 10 days after the quarterly financials are due. The cash is added to EBITDA only for retesting the covenants. Limits: no more than two cures in any four quarters, no more than five over the life of the agreement, and the cure is capped at 100% of the amount needed. Debt paydown with the cure money is ignored. Lenders need not fund loans until the cure is made.",
+    "source": {
+     "document": "revolver",
+     "page": 132,
+     "section": "7.13(d)",
+     "quote": "the Cure Right shall not be exercised more than five times during the term of this Agreement"
+    }
+   },
+   {
+    "id": "fall_away",
+    "name": "Fall-Away Event (investment grade)",
+    "amount": null,
+    "text": "Triggered when the loans and XPO's corporate family rating are investment grade from at least two rating agencies, no default exists, and an officer's certificate is delivered. After that, key negative covenants (7.1 in part, 7.2, 7.3, 7.4, 7.5 and others) and the collateral and guaranty requirements stop applying permanently, even if the ratings later drop. The 3.00x secured leverage test is replaced by a 4.00x total net leverage test.",
+    "source": {
+     "document": "revolver",
+     "page": 132,
+     "section": "8.3",
+     "quote": "(i)(A) the Loans have Investment Grade Ratings from at least two of the Ratings Agencies"
+    }
+   },
+   {
+    "id": "other_term",
+    "name": "Cross-default and cross-acceleration (revolver, not indenture)",
+    "amount": 140000,
+    "text": "Two triggers make it an Event of Default under the revolver. The first is a payment default on any debt over $140 million, which is a cross-payment default. The second is a default on such debt that lets its holders accelerate it, which is a cross-default because actual acceleration is not required.",
+    "source": {
+     "document": "revolver",
+     "page": 133,
+     "section": "9.1(f)",
+     "quote": "fail to pay any principal or interest, regardless of amount, due in respect of any Indebtedness for which the aggregate principal amount exceeds $140 million"
+    }
+   },
+   {
+    "id": "other_term",
+    "name": "Judgment default (revolver)",
+    "amount": 140000,
+    "text": "Unpaid final judgments over $140 million, net of insurance, that are not discharged, waived or stayed within 60 days are an Event of Default.",
+    "source": {
+     "document": "revolver",
+     "page": 134,
+     "section": "9.1(i)",
+     "quote": "failure by Borrower or any Restricted Subsidiary to pay final judgments aggregating in excess of $140 million"
+    }
+   },
+   {
+    "id": "other_term",
+    "name": "Change of control is an Event of Default (revolver)",
+    "amount": null,
+    "text": "Under the revolver, a change of control is simply an Event of Default. This is not a put at a set price.",
+    "source": {
+     "document": "revolver",
+     "page": 135,
+     "section": "9.1(k)",
+     "quote": "(k) a Change of Control shall have occurred; or"
+    }
+   },
+   {
+    "id": "other_term",
+    "name": "Revolver size",
+    "amount": 600000,
+    "text": "Total revolving commitments are $600 million at closing (2025-02-26). They can be increased through incremental commitments under Section 2.15.",
+    "source": {
+     "document": "revolver",
+     "page": 20,
+     "section": "Definitions: Commitments",
+     "quote": "The aggregate amount of the Commitments on the Closing Date is $600,000,000."
+    }
+   },
+   {
+    "id": "other_term",
+    "name": "Revolver maturity",
+    "amount": null,
+    "text": "The revolver matures on 2030-04-30, or the next business day if that is not a business day.",
+    "source": {
+     "document": "revolver",
+     "page": 47,
+     "section": "Definitions: Maturity Date",
+     "quote": "means April 30, 2030, provided that, in each case, if such date is not a Business Day"
+    }
+   },
+   {
+    "id": "other_term",
+    "name": "Leverage-based pricing grid",
+    "amount": null,
+    "text": "The interest margin depends on total net leverage. SOFR loans pay a margin from 1.25% (leverage at or below 2.00x) to 2.00% (above 4.00x), and base rate loans pay 0.25% to 1.00%. Until the first adjustment date on or after 2025-06-30, the margin is at least Category 3 (1.50% over SOFR). If the compliance certificate is late, the highest margin applies.",
+    "source": {
+     "document": "revolver",
+     "page": 10,
+     "section": "Definitions: Applicable Margin",
+     "quote": "\u22642.00:1.00 0.250% 1.250%"
+    }
+   }
+  ],
+  "debt": null,
+  "not_found": [
+   "No indenture is included, so there is no bond (our_bond is null) and no indenture ratio-debt, lien or restricted-payment ratio tests.",
+   "No indenture dollar baskets (credit facilities, general debt, liens, restricted payments, JV/unrestricted investments) are in the pages provided.",
+   "No fixed charge coverage maintenance test and no springing (usage-based) revolver test appear in the revolver.",
+   "No change of control put price or rating event condition: the revolver treats a change of control only as an Event of Default.",
+   "No springing maturity provision was found in the pages provided.",
+   "No asset sale proceeds thresholds were found in the pages provided.",
+   "The net income part of the Cumulative Credit builder (e.g. 50% of net income) and the full EBITDA definition (including the 20% cap in clause 9) are not on the pages provided.",
+   "Debt table, cash and buybacks are not available because the document is a credit agreement, not a 10-Q or 10-K."
+  ]
+ },
+ "send": "sections",
+ "input_tokens": 28527,
+ "output_tokens": 8405,
+ "cost": 0.2822,
+ "seconds": 68.3,
+ "notes": [],
+ "prompt_version": 1
+}

@@ -1,0 +1,554 @@
+{
+ "mode": "button",
+ "model": "claude-opus-5-5",
+ "created": "2026-11-28T14:01:34",
+ "fingerprints": {
+  "indenture": "ae0a9bf743f3ccf1e05a"
+ },
+ "answer": {
+  "company": "XPO, Inc.",
+  "our_bond": {
+   "name": "XPO, Inc. 7.125% Senior Notes due 2031",
+   "short_name": "7.125% 2031 notes",
+   "coupon": 0.07125,
+   "principal": 450000,
+   "maturity_date": "2031-12-31",
+   "secured": false,
+   "source": {
+    "document": "indenture",
+    "page": 1,
+    "section": "Cover page",
+    "quote": "$450,000,000 7.125% Senior Notes due 2031"
+   }
+  },
+  "covenants": [
+   {
+    "id": "bond_ratio_debt_fccr",
+    "name": "Ratio debt test: fixed charge coverage of at least 2.00x",
+    "document": "indenture",
+    "family": "coverage",
+    "direction": "min",
+    "limit": 2.0,
+    "kind": "incurrence",
+    "frequency": "at incurrence",
+    "active": true,
+    "inactive_reason": "",
+    "strict": false,
+    "detail": "XPO and its guarantors can take on unlimited new debt as long as EBITDA divided by Fixed Charges for the last four quarters is at least 2.00x, pro forma for the new debt. Debt taken on this way by subsidiaries that are not guarantors is capped at the greater of $820 million and 60% of Consolidated EBITDA. Passing this test (being able to incur $1.00 of new debt) is also a condition for using the Cumulative Credit builder for restricted payments. Section 4.03 stops applying after a Fall-Away Event (investment grade).",
+    "source": {
+     "document": "indenture",
+     "page": 59,
+     "section": "4.03(a)",
+     "quote": "if the Fixed Charge Coverage Ratio of the Company for the most recently ended four full fiscal quarters ... would have been at least 2.00 to 1.00"
+    }
+   },
+   {
+    "id": "bond_liens_secured_leverage",
+    "name": "Secured debt permitted while secured net leverage is at or below 3.50x",
+    "document": "indenture",
+    "family": "secured_leverage",
+    "direction": "max",
+    "limit": 3.5,
+    "kind": "permission",
+    "frequency": "at incurrence",
+    "active": true,
+    "inactive_reason": "",
+    "strict": false,
+    "detail": "On top of a fixed $150 million of other secured debt, XPO may add more secured debt (liens) as long as the Consolidated Secured Net Leverage Ratio does not exceed 3.50x pro forma. That ratio is secured debt minus unrestricted cash, divided by EBITDA for the last four quarters. This is a secured (not first-lien specific) net leverage test.",
+    "source": {
+     "document": "indenture",
+     "page": 36,
+     "section": "Definitions: Permitted Liens (6)(B)(y)(ii)",
+     "quote": "the Consolidated Secured Net Leverage Ratio of the Company does not exceed 3.50 to 1.00"
+    }
+   },
+   {
+    "id": "bond_unlimited_rp",
+    "name": "Unlimited restricted payments while total net leverage is below 3.50x",
+    "document": "indenture",
+    "family": "total_leverage",
+    "direction": "max",
+    "limit": 3.5,
+    "kind": "permission",
+    "frequency": "at payment",
+    "active": true,
+    "inactive_reason": "",
+    "strict": true,
+    "detail": "XPO may make unlimited dividends, buybacks and other restricted payments if pro forma Consolidated Total Net Leverage is less than 3.50x and no Default exists. Payments made under this clause reduce the Cumulative Credit builder, but not below zero. Section 4.04 stops applying after a Fall-Away Event.",
+    "source": {
+     "document": "indenture",
+     "page": 70,
+     "section": "4.04(b)(xviii)",
+     "quote": "the Consolidated Total Net Leverage Ratio of the Company for the most recently ended four full fiscal quarters ... is less than 3.50 to 1.00"
+    }
+   },
+   {
+    "id": "other_covenant",
+    "name": "Designated Preferred Stock dividends need fixed charge coverage of at least 2.00x",
+    "document": "indenture",
+    "family": "coverage",
+    "direction": "min",
+    "limit": 2.0,
+    "kind": "permission",
+    "frequency": "at issuance",
+    "active": true,
+    "inactive_reason": "",
+    "strict": false,
+    "detail": "Dividends on Designated Preferred Stock under clauses (vi)(A) and (vi)(C) are allowed only if, pro forma for the issuance and treating the preferred stock as debt, the Fixed Charge Coverage Ratio is at least 2.00x.",
+    "source": {
+     "document": "indenture",
+     "page": 68,
+     "section": "4.04(b)(vi)",
+     "quote": "the Company would have had a Fixed Charge Coverage Ratio of at least 2.00 to 1.00"
+    }
+   },
+   {
+    "id": "other_covenant",
+    "name": "Acquisition debt: meet the 2.00x coverage test or not make coverage worse",
+    "document": "indenture",
+    "family": "coverage",
+    "direction": "min",
+    "limit": 2.0,
+    "kind": "permission",
+    "frequency": "at incurrence",
+    "active": true,
+    "inactive_reason": "",
+    "strict": false,
+    "detail": "Debt used to finance an acquisition, or debt of an acquired company, is allowed if after the deal either (1) XPO could incur $1.00 more under the 2.00x fixed charge coverage test, or (2) the Fixed Charge Coverage Ratio is no lower than it was just before the deal. Non-guarantor amounts share the cap of the greater of $820 million and 60% of Consolidated EBITDA.",
+    "source": {
+     "document": "indenture",
+     "page": 63,
+     "section": "4.03(b)(xvi)",
+     "quote": "the Company would be permitted to incur at least $1.00 of additional Indebtedness pursuant to the Fixed Charge Coverage Ratio test"
+    }
+   }
+  ],
+  "baskets": [
+   {
+    "id": "credit_facilities",
+    "name": "Credit facilities debt basket",
+    "greater_of_amount": 1250000,
+    "ebitda_pct": null,
+    "add_on": 2500000,
+    "formula_text": "Bank debt and other credit agreement debt up to the greater of $1,250 million and the Borrowing Base (not an EBITDA percentage), plus another $2,500 million. Permitted Liens clause (6)(B) lets this debt be secured.",
+    "can_be_secured": true,
+    "source": {
+     "document": "indenture",
+     "page": 59,
+     "section": "4.03(b)(i)",
+     "quote": "the greater of (x) $1,250 million and (y) the Borrowing Base plus (II) an amount equal to $2,500 million"
+    }
+   },
+   {
+    "id": "general_debt",
+    "name": "General debt basket",
+    "greater_of_amount": 1025000,
+    "ebitda_pct": 0.75,
+    "add_on": 0,
+    "formula_text": "Any debt up to the greater of $1,025 million and 75% of Consolidated EBITDA. Non-guarantor use shares the $820 million / 60% EBITDA cap. This clause gives no lien right of its own: the debt can only be secured by using separate lien capacity, such as the general lien basket or the 3.50x secured leverage permission.",
+    "can_be_secured": false,
+    "source": {
+     "document": "indenture",
+     "page": 61,
+     "section": "4.03(b)(xii)",
+     "quote": "does not exceed at any one time outstanding the greater of $1,025 million and 75% of Consolidated EBITDA"
+    }
+   },
+   {
+    "id": "general_liens",
+    "name": "General lien basket",
+    "greater_of_amount": 480000,
+    "ebitda_pct": 0.3,
+    "add_on": 0,
+    "formula_text": "Other liens securing obligations up to the greater of $480 million and 30% of Consolidated EBITDA at the time the lien is created.",
+    "can_be_secured": true,
+    "source": {
+     "document": "indenture",
+     "page": 38,
+     "section": "Definitions: Permitted Liens (25)",
+     "quote": "exceed the greater of $480 million and 30% of Consolidated EBITDA at the time of incurrence"
+    }
+   },
+   {
+    "id": "general_rp",
+    "name": "General restricted payments basket",
+    "greater_of_amount": 750000,
+    "ebitda_pct": 0.55,
+    "add_on": 0,
+    "formula_text": "Other restricted payments up to the greater of $750 million and 55% of Consolidated EBITDA outstanding at any time. Requires no Default, except for regular dividends on the existing Series A Preferred Stock.",
+    "can_be_secured": false,
+    "source": {
+     "document": "indenture",
+     "page": 69,
+     "section": "4.04(b)(ix)",
+     "quote": "not to exceed the greater of $750 million and 55% of Consolidated EBITDA"
+    }
+   },
+   {
+    "id": "jv_unrestricted_investments",
+    "name": "Investments in joint ventures and unrestricted subsidiaries (restricted payments clause)",
+    "greater_of_amount": 275000,
+    "ebitda_pct": 0.2,
+    "add_on": 0,
+    "formula_text": "Investments in joint ventures and unrestricted subsidiaries up to the greater of $275 million and 20% of Consolidated EBITDA, plus any returns actually received on those investments (a variable amount, not a fixed add-on).",
+    "can_be_secured": false,
+    "source": {
+     "document": "indenture",
+     "page": 69,
+     "section": "4.04(b)(vii)",
+     "quote": "the greater of $275 million and 20% of Consolidated EBITDA as of the date of such Investment"
+    }
+   },
+   {
+    "id": "other_basket",
+    "name": "Permitted Investments in joint ventures / unrestricted subsidiaries",
+    "greater_of_amount": 160000,
+    "ebitda_pct": 0.1,
+    "add_on": 0,
+    "formula_text": "A second, separate investment basket for joint ventures and unrestricted subsidiaries: the greater of $160 million and 10% of Consolidated EBITDA, plus returns actually received.",
+    "can_be_secured": false,
+    "source": {
+     "document": "indenture",
+     "page": 35,
+     "section": "Definitions: Permitted Investments (21)",
+     "quote": "the greater of (A) $160 million and (B) 10% of Consolidated EBITDA"
+    }
+   },
+   {
+    "id": "other_basket",
+    "name": "Purchase money / capital lease debt basket",
+    "greater_of_amount": 800000,
+    "ebitda_pct": 0.5,
+    "add_on": 0,
+    "formula_text": "Debt and capital leases used to buy, build or improve property or equipment, up to the greater of $800 million and 50% of Consolidated EBITDA. Permitted Liens clause (6)(C) lets this debt be secured.",
+    "can_be_secured": true,
+    "source": {
+     "document": "indenture",
+     "page": 60,
+     "section": "4.03(b)(iv)",
+     "quote": "does not exceed at any one time outstanding the greater of $800 million and 50% of Consolidated EBITDA"
+    }
+   },
+   {
+    "id": "other_basket",
+    "name": "Non-guarantor subsidiary debt basket",
+    "greater_of_amount": 410000,
+    "ebitda_pct": 0.3,
+    "add_on": 0,
+    "formula_text": "Debt of subsidiaries that are not guarantors, up to the greater of $410 million and 30% of Consolidated EBITDA. It can be secured on non-guarantor assets under Permitted Liens (6)(A).",
+    "can_be_secured": true,
+    "source": {
+     "document": "indenture",
+     "page": 64,
+     "section": "4.03(b)(xx)",
+     "quote": "the greater of $410 million or 30% of Consolidated EBITDA"
+    }
+   },
+   {
+    "id": "other_basket",
+    "name": "Foreign subsidiary asset-level financing basket",
+    "greater_of_amount": 1200000,
+    "ebitda_pct": 0.75,
+    "add_on": 0,
+    "formula_text": "Asset-level financings, capital leases and purchase money debt of foreign subsidiaries, up to the greater of $1,200 million and 75% of Consolidated EBITDA. Foreign subsidiaries do not guarantee the notes, so this debt can be secured on their assets.",
+    "can_be_secured": true,
+    "source": {
+     "document": "indenture",
+     "page": 64,
+     "section": "4.03(b)(xxiv)",
+     "quote": "the greater of $1,200 million and 75% of Consolidated EBITDA"
+    }
+   },
+   {
+    "id": "other_basket",
+    "name": "Overall cap on non-guarantor ratio, general and acquisition debt",
+    "greater_of_amount": 820000,
+    "ebitda_pct": 0.6,
+    "add_on": 0,
+    "formula_text": "Non-guarantor subsidiary debt incurred under the ratio test, the general debt basket and the acquisition debt basket together cannot exceed the greater of $820 million and 60% of Consolidated EBITDA.",
+    "can_be_secured": true,
+    "source": {
+     "document": "indenture",
+     "page": 59,
+     "section": "4.03(a)",
+     "quote": "shall not exceed, in the aggregate, the greater of $820 million and 60% of Consolidated EBITDA"
+    }
+   },
+   {
+    "id": "other_basket",
+    "name": "Fixed secured debt basket (in addition to ratio-based liens)",
+    "greater_of_amount": 150000,
+    "ebitda_pct": null,
+    "add_on": 0,
+    "formula_text": "Any other debt up to $150 million may be secured. More secured debt is allowed while secured net leverage is 3.50x or lower.",
+    "can_be_secured": true,
+    "source": {
+     "document": "indenture",
+     "page": 36,
+     "section": "Definitions: Permitted Liens (6)(B)(y)(i)",
+     "quote": "any other Indebtedness up to (i) $150 million"
+    }
+   },
+   {
+    "id": "other_basket",
+    "name": "Designated non-cash consideration in asset sales",
+    "greater_of_amount": 400000,
+    "ebitda_pct": 0.25,
+    "add_on": 0,
+    "formula_text": "Non-cash consideration up to the greater of $400 million and 25% of Consolidated EBITDA counts as cash for the 75% cash requirement on asset sales.",
+    "can_be_secured": false,
+    "source": {
+     "document": "indenture",
+     "page": 73,
+     "section": "4.06(a)(v)",
+     "quote": "not to exceed the greater of $400 million and 25% of Consolidated EBITDA"
+    }
+   },
+   {
+    "id": "other_basket",
+    "name": "Management equity repurchase basket",
+    "greater_of_amount": 100000,
+    "ebitda_pct": null,
+    "add_on": 0,
+    "formula_text": "Buybacks of shares held by employees, directors and officers of up to $100 million per calendar year. Unused amounts carry over, up to $110 million in any year.",
+    "can_be_secured": false,
+    "source": {
+     "document": "indenture",
+     "page": 67,
+     "section": "4.04(b)(iv)",
+     "quote": "do not exceed $100 million in any calendar year"
+    }
+   }
+  ],
+  "definitions": [
+   {
+    "id": "fccr_definition",
+    "name": "Fixed Charge Coverage Ratio",
+    "text": "EBITDA for the last four quarters divided by Fixed Charges for the same period. It is calculated pro forma for debt incurred or repaid, acquisitions and disposals, and expected cost savings or synergies within 18 months.",
+    "source": {
+     "document": "indenture",
+     "page": 26,
+     "section": "Definitions: Fixed Charge Coverage Ratio",
+     "quote": "the ratio of EBITDA of such Person for such period to the Fixed Charges of such Person for such period"
+    }
+   },
+   {
+    "id": "fixed_charges_definition",
+    "name": "Fixed Charges",
+    "text": "Consolidated interest expense (excluding amortization or write-off of deferred financing costs) plus cash dividends on preferred stock or disqualified stock.",
+    "source": {
+     "document": "indenture",
+     "page": 27,
+     "section": "Definitions: Fixed Charges",
+     "quote": "(1) Consolidated Interest Expense (excluding amortization or write-off of deferred financing costs) of such Person for such period, and (2) all cash dividend payments"
+    }
+   },
+   {
+    "id": "rp_builder",
+    "name": "Cumulative Credit (restricted payments builder)",
+    "text": "50% of Consolidated Net Income from April 1, 2023 (minus 100% of any deficit), plus 100% of equity proceeds and capital contributions, debt converted to equity, and returns from investments and unrestricted subsidiaries, plus a $1,566 million starter amount.",
+    "source": {
+     "document": "indenture",
+     "page": 21,
+     "section": "Definitions: Cumulative Credit (1)",
+     "quote": "50% of the Consolidated Net Income of the Company for the period (taken as one accounting period) from April 1, 2023"
+    }
+   },
+   {
+    "id": "other_definition",
+    "name": "Cumulative Credit starter amount",
+    "text": "The builder basket begins with a fixed $1,566 million of restricted payment capacity.",
+    "source": {
+     "document": "indenture",
+     "page": 22,
+     "section": "Definitions: Cumulative Credit (7)",
+     "quote": "(7) $1,566 million."
+    }
+   },
+   {
+    "id": "other_definition",
+    "name": "Consolidated Secured Net Leverage Ratio (indenture)",
+    "text": "Secured debt minus unrestricted cash and cash equivalents, divided by EBITDA for the last four quarters, calculated pro forma.",
+    "source": {
+     "document": "indenture",
+     "page": 17,
+     "section": "Definitions: Consolidated Secured Net Leverage Ratio",
+     "quote": "the ratio of (i) Secured Indebtedness of such Person and its Restricted Subsidiaries ... less the amount of cash and Cash Equivalents"
+    }
+   },
+   {
+    "id": "other_definition",
+    "name": "Consolidated Total Net Leverage Ratio (indenture)",
+    "text": "Consolidated Total Indebtedness minus unrestricted cash and cash equivalents, divided by EBITDA for the last four quarters, calculated pro forma.",
+    "source": {
+     "document": "indenture",
+     "page": 19,
+     "section": "Definitions: Consolidated Total Net Leverage Ratio",
+     "quote": "the ratio of (i) Consolidated Total Indebtedness of such Person and its Restricted Subsidiaries ... to (ii) EBITDA of such Person for the four full fiscal quarters"
+    }
+   },
+   {
+    "id": "other_definition",
+    "name": "Consolidated Total Indebtedness",
+    "text": "Borrowed money and bankers' acceptances (excluding undrawn letters of credit), plus disqualified stock and subsidiary preferred stock.",
+    "source": {
+     "document": "indenture",
+     "page": 19,
+     "section": "Definitions: Consolidated Total Indebtedness",
+     "quote": "Indebtedness of the Company and the Restricted Subsidiaries (excluding any undrawn letters of credit) consisting of bankers\u2019 acceptances and Indebtedness for borrowed money"
+    }
+   },
+   {
+    "id": "other_definition",
+    "name": "Pro forma synergy add-backs",
+    "text": "Ratio calculations can include cost savings and synergies expected within 18 months of an acquisition or other event. These add-backs are not subject to the 20% cap in the EBITDA definition.",
+    "source": {
+     "document": "indenture",
+     "page": 27,
+     "section": "Definitions: Fixed Charge Coverage Ratio",
+     "quote": "synergies reasonably expected to result from the applicable event within 18 months ... shall not be subject to the 20% cap"
+    }
+   },
+   {
+    "id": "other_definition",
+    "name": "Investment Grade Rating",
+    "text": "Baa3 or better from Moody's, or BBB- or better from S&P or Fitch. This drives the Fall-Away Event.",
+    "source": {
+     "document": "indenture",
+     "page": 30,
+     "section": "Definitions: Investment Grade Rating",
+     "quote": "Baa3 (or the equivalent) by Moody\u2019s, (b) BBB- (or the equivalent) by S&P, (c) BBB- (or the equivalent) by Fitch"
+    }
+   }
+  ],
+  "other_terms": [
+   {
+    "id": "cross_acceleration",
+    "name": "Cross-acceleration event of default",
+    "amount": 140000,
+    "text": "This is a cross-acceleration (and payment default at maturity) clause, not a cross-default. It is an event of default if XPO or a significant subsidiary fails to pay other debt at final maturity, or that debt is accelerated, and the amount exceeds $140 million.",
+    "source": {
+     "document": "indenture",
+     "page": 85,
+     "section": "6.01(e)",
+     "quote": "after final maturity or the acceleration of any such Indebtedness ... unpaid or accelerated exceeds $140 million"
+    }
+   },
+   {
+    "id": "change_of_control",
+    "name": "Change of control put at 101%",
+    "amount": null,
+    "text": "After a Change of Control Repurchase Event, holders can sell their notes back at 101% plus accrued interest. The term 'Repurchase Event' usually means a rating downgrade is also needed (double trigger), but that definition is not in the pages provided.",
+    "source": {
+     "document": "indenture",
+     "page": 79,
+     "section": "4.08(a)",
+     "quote": "a repurchase price in cash equal to 101% of the aggregate principal amount of the Notes repurchased"
+    }
+   },
+   {
+    "id": "asset_sales",
+    "name": "Asset sale annual threshold",
+    "amount": 200000,
+    "text": "Net proceeds do not count as Excess Proceeds in a fiscal year until that year's total exceeds $200 million. Proceeds must be reinvested or used to repay debt within 365 days, and at least 75% of the consideration must be cash.",
+    "source": {
+     "document": "indenture",
+     "page": 75,
+     "section": "4.06(b)",
+     "quote": "until the aggregate amount of all such Net Proceeds in such fiscal year shall exceed $200 million"
+    }
+   },
+   {
+    "id": "fall_away",
+    "name": "Covenant fall-away at investment grade",
+    "amount": null,
+    "text": "If XPO gets an investment grade corporate family rating from two of the three agencies and no default exists, the debt, restricted payments, subsidiary payment restriction, asset sale, affiliate transaction and future guarantor covenants, plus parts of the merger covenant, end permanently, even if the ratings later fall.",
+    "source": {
+     "document": "indenture",
+     "page": 82,
+     "section": "4.16",
+     "quote": "a \u201ccorporate family rating\u201d (or comparable designation) that is an Investment Grade Rating from at least two of the Rating Agencies"
+    }
+   },
+   {
+    "id": "other_term",
+    "name": "Judgment default",
+    "amount": 140000,
+    "text": "It is an event of default if unpaid final judgments above $140 million (net of insurance) are not discharged or stayed within 60 days.",
+    "source": {
+     "document": "indenture",
+     "page": 85,
+     "section": "6.01(h)",
+     "quote": "to pay final judgments aggregating in excess of $140 million"
+    }
+   },
+   {
+    "id": "other_term",
+    "name": "Covenant default cure period",
+    "amount": null,
+    "text": "A breach of other covenants becomes an event of default only if it continues 60 days after notice from the trustee or holders of 25% of the notes.",
+    "source": {
+     "document": "indenture",
+     "page": 85,
+     "section": "6.01(d)",
+     "quote": "for 60 days after written notice given by the Trustee or the holders of not less than 25%"
+    }
+   },
+   {
+    "id": "other_term",
+    "name": "Net short holder restrictions",
+    "amount": null,
+    "text": "Holders who send a default notice must state they are not net short. This anti-activist clause can stay or void default notices.",
+    "source": {
+     "document": "indenture",
+     "page": 86,
+     "section": "6.01",
+     "quote": "a written representation from each such holder ... that such holder is not ... Net Short (a \u201cPosition Representation\u201d)"
+    }
+   },
+   {
+    "id": "other_term",
+    "name": "Affiliate transactions threshold",
+    "amount": 80000,
+    "text": "Affiliate deals above $80 million must be on arm's-length terms. Deals above $112.5 million also need board approval.",
+    "source": {
+     "document": "indenture",
+     "page": 76,
+     "section": "4.07(a)",
+     "quote": "involving aggregate consideration in excess of $80 million"
+    }
+   },
+   {
+    "id": "other_term",
+    "name": "Acceleration right",
+    "amount": null,
+    "text": "The trustee or holders of 25% of the notes can accelerate after an event of default. A majority of holders can rescind the acceleration.",
+    "source": {
+     "document": "indenture",
+     "page": 87,
+     "section": "6.02",
+     "quote": "the holders of at least 25% in principal amount of outstanding Notes by notice to the Company"
+    }
+   }
+  ],
+  "debt": null,
+  "not_found": [
+   "Exact maturity day of the notes is not in the provided pages (only 'due 2031'); maturity_date uses December 31, 2031 as a year-only placeholder.",
+   "Bank maintenance covenants (secured/total net leverage, interest coverage, fixed charge coverage, springing test) are not in this document; no credit agreement was provided.",
+   "Bank leverage and interest coverage definitions are not in this document.",
+   "No leverage-based ratio debt incurrence test in the indenture; ratio debt uses fixed charge coverage only.",
+   "The definition of Change of Control Repurchase Event (whether a rating event is needed) is not in the provided pages.",
+   "EBITDA / Consolidated EBITDA and Borrowing Base definitions are not in the provided pages.",
+   "Equity cure right is not found (bank agreement feature).",
+   "Springing maturity is not found.",
+   "Debt table, cash balance and buybacks are not applicable: the document is an indenture, not a 10-Q/10-K."
+  ]
+ },
+ "send": "sections",
+ "input_tokens": 58558,
+ "output_tokens": 14382,
+ "cost": 0.5219,
+ "seconds": 106.6,
+ "notes": [],
+ "prompt_version": 1
+}

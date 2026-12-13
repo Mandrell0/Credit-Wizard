@@ -14,6 +14,7 @@ os.environ.setdefault("CREDIT_BOND_CHOICES", str(Path(tempfile.mkdtemp()) / "bon
 os.environ.setdefault("CREDIT_OFFLINE_RESEARCH", "1")
 os.environ.setdefault("CREDIT_NO_INTRO", "1")             # the opening animation
 os.environ.setdefault("CREDIT_OFFLINE_RATES", "1")       # market rates: the saved copy only
+os.environ.setdefault("CREDIT_NO_SAMPLE_READINGS", "1")  # the sample documents start unread, to test the reading steps
 os.environ.setdefault("CREDIT_KEEP_ENGINE", "1")         # the tests load the engine themselves
 os.environ.setdefault("CREDIT_DEFAULT_RESEARCH", str(Path(tempfile.mkdtemp()) / "default_research.json"))
 sys.path.insert(0, str(ROOT))
