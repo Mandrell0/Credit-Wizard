@@ -278,7 +278,9 @@ def apply(bundle: dict, decisions: dict) -> dict:
             lst[:] = [i for i in lst if i is not item]
             continue
         for k, v in (d.get("set") or {}).items():
-            if k == "source":
+            if k == "source" and v.get("typed") and not v.get("quote"):
+                item["source"] = dict(v)               # typed in with no quote: never keep the AI's old quote
+            elif k == "source":
                 item["source"] = {**(item.get("source") or {}), **v}
             else:
                 item[k] = v

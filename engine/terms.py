@@ -203,9 +203,16 @@ class CapitalStructure:
 
 # ------------------------------------------------------------------ loading
 
+TYPED_NO_QUOTE = "Typed in by you (no quote)"
+
+
 def _source(raw: dict, documents: dict, where: str) -> Source:
     if not raw:
         raise TermsError(f"{where}: missing 'source'. Every term needs a document, page and quote.")
+    if raw.get("typed") and not raw.get("quote"):          # a value the person typed in without a quote: allowed
+        doc = raw.get("document", "")
+        page = int(raw["page"]) if str(raw.get("page") or "").isdigit() else None
+        return Source(documents.get(doc, {}).get("short_name", doc), page, TYPED_NO_QUOTE, "")
     for key in ("document", "page", "section", "quote"):
         if raw.get(key) in (None, ""):
             raise TermsError(f"{where}: source is missing '{key}'. Every term needs a document, page, "

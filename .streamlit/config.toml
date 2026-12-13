@@ -3,3 +3,6 @@ magicEnabled = false
 
 [browser]
 gatherUsageStats = false
+
+[theme]
+primaryColor = "#861F41"

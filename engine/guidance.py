@@ -57,8 +57,9 @@ credit fund. Only the pages where management talks about the future are included
 List EVERY piece of guidance: targets, outlook, planning assumptions and expectations for a full year or longer,
 with the page and an exact quote for each.
 
-Reply with ONE JSON object and nothing else:
+Reply with ONE JSON object for this file, in its own code block:
 {
+  "file": "the file name given on the DOCUMENT line at the end of these instructions",
   "company": "the company's name",
   "document": "e.g. Q3 2026 earnings call transcript",
   "units": "the units of dollar amounts in the guidance, e.g. millions of US dollars",
@@ -103,8 +104,10 @@ How to fill it in:
 - Do not work anything out yourself and do not use numbers from pages that are not in this file.
 """
 
-PASTE_MESSAGE = ("Please follow the instructions at the top of the attached file and reply with the JSON object "
-                 "only.")
+PASTE_MESSAGE = ("I have attached one or more files. Each file starts with instructions for you. Answer the files one "
+                 "at a time: now, follow the instructions in the first file and reply with its JSON object only, in "
+                 "one ```json code block. When I write \"next\", do the same for the next file. No other text.")
+NEXT_MESSAGE = "next"
 
 
 # ------------------------------------------------------------------------------------------------ the file
@@ -141,9 +144,10 @@ def reading_file(doc) -> str:
             f"{doc.page_count} pages; {len(pages)} pages included)\n\n{body}")
 
 
-def parse_reply(text: str) -> dict:
-    """The AI's JSON (the same checks as for the 10-K readings)."""
-    return S.parse_reply(text)
+def parse_reply(text: str, document: str = "") -> dict:
+    """The AI's JSON (the same checks as for the 10-K readings; document: the file name, to pick its answer
+    when several are pasted)."""
+    return S.parse_reply(text, document)
 
 
 # ------------------------------------------------------------------------------------------------ checks

@@ -21,6 +21,7 @@ os.environ.setdefault("CREDIT_EXTRACT_CACHE", tempfile.mkdtemp(prefix="credit_ru
 def run_app(xpo: bool = True):
     """The app as it opens. xpo=True ticks 'Use the XPO sample models' first (most tests use XPO)."""
     at = AppTest.from_file(APP, default_timeout=90)
+    at.session_state["function"] = "Interpret the results for the bond"
     if xpo:
         at.session_state["use_samples"] = True
     at.run()
@@ -311,6 +312,14 @@ def test_free_route_has_one_row_per_document(monkeypatch, tmp_path):
     text = all_text(at)
     assert "74 quotes, 74 on the cited page" in " ".join(e.label for e in at.expander)   # saved terms checked
     assert "Secured net leverage" in text                                 # results still show meanwhile
+    # the documents come first: a yellow tab in front of Home, and a reminder at the top of every other tab
+    labels = [t.label for t in at.tabs]
+    assert labels[:2] == ["Read your documents first (4)", "Home"]
+    first = at.tabs[0]
+    assert [x.value for x in first.subheader] == ["Read your documents with your AI chat (free)"]
+    home_html = " ".join(str(m.value) for m in at.tabs[1].markdown)
+    assert "<div class='todo'>4 documents still to read" in home_html and "href='#read-first'" in home_html
+    assert "Read your documents with your AI chat" not in [x.value for x in at.tabs[1].subheader]
 
 
 def test_pasting_each_reply_reads_the_company_and_runs_the_results(monkeypatch, tmp_path):
@@ -471,6 +480,21 @@ def test_a_typed_value_needs_a_quote_that_is_on_the_page(monkeypatch, tmp_path):
     at2 = ai_app(monkeypatch, tmp_path, samples=True)                                # reopening keeps the decision
     at2.selectbox(key="company_choice").set_value("XPO, Inc. (from your documents)").run()
     assert review_header(at2) == "Review (1)"
+
+
+def test_a_typed_value_can_be_saved_without_a_quote(monkeypatch, tmp_path):
+    import datetime as dt
+    at = read_xpo_with_two_open_items(monkeypatch, tmp_path)
+    radio = review_radio(at, "Type the exact maturity date")
+    radio.set_value("Type the exact maturity date").run()
+    tag = radio.key.replace("rv_choice_", "")
+    at.date_input(key=f"rv_date_{tag}").set_value(dt.date(2031, 6, 1)).run()
+    at.button(key=f"rv_save_{tag}").click().run()                                   # no page, no quote
+    assert not at.exception, at.exception
+    assert not at.error and review_header(at) == "Review (1)"
+    bond = at.session_state["base_bundle"]["terms"]["our_bond"]
+    assert bond["maturity_date"] == "2031-06-01"
+    assert bond["source"].get("typed") and not bond["source"].get("quote")          # the AI's old quote is gone
 
 
 # ---------------------------------------------------------------- Milestone 6: covenant terms and export
@@ -826,6 +850,7 @@ def test_which_function_question_switches_between_the_bond_and_modeling_help():
     assert not at.exception, at.exception
     q = at.radio(key="function")
     assert q.label == "Which function do you want to use?" and q.value == "Interpret the results for the bond"
+    assert list(q.options) == ["Analyze and improve the model", "Interpret the results for the bond"]   # model first
     assert len(at.tabs) == 6                                            # the bond side, as before
     q.set_value("Analyze and improve the model").run()
     assert not at.exception, at.exception

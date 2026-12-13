@@ -80,6 +80,7 @@ streamlit_testing = pytest.importorskip("streamlit.testing.v1")
 
 def test_results_order_maturity_cards_hidden_z_chart_and_similar_table():
     at = streamlit_testing.AppTest.from_file(str(ROOT / "app.py"), default_timeout=240)
+    at.session_state["function"] = "Interpret the results for the bond"
     at.session_state["use_samples"] = True
     at.session_state["drsk"] = 1.5
     at.run()
@@ -120,6 +121,7 @@ def test_expected_yield_until_maturity_uses_the_yearly_loss():
 
 def test_recovery_switch_changes_the_expected_loss():
     at = streamlit_testing.AppTest.from_file(str(ROOT / "app.py"), default_timeout=240)
+    at.session_state["function"] = "Interpret the results for the bond"
     at.session_state["use_samples"] = True
     at.session_state["drsk"] = 1.5
     at.run()
@@ -200,6 +202,7 @@ def test_app_runs_with_a_blank_heavy_company_and_shows_whats_missing():
         i["rate"] = None
     raw_c.pop("cash", None)
     at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=300)
+    at.session_state["function"] = "Interpret the results for the bond"
     at.session_state["use_samples"] = True
     at.run()
     assert not at.exception

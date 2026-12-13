@@ -89,6 +89,7 @@ streamlit_testing = pytest.importorskip("streamlit.testing.v1")
 
 def _run(industry=None):
     at = streamlit_testing.AppTest.from_file(str(ROOT / "app.py"), default_timeout=180)
+    at.session_state["function"] = "Interpret the results for the bond"
     at.session_state["use_samples"] = True
     if industry:
         at.session_state["default_industry"] = industry
@@ -205,6 +206,7 @@ def test_every_industry_dataset_has_no_reasons_filled_in_and_no_duplicates_of_ha
 
 def test_letter_grade_view_is_one_switch_away():
     at = streamlit_testing.AppTest.from_file(str(ROOT / "app.py"), default_timeout=180)
+    at.session_state["function"] = "Interpret the results for the bond"
     at.session_state["use_samples"] = True
     at.session_state["sp_by_grade"] = True
     at.run()

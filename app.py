@@ -124,7 +124,7 @@ from engine.explain import money, pct, times
 from engine.model_loader import ModelFormatError, load_team_model
 from engine.recovery import RATING_LADDER, SP_SCALE, grade_range, sp_grade
 from engine.sensitivity import ALL_DEBT, FLOATING
-from engine.terms import TermsError, capital_structure_from_dict, terms_from_dict
+from engine.terms import TYPED_NO_QUOTE, TermsError, capital_structure_from_dict, terms_from_dict
 
 ROOT = Path(__file__).parent
 FIXED_PREMIUM_BP = Options().refi_premium * 10000       # fixed-rate premium over the term loan rate
@@ -215,28 +215,45 @@ ss = st.session_state
 CSS = """
 <style>
 [class*="st-key-exp_hidden"] {display:none}
+/* Things for you to do: a soft gold (results keep green / yellow / red for pass, close, fail) */
+.todo {background:#FFF3C4; border-left:4px solid #E0A800; border-radius:6px; padding:8px 12px; margin:0 0 12px 0;
+       color:#4A3B00}
+.todo a {color:#4A3B00; font-weight:700}
 /* Every section: a numbered maroon title band (numbers start at 1 in each tab), the section in its own box */
 [role="tabpanel"] {counter-reset: cwsec}
 [role="tabpanel"] [data-testid="stHeading"] h3 {counter-increment: cwsec; background:#861F41; color:#fff;
     padding:.45rem .9rem; border-radius:6px; font-size:1.4rem; line-height:1.35; margin:.1rem 0 .35rem 0}
 [role="tabpanel"] [data-testid="stHeading"] h3::before {content: counter(cwsec); display:inline-flex;
     align-items:center; justify-content:center; width:1.7rem; height:1.7rem; margin-right:.7rem; border-radius:50%;
-    background:#fff; color:#861F41; font-size:1rem; font-weight:700; vertical-align:.1rem}
+    background:#F2C230; color:#5C1530; font-size:1rem; font-weight:700; vertical-align:.1rem}
 [role="tabpanel"] [data-testid="stHeading"] h3 a {color:#fff}
+/* One look (maroon for structure and buttons, gold for accents and things to do) */
+[data-testid="stHeading"] h1 {border-bottom:3px solid #F2C230; padding-bottom:.15rem; display:inline-block}
+[data-testid="stMainBlockContainer"], .block-container {padding-top:1.5rem !important}
+section[data-testid="stSidebar"] {background-color:#F7F3EE}
+section[data-testid="stSidebar"] h2 {color:#861F41; border-left:4px solid #F2C230; padding-left:.55rem}
+.ct th {background:#F6EDF0; border-bottom:2px solid #861F41 !important; color:#3D0E21}
+.card {border-top:3px solid #F2C230 !important; box-shadow:0 1px 3px rgba(0,0,0,.06)}
+[data-testid="stDownloadButton"] button {background:#861F41; color:#fff; border-color:#861F41}
+[data-testid="stDownloadButton"] button:hover {background:#6E1935; color:#fff; border-color:#6E1935}
+[data-testid="stDownloadButton"] button p {color:#fff}
+[data-testid="stBaseButton-secondary"] {border-color:rgba(134,31,65,.55); color:#861F41}
+[data-testid="stBaseButton-secondary"]:hover {border-color:#861F41; color:#861F41; background:#F6EDF0}
+[data-testid="stVerticalBlockBorderWrapper"] {border-radius:10px}
 div[class*="st-key-cat_"] [data-testid="stHeading"] h3 {counter-increment:none; background:none; color:inherit;
     padding:0; font-size:1.2rem}
 div[class*="st-key-cat_"] [data-testid="stHeading"] h3::before {content:none}
 div[class*="st-key-cat_"] [data-testid="stHeading"] h3 a {color:inherit}
 .st-key-tab_script {display:none}
 .st-key-model_tab_script {display:none}
-a.tablink {font-weight:600; text-decoration:none; color:#1c64b8; white-space:nowrap}
+a.tablink {font-weight:600; text-decoration:none; color:#861F41; white-space:nowrap}
 a.tablink:hover {text-decoration:underline}
 .anchor {position:relative; top:-8.5rem; height:0; width:0}
 .wait {position:fixed; top:45%; left:50%; transform:translate(-50%,-50%); z-index:999990; max-width:460px;
        display:flex; align-items:center; gap:14px; padding:18px 22px; border-radius:10px; font-weight:600;
-       background:#fff; color:#262730; border:1px solid rgba(28,131,225,.35); box-shadow:0 8px 30px rgba(0,0,0,.18)}
-.wait .wheel {width:28px; height:28px; flex:none; border-radius:50%; border:3px solid rgba(28,131,225,.25);
-       border-top-color:rgb(28,131,225); animation:wheel .9s linear infinite}
+       background:#fff; color:#262730; border:1px solid rgba(134,31,65,.35); box-shadow:0 8px 30px rgba(0,0,0,.18)}
+.wait .wheel {width:28px; height:28px; flex:none; border-radius:50%; border:3px solid rgba(242,194,48,.35);
+       border-top-color:#861F41; animation:wheel .9s linear infinite}
 .wait small {display:block; font-weight:400; opacity:.75}
 @keyframes wheel {to {transform:rotate(360deg)}}
 ul.findings {margin:4px 0 2px 0; padding-left:0; list-style:none}
@@ -302,7 +319,7 @@ a.more {font-size:.85rem; white-space:nowrap}
 .grp {border:1px solid rgba(128,128,128,.35); border-radius:10px; padding:6px 8px 4px 8px}
 .grp .gl {font-size:.74rem; text-transform:uppercase; letter-spacing:.04em; opacity:.6; padding:0 6px}
 .grp .row {display:flex; gap:10px; flex-wrap:wrap}
-.card.main {background:rgba(60,120,200,.12); border:1px solid rgba(60,120,200,.45)}
+.card.main {background:#F6EDF0; border:1px solid rgba(134,31,65,.45)}
 .card.plain {background:rgba(128,128,128,.05)}
 .chip {padding:2px 8px; border-radius:4px; margin-right:4px; font-size:.8rem}
 .ct.findings td, .ct.findings th {vertical-align:top; text-align:left !important; white-space:normal}
@@ -622,6 +639,41 @@ a suggested fix. **It only reads your model; it never changes it.**
    page and quote."""
 
 
+DOCS_BOND = """**Interpret the results for the bond**
+
+Needed:
+- **Your model** (.xlsx), one file per scenario, e.g. Base and Downside.
+- **The bond's indenture**: our bond's covenants, baskets and definitions.
+- **The revolving credit agreement**: the banks' covenants and the revolver's size.
+- **The term loan credit agreement**, if the company has a term loan.
+- **The latest 10-Q**: today's debt, cash and latest quarter.
+
+Only for the full slide presentation (optional):
+- **The 10-Ks**: the latest and the one from two years before.
+- **Management's guidance**: the latest earnings call transcript, investor presentation and 10-Q."""
+
+DOCS_MODEL = """**Analyze and improve the model**
+
+Needed:
+- **Your model** (.xlsx).
+
+To compare the model with the company's numbers (optional, but most of the checks need them):
+- **The 10-Ks**: the latest and the one from two years before, for five years of numbers.
+- **The latest earnings call transcript**: management's guidance.
+- **The latest investor presentation**: management's targets.
+- **The latest 10-Q**: the newest quarter and any updated outlook."""
+
+
+def documents_needed() -> None:
+    """Both functions' documents, side by side, on the start page."""
+    st.markdown("**The documents each function needs**")
+    left, right = st.columns(2)
+    with left.container(border=True):
+        st.markdown(DOCS_MODEL)
+    with right.container(border=True):
+        st.markdown(DOCS_BOND)
+
+
 @st.cache_data(show_spinner=False)
 def review_model(data: bytes, name: str):
     return mreview.review(data, name)
@@ -691,12 +743,15 @@ def findings_table(fs: list, hover, first: str = "Row in your model", wrong: str
 SEG_CACHE = Path(os.environ.get("CREDIT_SEGMENT_CACHE") or ROOT / "segment_cache")
 TENK_CACHE = ROOT / "document_cache"
 SAMPLE_SEGMENTS = ROOT / "fixtures" / "segments"
-TENK_STEPS = """Each 10-K is read once through your AI chat (free), then saved:
+TENK_STEPS = """Each 10-K is read once through your AI chat (free), then saved. **All the files go in one chat:**
 
-1. **Download the 10-K's file** below (only its segment pages, with instructions for the AI).
-2. **Attach it in a new conversation** with your AI (Claude preferred) and send the message below.
-3. **Paste the AI's reply** (it starts with {) in the box and press **Check the reply**. Every number is looked
-   up in its quote and every quote on its page, so nothing is used that the 10-K does not say."""
+1. **Download each 10-K's file** below (only its segment and statement pages, with instructions for the AI).
+2. **Start one new conversation** with your AI (Claude preferred), **attach all the files**, and send the message below.
+3. The AI answers **one file at a time**, each in a box with its own **copy button**. Copy the answer into that 10-K's
+   box below and press **Check the reply**. Then type **next** in the chat for the next file.
+
+Every number is looked up in its quote and every quote on its page, so nothing is used that the 10-K does not say.
+If you paste a reply that holds several answers, the app picks the one for that 10-K."""
 
 
 @st.cache_data(show_spinner=False)
@@ -724,7 +779,7 @@ def sample_tenks() -> list:
 def check_tenk_reply(d) -> None:
     tag = d.fingerprint[:12]
     try:
-        answer = segs.parse_reply(ss.get(f"seg_paste_{tag}", ""))
+        answer = segs.parse_reply(ss.get(f"seg_paste_{tag}", ""), d.name)
     except segs.ReplyError as e:
         ss[f"seg_err_{tag}"] = (e.problems, e.message)
         return
@@ -738,8 +793,9 @@ def forget_tenk_reading(fp: str) -> None:
 
 def show_tenk_paste(pending: list) -> None:
     st.markdown(md(TENK_STEPS))
-    st.markdown("**The message to send with each 10-K**")
+    st.markdown("**The message to send once, with all the files attached**")
     st.code(segs.PASTE_MESSAGE, language=None, wrap_lines=True)
+    st.caption("Then, for each next file, just type: next")
     for d in pending:
         tag = d.fingerprint[:12]
         with st.container(border=True):
@@ -748,15 +804,15 @@ def show_tenk_paste(pending: list) -> None:
             text = segs.reading_file(d)
             c1.download_button("(1) Download this 10-K's file", text, key=f"seg_dl_{tag}", mime="text/plain",
                                file_name=f"{Path(d.name).stem}_segments_for_ai.txt")
-            c1.caption(f"{len(segs.relevant_pages(d))} pages, about {len(text) // 4:,} tokens. (2) Attach it in a new "
-                       "conversation and send the message above.")
-            c2.text_area("(3) Paste the AI's reply here", key=f"seg_paste_{tag}", height=110,
+            c1.caption(f"{len(segs.relevant_pages(d))} pages, about {len(text) // 4:,} tokens. (2) Attach it, with "
+                       "the other files, in one new conversation.")
+            c2.text_area("(3) Paste the AI's answer for this 10-K here", key=f"seg_paste_{tag}", height=110,
                          placeholder='The reply starts with {"company": ...')
             c2.button("Check the reply", key=f"seg_check_{tag}", on_click=check_tenk_reply, args=(d,))
             if ss.get(f"seg_err_{tag}"):
                 problems, fix = ss[f"seg_err_{tag}"]
                 c2.error(md("The reply could not be used yet:\n\n" + "\n".join(f"- {x}" for x in problems)))
-                c2.caption("Send this in the same conversation, then paste the new reply:")
+                c2.caption("Send this in the same chat, then paste the new answer:")
                 c2.code(fix, language=None, wrap_lines=True)
 
 
@@ -1087,13 +1143,16 @@ def show_statement_section(data: bytes, name: str, got, part: str = "layout") ->
 
 
 SAMPLE_GUIDANCE = ROOT / "fixtures" / "guidance"
-GUIDE_STEPS = """Each document is read once through your AI chat (free), then saved:
+GUIDE_STEPS = """Each document is read once through your AI chat (free), then saved. **All the files go in one chat:**
 
-1. **Download the document's file** below (only the pages where management talks about the future, with
+1. **Download each document's file** below (only the pages where management talks about the future, with
    instructions for the AI).
-2. **Attach it in a new conversation** with your AI (Claude preferred) and send the message below.
-3. **Paste the AI's reply** (it starts with {) in the box and press **Check the reply**. Every number is looked
-   up in its quote and every quote on its page."""
+2. **Start one new conversation** with your AI (Claude preferred), **attach all the files**, and send the message below.
+3. The AI answers **one file at a time**, each in a box with its own **copy button**. Copy the answer into that
+   document's box below and press **Check the reply**. Then type **next** in the chat for the next file.
+
+Every number is looked up in its quote and every quote on its page. If you paste a reply that holds several
+answers, the app picks the one for that document."""
 
 
 def sample_guidance() -> list:
@@ -1109,7 +1168,7 @@ def sample_guidance() -> list:
 def check_guide_reply(d) -> None:
     tag = d.fingerprint[:12]
     try:
-        answer = guide_engine.parse_reply(ss.get(f"gd_paste_{tag}", ""))
+        answer = guide_engine.parse_reply(ss.get(f"gd_paste_{tag}", ""), d.name)
     except segs.ReplyError as e:
         ss[f"gd_err_{tag}"] = (e.problems, e.message)
         return
@@ -1119,8 +1178,9 @@ def check_guide_reply(d) -> None:
 
 def show_guide_paste(pending: list) -> None:
     st.markdown(md(GUIDE_STEPS))
-    st.markdown("**The message to send with each document**")
+    st.markdown("**The message to send once, with all the files attached**")
     st.code(guide_engine.PASTE_MESSAGE, language=None, wrap_lines=True)
+    st.caption("Then, for each next file, just type: next")
     for d in pending:
         tag = d.fingerprint[:12]
         with st.container(border=True):
@@ -1129,15 +1189,15 @@ def show_guide_paste(pending: list) -> None:
             text = guide_engine.reading_file(d)
             c1.download_button("(1) Download this document's file", text, key=f"gd_dl_{tag}", mime="text/plain",
                                file_name=f"{Path(d.name).stem}_guidance_for_ai.txt")
-            c1.caption(f"{len(guide_engine.relevant_pages(d))} pages, about {len(text) // 4:,} tokens. (2) Attach it "
-                       "in a new conversation and send the message above.")
-            c2.text_area("(3) Paste the AI's reply here", key=f"gd_paste_{tag}", height=110,
+            c1.caption(f"{len(guide_engine.relevant_pages(d))} pages, about {len(text) // 4:,} tokens. (2) Attach it, "
+                       "with the other files, in one new conversation.")
+            c2.text_area("(3) Paste the AI's answer for this document here", key=f"gd_paste_{tag}", height=110,
                          placeholder='The reply starts with {"company": ...')
             c2.button("Check the reply", key=f"gd_check_{tag}", on_click=check_guide_reply, args=(d,))
             if ss.get(f"gd_err_{tag}"):
                 problems, fix = ss[f"gd_err_{tag}"]
                 c2.error(md("The reply could not be used yet:\n\n" + "\n".join(f"- {x}" for x in problems)))
-                c2.caption("Send this in the same conversation, then paste the new reply:")
+                c2.caption("Send this in the same chat, then paste the new answer:")
                 c2.code(fix, language=None, wrap_lines=True)
 
 
@@ -1618,6 +1678,7 @@ def show_modeling_function() -> None:
         data, name = None, None
     if data is None and not tenks and not ss.get("seg_sample"):
         st.markdown(MODEL_PURPOSE)
+        documents_needed()
         st.info("Upload your model on the left to see the suggestions, or the company's 10-Ks for the segment "
                 "analysis.")
         return
@@ -1663,12 +1724,12 @@ head_l, head_r = st.columns([1, 6], vertical_alignment="center")
 if LOGO.exists():
     head_l.image(str(LOGO), width=110)
 head_r.title("Credit Wizard")
-ss.setdefault("function", BOND_FUNCTION)
-FUNCTION = st.radio("Which function do you want to use?", [BOND_FUNCTION, MODEL_FUNCTION], key="function",
-                    horizontal=True, captions=["Covenants, debt capacity, recovery and value, from your model and "
-                                               "the company's documents.",
-                                               "Upload your model; the app lists what to change and why. It "
-                                               "never changes the model."])
+ss.setdefault("function", MODEL_FUNCTION)
+FUNCTION = st.radio("Which function do you want to use?", [MODEL_FUNCTION, BOND_FUNCTION], key="function",
+                    horizontal=True, captions=["Upload your model; the app lists what to change and why. It "
+                                               "never changes the model.",
+                                               "Covenants, debt capacity, recovery and value, from your model and "
+                                               "the company's documents."])
 if FUNCTION == MODEL_FUNCTION:
     show_modeling_function()
     st.stop()
@@ -2111,8 +2172,8 @@ def legend() -> None:
                      for c, label in [("green", "OK"), ("yellow", "Close to the limit"),
                                       ("red", "Breaks the limit / in the red FCCR band"),
                                       ("Available", "Allowed (permission open)"), ("n.a.", "Cannot be computed")])
-    st.markdown(f"<div style='margin:0 0 6px 0'>{chips}<span style='opacity:.65;font-size:.85rem;margin-left:8px'>"
-                "Hover over a ▸ or a number for how it is worked out and its source.</span></div>",
+    st.markdown(f"<div style='margin:0 0 6px 0'>{chips}</div><div style='opacity:.65;font-size:.85rem;"
+                "margin:0 0 8px 0'>Hover over a ▸ or a number for how it is worked out and its source.</div>",
                 unsafe_allow_html=True)
 
 
@@ -3283,8 +3344,8 @@ def sidebar_reading(docs: list) -> tuple:
     companies, unread = ai.group_companies(docs, EXTRACT_CACHE, frozenset(ss.get("reread", ())))
     if unread:
         note(f"{len(unread)} document{'s' if len(unread) != 1 else ''} to read with your AI of choice "
-             "(Claude preferred; free or paid plan): the steps are at the top of the Results tab. Each document is read once and "
-             "saved.", small=True)
+             "(Claude preferred; free or paid plan): the steps are in the yellow \"Read your documents first\" tab. "
+             "Each document is read once and saved.", small=True)
     elif docs:
         note(f"All {sum(len(c.docs) for c in companies)} documents read.", small=True)
     skipped = ai.skipped_documents(docs)
@@ -3509,7 +3570,7 @@ def show_free_route(unread: list) -> None:
     ready = filled == len(pending)
     st.button("Run", key="free_run", type="primary", disabled=not ready, on_click=start_free_run,
               args=(pending,), width="stretch",
-              help="Checks every reply, then the Results tab shows the company's terms and results. It can "
+              help="Checks every reply, then the other tabs show the company's terms and results. It can "
                    "take up to 2 minutes, depending on size.")
     if not ready:
         st.caption(f"{filled} of {len(pending)} replies pasted. Run turns on when every document has a reply "
@@ -3595,8 +3656,12 @@ def _typed(item, tag: str, docs: list) -> tuple:
         out["family"], out["direction"] = ss.get(f"rv_family_{tag}"), ss.get(f"rv_direction_{tag}")
     if "page" in f:
         page, quote = ss.get(f"rv_page_{tag}"), (ss.get(f"rv_quote_{tag}") or "").strip()
-        if not page or not quote:
-            return None, "Every value needs the page and a short quote from that page."
+        if not quote:                         # the value alone is fine: it is marked as typed in, with no quote
+            out["source"] = {"document": item.document, "typed": True,
+                             "section": TYPED_NO_QUOTE, **({"page": int(page)} if page else {})}
+            return out, ""
+        if not page:
+            return None, "Add the PDF page the quote is on (or clear the quote to save the value alone)."
         info = ss.review["bundle"]["terms"]["documents"]
         doc = docs_engine.match_documents(info, docs, saved_documents()).get(item.document)
         result, pages = docs_engine.check_citation(quote, int(page), doc)
@@ -3679,9 +3744,12 @@ def show_review(items: list, docs: list) -> None:
                 if "pct" in f:
                     col().number_input("% of EBITDA (if any)", value=None, key=f"rv_pct_{tag}")
                 if "page" in f:
-                    col().number_input("PDF page", value=None, min_value=1, step=1, key=f"rv_page_{tag}")
+                    col().number_input("PDF page (optional)", value=None, min_value=1, step=1,
+                                       key=f"rv_page_{tag}")
                     col().text_input("Section (optional)", key=f"rv_section_{tag}")
-                    st.text_input("Quote, word for word from that page", key=f"rv_quote_{tag}")
+                    st.text_input("Quote (optional), word for word from that page", key=f"rv_quote_{tag}",
+                                  help="Leave it empty to save just the value: it is then marked \"typed in by "
+                                       "you, no quote\". A quote you add is checked against the page.")
             st.button("Save decision", key=f"rv_save_{tag}", type="primary", on_click=decide, args=(tag, docs))
             if ss.get(f"rv_err_{tag}"):
                 st.error(md(ss[f"rv_err_{tag}"]))
@@ -3767,7 +3835,7 @@ START_STEPS = """**Follow the steps on the left-hand side:**
 1. **Your models:** upload your model files (.xlsx), one per scenario (for example Base and Downside).
 2. **Company documents:** upload the bond's indenture, the credit agreements (revolver, term loan) and the
    latest 10-Q (.pdf). You can select all of them at once, or paste the path of a folder that holds them.
-3. **Read them with your AI chat (free):** the steps then appear at the top of this tab. Download each file the
+3. **Read them with your AI chat (free):** the steps then appear in a yellow tab, "Read your documents first". Download each file the
    wizard made, attach it in a new conversation with your AI of choice (Claude preferred) with the message
    shown, paste the AI's response back into that document's box, and press Run. Each document is read once and
    saved.
@@ -3780,6 +3848,7 @@ terms**."""
 
 if NOTHING_LOADED:
     st.markdown(START_PURPOSE)
+    documents_needed()
     st.divider()
     st.markdown(START_STEPS)
     end_wait()
@@ -4889,7 +4958,8 @@ def stop_results() -> None:
     review_box()
     for tab in OTHER_TABS:      # the results could not run: say where to look
         with tab:
-            st.info("The results appear here once the steps on the Home tab are done.")
+            st.info("The results appear here once the steps on the Home tab (and the yellow \"Read your "
+                    "documents first\" tab, if there is one) are done.")
     end_wait()
     st.stop()
 
@@ -4914,24 +4984,60 @@ function setup() {
     if (box && box.getBoundingClientRect().top < off) box.scrollIntoView({block: 'start'});
   });
 }
+// The reminder's link opens the yellow first tab. Streamlit can replace this frame on a rerun, which stops the old
+// frame's handler, so each new copy takes the old handler off and puts its own on.
+function readFirst() {
+  if (doc.cwReadFirst) doc.removeEventListener('click', doc.cwReadFirst, true);
+  doc.cwReadFirst = (e) => {
+    const a = e.target.closest && e.target.closest('a[href="#read-first"]');
+    if (!a) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const tab = doc.querySelector('.st-key-main_tabs [role="tab"]');
+    if (tab) { tab.click(); doc.querySelector('.st-key-main_tabs').scrollIntoView({block: 'start'}); }
+  };
+  doc.addEventListener('click', doc.cwReadFirst, true);
+}
 setup();
+readFirst();
 setInterval(setup, 1000);
 </script>
 """
 
 
-def main_tabs() -> list:
-    """The six tabs (Home first). The tab bar stays pinned under the top bar while scrolling (CSS below plus TAB_SCRIPT)."""
+def read_first_label(n: int) -> str:
+    return f"Read your documents first ({n})"
+
+
+def main_tabs(unread: int = 0) -> list:
+    """The six tabs (Home first), plus a yellow "Read your documents first" tab in front while documents wait to be
+    read (it opens first). The tab bar stays pinned under the top bar while scrolling (CSS below plus TAB_SCRIPT)."""
+    if unread:
+        st.markdown("<style>.st-key-main_tabs [role='tab']:first-of-type {background:#FFE08A; color:#4A3B00; "
+                    "border-radius:6px 6px 0 0; padding:0 .8rem; font-weight:700}"
+                    ".st-key-main_tabs [role='tab']:first-of-type p {font-weight:700}</style>",
+                    unsafe_allow_html=True)
     with st.container(key="main_tabs"):
-        tabs = st.tabs(TAB_NAMES)
+        tabs = st.tabs(([read_first_label(unread)] if unread else []) + TAB_NAMES)
     with st.container(key="tab_script"):
         st.iframe(TAB_SCRIPT, height=1)
     return tabs
 
 
 st.markdown(f"### {esc(bond_title(base_terms))}")
-tab_home, tab_cov, tab_cash, tab_value, tab_defaults, tab_slides = main_tabs()
+all_tabs = main_tabs(len(unread_docs))
+tab_home, tab_cov, tab_cash, tab_value, tab_defaults, tab_slides = all_tabs[-6:]
 OTHER_TABS[:] = [tab_cov, tab_cash, tab_value, tab_defaults, tab_slides]
+if unread_docs:         # the documents come first: their own yellow tab, and a reminder at the top of every other tab
+    with all_tabs[0]:
+        with st.container(border=True):
+            show_free_route(unread_docs)
+    n_unread = len(unread_docs)
+    for t in all_tabs[1:]:
+        with t:
+            st.markdown(f"<div class='todo'>{n_unread} document{'s' if n_unread != 1 else ''} still to read: "
+                        f"start with the yellow <a href='#read-first'>{read_first_label(n_unread)}</a> tab. "
+                        "Until then the results use the saved terms.</div>", unsafe_allow_html=True)
 with tab_home:      # Home: the bond, the documents, what's missing, downloads, review and alerts
     show_bond_picker()
     mismatch = [m.company for m in models if m.company and not ai.same_company(m.company,
@@ -4939,7 +5045,6 @@ with tab_home:      # Home: the bond, the documents, what's missing, downloads, 
     if mismatch:
         st.warning(md(f"The model is for {mismatch[0]}, but the terms shown are {base_terms.get('company')}'s. "
                       "Pick the right company in the sidebar, or upload that company's model."))
-    show_free_route(unread_docs)
     if review_open:
         st.info(md(f"{len(review_open)} item{'s' if len(review_open) != 1 else ''} to review: see Review further "
                    "down this tab. "
@@ -4987,9 +5092,9 @@ with tab_home:      # Home: the bond, the documents, what's missing, downloads, 
     missing_slot = st.container()
     legend()
 with tab_slides:        # the downloads sit with the slides: every way to take the results out of the app
-    st.subheader("Download the results")
-    export_slot = st.container()
-    st.divider()
+    with st.container(border=True):
+        st.subheader("Download the results")
+        export_slot = st.container()
 
 with tab_home:
     review_box(top=True)

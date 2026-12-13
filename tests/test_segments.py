@@ -218,3 +218,23 @@ def test_the_xpo_sample_readings_all_check_out_against_the_10ks():
     h = S.combine(readings)
     assert h.years == [2021, 2022, 2023, 2024, 2025] and not h.problems
     assert h.line("North American LTL", "Revenue").values[2024] == 4899
+
+
+def test_a_reply_with_several_answers_or_extra_text_still_reads():
+    one = answer(GOOD)
+    a25 = {**one, "file": "XPO 2025 10-K.pdf", "document": "10-K for the year ended December 31, 2025"}
+    a23 = {**one, "file": "XPO 2023 10-K.pdf", "document": "10-K for the year ended December 31, 2023",
+           "company": "Co 2023"}
+    # what gave "Extra data" before: two answers pasted together, and an answer followed by a note with braces
+    both = "```json\n" + json.dumps(a25) + "\n```\n\nNext file:\n```json\n" + json.dumps(a23) + "\n```"
+    assert S.parse_reply(both, "XPO 2023 10-K.pdf")["company"] == "Co 2023"         # picked by the file name
+    assert S.parse_reply(both, "XPO 2025 10-K.pdf")["file"] == "XPO 2025 10-K.pdf"
+    no_files = json.dumps({**a25, "file": None}) + json.dumps({**a23, "file": None})
+    assert S.parse_reply(no_files, "Annual report 2023.pdf")["company"] == "Co 2023"   # else by the year
+    assert S.parse_reply(json.dumps(one) + "\n\nNote: values are in {millions}.")["company"] == "Co"
+    assert S.parse_reply(json.dumps(one) + "\n" + json.dumps(one))["company"] == "Co"    # the same answer twice
+    with pytest.raises(S.ReplyError) as e:
+        S.parse_reply(both, "Some other file.pdf")
+    assert "holds 2 answers" in e.value.problems[0] and "copy button" in e.value.problems[0]
+    assert "next" in S.NEXT_MESSAGE and "one at a time" in S.PASTE_MESSAGE
+    assert "that file" in e.value.message                         # the fix-up message never restarts the chat

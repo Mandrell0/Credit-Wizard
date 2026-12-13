@@ -43,8 +43,9 @@ company's business segments and its income statement and balance sheet are inclu
 <page number="N">. Find every number the company reports BY SEGMENT, and every line of the income statement and
 balance sheet, for every year shown, and give each one with the page and an exact quote.
 
-Reply with ONE JSON object and nothing else:
+Reply with ONE JSON object for this file, in its own code block:
 {
+  "file": "the file name given on the DOCUMENT line at the end of these instructions",
   "company": "the company's name",
   "document": "e.g. 10-K for the year ended December 31, 2025",
   "units": "the units of the dollar amounts, e.g. millions of US dollars",
@@ -93,13 +94,17 @@ Rules:
 - Do not use numbers from pages that are not in this file.
 """
 
-PASTE_MESSAGE = ("Please follow the instructions at the top of the attached file and reply with the JSON object "
-                 "only.")
+PASTE_MESSAGE = ("I have attached one or more files. Each file starts with instructions for you. Answer the files one "
+                 "at a time: now, follow the instructions in the first file and reply with its JSON object only, in "
+                 "one ```json code block. When I write \"next\", do the same for the next file. No other text.")
+NEXT_MESSAGE = "next"
+RETRY_MESSAGE = ("Please send your answer for that file again: its JSON object only, in one ```json code block, "
+                 "with no other text.")
 
 
 class ReplyError(Exception):
     """The pasted reply could not be used. .problems: what is wrong; .message: what to paste back to the AI."""
-    def __init__(self, problems: list, message: str = PASTE_MESSAGE):
+    def __init__(self, problems: list, message: str = RETRY_MESSAGE):
         super().__init__("; ".join(problems))
         self.problems, self.message = problems, message
 
@@ -159,7 +164,43 @@ def _json_text(text: str) -> str:
     return t[a:b + 1] if a >= 0 and b > a else t
 
 
-def parse_reply(text: str) -> dict:
+def json_objects(text: str) -> list:
+    """Every complete JSON object in the text, in order (an AI reply can hold several answers, each in its own
+    code block, with words between them)."""
+    dec, out, i = json.JSONDecoder(), [], 0
+    while True:
+        i = text.find("{", i)
+        if i < 0:
+            return out
+        try:
+            obj, end = dec.raw_decode(text, i)
+        except json.JSONDecodeError:
+            i += 1
+            continue
+        if isinstance(obj, dict):
+            out.append(obj)
+        i = end
+
+
+def _years_in(s: str) -> set:
+    return set(re.findall(r"\b(?:19|20)\d\d\b", s or ""))
+
+
+def _for_document(answers: list, name: str) -> list:
+    """The answers that belong to this document: the same file name, else the same year in the file name and
+    in the answer's "document" line."""
+    def norm(x):
+        return re.sub(r"[^a-z0-9]", "", (x or "").lower())
+    by_file = [a for a in answers if a.get("file") and norm(a["file"]) == norm(name)]
+    if by_file:
+        return by_file
+    years = _years_in(name)
+    return [a for a in answers if years and _years_in(str(a.get("document", ""))) & years] if years else []
+
+
+def parse_reply(text: str, document: str = "") -> dict:
+    """The AI's answer for one document. document: that document's file name, to pick its answer when the
+    pasted text holds the answers for several documents."""
     if not (text or "").strip():
         raise ReplyError(["The reply box is empty."])
     if "INSTRUCTIONS FOR THE AI" in text or '<page number="' in text:
@@ -167,6 +208,22 @@ def parse_reply(text: str) -> dict:
                           "AI chat, send the message, and paste back what the AI writes (it starts with {)."])
     if "{" not in text:
         raise ReplyError(["The pasted text has no JSON in it."])
+    answers, seen = [], set()
+    for o in json_objects(text):
+        key = json.dumps(o, sort_keys=True)
+        if isinstance(o.get("items"), list) and o["items"] and key not in seen:     # the same answer twice: once
+            seen.add(key)
+            answers.append(o)
+    if len(answers) == 1:
+        return answers[0]
+    if len(answers) > 1:
+        mine = _for_document(answers, document)
+        if len(mine) == 1:
+            return mine[0]
+        names = ", ".join(str(a.get("file") or a.get("document") or "?") for a in answers)
+        raise ReplyError([f"The pasted text holds {len(answers)} answers ({names}), and the app cannot tell which "
+                          "one is for this document. Paste only this document's answer: in the AI's reply each "
+                          "answer has its own copy button."])
     try:
         data = json.loads(_json_text(text))
     except json.JSONDecodeError as e:
@@ -174,8 +231,8 @@ def parse_reply(text: str) -> dict:
             raise ReplyError(["The reply stops partway through (the AI probably ran out of room)."],
                              "Please continue the JSON exactly where you stopped, with no other text.")
         raise ReplyError([f"The reply is not valid JSON ({e.msg} near character {e.pos})."],
-                         "Your reply was not valid JSON. Please send the whole answer again as one JSON object "
-                         "only.")
+                         "Your answer for that file was not valid JSON. Please send it again: its JSON object "
+                         "only, in one ```json code block, with no other text.")
     if not isinstance(data, dict) or not isinstance(data.get("items"), list) or not data["items"]:
         raise ReplyError(["The reply has no \"items\" list: it does not look like an answer to these "
                           "instructions."])
