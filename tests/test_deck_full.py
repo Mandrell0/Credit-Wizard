@@ -1,0 +1,139 @@
+"""The full presentation (Milestone 11 step 3): every slide of Format 1 or 2, emptied of the old company."""
+import io
+import json
+import re
+from pathlib import Path
+
+import pytest
+from pptx import Presentation
+
+from engine import deck_cw, deck_full, slides
+
+ROOT = Path(__file__).resolve().parents[1]
+FACTS = {"issuer": "Acme Corp", "security": "Senior unsecured", "coupon": "7.125%", "maturity": "06/01/2031",
+         "amount": "$450mm", "capital_structure": "$3,207mm total debt, $1,615mm secured"}
+PAL = {"green": ("C6EFCE", "006100"), "yellow": ("FFEB9C", "9C5700"), "red": ("FFC7CE", "9C0006"),
+       "grey": ("EDEDED", "595959")}
+
+
+def _requests():
+    ex = json.loads((ROOT / "fixtures" / "xpo_export.json").read_text(encoding="utf-8"))
+    secs = slides.sections(ex["tables"], ex["notes"], ex["charts"])
+    return [slides.SlideRequest(s, slides.FULL, bool(s.commentary or s.row_commentary)) for s in secs if s.default]
+
+
+@pytest.fixture(scope="module", params=["1", "2"])
+def made(request):
+    fmt = request.param
+    b = deck_full.build(fmt, _requests(), PAL, "Acme Corp", "7.125% Senior Notes due 2031", "December 2026", FACTS)
+    return fmt, b, Presentation(io.BytesIO(b.data))
+
+
+def _words(prs, app_text=True):
+    """Every word on the slides. app_text=False leaves out the Credit Wizard commentary, which is about the sample
+    results (XPO's) whatever the company is called here."""
+    out = []
+    for s in prs.slides:
+        for sh in s.shapes:
+            if sh.name == "Commentary" and not app_text:
+                continue
+            if sh.has_text_frame:
+                out.append(sh.text_frame.text)
+            if sh.has_table:
+                out += [c.text for r in sh.table.rows for c in r.cells]
+    return " ".join(out)
+
+
+def test_builds_and_fits(made):
+    fmt, b, prs = made
+    assert len(prs.slides) > 30 and len(b.titles) == len(prs.slides)
+    assert any("Nothing runs off the slide" in x for x in b.report)
+
+
+def test_no_old_company_left(made):
+    fmt, b, prs = made
+    words = _words(prs, app_text=False)
+    assert not re.search(r"\bXPO\b|\bSM Energy\b", words), "the old company's name is still on a slide"
+    assert "Acme Corp" in words
+
+
+def test_credit_wizard_slides_are_placed(made):
+    fmt, b, prs = made
+    t = b.titles
+    assert "Covenants: key findings" in t and "Covenant tests and headroom" in t
+    assert t[-1].startswith("Appendix | To verify")
+    assert t.index("New debt capacity") < next(i for i, x in enumerate(t) if x.startswith("Appendix"))
+
+
+def test_key_terms_are_filled(made):
+    fmt, b, prs = made
+    words = _words(prs)
+    for v in ("7.125%", "06/01/2031", "$450mm") + (("Senior unsecured",) if fmt == "1" else ()):
+        assert v in words                                           # Format 2's table has no ranking row
+    assert "[fill in]" in words                                     # what the documents do not give
+
+
+def test_slots_paste_boxes_and_to_verify(made):
+    fmt, b, prs = made
+    assert len(b.slots) > 300 and len({s.id for s in b.slots}) == len(b.slots)
+    assert all(s.kind in ("title", "text", "cell", "chart") for s in b.slots)
+    assert {s.owner for s in b.slots} >= {"ai", "user"}
+    names = [sh.name for s in prs.slides for sh in s.shapes]
+    assert sum(1 for n in names if n.startswith("Paste")) >= 3
+    assert len(b.verify) >= 10 and all(len(v) == 2 for v in b.verify)
+    assert "[to write]" in _words(prs)
+
+
+def test_texts_fill_the_slots():
+    reqs = _requests()
+    first = deck_full.build("1", reqs, PAL, "Acme Corp", "Bond", "December 2026", FACTS)
+    slot = next(s for s in first.slots if s.owner == "ai" and s.kind == "text")
+    b = deck_full.build("1", reqs, PAL, "Acme Corp", "Bond", "December 2026", FACTS,
+                        texts={slot.id: "Acme has a strong market position."})
+    assert "Acme has a strong market position." in _words(Presentation(io.BytesIO(b.data)))
+
+
+def test_short_name_and_estimate():
+    assert deck_full.short_name("XPO, Inc.") == "XPO"
+    assert deck_full.short_name("SM Energy Company") == "SM Energy"
+    assert 3 <= deck_full.estimate_seconds("1", _requests()) < 60
+    assert deck_cw is not None
+
+
+def test_labels_drop_old_bonds_and_figures():
+    assert deck_full._label("Market cap (117.1mm \u00d7 $179.92)", "1", "Acme") == "Market cap"
+    assert deck_full._label("XPO 7.125 '31", "1", "Acme") is None                 # an old bond
+    assert deck_full._label("CHRD 6\u215e '30", "2", "Acme") is None
+    assert deck_full._label("Revolver ($2,500M commitment)", "2", "Acme") == "Revolver"
+    assert deck_full._label("PD (1-year)", "1", "Acme") == "PD (1-year)"
+    assert deck_full._label("7.5%", "2", "Acme", numbers=True) == "7.5%"          # a weight stays
+    assert deck_full._label("$M", "1", "Acme", heading=True) == "$M"              # a short heading stays
+    assert deck_full._label("2027P / 2028P", "1", "Acme", heading=True) is None   # an old period goes
+    assert deck_full._placeholder("4.58x\nFCCR, LTM") == "[ ]\n[to write]"
+
+
+def test_each_slide_knows_its_original(made):
+    fmt, b, prs = made
+    assert len(b.origins) == len(prs.slides)
+    assert b.origins[0] == (1, "title")
+    assert sum(1 for o in b.origins if o and o[1] == "copy") > 15
+
+
+def test_side_by_side_fixes_format_2():
+    b = deck_full.build("2", _requests(), PAL, "Acme Corp", "Bond", "December 2026", FACTS)
+    prs = Presentation(io.BytesIO(b.data))
+    words = _words(prs)
+    for label in ("Share Price (USD)", "Beta (5Y Monthly)", "Senior Debt", "Enterprise Value"):
+        assert label in words, label                                             # standard row names stay
+    assert "Uinta" not in words and "CHRD" not in words
+    share = next(s for s in prs.slides if any(sh.has_text_frame and sh.text_frame.text == "Share Price Performance"
+                                              for sh in s.shapes))
+    chart = next(sh for sh in share.shapes if sh.has_chart)
+    over = [sh for sh in share.shapes if not sh.has_chart and sh.left >= chart.left and sh.top >= chart.top - 548640
+            and sh.left + sh.width <= chart.left + chart.width and sh.top + sh.height <= chart.top + chart.height
+            and not (sh.has_text_frame and sh.text_frame.text.strip())]
+    assert not over, "labels drawn over the emptied chart are still there"
+    risks = next(s for s in prs.slides if any(sh.has_text_frame and sh.text_frame.text.startswith("Key Credit Risks")
+                                              for sh in s.shapes))
+    title = next(sh for sh in risks.shapes if sh.has_text_frame and sh.text_frame.text.startswith("Key Credit Risks"))
+    assert title.text_frame.text == "Key Credit Risks\n[to write]"                # the subtitle line stays

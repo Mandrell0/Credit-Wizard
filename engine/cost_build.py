@@ -258,22 +258,27 @@ def compute(c: Costs, a, edits: dict = None) -> Costs:
         s.revenue = dict(rseg.revenue) if rseg else {}
         vols = _volume_series(rseg, s.plan["vol"]) if s.plan["vol"] and rseg else {}
         s.rows, s.costs = [], {}
+        rev_row, cost_rows = None, []
         if s.plan["has_rev"]:
-            s.rows.append(B.Row(f"{s.name} revenue", c.units, s.revenue, "calc", note="from the Revenue build tab"))
+            src = next((r for r in (rseg.rows if rseg else []) if r.name == f"{s.name} revenue"), None)
+            s.rows.append(B.Row(f"{s.name} revenue", c.units, s.revenue, "calc", note="from the Revenue build tab",
+                                f=("ref", src) if src else None))
+            rev_row = s.rows[-1]
         for ln, method in s.lines:
             key = f"cost|{s.name}|{ln.item}"
             vals = {y: ln.values[y] for y in c.actual if y in ln.values}
             if method in ("flat", "average"):
                 for y in c.projected:
                     vals[y] = val[key][y]
-                s.rows.append(B.Row(ln.item, c.units, vals, "input", key, B._src(ln)))
+                s.rows.append(B.Row(ln.item, c.units, vals, "input", key, B._src(ln), f=("input",)))
             elif method == "share":
                 k = key + "|share"
                 for y in c.projected:
                     vals[y] = val[k][y] * s.revenue.get(y, 0.0)
                 share = {y: by[k].history[y] for y in by[k].history} | {y: val[k][y] for y in c.projected}
-                s.rows += [B.Row(by[k].name, "%", share, "input", k),
-                           B.Row(ln.item, c.units, vals, "calc", source=B._src(ln), note="revenue × the share above")]
+                s.rows.append(B.Row(by[k].name, "%", share, "input", k, f=("input",)))
+                s.rows.append(B.Row(ln.item, c.units, vals, "calc", source=B._src(ln), note="revenue × the share above",
+                                    f=("mul", rev_row, s.rows[-1])))
             else:
                 kw, kp, kf = key + "|wage", key + "|prod", key + "|flex"
                 staffed = _staffed(vols, val.get(kf), c)
@@ -284,48 +289,69 @@ def compute(c: Costs, a, edits: dict = None) -> Costs:
                     vals[y] = prev
                 wage = dict(by[kw].history) | {y: val[kw][y] for y in c.projected}
                 vname = s.plan["vol"][1].lower()
-                s.rows += [B.Row("Wage inflation", "%", wage, "input", kw),
-                           B.Row("Productivity gain", "%", {y: val[kp][y] for y in c.projected}, "input", kp)]
+                s.rows += [B.Row("Wage inflation", "%", wage, "input", kw, f=("input",)),
+                           B.Row("Productivity gain", "%", {y: val[kp][y] for y in c.projected}, "input", kp,
+                                 f=("input",))]
+                wage_row, prod_row, flex_row = s.rows[-2], s.rows[-1], None
                 if kf in val:
-                    s.rows.append(B.Row("Labor flex", "%", {y: val[kf][y] for y in c.projected}, "input", kf))
+                    s.rows.append(B.Row("Labor flex", "%", {y: val[kf][y] for y in c.projected}, "input", kf,
+                                        f=("input",)))
+                    flex_row = s.rows[-1]
+                vkey, _, per_day, fkey = s.plan["vol"]
+                count_row = next((r for r in rseg.rows if r.input_key == vkey), None)
+                days_row = next((r for r in rseg.rows if r.input_key == fkey), None) if per_day else None
+                volume = ("volume", count_row, days_row, flex_row)
                 if any(abs(staffed[y] / vols[y] - 1) > 1e-9 for y in c.projected if vols.get(y)):
                     s.rows.append(B.Row("Staffed volume vs actual volume", "%",
                                         {y: staffed[y] / vols[y] - 1 for y in c.projected if vols.get(y)}, "calc",
-                                        note="staff kept above the volume after a drop (labor flex)"))
+                                        note="staff kept above the volume after a drop (labor flex)",
+                                        f=("staffed_gap", volume)))
                 s.rows.append(B.Row(ln.item, c.units, vals, "calc", source=B._src(ln),
                                     note=f"last year × (1 + wage inflation) × staffed {vname} growth × "
-                                         "(1 − productivity)"))
+                                         "(1 − productivity)", f=("salary", wage_row, prod_row, volume)))
             s.costs[ln.item] = vals
+            cost_rows.append(s.rows[-1])
         k = s.plan.get("delev")
         if k in val:
             vals = {y: val[k][y] * s.revenue.get(y, 0.0) for y in c.projected}
-            s.rows += [B.Row(by[k].name, "%", dict(val[k]), "input", k),
-                       B.Row(DELEVERAGE_ITEM, c.units, vals, "calc",
-                             note="costs that do not shrink with volume (terminals, equipment, overhead)")]
+            s.rows.append(B.Row(by[k].name, "%", dict(val[k]), "input", k, f=("input",)))
+            s.rows.append(B.Row(DELEVERAGE_ITEM, c.units, vals, "calc",
+                                note="costs that do not shrink with volume (terminals, equipment, overhead)",
+                                f=("mul", rev_row, s.rows[-1])))
             s.costs[DELEVERAGE_ITEM] = vals
+            cost_rows.append(s.rows[-1])
         cost_years = [y for y in c.actual if all(y in ln.values for ln, _ in s.lines)]
         total = {y: sum(v.get(y, 0.0) for v in s.costs.values()) for y in cost_years + c.projected}
         profit = s.plan["profit"]
         reported = dict(profit.values) if profit else {}
         # what the 10-K's EBITDA leaves out of revenue less these costs (other adjustments), projected at its average
         other = {y: s.revenue.get(y, 0.0) - total[y] - reported[y] for y in cost_years if y in reported}
+        other_how = None
         if other:
             if s.plan["has_rev"]:
                 sh = _avg(other[y] / s.revenue[y] for y in other if s.revenue.get(y))
                 other |= {y: sh * s.revenue.get(y, 0.0) for y in c.projected}
+                other_how = ("times", rev_row, sh)
             else:
-                other |= {y: _avg(other[y] for y in cost_years if y in other) for y in c.projected}
+                flat = _avg(other[y] for y in cost_years if y in other)
+                other |= {y: flat for y in c.projected}
+                other_how = ("const", flat)
         s.ebitda = {y: reported[y] for y in c.actual if y in reported}
         for y in c.projected:
             s.ebitda[y] = s.revenue.get(y, 0.0) - total[y] - other.get(y, 0.0)
-        s.rows.append(B.Row("Total costs", c.units, total, "sub"))
+        s.rows.append(B.Row("Total costs", c.units, total, "sub", f=("sum", cost_rows)))
+        total_row, other_row = s.rows[-1], None
         if any(abs(v) > 0.5 for y, v in other.items() if y in c.actual):
             s.rows.append(B.Row("Other adjustments", c.units, other, "calc",
-                                note="revenue less costs less the reported EBITDA; projected at its average"))
-        s.rows.append(B.Row("Adjusted EBITDA", c.units, s.ebitda, "total", source=B._src(profit)))
+                                note="revenue less costs less the reported EBITDA; projected at its average",
+                                f=other_how))
+            other_row = s.rows[-1]
+        s.rows.append(B.Row("Adjusted EBITDA", c.units, s.ebitda, "total", source=B._src(profit),
+                            f=("ebitda", rev_row, total_row, other_row, None if other_row else other_how)))
+        ebitda_row = s.rows[-1]
         if s.plan["has_rev"]:
             s.margin = {y: s.ebitda[y] / s.revenue[y] for y in s.ebitda if s.revenue.get(y)}
-            s.rows.append(B.Row("Adjusted EBITDA margin", "%", s.margin, "calc"))
+            s.rows.append(B.Row("Adjusted EBITDA margin", "%", s.margin, "calc", f=("div", ebitda_row, rev_row)))
         da = s.plan["da"]
         if da and s.plan["has_rev"]:
             dl = max(da.values)
@@ -334,10 +360,11 @@ def compute(c: Costs, a, edits: dict = None) -> Costs:
                 y: share * s.revenue.get(y, 0.0) for y in c.projected}
             s.operating_ratio = {y: 1 - (s.ebitda[y] - s.da[y]) / s.revenue[y] for y in s.ebitda
                                  if y in s.da and s.revenue.get(y)}
-            s.rows += [B.Row(da.item, c.units, s.da, "calc", source=B._src(da),
-                             note=f"held at its {dl} share of revenue ({share * 100:.1f}%)"),
-                       B.Row("Adjusted operating ratio", "%", s.operating_ratio, "calc",
-                             note="1 − (EBITDA − D&A) ÷ revenue")]
+            s.rows.append(B.Row(da.item, c.units, s.da, "calc", source=B._src(da),
+                                note=f"held at its {dl} share of revenue ({share * 100:.1f}%)",
+                                f=("times", rev_row, share)))
+            s.rows.append(B.Row("Adjusted operating ratio", "%", s.operating_ratio, "calc",
+                                note="1 − (EBITDA − D&A) ÷ revenue", f=("or", ebitda_row, s.rows[-1], rev_row)))
     return c
 
 

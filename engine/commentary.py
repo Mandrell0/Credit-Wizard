@@ -471,7 +471,7 @@ def refinancing(result) -> list:
     i = r.instrument
     when = f"{i.maturity_date:%b %Y}" if i.maturity_date else "its maturity"
     out = [f"Next large maturity: {i.name}, {money(i.principal)} due {when} at {pct(i.rate, 3)}.",
-           f"Refinancing at {pct(r.used_rate, 2)} ({'Bloomberg yield to worst' if 'Bloomberg' in r.used_source else 'engine estimate'}) "
+           f"Refinancing at {pct(r.used_rate, 2)} ({r.used_source}) "
            f"{'adds' if r.change > 0 else 'saves'} {money(abs(r.change), 1)} of interest a year "
            f"({money(r.current_interest, 1)} → {money(r.new_interest, 1)})."]
     out.append("Higher refinancing costs lower interest coverage, so this feeds the FCCR and covenant slides."

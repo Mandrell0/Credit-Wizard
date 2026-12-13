@@ -1,0 +1,167 @@
+"""The AI writing of the full presentation (Milestone 11 step 4): the file for the AI and the checking of replies."""
+import io
+import json
+from pathlib import Path
+
+import pytest
+from pptx import Presentation
+
+from engine import deck_full, deck_writer as DW, documents as D, slides
+
+ROOT = Path(__file__).resolve().parents[1]
+FACTS = {"issuer": "XPO, Inc.", "security": "Senior unsecured", "coupon": "7.125%", "maturity": "06/01/2031",
+         "amount": "$450mm"}
+PAL = {"green": ("C6EFCE", "006100"), "yellow": ("FFEB9C", "9C5700"), "red": ("FFC7CE", "9C0006"),
+       "grey": ("EDEDED", "595959")}
+TENK = "XPO 2025 10-K.pdf"
+
+
+@pytest.fixture(scope="module")
+def docs():
+    return [D.load(ROOT / f, p.stem) for f in ("fixtures/segments/docs", "fixtures/guidance/docs")
+            for p in sorted((ROOT / f).glob("*.json"))]
+
+
+@pytest.fixture(scope="module")
+def secs():
+    ex = json.loads((ROOT / "fixtures" / "xpo_export.json").read_text(encoding="utf-8"))
+    return slides.sections(ex["tables"], ex["notes"], ex["charts"])
+
+
+@pytest.fixture(scope="module")
+def built(secs):
+    reqs = [slides.SlideRequest(s, slides.FULL, False) for s in secs if s.default]
+    return deck_full.build("1", reqs, PAL, "XPO, Inc.", "Bond", "December 2026", FACTS), reqs
+
+
+def _check(reply, built, docs, secs):
+    return DW.read_part(json.dumps(reply), built[0].slots, docs, DW.allowed_numbers(secs, FACTS))
+
+
+def _text(sid, text, *sources):
+    return {"id": sid, "text": text, "sources": [dict(zip(("document", "page", "quote"), s)) for s in sources]}
+
+
+def test_the_useful_pages_of_each_document(docs):
+    tenk = next(d for d in docs if d.name == TENK)
+    pages = DW.doc_pages(tenk)
+    assert 5 in pages and pages[5] == "Business"                 # Item 1 starts on p.5
+    assert 4 not in pages                                        # the table of contents
+    assert pages[20] == "Risk Factors" and pages[43] == "Management's Discussion and Analysis"
+    assert 60 not in pages                                       # the financial statements are not needed
+    picked = [d.name for d in DW.pick_documents(docs)]
+    assert TENK in picked and "XPO 2023 10-K.pdf" not in picked  # only the newest 10-K
+    assert len(picked) == 4
+
+
+def test_parts_cover_every_box_once_in_order(built):
+    slots = built[0].slots
+    ps = DW.parts(slots)
+    keys = [k for p in ps for k in p]
+    assert len(keys) == len(set(keys)) and len(ps) >= 3
+    assert set(keys) == {s.slide for s in DW.ai_slots(slots)}
+    assert not any(s.owner == "user" for s in DW.ai_slots(slots))
+    assert not any(s.example.strip().lower() == "issuer" for s in DW.ai_slots(slots))   # key terms: the app's
+
+
+def test_the_file_for_the_ai(built, docs, secs):
+    slots = built[0].slots
+    f = DW.writing_file("1", slots, "XPO, Inc.", "7.125% Senior Notes due 2031", docs, secs, FACTS)
+    assert f.startswith("INSTRUCTIONS FOR THE AI") and "TAKE YOUR TIME" in f
+    assert "word for word" in f.lower() and "Do not make the buy / sell / hold call" in f
+    for i in range(1, len(DW.parts(slots)) + 1):
+        assert f"----- PART {i} of" in f
+    for s in DW.ai_slots(slots):
+        if s.kind != "cell":
+            assert s.id in f
+    assert f'<document name="{TENK}"' in f and '<page number="5"' in f
+    assert "**Same scale, similar business: **" in f            # bold lead-ins are shown to the AI
+    assert "Covenant tests and headroom" in f                    # the Credit Wizard results
+
+
+def test_only_checked_boxes_go_on_the_slides(built, docs, secs):
+    reply = {"part": 1, "slides": [
+        {"slide": "thesis", "texts": [
+            {"id": "thesis.title", "text": "Why the 2031 Notes Work"},
+            _text("thesis.51", "Base case FCCR is lowest at 4.88x in 2026P.", ("Credit Wizard", None, "Your FCCR")),
+            _text("thesis.55", "XPO moved about 18 billion pounds of freight in 2025.",
+                  (TENK, 8, "we moved approximately 16 billion pounds of freight 772 million miles")),
+            _text("thesis.47", "**Room to grow:** more than 30% excess door capacity.",
+                  ("XPO 2025 10-K", 9, "building more than 30% excess door capacity into our network")),
+            _text("thesis.43", "XPO is the largest LTL carrier in the world by every measure there is.",
+                  (TENK, 7, "we are the largest LTL carrier in the world")),
+            _text("thesis.46", "Interest is covered 4.88 times over by free cash flow in every year.",
+                  (TENK, 8, "we moved approximately 16 billion pounds of freight 772 million miles")),
+            {"id": "thesis.999", "text": "a box that is not on the list"}],
+         "to_verify": ["The documents give no peer spread."]},
+        {"slide": "risks", "tables": [{"id": "risks.6", "rows": [
+            {"r": 1, "cells": {"c0": "**Fleet**\nTractors bought in 2025", "c1": "Average age about 3.7 years"},
+             "sources": [{"document": TENK, "page": 8, "quote": "In 2025, we purchased over 1,200 tractors in North "
+                                                               "America, reducing our average tractor age to "
+                                                               "approximately 3.7 years"}]}]}]}]}
+    w = _check(reply, built, docs, secs)
+    assert w.part == 1
+    assert set(w.texts) == {"thesis.title", "thesis.51", "thesis.47", "risks.6.r1c0", "risks.6.r1c1"}
+    why = {t[:20]: r for _, t, r in w.left_out}
+    assert "18 not in its quotes" in why["XPO moved about 18 b"]                 # a number not in its quote
+    assert "quote is not in" in why["XPO is the largest L"]                      # a made-up quote
+    assert "4.88 not in its quotes" in why["Interest is covered "]               # Credit Wizard number, not cited
+    assert w.verify == {"thesis": ["The documents give no peer spread."]}
+    assert w.problems and "wrong id" in w.problems[0]
+    texts, extra = DW.combine([w])
+    b = deck_full.build("1", built[1], PAL, "XPO, Inc.", "Bond", "December 2026", FACTS, texts=texts, extra=extra)
+    prs = Presentation(io.BytesIO(b.data))
+    assert "Why the 2031 Notes Work" in b.titles
+    box = next(sh for s in prs.slides for sh in s.shapes if sh.has_text_frame
+               and sh.text_frame.text.startswith("Room to grow:"))
+    runs = [r for p in box.text_frame.paragraphs for r in p.runs]
+    assert runs[0].font.bold and not runs[-1].font.bold                  # the bold lead-in, then plain text
+    checks = " ".join(what for _, what in b.verify)
+    assert "The AI says: The documents give no peer spread." in checks
+    assert "Left empty (18 not in its quotes" in checks
+
+
+def test_charts_from_the_reply(built, docs, secs):
+    chart = next(s for s in DW.ai_slots(built[0].slots) if s.kind == "chart")
+    reply = {"part": 2, "slides": [{"slide": chart.slide, "charts": [
+        {"id": chart.id, "categories": ["2023", "2024"], "series": [{"name": "Tractors bought", "values": [1200, 3.7]}],
+         "sources": [{"document": TENK, "page": 8, "quote": "In 2025, we purchased over 1,200 tractors in North "
+                                                            "America, reducing our average tractor age to "
+                                                            "approximately 3.7 years"}]}]}]}
+    w = _check(reply, built, docs, secs)
+    assert w.texts[chart.id] == {"categories": ["2023", "2024"], "series": {"Tractors bought": [1200.0, 3.7]}}
+    b = deck_full.build("1", built[1], PAL, "XPO, Inc.", "Bond", "December 2026", FACTS, texts=w.texts)
+    prs = Presentation(io.BytesIO(b.data))
+    names = [sr.name for s in prs.slides for sh in s.shapes if sh.has_chart for sr in sh.chart.plots[0].series]
+    assert "Tractors bought" in names
+
+
+@pytest.mark.parametrize("reply, problem", [
+    ("", "empty"), ("INSTRUCTIONS FOR THE AI ...", "file the app made"), ("no json here", "no JSON"),
+    ('{"part": 1, "slides": [{"slide": "x"', "stops partway"), ('{"answer": 1}', "no \"slides\" list")])
+def test_replies_that_cannot_be_used(reply, problem, built, docs, secs):
+    with pytest.raises(DW.ReplyError) as e:
+        DW.read_part(reply, built[0].slots, docs, DW.allowed_numbers(secs, FACTS))
+    assert problem in e.value.problems[0]
+
+
+def test_numbers_a_box_states():
+    nums = [v for v, _ in DW.numbers_in("In Q3 2025 the 10-K shows 3 segments, $4.8bn revenue, 22.1% margin, 1,234 "
+                                        "trucks and leverage of 2.2x")]
+    assert nums == [4.8, 22.1, 1234.0, 2.2]
+    assert DW.numbers_in("ratio of 0.3% in 2025, from 1.2% in Q3 2026, and 37,000 staff") == [(0.3, 1), (1.2, 1), (37000.0, 0)]
+    assert DW.supported(4.8, 1, {4832.0}) and DW.supported(22.1, 1, {22.1}) and not DW.supported(5.1, 1, {4832.0})
+
+
+def test_lines_keep_the_looks_of_the_example(built, docs, secs):
+    f = DW.writing_file("1", built[0].slots, "XPO, Inc.", "Bond", docs, secs, FACTS)
+    assert "[4] **When we sell**" in f                                  # a sub-heading is marked for the AI
+    text = "[0] **The credit story**\n**Leverage: **falling.\n[4] **What to watch**\n**Recovery: **near zero."
+    b = deck_full.build("1", built[1], PAL, "XPO, Inc.", "Bond", "December 2026", FACTS,
+                        texts={"exec_summary.21": text})
+    prs = Presentation(io.BytesIO(b.data))
+    box = next(sh for sh in prs.slides[1].shapes if sh.has_text_frame and sh.text_frame.text.startswith("The credit"))
+    paras = box.text_frame.paragraphs
+    heading = lambda p: str(p.runs[0].font.color.rgb) if p.runs[0].font.color and p.runs[0].font.color.type else ""  # noqa: E731
+    assert [p.text for p in paras] == ["The credit story", "Leverage: falling.", "What to watch", "Recovery: near zero."]
+    assert heading(paras[0]) == heading(paras[2]) != heading(paras[1])  # both sub-headings look alike, not like a bullet

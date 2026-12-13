@@ -150,6 +150,8 @@ class Instrument:
     is_latest_secured_borrowing: bool = False
     maturity_year_only: bool = False
     note: str = ""
+    issue_date: Optional[dt.date] = None          # when it was issued (for its spread over Treasuries at issue)
+    issue_source: Optional[Source] = None
 
     @property
     def maturity_year(self) -> Optional[int]:
@@ -366,6 +368,8 @@ def capital_structure_from_dict(raw: dict, problems: Optional[list] = None) -> C
             springing=i.get("springing"), is_our_bond=i.get("is_our_bond", False),
             is_latest_secured_borrowing=i.get("is_latest_secured_borrowing", False),
             maturity_year_only=i.get("maturity_year_only", False), note=i.get("note", ""),
+            issue_date=_date(i.get("issue_date")),
+            issue_source=_source_or_blank(i["issue_source"], docs, w, problems) if i.get("issue_source") else None,
         )
 
     instruments = [x for x in (_lenient(problems, f"Debt '{i.get('name') or i.get('id', '?')}'",

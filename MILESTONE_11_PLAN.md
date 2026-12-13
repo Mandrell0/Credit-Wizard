@@ -80,7 +80,7 @@ slides at the end of the deck (each item: the slide, what to check, why).
    the 10-K and guidance uploads (optional, for the segment slides; readings are shared with the modeling function).
 3. Choice B, the full deck: every slide in the chosen format, the app's numbers filled in, the user's slides as
    boxes and slots, Credit Wizard slides placed, the To verify list (screen and appendix).
-4. The AI writing: the prompt and reading the reply (text per slide, document/page/quote per fact, the key event,
+4. (BUILT 2026-12-12: engine/deck_writer.py, tests/test_deck_writer.py) The AI writing: the prompt and reading the reply (text per slide, document/page/quote per fact, the key event,
    unsure items to To verify).
 5. Tests; generate both formats for XPO and check them side by side with the originals through PowerPoint.
 
@@ -125,3 +125,55 @@ directions in steps."
   estimate (a deck takes about 1 second).
 - Checked by rendering both formats through PowerPoint (title, results and build slides).
 
+## Step 3 notes (BUILT 2026-12-12): engine/deck_full.py
+- Every slide of the format is copied in order. Its words become slots (Slot: id "key.shapeid", "key.title",
+  "key.shapeid.rRcC" for table cells, "key.shapeid.chart"), each with the original deck's text as the example of
+  what goes there. Until step 4 fills them (texts={slot id: text}), AI slots show a grey "[to write]" / "[ ]" in
+  the box's own style; the team's slides (mispricing, peers, relative value, scorecard, share price) are emptied.
+- Kept: generic headings (Key Takeaways...), numbered circles and map letters; table heading rows and, for the
+  team's tables and tables of standard measures (KEEP_FIRST), row names and Category / Factor / Weight columns,
+  unless they name the old companies (OLD_NAMES) or are numbers; the format's own company is renamed.
+- Pictures -> dashed paste boxes (labels in PASTE; kept clear of tables and text); charts drawn with shapes ->
+  one "Chart to fill" box each (REGIONS, by shape id); chart objects emptied (Series 1..n); old score/rating
+  colours greyed.
+- Credit Wizard slides placed by PLACE (replace or after a topic slide; COVERED slides dropped when their group
+  has slides); untopical ones go before the Appendix divider. Format 1: segment builds become lettered appendix
+  slides; Format 2: "Segmented Revenue Outlook (X)" / "Segment Cost Outlook (X)".
+- Executive Summary key terms table filled from the bond's terms (TERM_ROWS); unknown ones "[fill in]".
+- "Appendix | To verify" slides list what to paste, fill and check; appendix letters re-assigned; page numbers set.
+- The layout check covers only what the app adds to the format's own slides (their own layout is by design).
+- Builds in about 4 seconds; 45 slides (Format 1) / 44 (Format 2) for XPO with the builds.
+
+- App: "The full presentation" choice (Format 1 or 2 only); key terms from the documents read (app.deck_facts:
+  issuer, ranking, coupon, maturity, amount, debt mix, YTW); "To verify before presenting" box under the download.
+- Tests: tests/test_deck_full.py (12) and test_app::test_slides_tab_makes_the_full_presentation. 400 pass.
+
+## Step 4 notes (BUILT 2026-12-12): engine/deck_writer.py
+- One file for the AI chat: instructions (take your time; example = kind and length only, never its facts; bold
+  shown as **...**; key event of the AI's choosing; off-topic slides re-aimed and flagged; no buy/sell call; a page
+  and word-for-word quote per fact; numbers only from quotes or the Credit Wizard results, rounding allowed), the
+  Credit Wizard results as text, the documents' useful pages (newest 10-K: Business, Risk Factors (8 pages), MD&A
+  (10); 10-Q: MD&A; call and presentation whole, 30 pages max each), and every AI box, slide by slide, in parts of
+  about PART_UNITS (Format 1 about 5 parts, Format 2 about 8). About 320,000 characters for XPO.
+- Each pasted reply (one per part) is checked (read_part): quotes looked up on their page (another page of the same
+  document is accepted); every number must be in the box's quotes, or in the Credit Wizard results when the box
+  cites "Credit Wizard", or in the bond's terms; a box with a fact needs a found quote; titles and short labels
+  need none; too long for its box -> left out. Left-out boxes and the AI's own notes go to "To verify" with the
+  AI's words and the reason (combine -> extra for deck_full.build).
+- deck_full: Slot.look (the example with bold marked), text written line by line in the looks of the example's
+  lines (_paras_like: bold lead-in kept, plain text never bolded by mistake), charts filled from the reply, extra
+  To verify items under the slide's written title.
+- App: step 5 of the full presentation (deck_writing_box): download the file, the first message, one paste box per
+  part shown in turn with the next message; the documents come from step 3 (uploads or XPO samples).
+- Real run 2026-12-12 (part 1 of Format 1, written by Claude from the file as an AI chat would): 41 of 42 boxes passed; the one left out was a genuine missing quote. The run found and fixed: base and downside Credit Wizard sections were not labelled; a year followed by a comma read as a number; sub-headings in a box lost their look (now marked [k] in the examples and in the reply). Not yet tried in a separate claude.ai chat.
+
+### Step 5 notes (BUILT 2026-12-12)
+- Every new slide now records which slide of the format it came from (Built.origins). Both full decks (XPO, with the
+  Revenue and Cost build slides and the real part 1 writing) were drawn next to their originals, slide by slide.
+- Fixed from that check: short table headings kept ("$M"); old bonds and figures taken out of row names ("XPO 7.125 '31",
+  "CHRD 6⅞ '30", "Market cap (117.1mm × $179.92)" -> "Market cap"); standard row names kept on Format 2's Business
+  Overview and Pro Forma Capitalization; titles with a subtitle keep a "[to write]" subtitle line; a big figure over
+  a caption gets "[ ]" over "[to write]"; labels, lines and bands drawn over an emptied chart removed; score badges
+  drawn as a shape under the text greyed; "FTL" added to Format 1's old words.
+- Left as they are (small): grids drawn as separate shapes (Format 2 Management Quality) show "[ ]" in their
+  headings until the AI copies them; period headings such as "LTM (Post-Merger)" stay as written.

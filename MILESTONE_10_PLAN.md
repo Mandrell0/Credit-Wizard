@@ -256,3 +256,50 @@ l. Wording pass over the whole app: remove repeated sentences (e.g. "Hover over 
 m. Any company: run every function end to end on two other companies with different businesses (Cabot, CBT, a
    CREDIT model exists; SM Energy, oil and gas, different units), with their 10-Ks and guidance from SEC EDGAR.
    List what breaks or reads wrongly, fix it in a general way (no company names in the code), add tests.
+
+### e. Excel download: BUILT 2026-12-12
+- engine/build_excel.py: one sheet per segment (its revenue build, then its cost build), a Summary sheet (revenue by
+  segment, other, total and growth; adjusted EBITDA by segment, total and margin). Projected years are live formulas;
+  growing inputs get a light-blue growth-rate row under them; other inputs are light-blue numbers; actual years are
+  the 10-K's numbers. A "Workings" block holds the volume and staffed volume behind salaries. No notes or sources.
+- Each build row carries `f` (how its projected years are worked out), set in segment_build.compute and
+  cost_build.compute, so the file follows the app's own arithmetic.
+- Buttons: Revenue build tab (revenue build only) and Cost build tab (both builds); the case, version and changes
+  shown on the tab.
+- Checked: in base, downside, simple base and simple downside, every number in the file matches the app; Excel opens
+  the file and recalculates all formulas with no errors. tests/test_build_excel.py (+ tests/xl_eval.py).
+- Held numbers sit inside formulas (other adjustments share, D&A share of revenue), as the app holds them.
+
+### Addendum 3 j, k, l: BUILT (Dec 12, 2026)
+
+**j. Refinancing rate.** New `engine/rates.py`: the US Treasury daily par yield curve (home.treasury.gov, one CSV per
+year, free, no key) and the ICE BofA rating index yields (FRED: BB `BAMLH0A1HYBBEY`, B `BAMLH0A2HYBEY`, CCC, BBB),
+saved in `data/rates_cache.json` with the day fetched and used from there when offline (tests: `CREDIT_OFFLINE_RATES`).
+FRED's download did not answer from this computer (timed out), so the rating row says "Not reachable" here until it can
+be fetched; the Treasury site works. Debt instruments gained an optional **issue date** (with its own source): the
+2031 notes are dated May 24, 2023 (indenture p.1, "Dated as of May 24, 2023"); the debt table has an **Issued**
+column. `refinancing.rate_options` gives, best first: Bloomberg YTW (if typed) → the company's own spread (each
+fixed bond's coupon − the Treasury for its term on its issue day, averaged by amount, preferring bonds that rank like
+the maturing debt) on today's Treasury for the new bond's term (the maturing debt's original term, else 7 years) →
+the rating index yield (also a check) → the old term loan + 40bp. One table in the Refinancing section (rate, how it is
+built in short, source and date; full working on hover) and a "your own rate" box; the chosen rate flows into every
+number (`Options.refi_rate`). XPO today: 7-year Treasury 4.80% + 338bp = 8.18% (our unsecured bond's spread applied to
+the secured 2028 notes, flagged in the hover; typing the 2028 notes' issue date would use their own spread).
+
+**k. Section boxes.** Every section in every tab is in its own bordered box under a maroon title band numbered from 1
+in each tab (CSS on the tab panels' subheadings; the covenant category boxes keep plain headings). `run_section`
+draws the box.
+
+**l. Wording.** One "Hover over a ▸ or a number…" line in the results legend instead of one per section; the build
+tabs say it once in the intro, not under each segment; the 10-K comparison says it once; shorter intros for the
+revenue and cost builds, debt capacity, Z-score, covenants and defaults; one shared "no guidance yet" line; shorter
+old-reading warning.
+
+**j, revised at the user's request (Dec 12, 2026).** Issue dates added for the 2028 secured notes (May 24, 2023) and
+the 2032 notes (Dec 13, 2023), both from the Term Loan A agreement p.7. With them the spread-at-issue method gave
+7.23% (2023 spread 250bp on today's 4.73% 5-year Treasury), far above the user's ~5.5%, because spreads at issue date
+from 2023. New order: **Bloomberg YTW → newest secured loan rate + 40bp** (XPO: Term Loan B 5.19% → 5.59%); the
+rating index yield and the spread at issue are shown as **checks only** (never chosen). **FRED key:** FRED's keyless
+CSV does not answer from this network, its API does; `rates.fred_key()` reads `FRED_API_KEY` from the environment,
+then the Streamlit secrets (live app), then `.env`, and uses the official API when one is set (free key from
+fred.stlouisfed.org, which the user requests).

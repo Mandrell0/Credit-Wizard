@@ -70,7 +70,7 @@ def test_search_finds_a_phrase_on_the_right_pages(docs):
 
 def test_every_saved_citation_is_on_its_page(docs):
     checks = D.check_citations(bundle(), list(docs.values()))
-    assert len(checks) == 71
+    assert len(checks) == 74
     assert all(c.result == D.FOUND for c in checks), [c.text for c in checks if c.result != D.FOUND]
 
 

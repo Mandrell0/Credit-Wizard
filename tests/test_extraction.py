@@ -41,7 +41,10 @@ def test_documents_get_keys_by_type(keyed):
 def test_combined_file_has_every_cited_page_and_is_much_smaller(keyed):
     text, parts = X.build_file(keyed)
     types = {"indenture": "indenture", "revolver": "revolver", "tla": "term_loan", "10q": "10q"}
-    cited = {(types[s["document"]], s["page"]) for s in D.collect_sources(saved_bundle()) if s["document"] in types}
+    bundle = saved_bundle()
+    for i in bundle["capital_structure"]["instruments"]:
+        i.pop("issue_source", None)     # issue dates are typed in the debt table, not read by the AI (yet)
+    cited = {(types[s["document"]], s["page"]) for s in D.collect_sources(bundle) if s["document"] in types}
     included = {(p.key, n) for p in parts for n in p.pages}
     assert cited <= included, sorted(cited - included)
     full = sum(p.full_tokens for p in parts)

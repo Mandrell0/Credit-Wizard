@@ -86,9 +86,7 @@ def rating_position(score: float, formula: str) -> str:
     return f"Between the {a} median ({av:.2f}) and the {b} median ({bv:.2f}); closest: {rating_for(score, formula)}."
 
 
-ZONE_NOTE = ("The zone and the rating are two separate readings. The zones are Altman's cut-offs for the chance of "
-             "distress; the rating is the S&P rating whose 2022 median score is closest. So a company can sit in "
-             "the distress zone while its closest median is still a BB rating.")
+ZONE_NOTE = "A company can sit in the distress zone while its closest median is still a BB rating."
 
 
 @dataclass

@@ -230,6 +230,19 @@ def test_zscore_grey_zone_is_grey():
     assert "actual issuer rating is BB+" in all_text(at)
 
 
+def test_refinancing_rate_table_on_first_open():
+    at = run_app()
+    assert not at.exception, at.exception
+    opts = {o.key: o for o in at.session_state["refi_options"]}
+    assert opts["loan"].rate == pytest.approx(0.0559)                       # the rate used: newest loan + 40bp
+    assert opts["rating"].rate and "BB+" in opts["rating"].how    # the saved rating at once (saved BB index yield)
+    text = all_text(at)
+    assert "Newest loan rate + a fixed-rate premium" in text and "Check: spread at issue" in text
+    at.number_input(key="refi_own").set_value(6.5).run()                     # your own rate replaces it
+    assert not at.exception, at.exception
+    assert "Your own rate" in all_text(at) and "6.50%" in all_text(at)
+
+
 def test_bloomberg_ytw_in_refinancing():
     at = run_app()
     at.number_input(key="ytw").set_value(5.8).run()
@@ -296,7 +309,7 @@ def test_free_route_has_one_row_per_document(monkeypatch, tmp_path):
     copies = [c for c in at.code if c.value.startswith("INSTRUCTIONS FOR THE AI")]
     assert len(copies) == 4                                               # and the text to copy, if attaching fails
     text = all_text(at)
-    assert "71 quotes, 71 on the cited page" in " ".join(e.label for e in at.expander)   # saved terms checked
+    assert "74 quotes, 74 on the cited page" in " ".join(e.label for e in at.expander)   # saved terms checked
     assert "Secured net leverage" in text                                 # results still show meanwhile
 
 
@@ -601,6 +614,64 @@ def test_slides_tab_makes_a_deck():
     assert any(b.label == "Download the slides (.pptx)" for b in at.get("download_button"))
 
 
+def test_slides_tab_makes_the_full_presentation():
+    import io
+    from pptx import Presentation
+    at = run_app()
+    at.radio(key="slide_what").set_value("The full presentation")
+    at.run()
+    assert not at.exception, at.exception
+    assert "My own format (upload a .pptx)" not in at.radio(key="slide_fmt").options     # Format 1 or 2 only
+    next(b for b in at.button if b.key == "make_slides").click()
+    at.run()
+    assert not at.exception, at.exception
+    assert at.session_state["slides_name"].endswith("presentation_format1.pptx")
+    prs = Presentation(io.BytesIO(at.session_state["slides_bytes"]))
+    assert len(prs.slides) > 30
+    words = " ".join(sh.text_frame.text for s in prs.slides for sh in s.shapes if sh.has_text_frame)
+    assert "[to write]" in words and "Covenants: key findings" in words and "To verify" in words
+    cells = " ".join(c.text for s in prs.slides for sh in s.shapes if sh.has_table
+                     for r in sh.table.rows for c in r.cells)
+    assert "7.125%" in cells and "Senior unsecured" in cells                    # key terms from the documents
+    assert at.session_state["slides_verify"]
+    assert "To verify before presenting" in all_text(at)
+
+
+def test_full_presentation_takes_the_ais_writing():
+    import io
+    import json
+    from pptx import Presentation
+    at = run_app()
+    at.radio(key="slide_what").set_value("The full presentation")
+    at.run()
+    assert "Add the company's 10-K" in " ".join(str(i.value) for i in at.info)       # no documents yet
+    at.checkbox(key="slide_seg_sample").check()
+    at.checkbox(key="slide_gd_sample").check()
+    at.run()
+    assert not at.exception, at.exception
+    assert any(b.label.startswith("Download the file for your AI") for b in at.get("download_button"))
+    assert any("Reply with part 1 of" in str(c.value) for c in at.code)
+    box = next(t for t in at.text_area if (t.key or "").startswith("deck_reply_") and t.key.endswith("_1"))
+    tenk = "XPO 2025 10-K.pdf"
+    box.set_value(json.dumps({"part": 1, "slides": [{"slide": "thesis", "texts": [
+        {"id": "thesis.title", "text": "Why the 2031 Notes Work"},
+        {"id": "thesis.47", "text": "**Room to grow:** more than 30% excess door capacity.",
+         "sources": [{"document": tenk, "page": 7, "quote": "building more than 30% excess door capacity"}]},
+        {"id": "thesis.55", "text": "About 18 billion pounds of freight a year.",
+         "sources": [{"document": tenk, "page": 8, "quote": "we moved approximately 16 billion pounds of freight"}]}]}]}))
+    at.run()
+    assert not at.exception, at.exception
+    assert any("Part 1: 2 boxes filled, 1 left empty" in str(w.value) for w in at.warning)
+    assert any("Now part 2 of" in str(c.value) for c in at.code)
+    next(b for b in at.button if b.key == "make_slides").click()
+    at.run()
+    assert not at.exception, at.exception
+    prs = Presentation(io.BytesIO(at.session_state["slides_bytes"]))
+    words = " ".join(sh.text_frame.text for s in prs.slides for sh in s.shapes if sh.has_text_frame)
+    assert "Why the 2031 Notes Work" in words and "Room to grow:" in words and "18 billion" not in words
+    assert any("Left empty (18 not in its quotes" in what for _, what in at.session_state["slides_verify"])
+
+
 def test_slides_tab_adds_the_revenue_and_cost_build_slides():
     import io
     from pptx import Presentation
@@ -811,7 +882,7 @@ def test_the_segment_analysis_builds_xpo_revenue_and_takes_edits():
     html_ = " ".join(str(m.value) for m in seg.markdown)
     assert "#### North American LTL" in html_ and "#### European Transportation" in html_
     assert "Working days" in html_ and "2030E" in html_ and "10,319" not in html_   # no guidance yet
-    assert any("follow the history only" in str(c.value) for c in seg.caption)
+    assert any("follow history only" in str(c.value) for c in seg.caption)
     at.checkbox(key="gd_sample").check().run()
     html_ = " ".join(str(m.value) for m in at.tabs[2].markdown)
     assert "10,319" in html_                                          # total revenue 2030E with the guidance
@@ -906,3 +977,16 @@ def test_the_downside_and_simple_switches_change_both_builds():
     at.toggle(key="down_cost").set_value(False).run()
     assert at.session_state["down_rev"] is False
     assert " ".join(str(m.value) for m in at.tabs[3].markdown).count("✓ meets it") == 3
+
+
+def test_build_tabs_download_excel():
+    at = run_app()
+    at.radio(key="function").set_value("Analyze and improve the model").run()
+    at.checkbox(key="seg_sample").check().run()
+    at.toggle(key="down_rev").set_value(True).run()
+    assert not at.exception, at.exception
+    labels = [str(e.proto.label) for e in at.get("download_button")]
+    assert "Download the revenue build (Excel)" in labels
+    assert "Download the revenue and cost builds (Excel)" in labels
+    words = " ".join(str(c.value) for c in at.tabs[3].caption)
+    assert "The downside case with your changes" in words

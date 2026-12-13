@@ -75,6 +75,9 @@ class Row:
     input_key: str = ""
     source: str = ""
     note: str = ""
+    f: tuple = None                          # how the projected years are worked out, for the Excel download:
+                                             # ("input",) ("grow", rates) ("chain", rows) ("mul", a, b) ("sum", rows)
+                                             # ("growth", row) ... (see build_excel)
 
 
 @dataclass
@@ -430,26 +433,34 @@ def compute(a: Analysis, edits: dict = None) -> Analysis:
                     out[y] = val[key][y]
             return out
 
+        def how(key):                                    # the Excel formula behind an input row
+            i = by[key]
+            return ("grow", {y: val[key][y] for y in a.projected}) if i.mode == GROWTH else ("input",)
+
         pieces = s.plan["pieces"]
         single = len(pieces) == 1
         total = {}
+        piece_rows = []
         for pc in pieces:
             if pc["type"] == "growth":
                 vals = chained(pc["key"])
                 rev = vals
                 s.rows.append(Row(pc["name"] if not single else f"{s.name} revenue", a.units, vals, "input",
-                                  pc["key"], by[pc["key"]].source))
+                                  pc["key"], by[pc["key"]].source, f=how(pc["key"])))
+                piece_rows.append(s.rows[-1])
             else:
-                rows, rev = _vxp_rows(a, s, pc, chained, by, single)
+                rows, rev = _vxp_rows(a, s, pc, chained, by, single, how)
                 s.rows += rows
+                piece_rows.append(rows[-1])
             for y, v in rev.items():
                 if v is not None:
                     total[y] = total.get(y, 0.0) + v
         if not single:
-            s.rows.append(Row(f"{s.name} revenue", a.units, total, "total", source=_src(s.plan.get("rev"))))
+            s.rows.append(Row(f"{s.name} revenue", a.units, total, "total", source=_src(s.plan.get("rev")),
+                              f=("sum", piece_rows)))
         s.revenue = total
         s.rows.append(Row("Growth", "%", {y: total[y] / total[y - 1] - 1 for y in total
-                                          if y - 1 in total and total[y - 1]}, "growth"))
+                                          if y - 1 in total and total[y - 1]}, "growth", f=("growth", s.rows[-1])))
     if a.other_share is not None:
         for y in a.projected:
             a.other[y] = sum(s.revenue.get(y, 0) for s in a.segments) * a.other_share / (1 - a.other_share)
@@ -457,7 +468,7 @@ def compute(a: Analysis, edits: dict = None) -> Analysis:
     return a
 
 
-def _vxp_rows(a, s, pc, chained, by, single) -> tuple:
+def _vxp_rows(a, s, pc, chained, by, single, how) -> tuple:
     """The rows of one volume x price piece and its revenue."""
     rows = []
     if pc["chain"]:
@@ -466,14 +477,16 @@ def _vxp_rows(a, s, pc, chained, by, single) -> tuple:
         vols = {y: c_.values[y] for y in a.actual if y in c_.values}
         for y in a.projected:
             vols[y] = vols[y - 1] * (ra[y] / ra[y - 1]) * (rb[y] / rb[y - 1])
-        rows += [Row(a_.item, a_.unit, ra, "input", f"{s.name}|{a_.item}", _src(a_)),
-                 Row(b_.item, b_.unit, rb, "input", f"{s.name}|{b_.item}", _src(b_)),
-                 Row(c_.item, c_.unit, vols, "calc", source=_src(c_),
-                     note=f"{a_.item} × {b_.item.lower()}" + (f" ÷ {1 / power:,.0f}" if power < 1 else ""))]
+        rows += [Row(a_.item, a_.unit, ra, "input", f"{s.name}|{a_.item}", _src(a_), f=how(f"{s.name}|{a_.item}")),
+                 Row(b_.item, b_.unit, rb, "input", f"{s.name}|{b_.item}", _src(b_), f=how(f"{s.name}|{b_.item}"))]
+        rows.append(Row(c_.item, c_.unit, vols, "calc", source=_src(c_),
+                        note=f"{a_.item} × {b_.item.lower()}" + (f" ÷ {1 / power:,.0f}" if power < 1 else ""),
+                        f=("chain", [rows[0], rows[1]])))
     else:
         v = pc["v"]
         vols = chained(f"{s.name}|{v.item}")
-        rows.append(Row(v.item, v.unit, vols, "input", f"{s.name}|{v.item}", _src(v)))
+        rows.append(Row(v.item, v.unit, vols, "input", f"{s.name}|{v.item}", _src(v), f=how(f"{s.name}|{v.item}")))
+    vol_row = rows[-1]
     fi = by[pc["fkey"]]
     fac = chained(pc["fkey"])
     p = pc["p"]
@@ -483,22 +496,32 @@ def _vxp_rows(a, s, pc, chained, by, single) -> tuple:
         base[y] = base[y - 1] * (vols[y] / vols[y - 1]) * (prices[y] / prices[y - 1]) * (fac[y] / fac[y - 1])
     sp = pc["sp"]
     own = f"{s.name} revenue" if single else f"{pc['name']} revenue"
-    rows += [Row(fi.name, "%" if fi.pct else fi.unit, fac, "input", fi.key, note="worked out from the 10-K"),
-             Row(p.item, p.unit, prices, "input", f"{s.name}|{p.item}", _src(p))]
+    rows += [Row(fi.name, "%" if fi.pct else fi.unit, fac, "input", fi.key, note="worked out from the 10-K",
+                 f=how(fi.key)),
+             Row(p.item, p.unit, prices, "input", f"{s.name}|{p.item}", _src(p), f=how(f"{s.name}|{p.item}"))]
+    fac_row, price_row = rows[-2], rows[-1]
+    grows = ("chain", [vol_row, fac_row, price_row])
     if sp is None:
         rev = {y: pc["rev"].values[y] for y in a.actual if y in pc["rev"].values} | {y: base[y] for y in a.projected}
+        last = a.actual[-1]
+        start = base.get(last)                      # the projection grows from the fitted target, not the reported
         rows.append(Row(own, a.units, rev, "total" if single else "sub", source=_src(pc["rev"]),
-                        note=f"{rows[-3].name if pc['chain'] else rows[0].name} × {fi.name.lower()} × {p.item.lower()}"))
+                        note=f"{rows[-3].name if pc['chain'] else rows[0].name} × {fi.name.lower()} × {p.item.lower()}",
+                        f=grows if start is None or abs(start - rev.get(last, start)) < 1e-9
+                        else ("chain_from", start, [vol_row, fac_row, price_row])))
         return rows, rev
     rows.append(Row(f"Revenue before {sp.item.lower()}", a.units, base, "calc",
-                    note=f"{(rows[2] if pc['chain'] else rows[0]).name} × {fi.name.lower()} × {p.item.lower()}"))
+                    note=f"{(rows[2] if pc['chain'] else rows[0]).name} × {fi.name.lower()} × {p.item.lower()}",
+                    f=grows))
+    base_row = rows[-1]
     share = chained(pc["skey"])
     extra = {y: sp.values[y] for y in a.actual if y in sp.values} | {y: base[y] * share[y] for y in a.projected}
     rev = {y: pc["rev"].values[y] for y in a.actual if y in pc["rev"].values} | {
         y: base[y] + extra[y] for y in a.projected}
-    rows += [Row(by[pc["skey"]].name, "%", share, "input", pc["skey"], _src(sp)),
-             Row(sp.item, a.units, extra, "calc", source=_src(sp)),
-             Row(own, a.units, rev, "total" if single else "sub", source=_src(pc["rev"]))]
+    rows.append(Row(by[pc["skey"]].name, "%", share, "input", pc["skey"], _src(sp), f=how(pc["skey"])))
+    rows.append(Row(sp.item, a.units, extra, "calc", source=_src(sp), f=("mul", base_row, rows[-1])))
+    rows.append(Row(own, a.units, rev, "total" if single else "sub", source=_src(pc["rev"]),
+                    f=("sum", [base_row, rows[-1]])))
     return rows, rev
 
 

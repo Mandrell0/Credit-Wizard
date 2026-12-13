@@ -243,3 +243,69 @@ def test_credit_fccr_follows_the_ebitda_choice(terms, cap, sp):
     assert r.fccr["2026P"]["credit"].value != r.fccr["2026P"]["credit_team"].value
     p = r.pdata["2026P"]
     assert r.fccr["2026P"]["credit"].value == pytest.approx((p.ebitda[REPORTED] - p.capex) / p.interest)
+
+
+def _rates(treasury, index=None):
+    from engine.rates import Rates
+    return Rates(treasury=treasury, index=index or {})
+
+
+def test_rate_options_in_order(cap):
+    import datetime as dt
+    from engine.refinancing import choose, rate_options
+    r = _rates({"2023-05-24": {"5": 0.0370, "7": 0.0370, "10": 0.0380},
+                "2026-12-11": {"5": 0.0470, "7": 0.0480, "10": 0.0490}},
+               {"BB": {"2026-12-11": 0.0610}})
+    opts = rate_options(cap, r, dt.date(2026, 12, 12), rating="BB+")
+    assert [o.key for o in opts] == ["bloomberg", "loan", "rating", "spread"]
+    assert [o.check for o in opts] == [False, False, True, True]
+    loan = opts[1]
+    assert loan.rate == pytest.approx(0.0559) and "Term Loan B" in loan.how and "today's pricing" in loan.how
+    assert opts[2].rate == 0.0610 and "BB" in opts[2].how
+    spread = opts[3]
+    # the 2028 secured notes (issued May 24, 2023, 5-year term): 6.25% - 3.70% Treasury that day = 255bp, on today's
+    # 5-year Treasury 4.70%; only bonds ranking like the maturing debt (secured) are used
+    assert spread.rate == pytest.approx(0.0470 + 0.0625 - 0.0370, abs=1e-9)
+    assert "May 24, 2023" in spread.how and "ranking differently" not in spread.how and "2031" not in spread.how
+    assert choose(opts) == (loan.rate, loan.label)                       # checks are never the rate
+    assert choose(opts, own=0.065) == (0.065, "Your own rate")
+    with_bbg = rate_options(cap, r, dt.date(2026, 12, 12), bloomberg_ytw=0.058, rating="BB+")
+    assert choose(with_bbg)[0] == 0.058
+
+
+def test_rate_options_offline_and_unrated(cap):
+    import datetime as dt
+    from engine.refinancing import choose, rate_options
+    opts = rate_options(cap, _rates({}), dt.date(2026, 12, 12), rating="")
+    assert opts[3].rate is None and "could not be reached" in opts[3].how
+    assert opts[2].rate is None and "no S&P rating" in opts[2].how
+    assert choose(opts)[1] == "Newest loan rate + a fixed-rate premium"
+    r = refinancing_estimate(cap, rate=0.07, rate_source="Your own rate")
+    assert r.used_rate == 0.07 and r.used_source == "Your own rate"
+
+
+def test_fred_key_uses_the_official_api(monkeypatch, tmp_path):
+    from engine import rates as R
+    monkeypatch.delenv("FRED_API_KEY", raising=False)
+    monkeypatch.setattr(R, "ENV_FILE", tmp_path / ".env")
+    assert R.fred_key() == ""                                            # no key anywhere
+    (tmp_path / ".env").write_text("ANTHROPIC_API_KEY=x\nFRED_API_KEY = 'abc123'\n", encoding="utf-8")
+    assert R.fred_key() == "abc123"                                      # read from .env
+    seen = []
+    def fake_get(url, timeout):
+        seen.append(url)
+        return '{"observations": [{"date": "2026-12-10", "value": "6.05"}, {"date": "2026-12-11", "value": "."}]}'
+    monkeypatch.setattr(R, "_get", fake_get)
+    assert R._fred("BAMLH0A1HYBBEY", "2026-11-01", 5) == {"2026-12-10": pytest.approx(0.0605)}
+    assert seen[0].startswith("https://api.stlouisfed.org/") and "api_key=abc123" in seen[0]
+    monkeypatch.setenv("FRED_API_KEY", "fromenv")
+    assert R.fred_key() == "fromenv"                                     # the environment comes first
+
+
+def test_treasury_curve_reads_between_terms():
+    import datetime as dt
+    r = _rates({"2026-12-10": {"5": 0.04, "10": 0.05}})
+    assert r.treasury_yield(dt.date(2026, 12, 12), 7.5) == (pytest.approx(0.045), "2026-12-10")   # last day before
+    assert r.treasury_yield(dt.date(2026, 12, 9), 7) is None
+    from engine.rates import grade_of
+    assert [grade_of(x) for x in ("BB-", "BBB+", "B", "CCC+", "")] == ["BB", "BBB", "B", "CCC", None]

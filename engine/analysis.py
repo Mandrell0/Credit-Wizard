@@ -32,6 +32,8 @@ class Options:
     leverage_spread: float = 0.0
     refi_premium: float = FIXED_OVER_FLOATING_PREMIUM
     bloomberg_ytw: Optional[float] = None
+    refi_rate: Optional[float] = None      # the rate chosen in the Refinancing section (refinancing.choose)
+    refi_source: str = ""
     recovery_ebitda: Optional[float] = None
     recovery_multiple: Optional[float] = None
     assume_revolver_extended: bool = True
@@ -220,7 +222,8 @@ def analyze(models_or_paths: list, terms: CovenantTerms, cap: CapitalStructure, 
         raise ValueError(" ".join(problems) or "None of the models could be analysed.")
 
     refi = _attempt(problems, "Refinancing the next large maturity", lambda: refinancing_estimate(
-        cap, premium=opts.refi_premium, bloomberg_ytw=opts.bloomberg_ytw))
+        cap, premium=opts.refi_premium, bloomberg_ytw=opts.bloomberg_ytw, rate=opts.refi_rate,
+        rate_source=opts.refi_source))
 
     # Springing covenants only if the documents have one (XPO does not).
     springing = [c for c in terms.covenants if c.kind == "springing"]
