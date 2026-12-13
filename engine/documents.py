@@ -193,6 +193,63 @@ def read_pdf(data: bytes, name: str) -> Document:
     return Document(name, fingerprint(data), doc_type, guess_date(head, doc_type), pages, reader, removed)
 
 
+# ------------------------------------------------------------ pasted text (no PDF)
+
+PART_CHARS = 3000          # a pasted text is split into parts of about this size; each part acts as a page
+PASTED = "pasted"          # Document.reader for a pasted text
+
+
+def split_parts(text: str, size: int = PART_CHARS) -> list:
+    """The text in parts of about `size` characters, split between paragraphs (else lines, else sentences)."""
+    text = re.sub(r"\r\n?", "\n", text or "").strip()
+    pieces = [x.strip() for x in re.split(r"\n\s*\n", text) if x.strip()]
+    small = []
+    for x in pieces:                                  # a paragraph longer than a part: by lines, then sentences
+        while len(x) > size:
+            cut = x.rfind("\n", 0, size)
+            if cut < size // 3:
+                cut = max(x.rfind(". ", 0, size) + 1, 0) or size
+            small.append(x[:cut].strip())
+            x = x[cut:].strip()
+        if x:
+            small.append(x)
+    parts, cur = [], ""
+    for x in small:
+        if cur and len(cur) + len(x) + 2 > size:
+            parts.append(cur)
+            cur = x
+        else:
+            cur = f"{cur}\n\n{x}" if cur else x
+    if cur:
+        parts.append(cur)
+    return parts
+
+
+def from_text(text: str, name: str, doc_type: str) -> Document:
+    """A document from pasted text (e.g. an earnings call transcript copied from a website). Its numbered parts
+    stand in for pages, so quotes are checked against the part they cite."""
+    parts = split_parts(text)
+    if not parts:
+        raise DocumentError("the pasted text is empty.")
+    pages = [Page(i + 1, t, t) for i, t in enumerate(parts)]
+    fp = fingerprint(("pasted|" + doc_type + "|" + "\n".join(parts)).encode("utf-8"))
+    return Document(name, fp, doc_type, guess_date(" ".join(parts[:2]), doc_type), pages, PASTED, [],
+                    type_guessed=False)
+
+
+def picture_only(doc: Document) -> str:
+    """'' when the document has text; otherwise a plain warning (a scanned PDF or a deck saved as pictures)."""
+    e, n = len(doc.empty_pages), doc.page_count
+    if n and e == n:
+        return (f"{doc.name} has no text on any page: it is pictures only (for example a scanned copy, or slides "
+                "saved as images). The AI would get an empty file. Copy the text from the company's website and "
+                "use \"Paste the text instead\", or find a version of the PDF with text.")
+    if n and e >= max(2, n / 2):
+        return (f"{doc.name}: {e} of {n} pages have no text (pictures only), so anything on them cannot be read. "
+                "If guidance is on those pages, paste the text instead.")
+    return ""
+
+
 # ------------------------------------------------------------ type and date
 
 def guess_type(text: str, name: str = "") -> str:

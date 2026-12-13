@@ -229,7 +229,12 @@ CSS = """
 [role="tabpanel"] [data-testid="stHeading"] h3 a {color:#fff}
 /* One look (maroon for structure and buttons, gold for accents and things to do) */
 [data-testid="stHeading"] h1 {border-bottom:3px solid #F2C230; padding-bottom:.15rem; display:inline-block}
-[data-testid="stMainBlockContainer"], .block-container {padding-top:1.5rem !important}
+[data-testid="stMainBlockContainer"], .block-container {padding-top:2.6rem !important}
+header[data-testid="stHeader"] {height:2.25rem !important; min-height:2.25rem !important}
+header[data-testid="stHeader"] [data-testid="stToolbar"] {top:0; right:.5rem; height:2.25rem; align-items:center}
+header[data-testid="stHeader"] button {transform:scale(.85)}
+.st-key-cw_head [data-testid="stHorizontalBlock"] {justify-content:center; gap:.6rem}
+.st-key-cw_head [data-testid="stColumn"] {flex:0 0 auto !important; width:auto !important; min-width:0 !important}
 section[data-testid="stSidebar"] {background-color:#F7F3EE}
 section[data-testid="stSidebar"] h2 {color:#861F41; border-left:4px solid #F2C230; padding-left:.55rem}
 .ct th {background:#F6EDF0; border-bottom:2px solid #861F41 !important; color:#3D0E21}
@@ -800,6 +805,10 @@ def show_tenk_paste(pending: list) -> None:
         tag = d.fingerprint[:12]
         with st.container(border=True):
             st.markdown(f"**{esc(d.name)}**")
+            if docs_engine.picture_only(d):
+                st.warning(docs_engine.picture_only(d))
+                if len(d.empty_pages) == d.page_count:
+                    continue
             c1, c2 = st.columns([1, 2])
             text = segs.reading_file(d)
             c1.download_button("(1) Download this 10-K's file", text, key=f"seg_dl_{tag}", mime="text/plain",
@@ -854,12 +863,68 @@ def tenk_readings(ups: list, sample: bool) -> tuple:
     return readings, pending, docs
 
 
+def read_any(u):
+    """An uploaded PDF, read (and saved); a pasted text is already a document."""
+    return u if isinstance(u, docs_engine.Document) else read_tenk(u.getvalue(), u.name)
+
+
+PASTE_TYPES = {"earnings": "Earnings call transcript", "presentation": "Investor presentation", "10q": "10-Q",
+               "other": "Other"}
+
+
+def add_pasted(prefix: str) -> None:
+    text, kind = (ss.get(f"{prefix}_ptext") or "").strip(), ss.get(f"{prefix}_ptype", "earnings")
+    if len(text) < 200:
+        ss[f"{prefix}_perr"] = "Paste the document's whole text first (this is too short to be a transcript)."
+        return
+    have = ss.setdefault(f"{prefix}_pasted", [])
+    name = (ss.get(f"{prefix}_pname") or "").strip() or f"{PASTE_TYPES[kind]} (pasted)"
+    if any(d.name == name for d in have):
+        name = f"{name} {len(have) + 1}"
+    doc = docs_engine.from_text(text, name, kind)
+    if any(d.fingerprint == doc.fingerprint for d in have):
+        ss[f"{prefix}_perr"] = "This text is already added."
+        return
+    have.append(doc)
+    ss.pop(f"{prefix}_perr", None)
+    ss[f"{prefix}_ptext"], ss[f"{prefix}_pname"] = "", ""
+
+
+def remove_pasted(prefix: str, i: int) -> None:
+    have = ss.get(f"{prefix}_pasted") or []
+    if 0 <= i < len(have):
+        have.pop(i)
+
+
+def paste_box(prefix: str, where) -> list:
+    """'Paste the text instead': for a transcript or presentation that cannot be downloaded as a PDF."""
+    have = ss.setdefault(f"{prefix}_pasted", [])
+    if not where.checkbox("Or paste the text instead (no PDF needed)", key=f"{prefix}_pshow") and not have:
+        return []
+    with where.container(border=True):
+        st.caption("For an earnings call transcript or investor presentation you can only read online: select all "
+                   "its text on the web page (Ctrl+A), copy it and paste it here. It is split into numbered parts "
+                   "that work like pages, and every quote is checked against its part.")
+        st.selectbox("What is it?", list(PASTE_TYPES), format_func=PASTE_TYPES.get, key=f"{prefix}_ptype")
+        st.text_input("Name (optional)", key=f"{prefix}_pname", placeholder="e.g. XPO Q3 2026 earnings call")
+        st.text_area("The text", key=f"{prefix}_ptext", height=140)
+        st.button("Add the pasted text", key=f"{prefix}_padd", on_click=add_pasted, args=(prefix,))
+        if ss.get(f"{prefix}_perr"):
+            st.error(ss[f"{prefix}_perr"])
+        for i, d in enumerate(have):
+            c1, c2 = st.columns([3, 1], vertical_alignment="center")
+            c1.markdown(md(f"✓ **{d.name}** ({PASTE_TYPES.get(d.doc_type, d.doc_type)}, {d.page_count} parts)"))
+            c2.button("Remove", key=f"{prefix}_prm_{d.fingerprint[:10]}", on_click=remove_pasted, args=(prefix, i))
+    return list(have)
+
+
 def guidance_readings(ups: list, sample: bool) -> tuple:
-    """([(document, guidance items)], pending, docs) for the guidance documents read so far."""
+    """([(document, guidance items)], pending, docs) for the guidance documents read so far (uploaded PDFs and
+    pasted texts)."""
     lists, pending, docs = [], [], []
     if ups:
         with st.spinner("Reading the documents..."):
-            docs = [read_tenk(u.getvalue(), u.name) for u in ups]
+            docs = [read_any(u) for u in ups]
         for d in docs:
             saved = guide_engine.load_reading(SEG_CACHE, d.fingerprint)
             if saved and saved.get("prompt_version") == guide_engine.PROMPT_VERSION:
@@ -1185,6 +1250,10 @@ def show_guide_paste(pending: list) -> None:
         tag = d.fingerprint[:12]
         with st.container(border=True):
             st.markdown(f"**{esc(d.name)}** ({esc(d.type_label)})")
+            if docs_engine.picture_only(d):
+                st.warning(docs_engine.picture_only(d))
+                if len(d.empty_pages) == d.page_count:
+                    continue
             c1, c2 = st.columns([1, 2])
             text = guide_engine.reading_file(d)
             c1.download_button("(1) Download this document's file", text, key=f"gd_dl_{tag}", mime="text/plain",
@@ -1667,6 +1736,7 @@ def show_modeling_function() -> None:
         st.header("3. Management's guidance")
         guides = st.file_uploader("Upload the earnings call transcript, investor presentation and 10-Q (.pdf)",
                                   type=["pdf"], accept_multiple_files=True, key="gd_upload")
+        guides = (guides or []) + paste_box("gd", st)
         st.checkbox("Use the XPO sample (Q3 2026 call, presentation and 10-Q)", key="gd_sample",
                     disabled=bool(guides), help="Readings of XPO's Q3 2026 documents, already checked.")
         st.caption("The most recent ones: guidance changes every quarter.")
@@ -1720,10 +1790,11 @@ if not ss.get("intro_seen") and INTRO.exists() and not os.environ.get("CREDIT_NO
     art = base64.b64encode((ROOT / "assets" / "intro.svg").read_bytes()).decode()
     st.html(INTRO.read_text(encoding="utf-8").replace("{{ART}}", "data:image/svg+xml;base64," + art))
 
-head_l, head_r = st.columns([1, 6], vertical_alignment="center")
-if LOGO.exists():
-    head_l.image(str(LOGO), width=110)
-head_r.title("Credit Wizard")
+with st.container(key="cw_head"):
+    head_l, head_r = st.columns([1, 6], vertical_alignment="center")
+    if LOGO.exists():
+        head_l.image(str(LOGO), width=110)
+    head_r.title("Credit Wizard")
 ss.setdefault("function", MODEL_FUNCTION)
 FUNCTION = st.radio("Which function do you want to use?", [MODEL_FUNCTION, BOND_FUNCTION], key="function",
                     horizontal=True, captions=["Upload your model; the app lists what to change and why. It "
@@ -4571,6 +4642,7 @@ def slide_build_sections() -> list:
                                                               "give five years.")
         guides = c2.file_uploader("Management's guidance (.pdf, optional): earnings call, investor presentation, 10-Q",
                                   type=["pdf"], accept_multiple_files=True, key="slide_gd_upload")
+        guides = (guides or []) + paste_box("slide_gd", c2)
         sample = gd_sample = False
         if sample_ok:
             sample = c1.checkbox("Use the XPO sample 10-Ks (2025 and 2023)", key="slide_seg_sample",
@@ -4661,9 +4733,9 @@ def slide_documents() -> list:
     docs = []
     for key, sample_key, samples in (("slide_seg_upload", "slide_seg_sample", sample_tenks),
                                      ("slide_gd_upload", "slide_gd_sample", sample_guidance)):
-        ups = ss.get(key) or []
+        ups = (ss.get(key) or []) + (ss.get("slide_gd_pasted") or [] if key == "slide_gd_upload" else [])
         if ups:
-            docs += [read_tenk(u.getvalue(), u.name) for u in ups]
+            docs += [read_any(u) for u in ups]
         elif ss.get(sample_key) and ss.get("use_samples"):
             docs += [d for d, _ in samples()]
     return docs

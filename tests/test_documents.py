@@ -134,3 +134,31 @@ def test_quotes_are_checked_against_saved_copies_of_files_read_before(tmp_path):
                                  {"source": {"document": "revolver", "page": 1, "quote": "anything"}}]}}
     results = {c.document: c.result for c in D.check_citations(b, [], saved)}
     assert results == {"indenture": D.FOUND, "revolver": D.NO_DOCUMENT}    # matched by file name only
+
+
+def test_pasted_text_becomes_a_document_in_parts_that_quotes_are_checked_against():
+    from engine import guidance as G
+    text = "Operator: Welcome to the call.\r\n\r\n" + "\n\n".join(
+        f"Remark {i}. For 2027 we expect adjusted EBITDA of $1.3 billion to $1.4 billion." for i in range(150))
+    d = D.from_text(text, "Q3 call (pasted)", "earnings")
+    assert d.reader == D.PASTED and d.doc_type == "earnings" and d.page_count > 3
+    assert all(len(p.text) <= D.PART_CHARS for p in d.pages) and not d.empty_pages
+    assert "\r" not in d.pages[0].text and "Remark 0." in d.pages[0].text
+    assert D.check_citation("Remark 60. For 2027 we expect adjusted EBITDA", d.pages[1].number, d)[0] != D.NOT_FOUND
+    assert G.relevant_pages(d) and '<page number="1">' in G.reading_file(d)
+    assert D.from_text(text, "other name", "earnings").fingerprint == d.fingerprint     # same text: same reading
+    with pytest.raises(D.DocumentError):
+        D.from_text("   ", "x", "earnings")
+    one_long = "word " * 2000                                                       # no paragraphs at all
+    assert all(len(p) <= D.PART_CHARS for p in D.split_parts(one_long))
+
+
+def test_picture_only_pdfs_are_flagged():
+    pic = D.Document("deck.pdf", "fp", "presentation", None, [D.Page(i, "", "") for i in (1, 2, 3)], "pdfium")
+    assert "pictures only" in D.picture_only(pic) and "Paste the text instead" in D.picture_only(pic)
+    half = D.Document("deck.pdf", "fp", "presentation", None,
+                      [D.Page(1, "x" * 400, "x" * 400), D.Page(2, "", ""), D.Page(3, "", ""), D.Page(4, "x" * 400, "x" * 400)],
+                      "pdfium")
+    assert "2 of 4 pages have no text" in D.picture_only(half)
+    ok = D.Document("a.pdf", "fp", "10q", None, [D.Page(1, "x" * 400, "x" * 400)], "pdfium")
+    assert D.picture_only(ok) == ""

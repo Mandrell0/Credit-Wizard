@@ -951,6 +951,32 @@ def test_the_projections_are_checked_against_the_xpo_sample_guidance():
     assert not any("Projections out of line with history" in e.label for e in at.expander)   # moved, see above
 
 
+def test_a_transcript_can_be_pasted_instead_of_uploaded(monkeypatch, tmp_path):
+    monkeypatch.setenv("CREDIT_SEGMENT_CACHE", str(tmp_path))
+    at = run_app()
+    at.radio(key="function").set_value("Analyze and improve the model").run()
+    at.checkbox(key="review_sample").check().run()
+    at.checkbox(key="seg_sample").check().run()
+    at.checkbox(key="gd_pshow").check().run()
+    at.text_area(key="gd_ptext").set_value("too short").run()
+    at.button(key="gd_padd").click().run()
+    assert any("too short" in str(e.value) for e in at.error)
+    words = "\n\n".join(f"Paragraph {i}. For 2027 we expect revenue growth of 4% to 6% and adjusted EBITDA of "
+                         f"$1.3 billion to $1.4 billion." for i in range(80))
+    at.text_input(key="gd_pname").set_value("Q3 2026 call")
+    at.text_area(key="gd_ptext").set_value(words).run()
+    at.button(key="gd_padd").click().run()
+    assert not at.exception, at.exception
+    assert len(at.session_state["gd_pasted"]) == 1 and at.text_area(key="gd_ptext").value == ""
+    text = " ".join(str(m.value) for m in at.markdown)
+    assert "Q3 2026 call" in text and "(Earnings call transcript" in text                # listed and waiting
+    assert any(b.label == "(1) Download this document's file" for b in at.get("download_button"))
+    assert "**Q3 2026 call** (Earnings" in text                                  # its own reading box
+    rm = next(b for b in at.button if b.key.startswith("gd_prm_"))
+    rm.click().run()
+    assert at.session_state["gd_pasted"] == []
+
+
 def test_the_intro_plays_once_per_visit(monkeypatch):
     monkeypatch.delenv("CREDIT_NO_INTRO", raising=False)
     at = run_app()
