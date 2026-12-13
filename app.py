@@ -669,6 +669,23 @@ To compare the model with the company's numbers (optional, but most of the check
 - **The latest 10-Q**: the newest quarter and any updated outlook."""
 
 
+MODEL_STEPS = """**Follow the steps on the left-hand side:**
+
+1. **Your model:** upload your model file (.xlsx).
+2. **The company's 10-Ks:** upload the latest 10-K and the one from two years before (.pdf), for five years of
+   numbers.
+3. **Management's guidance:** upload the latest earnings call transcript, investor presentation and 10-Q (.pdf).
+   If one is only on a website, tick **Or paste the text instead** and paste its text.
+4. **Read them with your AI chat (free):** the steps appear in the tab that needs them (the 10-Ks in **Model Check
+   and Consolidations**, the guidance in **Projections**). Download each document's file, attach all of them in
+   one new conversation with your AI of choice (Claude preferred) and send the message shown. The AI answers one
+   file at a time, each with a copy button: paste each answer into its document's box and press **Check the
+   reply**, then type "next" in the chat. Each document is read once and saved.
+
+To try the app first, tick **Use the XPO sample model**, **Use the XPO sample 10-Ks** and **Use the XPO sample
+(Q3 2026 call, presentation and 10-Q)**."""
+
+
 def documents_needed() -> None:
     """Both functions' documents, side by side, on the start page."""
     st.markdown("**The documents each function needs**")
@@ -723,10 +740,6 @@ def show_findings(res) -> None:
         counts = [f"{len(fs)} " + (one[g] if len(fs) == 1 and g in one else g[0].lower() + g[1:])
                   for g, _, fs in groups]
         note(f"{total} suggestion{'s' if total != 1 else ''}: " + "; ".join(counts) + ".")
-    if any(f.group == mreview.LINE[0] for f in res.findings):
-        st.caption(tab_links("Margins projected outside their past range are checked against management's guidance in "
-                             "\"Checks Against Management's Guidance\" in the Projections tab, rather than flagged here "
-                             "on history alone."), unsafe_allow_html=True)
     for g, desc, fs in groups:
         with st.expander(f"{g} ({len(fs)})", expanded=True):
             st.caption(desc)
@@ -1749,6 +1762,8 @@ def show_modeling_function() -> None:
     if data is None and not tenks and not ss.get("seg_sample"):
         st.markdown(MODEL_PURPOSE)
         documents_needed()
+        st.divider()
+        st.markdown(MODEL_STEPS)
         st.info("Upload your model on the left to see the suggestions, or the company's 10-Ks for the segment "
                 "analysis.")
         return
@@ -3896,26 +3911,51 @@ and the company's legal documents (the bond's indenture, its bank loan agreement
 report). It reads the rules the company agreed to with its lenders, then checks your numbers against those rules,
 year by year, in your normal case and your bad case.
 
-**What it finds**
+**What it finds, tab by tab**
 
-- **Earnings:** your adjusted EBITDA next to the company's own figure, and which add-backs you accept.
-- **Interest cover (FCCR):** how many times earnings, after capital spending, pay the interest bill.
-- **Covenant tests:** every limit the lenders set (such as maximum debt to earnings), whether the company passes
-  each year, and how far earnings could fall before it fails.
-- **What the bond lets the company do:** how much more debt, secured debt, dividends and buybacks it is allowed.
-- **New debt capacity:** how much more the company could borrow under its rules.
-- **Liquidity vs. maturities:** whether cash and the credit line cover the debt coming due each year.
-- **Free cash flow:** the cash left each year, how much goes back to shareholders (and whether the rules allow
-  it) and how much pays down debt.
-- **Refinancing:** what replacing the next large maturity would cost at today's rates.
-- **Altman Z-score:** a standard early warning of financial distress.
-- **Recovery:** how much bondholders would get back if the company defaulted (S&P's method).
-- **Fair price and expected loss:** what the bond is worth to you, and its yield after expected losses.
-- **Covenants by category:** a scorecard, then every covenant sorted into the categories of the Simpson Thacher
-  covenant handbook, compared with the typical terms, each with its page and a quote from the document.
+*Home*
+- **Terms and sources:** every term read from the documents, each with its page and a quote, and whether the
+  quote was found on that page.
+- **Review:** only the terms where you need to decide something, such as a value that is missing or that the
+  documents and the saved terms disagree on.
+- **Alerts:** errors in your model and anything that changes how far the results can be trusted.
 
-Each result has a "how" box with the inputs, the math and the source. You can turn the results into slides with
-commentary, an Excel file, or a web page to share."""
+*EBITDA and covenants*
+- **EBITDA:** your adjusted EBITDA next to the company's own figure, and which add-backs you accept.
+- **Covenants, by category:** a scorecard, then every covenant sorted into the categories of the Simpson Thacher
+  covenant handbook and compared with the typical terms, each with its page and quote. Inside the categories:
+  - **FCCR (fixed charge coverage):** how many times earnings cover the interest bill (yours after capital
+    spending), and the bond's ratio test for new debt.
+  - **What the bond lets the company do:** whether it is allowed to add secured debt or pay cash out to
+    shareholders.
+  - **Covenant tests:** the banks' limits (such as maximum debt to earnings), whether the company passes each
+    year, and how far earnings could fall before it fails.
+
+*Cash flow, debt capacity and liquidity*
+- **Free cash flow:** the cash left each year after capital spending and interest, and how much goes to
+  shareholders and how much pays down debt.
+- **New debt capacity** (estimate): how much more the company could borrow under the bond's rules.
+- **Liquidity vs. maturities:** whether cash and the revolver cover the debt coming due each year.
+- **Debt instruments:** every loan and bond, with its size, rate, issue date and maturity.
+
+*Loss, recovery and value*
+- **Refinancing** (estimate): what replacing the next large maturity would cost: your Bloomberg yield to worst if
+  you type it in, otherwise the newest loan rate plus a fixed-rate premium, with market yields as checks.
+- **Altman Z-score:** a standard early warning of financial distress, with the S&P rating whose median score is
+  closest.
+- **Recovery** (S&P method, estimate): how much bondholders would get back if the company defaulted.
+- **Expected loss and market-implied default** (estimate): the loss to expect, and the chance of default the
+  bond's spread is paying for.
+- **Fair price** (estimate): what the bond is worth at the spread you think is fair, against today's price.
+
+*Defaults*
+- **Why companies defaulted:** how often US companies at each S&P rating have defaulted, and why companies in
+  this industry did.
+
+*Slides and downloads*
+- The results as an Excel file or a web page to share, and slides in CREDIT's format with commentary.
+
+Each result has a "how" box with the inputs, the math and the source."""
 
 START_STEPS = """**Follow the steps on the left-hand side:**
 
