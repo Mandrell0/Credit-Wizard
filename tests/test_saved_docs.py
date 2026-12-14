@@ -131,3 +131,27 @@ def test_github_errors_say_why_the_token_stopped_working(monkeypatch):
         answer(code, **headers)
         with pytest.raises(sd.SaveError, match=says):
             store.listing()
+
+
+def test_a_storage_failure_never_stops_the_app(monkeypatch):
+    """After an update, a store made before it raises the old SaveError class, which `except S.SaveError` wouldn't
+    catch: any failure must still show as a message in the box, not as a crash."""
+    class SaveError(Exception):                    # a different class with the same name
+        pass
+
+    class Broken:
+        where = "in the team's private GitHub folder"
+
+        def listing(self):
+            raise SaveError("GitHub could not open the repository owner/repo.")
+
+    monkeypatch.setattr(S, "store", lambda folder: Broken())
+    monkeypatch.setattr(S, "store_key", lambda folder: "broken-store-for-this-test")
+    import streamlit as st
+    st.cache_data.clear()
+    st.cache_resource.clear()
+    at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=240)
+    at.session_state["function"] = "Analyze and improve the model"
+    at.run()
+    assert not at.exception, at.exception
+    assert any("could not open the repository" in str(w.value) for w in at.warning)

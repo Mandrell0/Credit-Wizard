@@ -2019,6 +2019,11 @@ def _store_for(key: str, engine_version: str):
     return saved_docs.store(SAVED_DIR)
 
 
+# Saved companies live outside the app (GitHub), so any failure there shows a message and never stops the app.
+# Catching saved_docs.SaveError alone wasn't enough: after an update, a store made before it raises the OLD
+# SaveError class, which the new `except saved_docs.SaveError` doesn't recognise.
+
+
 def saved_store():
     """Read the settings on every run, so secrets added while the app runs are used straight away. A new engine
     (after a push) gets a new store: an old one would raise errors of the old engine's classes, which the
@@ -2039,7 +2044,7 @@ def _saved_file(company: str, kind: str, name: str, version: int, key: str) -> b
 def saved_listing() -> dict:
     try:
         return _saved_listing(ss.get("saved_version", 0), saved_docs.store_key(SAVED_DIR))
-    except saved_docs.SaveError as e:
+    except Exception as e:                # noqa: BLE001  (see saved_store)
         st.warning(f"Saved companies are not available right now: {e}")
         return {}
 
@@ -2057,7 +2062,7 @@ def saved(kind: str) -> list:
         kind, names = other, kinds[other]
     try:
         return [saved_docs.SavedFile(n, _saved_file(c, kind, n, ss.get("saved_version", 0), saved_docs.store_key(SAVED_DIR))) for n in names]
-    except saved_docs.SaveError as e:
+    except Exception as e:                # noqa: BLE001  (see saved_store)
         st.warning(f"Could not load the saved documents: {e}")
         return []
 
@@ -2083,7 +2088,7 @@ def _restore_readings(company: str, kinds: dict) -> None:
             continue
         try:
             data = _saved_file(company, saved_docs.READINGS, name, ss.get("saved_version", 0), saved_docs.store_key(SAVED_DIR))
-        except saved_docs.SaveError:
+        except Exception:                     # noqa: BLE001  (see saved_store)
             return
         folder.mkdir(parents=True, exist_ok=True)
         (folder / file).write_bytes(data)
@@ -2099,7 +2104,7 @@ def _sync_readings(company: str, kinds: dict) -> None:
     try:
         saved_store().save(company, new)
         ss["saved_version"] = ss.get("saved_version", 0) + 1
-    except saved_docs.SaveError:
+    except Exception:                     # noqa: BLE001  (see saved_store)
         pass                                 # tried again on the next run
 
 
@@ -2124,7 +2129,7 @@ def save_uploads() -> None:
     try:
         with st.spinner("Saving..."):
             saved_store().save(company, items)
-    except saved_docs.SaveError as e:
+    except Exception as e:                # noqa: BLE001  (see saved_store)
         ss["save_msg"] = ("error", f"Not saved: {e}")
         return
     ss["saved_version"] = ss.get("saved_version", 0) + 1
