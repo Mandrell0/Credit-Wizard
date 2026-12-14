@@ -177,7 +177,8 @@ def test_dividends_table_and_zscore():
     z = find_table(at, "Base case")
     assert row_cells(z, "Base case")[3] == "4.79"                    # LTM Z" score
     assert "BB+" in z
-    assert len(at.get("vega_lite_chart")) == 1                   # Z-score chart hidden until asked for
+    assert len(at.get("vega_lite_chart")) == 2                   # Z-score chart hidden until asked for (the
+                                                                  # other one is the debt maturity chart)
     at.toggle(key="graph_zscore").set_value(True).run()
     assert len(at.get("vega_lite_chart")) >= 2
 
@@ -290,7 +291,8 @@ def test_no_documents_tab_and_the_sidebar_steps():
     assert any(e.label.startswith("Change the debt table") for e in at.expander)
     assert any(e.label.startswith("Change the recovery assumptions") for e in at.expander)
     heads = [h.value for h in at.sidebar.header]
-    assert heads == ["1. Your models", "2. Company documents", "3. Read them with your AI chat (free)"]   # one company:
+    assert heads == ["Saved companies", "1. Your models", "2. Company documents",
+                     "3. Read them with your AI chat (free)"]   # one company:
     assert not [s for s in at.selectbox if s.key == "company_choice"]                            # no picker
     assert any(e.label == "Save or load terms (.json)" for e in at.sidebar.expander)
     assert any("Terms and sources" in e.label for e in at.expander)
@@ -817,7 +819,7 @@ def test_nothing_loaded_shows_the_steps_and_no_company():
     assert not at.sidebar.checkbox(key="use_samples").value                 # XPO is not ticked at the start
     text = " ".join(m.value for m in at.markdown)
     assert "Follow the steps on the left-hand side" in text and "Read them with your AI chat (free)" in text
-    assert "What this app is for" in text and "What it finds" in text
+    assert "Function's Purpose:" in text and "What it finds" in text
     assert "XPO, Inc." not in text and "7.125%" not in text                  # no bond is named
     assert not [s for s in at.selectbox if s.label == "Bond we're analyzing"]
     at.sidebar.checkbox(key="use_samples").check().run()                     # ticking XPO brings the results
@@ -848,7 +850,7 @@ def test_home_tab_holds_what_was_above_the_ebitda_add_backs():
     home_text = " ".join(str(m.value) for m in home.markdown)
     cov_text = " ".join(str(m.value) for m in cov.markdown)
     assert any("Terms and sources" in e.label for e in home.expander)          # documents and quotes
-    assert "Breaks the limit" in home_text                                      # the colour legend
+    assert "Breaks the limit" not in home_text                                  # no colour key on Home
     assert not home.get("download_button")                                     # downloads are with the slides
     assert any(b.label.startswith("Download the results") for b in at.tabs[-1].get("download_button"))
     assert "Breaks the limit" not in cov_text and not any("Terms and sources" in e.label for e in cov.expander)
@@ -903,7 +905,7 @@ def test_the_income_statement_and_balance_sheet_calls_use_the_xpo_sample():
     assert "href='#tab-Cost-build'" in html_
     assert any("a.tablink" in str(e.proto) for e in at.get("iframe"))
     assert "What the company pays other carriers" in html_                    # hovering over a line's name
-    assert "49 income statement and balance sheet lines read" in " ".join(str(c.value) for c in at.caption)
+    assert "lines read" not in " ".join(str(c.value) for c in at.caption)     # no reading lines when all is found
 
 
 def test_the_segment_analysis_builds_xpo_revenue_and_takes_edits():
@@ -1051,3 +1053,17 @@ def test_build_tabs_download_excel():
     assert "Download the revenue and cost builds (Excel)" in labels
     words = " ".join(str(c.value) for c in at.tabs[3].caption)
     assert "The downside case with your changes" in words
+
+
+def test_debt_capacity_explains_each_line_and_shows_the_maturity_chart():
+    at = run_app()
+    assert not at.exception, at.exception
+    html_ = " ".join(str(m.value) for m in at.markdown)
+    how = next(e for e in at.expander if e.label == "How each line is worked out")
+    text = " ".join(str(m.value) for m in how.markdown)
+    for line in ("(1) Ratio debt", "(2) Bank-loan basket left", "(3) General debt basket left",
+                 "Total new debt capacity", "of which can be secured", "secured room the banks allow"):
+        assert line in text                                                   # every line of the table
+    assert text.count("Formula:") == 6 and "LTM:" in text                    # its formula, one year worked
+    assert "Debt maturities and revolver" in html_                            # the maturity chart's heading
+    assert any("Finance leases" in str(m.value) for m in at.markdown)         # undated debt listed under it

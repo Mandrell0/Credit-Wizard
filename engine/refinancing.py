@@ -82,17 +82,14 @@ def rate_options(cap: CapitalStructure, rates, today: dt.date, target: Optional[
         low, latest = est
         rate = min(target.rate, low + premium) if target.rate_type == "fixed" else low
         name = latest.name if latest else "The maturing debt"
-        why = ("the company's most recent secured borrowing, so today's pricing" if latest else
-               "no newer loan is marked in the debt table, so the maturing debt's own rate")
+        why = "its newest secured loan" if latest else "no newer loan, so the maturing debt's own rate"
         out.append(RateOption("loan", "Newest loan rate + a fixed-rate premium", rate,
-                              f"{name} {pct(low, 2)} today ({why}) + {premium * 10000:.0f}bp to turn a floating "
-                              "rate into a fixed-rate bond, capped at today's coupon.",
+                              f"{name} {pct(low, 2)} ({why}) + {premium * 10000:.0f}bp for a fixed-rate bond, "
+                              "capped at today's coupon.",
                               f"Debt table ({name})", f"{name} {pct(low, 2)} + {premium * 10000:.0f}bp"))
     term = DEFAULT_TERM
     if target is not None and target.issue_date and target.maturity_date:
         term = max(1, round(_years(target.issue_date, target.maturity_date)))
-    term_how = (f"{term}-year term, like the maturing debt's original term" if target is not None and target.issue_date
-                else f"{term}-year term (the maturing debt's issue date is not in the debt table)")
     bonds = [i for i in cap.instruments if i.rate_type == "fixed" and i.rate and i.issue_date and i.maturity_date
              and not i.is_revolver and i.issue_date < i.maturity_date]
     if target is not None and target.secured is not None:
@@ -111,13 +108,12 @@ def rate_options(cap: CapitalStructure, rates, today: dt.date, target: Optional[
     now = rates.treasury_yield(today, term) if rates else None
     if spreads and now:
         spread = sum(w * x for w, x in spreads) / sum(w for w, _ in spreads)
-        how = (f"Today's {term}-year Treasury {pct(now[0], 2)} ({now[1]}) + the company's spread at issue "
-               f"{spread * 10000:.0f}bp ({'; '.join(used)}{'; averaged by amount' if len(used) > 1 else ''}). "
-               f"{term_how[0].upper() + term_how[1:]}.")
+        how = (f"Today's {term}-year Treasury {pct(now[0], 2)} + the company's spread at issue "
+               f"{spread * 10000:.0f}bp ({'; '.join(used)}{'; averaged by amount' if len(used) > 1 else ''}).")
         if mixed:
             how += (f" No {'secured' if target.secured else 'unsecured'} bond has an issue date, so the spread comes "
                     "from bonds ranking differently from the maturing debt.")
-        how += " Spreads at issue are as old as the bonds, so this is a check, not the rate."
+        how += " A check only: the spread is as old as the bond."
         out.append(RateOption("spread", "Check: spread at issue on today's Treasury", now[0] + spread, how,
                               f"US Treasury yield curve, {now[1]}",
                               f"{term}-year Treasury {pct(now[0], 2)} + spread at issue {spread * 10000:.0f}bp",

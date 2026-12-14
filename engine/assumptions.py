@@ -29,7 +29,7 @@ IN_LINE = ("In line with guidance", "The model agrees with what management has s
 NO_GUIDANCE = ("No guidance", "Management gives no number for these, so they are compared with the company's own "
                               "past years instead.")
 CANT = ("Could not check", "Guidance the model has no row for, or that covers one quarter only.")
-GROUPS = (OPTIMISTIC, CAUTIOUS, IN_LINE, NO_GUIDANCE, CANT)
+GROUPS = (OPTIMISTIC, CAUTIOUS, NO_GUIDANCE, CANT, IN_LINE)
 
 # for a lender, less capex and less interest mean more cash: so lower is the "optimistic" side
 CREDIT_SIDE = {"capex": -1, "capex_pct_revenue": -1}
@@ -51,10 +51,11 @@ class Verdict:
     model: str               # the model's number, e.g. "6.0%"
     guidance: str            # e.g. "6% to 8%"
     source: str              # document, page and quote (for the hover)
-    what: str                # how the model's number was worked out, and what it means
+    what: str                # what the check found, in one short sentence
     fix: str                 # the suggestion (the model is not changed)
     sheet: str = ""
     cells: str = ""
+    how: str = ""            # how the model's number was worked out (for the hover)
 
 
 @dataclass
@@ -420,11 +421,12 @@ def check(source, guides: list, history: S.History, comparison: C.Comparison, re
             if len(sides) > 1:
                 out.append(Verdict(
                     CANT[0], name, f"{x:.1f}% to {hi_x:.1f}%" if hi_x else f"{x:.1f}%", g.range_text(), _source(g),
-                    f"The model has capex for the whole company only. {g.segment}'s own capex would be between "
-                    f"{x:.1f}% of revenue (if it spends like the rest of the company) and "
-                    f"{hi_x:.1f}% (if all the capex were {g.segment}'s), so the guidance cannot be checked: {how.rstrip('.')}.",
+                    f"The model has capex for the whole company only, so {g.segment}'s own capex (between "
+                    f"{x:.1f}% and {hi_x:.1f}% of revenue) cannot be checked.",
                     f"Optional: split capex by segment (the 10-K's segment note gives it) if {g.segment}'s spending "
-                    "matters to the credit story.", where.split(";")[0]))
+                    "matters to the credit story.", where.split(";")[0],
+                    how=f"Between {x:.1f}% of revenue (if {g.segment} spends like the rest of the company) and "
+                        f"{hi_x:.1f}% (if all the capex were {g.segment}'s): {how.rstrip('.')}."))
                 continue
         if x is None:
             out.append(Verdict(CANT[0], name, "—", g.range_text(), _source(g), f"Not checked: {how}.",
@@ -445,8 +447,11 @@ def check(source, guides: list, history: S.History, comparison: C.Comparison, re
                    if optimistic else
                    "More cautious than management. That is fine for a credit fund (it leaves a cushion); say next "
                    "to the row that it is on purpose, so a reader does not take it for a mistake.")
-        what = f"The model has {model_txt}: {how.rstrip('.')}."
-        out.append(Verdict(grp, name, model_txt, g.range_text(), _source(g), what, fix, where.split(";")[0]))
+        rng = g.range_text()
+        what = (f"In line with management's {rng}: the model has {model_txt}.{note}" if side == "in" else
+                f"Outside management's {rng}: the model has {model_txt}.")
+        out.append(Verdict(grp, name, model_txt, rng, _source(g), what, fix, where.split(";")[0],
+                           how=how[0].upper() + how[1:] if how else ""))
     out += _without_guidance(m, covered, comments, review_findings)
     order = {g: i for i, (g, _) in enumerate(GROUPS)}
     out.sort(key=lambda v: order[v.group])
@@ -510,13 +515,13 @@ def _without_guidance(m: _Model, covered: set, comments: list, review_findings) 
                 out.append(Verdict(
                     NO_GUIDANCE[0], f"{name}: revenue growth ({m.last}-{proj[-1]})", f"{ahead:.1f}% a year",
                     "None given",
-                    "", f"Projected at {ahead:.1f}% a year, against {past:.1f}% a year in {hist_years[0]}-"
-                        f"{hist_years[-1]} ({rev.how}). Management gives no number for this.",
+                    "", f"Projected at {ahead:.1f}% a year; {past:.1f}% a year in {hist_years[0]}-"
+                        f"{hist_years[-1]}.",
                     ("Close to the company's own past growth. Say where the number comes from (e.g. industry "
                      "volumes, pricing) next to the row." if inside else
                      "Well away from the company's own past growth and nothing from management to lean on: explain "
                      "why (next to the row or in Projection Explanations), or bring it closer."),
-                    rev.where[0] if rev.where else ""))
+                    rev.where[0] if rev.where else "", how=f"Revenue: {rev.how}."))
         eb = m.ebitda(seg)
         if ("margin", S._key(seg)) not in covered and eb is not None:
             marg = {y: eb.values[y] / rev.values[y] for y in eb.values if rev.values.get(y)}
@@ -533,14 +538,14 @@ def _without_guidance(m: _Model, covered: set, comments: list, review_findings) 
                     grp, f"{name}: adjusted EBITDA margin ({m.last + 1}-{max(marg)})",
                     f"{min(ahead) * 100:.1f}% to {max(ahead) * 100:.1f}%",
                     _comment_words(c) if support else "None given", _source(c) if support else "",
-                    f"Projected at {min(ahead) * 100:.1f}% to {max(ahead) * 100:.1f}%, against "
-                    f"{_range_words(hist)} (EBITDA {eb.how}).",
+                    f"Projected at {min(ahead) * 100:.1f}% to {max(ahead) * 100:.1f}%; "
+                    f"{_range_words(hist)}.",
                     ("Outside the past range, but management's comments point the same way: cite them next to the "
                      "row." if support else
                      "Within the company's past range. Say where the margin comes from next to the row." if inside
                      else "Outside the company's past range and nothing from management to lean on: explain why, or "
                           "bring it back towards the past range."),
-                    eb.where[0] if eb.where else ""))
+                    eb.where[0] if eb.where else "", how=f"EBITDA: {eb.how}."))
     for f in review_findings:
         if f.group != R.LINE[0]:
             continue
@@ -555,7 +560,7 @@ def _without_guidance(m: _Model, covered: set, comments: list, review_findings) 
         out.append(Verdict(
             IN_LINE[0] if support else NO_GUIDANCE[0], f"{row_name} ('{f.sheet}' {f.cells})",
             mv.group(1) + "%" if mv else "", _comment_words(c) if support else "None given",
-            _source(c) if support else "", f.what + (" Management gives no number for this." if not support else ""),
+            _source(c) if support else "", f.what,
             ("Outside the past range, but management's comments point the same way: cite them next to the row."
              if support else
              "Outside the company's past range and nothing from management to lean on: explain why next to the row, "

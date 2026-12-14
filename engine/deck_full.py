@@ -108,6 +108,7 @@ PLACE = [
     ("New debt capacity", {"1": "capital_structure", "2": "capital_structure"}, "after"),
     ("Liquidity", {"1": "liquidity", "2": "liquidity"}, "replace"),
     ("Refinancing", {"1": "liquidity", "2": "liquidity"}, "replace"),
+    ("Debt maturities", {"1": "liquidity", "2": "liquidity"}, "replace"),
     ("Altman", {"1": "expected_loss", "2": "expected_loss"}, "after"),
     ("Recovery", {"1": "expected_loss", "2": "expected_loss"}, "after"),
     ("Revenue Build: All Segments", {"1": "segments", "2": "segment_revenue"}, "replace"),

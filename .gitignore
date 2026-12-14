@@ -9,6 +9,7 @@ desktop.ini
 document_cache/
 extraction_cache/
 segment_cache/
+saved_companies/
 model_row_choices.json
 bond_choices.json
 

@@ -238,3 +238,28 @@ def test_a_reply_with_several_answers_or_extra_text_still_reads():
     assert "holds 2 answers" in e.value.problems[0] and "copy button" in e.value.problems[0]
     assert "next" in S.NEXT_MESSAGE and "one at a time" in S.PASTE_MESSAGE
     assert "that file" in e.value.message                         # the fix-up message never restarts the chat
+
+
+def test_segment_sentences_are_kept_only_when_their_quote_is_on_the_page():
+    good = {**answer(GOOD), "segment_descriptions": [
+        {"segment": "Trucks", "description": "Moves freight by truck.", "page": 2, "quote": "Trucks $ 600"},
+        {"segment": "Boats", "description": "Made up.", "page": 2, "quote": "a sentence that is not there"}]}
+    rd = S.check_reading(good, doc())
+    assert rd.descriptions == {"Trucks": "Moves freight by truck."}
+    assert S.combine([rd]).descriptions == {"Trucks": "Moves freight by truck."}
+    assert S.check_reading(answer(GOOD), doc()).descriptions == {}                 # older readings: none
+
+
+def test_every_build_line_says_what_it_is():
+    from engine import line_help as L
+    seg = "North American LTL"
+    assert "price charged per 100 pounds" in L.explain_build(
+        "Gross revenue per hundredweight, excluding fuel surcharges", seg)          # not the fuel surcharge text
+    assert "weight of freight" in L.explain_build("Pounds per day (thousands)", seg)
+    assert "diesel" in L.explain_build("Fuel surcharge revenue", seg)
+    assert L.explain_build(f"{seg} revenue", seg).startswith("All the money the North American LTL segment")
+    assert L.explain_build("Purchased transportation, % of revenue", seg).startswith(
+        "The share of North American LTL's revenue spent on purchased transportation.")
+    assert "pension plans" in L.explain_build("Pension (income) expense", seg)    # the cost, not the liability
+    assert "efficiency" in L.explain_build("Adjusted operating ratio", seg)
+    assert L.explain_build("Stores", "Retail", "stores")                          # never empty

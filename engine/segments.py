@@ -51,6 +51,10 @@ Reply with ONE JSON object for this file, in its own code block:
   "units": "the units of the dollar amounts, e.g. millions of US dollars",
   "years": [2025, 2024, 2023],
   "segments": ["the reportable segments, in the company's words"],
+  "segment_descriptions": [
+    {"segment": "a segment name from the list, or "Corporate"",
+     "description": "one plain sentence, in your own words, on what the segment does (what it sells, to whom, where)",
+     "page": 86, "quote": "the company's sentence describing the segment, copied exactly"}],
   "items": [
     {"segment": "a segment name from the list, or "Corporate", or "Total" for the company as a whole",
      "item": "the line's name in the company's words, e.g. Revenue, Purchased transportation, Shipments per day",
@@ -92,6 +96,9 @@ Rules:
   the same item, with a source for each block.
 - Do not work anything out yourself (no sums, no percentages): only numbers printed in the pages.
 - Do not use numbers from pages that are not in this file.
+- segment_descriptions: one for each segment and for Corporate, from the segment note, which usually says what each
+  segment does. Write the description for a student new to the company; the quote is the company's own sentence.
+  Leave the list empty if these pages do not describe the segments.
 """
 
 PASTE_MESSAGE = ("I have attached one or more files. Each file starts with instructions for you. Answer the files one "
@@ -265,6 +272,7 @@ class Reading:
     items: list
     not_found: list = field(default_factory=list)
     problems: list = field(default_factory=list)
+    descriptions: dict = field(default_factory=dict)    # {segment: one sentence on what it does}, quotes checked
 
     @property
     def unverified(self) -> list:
@@ -346,7 +354,23 @@ def check_reading(answer: dict, doc) -> Reading:
         years = sorted({y for i in items for y in i.values}, reverse=True)
     return Reading(doc.name, str(answer.get("company") or ""), str(answer.get("units") or ""), years,
                    [str(s) for s in answer.get("segments") or []], items,
-                   [str(x) for x in answer.get("not_found") or []])
+                   [str(x) for x in answer.get("not_found") or []], descriptions=_descriptions(answer, doc))
+
+
+def _descriptions(answer: dict, doc) -> dict:
+    """{segment: sentence}: only those whose quote is found in the 10-K (the sentence itself is the AI's words)."""
+    out = {}
+    for raw in answer.get("segment_descriptions") or []:
+        if not isinstance(raw, dict):
+            continue
+        seg, text, quote = (str(raw.get(k) or "").strip() for k in ("segment", "description", "quote"))
+        try:
+            page = int(raw.get("page"))
+        except (TypeError, ValueError):
+            page = None
+        if seg and text and quote and D.check_citation(quote, page, doc)[0] in (D.FOUND, D.OTHER_PAGE):
+            out.setdefault(seg, text)
+    return out
 
 
 # ------------------------------------------------------------------------------------------------ combining
@@ -375,6 +399,7 @@ class History:
     problems: list = field(default_factory=list)     # add-up and shared-year checks, in plain English
     checks: list = field(default_factory=list)       # the checks that passed, for the note under the table
     unverified: list = field(default_factory=list)   # items left out because their quote or number failed
+    descriptions: dict = field(default_factory=dict) # {segment: what it does}, newest 10-K first
 
     def line(self, segment: str, item: str) -> Optional[Line]:
         return next((x for x in self.lines if _key(x.segment) == _key(segment) and _key(x.item) == _key(item)),
@@ -420,6 +445,10 @@ def combine(readings: list) -> History:
     hist = History(next((r.company for r in readings if r.company), ""), next((r.units for r in readings
                                                                                if r.units), ""),
                    years, segs, lines, problems, checks, unverified)
+    for rd in readings:                               # newest first
+        for seg, text in rd.descriptions.items():
+            if _key(seg) not in {_key(k) for k in hist.descriptions}:
+                hist.descriptions[seg] = text
     _add_up(hist)
     shared = sorted(set.intersection(*[set(r.years) for r in readings])) if len(readings) > 1 else []
     if shared and not problems:

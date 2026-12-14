@@ -136,9 +136,10 @@ def test_every_xpo_projection_gets_a_verdict(xpo):
     assert rev.group == A.IN_LINE[0] and rev.model == "6.0%" and "low end" in rev.fix
     ebitda = _find(vs, "Adjusted EBITDA growth (2021-2027 CAGR)")
     assert ebitda.group == A.CAUTIOUS[0] and ebitda.model == "10.8%"            # just under 11% to 13%
-    assert "revenue less the model's cost rows" in ebitda.what                  # worked out, and says how
+    assert "revenue less the model's cost rows" in ebitda.how                   # worked out, and says how (hover)
+    assert len(ebitda.what) < 90 and "cost rows" not in ebitda.what            # the finding itself stays short
     orr = _find(vs, "Operating ratio improvement (2026 vs 2025)")
-    assert orr.group == A.CAUTIOUS[0] and orr.model == "200 bps" and "84.3% in 2025 to 82.2% in 2026" in orr.what
+    assert orr.group == A.CAUTIOUS[0] and orr.model == "200 bps" and "84.3% in 2025 to 82.2% in 2026" in orr.how
     assert _find(vs, "Operating ratio (long term)").group == A.CAUTIOUS[0]
     for name, model in (("Capital expenditures (2026)", "$550m"), ("Interest expense (2026)", "$210m"),
                         ("Tax rate (2026)", "23.5%"), ("Free cash flow (2026)", "$732m")):

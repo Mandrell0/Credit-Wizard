@@ -1,0 +1,203 @@
+"""Saved companies: each company's uploaded documents, and the app's readings of them, kept so anyone using the
+app can reload them from a drop-down instead of uploading (and reading) them again.
+
+Where they are kept:
+- a private GitHub repository, when SAVED_DOCS_REPO ("owner/name") and SAVED_DOCS_TOKEN are set (the Streamlit
+  secrets on the live app, or .env): lasts through restarts and updates;
+- otherwise a folder next to the app (saved_companies/), for use on one computer.
+
+Layout: <company>/<kind>/<file name>; the readings sit in <company>/readings/. The token is never shown or logged.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import re
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional
+
+KINDS = {"bond_models": "Models (bond function)", "bond_documents": "Indenture, credit agreements and 10-Q",
+         "model": "Model (model function)", "tenks": "10-Ks", "guidance": "Guidance documents"}
+READINGS = "readings"
+ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
+
+
+class SaveError(Exception):
+    pass
+
+
+@dataclass
+class SavedFile:
+    """A saved document that behaves like an uploaded file (name, getvalue)."""
+    name: str
+    data: bytes
+
+    def getvalue(self) -> bytes:
+        return self.data
+
+    def read(self) -> bytes:
+        return self.data
+
+    @property
+    def size(self) -> int:
+        return len(self.data)
+
+
+def folder_name(company: str) -> str:
+    """A safe folder name for a company ("XPO, Inc." stays readable)."""
+    name = re.sub(r"[^\w .,&'()-]", "_", (company or "").strip()).strip(" .")
+    return name[:80]
+
+
+def _setting(name: str) -> str:
+    v = os.environ.get(name, "").strip()
+    if v:
+        return v
+    try:
+        import streamlit as st
+        v = str(st.secrets.get(name, "")).strip()
+        if v:
+            return v
+    except Exception:
+        pass
+    try:
+        for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
+            k, _, val = line.partition("=")
+            if k.strip() == name:
+                return val.strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return ""
+
+
+# ------------------------------------------------------------------------------------------------ on this computer
+
+class LocalStore:
+    where = "on this computer"
+
+    def __init__(self, folder: Path):
+        self.folder = Path(folder)
+
+    def listing(self) -> dict:
+        """{company: {kind: [file names]}}."""
+        out = {}
+        if not self.folder.exists():
+            return out
+        for c in sorted(p for p in self.folder.iterdir() if p.is_dir()):
+            kinds = {k.name: sorted(f.name for f in k.iterdir() if f.is_file()) for k in c.iterdir() if k.is_dir()}
+            if any(v for k, v in kinds.items() if k != READINGS):
+                out[c.name] = kinds
+        return out
+
+    def read(self, company: str, kind: str, name: str) -> bytes:
+        return (self.folder / company / kind / name).read_bytes()
+
+    def save(self, company: str, items: list) -> None:
+        """items: [(kind, file name, bytes)]."""
+        for kind, name, data in items:
+            p = self.folder / company / kind / name
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(data)
+
+
+# ------------------------------------------------------------------------------------------------ private GitHub
+
+class GitHubStore:
+    where = "in the team's private GitHub folder"
+    API = "https://api.github.com"
+
+    def __init__(self, repo: str, token: str, branch: str = ""):
+        self.repo, self._token, self.branch = repo.strip().strip("/"), token, branch
+
+    def _call(self, method: str, path: str, body: Optional[dict] = None, raw: bool = False):
+        req = urllib.request.Request(
+            f"{self.API}/repos/{self.repo}/{path}", method=method,
+            data=json.dumps(body).encode("utf-8") if body is not None else None,
+            headers={"Authorization": f"Bearer {self._token}", "User-Agent": "CreditWizard",
+                     "Accept": "application/vnd.github.raw" if raw else "application/vnd.github+json",
+                     "X-GitHub-Api-Version": "2022-11-28", "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                data = r.read()
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):
+                raise SaveError("GitHub refused the token: check SAVED_DOCS_TOKEN (it needs read and write access "
+                                "to the repository's contents).") from None
+            if e.code == 404:
+                raise SaveError(f"GitHub could not find the repository {self.repo}: check SAVED_DOCS_REPO.") from None
+            if e.code == 409:
+                raise SaveError(f"The repository {self.repo} is empty: add a README file to it on GitHub "
+                                "once, then try again.") from None
+            raise SaveError(f"GitHub answered {e.code}.") from None
+        except urllib.error.URLError:
+            raise SaveError("Could not reach GitHub.") from None
+        return data if raw else (json.loads(data) if data else {})
+
+    def _branch(self) -> str:
+        if not self.branch:
+            self.branch = self._call("GET", "")["default_branch"]
+        return self.branch
+
+    def listing(self) -> dict:
+        tree = self._call("GET", f"git/trees/{self._branch()}?recursive=1").get("tree", [])
+        out = {}
+        for e in tree:
+            parts = e["path"].split("/")
+            if e["type"] != "blob" or len(parts) != 3:
+                continue
+            c, kind, name = parts
+            out.setdefault(c, {}).setdefault(kind, []).append(name)
+        return {c: k for c, k in sorted(out.items()) if any(v for kk, v in k.items() if kk != READINGS)}
+
+    def read(self, company: str, kind: str, name: str) -> bytes:
+        path = "/".join(urllib.parse.quote(x) for x in (company, kind, name))
+        return self._call("GET", f"contents/{path}?ref={self._branch()}", raw=True)
+
+    def save(self, company: str, items: list) -> None:
+        """Every file in one commit (git blobs and a tree: files up to 100MB)."""
+        if not items:
+            return
+        b = self._branch()
+        head = self._call("GET", f"git/ref/heads/{b}")["object"]["sha"]
+        base = self._call("GET", f"git/commits/{head}")["tree"]["sha"]
+        entries = []
+        for kind, name, data in items:
+            blob = self._call("POST", "git/blobs", {"content": base64.b64encode(data).decode("ascii"),
+                                                    "encoding": "base64"})["sha"]
+            entries.append({"path": f"{company}/{kind}/{name}", "mode": "100644", "type": "blob", "sha": blob})
+        tree = self._call("POST", "git/trees", {"base_tree": base, "tree": entries})["sha"]
+        commit = self._call("POST", "git/commits", {"message": f"Saved documents: {company}", "tree": tree,
+                                                    "parents": [head]})["sha"]
+        self._call("PATCH", f"git/refs/heads/{b}", {"sha": commit})
+
+
+def store(local_folder: Path):
+    """The GitHub store when its two settings are there, else the folder on this computer. CREDIT_SAVED_DIR (tests)
+    always uses a folder."""
+    if os.environ.get("CREDIT_SAVED_DIR"):
+        return LocalStore(Path(os.environ["CREDIT_SAVED_DIR"]))
+    repo, token = _setting("SAVED_DOCS_REPO"), _setting("SAVED_DOCS_TOKEN")
+    if repo and token:
+        return GitHubStore(repo, token)
+    return LocalStore(local_folder)
+
+
+def readings_for(data_list: list, folders: list) -> list:
+    """(file name, bytes) of every saved reading of these documents (named after each document's fingerprint)."""
+    from .documents import fingerprint
+    fps = {fingerprint(d)[:16] for d in data_list}
+    out = []
+    for folder in folders:
+        folder = Path(folder)
+        if not folder.exists():
+            continue
+        for f in folder.glob("*.json"):
+            if any(fp in f.name for fp in fps):
+                out.append((f.name, f.read_bytes()))
+    return out

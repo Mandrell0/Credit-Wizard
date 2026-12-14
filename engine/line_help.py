@@ -144,3 +144,77 @@ def explain(name: str, role: str = "") -> str:
         if re.search(pat, name, re.I):
             return text
     return BY_ROLE.get(role, "")
+
+
+# ------------------------------------------------------------ the Revenue build and Cost build lines
+# What each line of the builds is, in plain English (shown when hovering over its name, before how it is
+# projected). {seg} is the segment's name.
+
+BUILD = [
+    (r"^total revenue$", "The company's revenue from all its segments together."),
+    (r"^base case total revenue$", "Total revenue in the base case, to compare with the downside case."),
+    (r"^other \(the reported total less the segments\)", "The part of the company's reported revenue that is in "
+                                                           "no segment (for example sales between segments)."),
+    (r"^growth$", "How much {seg} revenue grew (or fell) compared with the year before."),
+    (r"^revenue before ", "What customers pay for the service itself, before the surcharge added on top."),
+    (r"per hundredweight", "The price charged per 100 pounds of freight (a hundredweight), before fuel surcharges: "
+                           "the main measure of pricing for a trucking company. Higher means better pricing."),
+    (r"fuel surcharge.*(share|%)|as a share of revenue before",
+     "Fuel surcharges as a share of the revenue before them: how much extra customers are billed for fuel. It "
+     "moves with diesel prices, not with how much the business does."),
+    (r"fuel surcharge", "The extra billed to customers to cover fuel. It rises and falls with diesel prices, not "
+                        "with how much freight is moved, so it says little about how the business is doing."),
+    (r"pounds per day|tons? per day|tonnage", "The weight of freight moved on an average working day: the main "
+                                              "measure of volume, which rises and falls with how busy customers "
+                                              "are."),
+    (r"shipments per day", "How many shipments are handled on an average working day: a measure of volume."),
+    (r"weight per shipment", "The average weight of one shipment. Heavier shipments bring more revenue each but "
+                             "can mean a lower price per pound."),
+    (r"working days", "The number of days the business ran in the year. Revenue = volume per day × days × price, "
+                      "so this turns the daily figures into a year."),
+    (r"^revenue: (.+)$", "Revenue from {1}: one part of {seg}'s revenue."),
+    (r"adjusted ebitda margin", "Adjusted EBITDA as a share of revenue: how much of each dollar of revenue is left "
+                                "as cash earnings before interest, tax and investment. Higher is better for us."),
+    (r"^adjusted ebitda$", "Earnings before interest, tax, depreciation and amortization, with the costs the company "
+                           "calls one-offs taken out: the earnings figure lenders use for leverage and covenants."),
+    (r"operating ratio", "Operating costs as a share of revenue: the standard measure of efficiency for a trucking "
+                         "company. Lower is better; 80% means 20 cents of profit on each dollar of revenue."),
+    (r"^total costs$", "All the costs above added together."),
+    (r"^other adjustments$", "What is left between revenue less the costs above and the company's own adjusted "
+                             "EBITDA: items it adds back or leaves out. It makes the build match the 10-K."),
+    (r"pension \(income\) expense|pension (income|expense)",
+     "The yearly cost (or income) of the company's pension plans: what the promised pensions cost this year, "
+     "less what the pension fund earned. It is accounting, not cash paid out by the business."),
+    (r"cost of (sales|goods sold|revenue)", "What it costs to make the products or deliver the services sold: "
+                                            "materials, labour and running costs tied to sales."),
+    (r"selling, general|^sg&a", "Overhead: sales and marketing, head office, management and administration. It "
+                                "does not move one for one with sales, so it is where cost cuts often come from."),
+    (r"depreciation and amortization", "The cost of trucks, buildings and other long-lived assets spread over the "
+                                       "years they are used. It is not cash this year, so EBITDA leaves it out."),
+]
+
+
+def explain_build(name: str, segment: str = "", unit: str = "") -> str:
+    """What a line of the Revenue build or Cost build is (one or two plain sentences)."""
+    seg = segment or "the segment"
+    n = name.strip()
+    m = re.match(r"^(.+?),\s*% of revenue$", n, re.I)
+    if m:
+        what = explain_build(m.group(1), segment, unit)
+        return f"The share of {seg}'s revenue spent on {m.group(1).lower()}. " + what
+    if segment and n.lower() == f"{segment} revenue".lower():
+        return f"All the money the {segment} segment brings in from customers in a year."
+    for pat, text in BUILD:
+        hit = re.search(pat, n, re.I)
+        if hit:
+            return text.replace("{seg}", seg).replace("{1}", (hit.group(1) or "") if hit.groups() else "")
+    text = explain(n)
+    if text:
+        return text
+    m = re.match(r"^(.+) revenue$", n, re.I)
+    if m and not segment:
+        return f"All the money the {m.group(1)} segment brings in from customers in a year."
+    if re.search(r"revenue", n, re.I):
+        return f"Part of {seg}'s revenue, as the company reports it."
+    return (f"A figure the company reports for {seg}" + (f" (in {unit})" if unit and unit not in ("%",) else "")
+            + ", used to build its revenue or costs.")

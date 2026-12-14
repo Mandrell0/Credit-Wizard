@@ -96,6 +96,8 @@ from engine import build_excel
 from engine import rates as rates_engine
 from engine import refinancing as refi_engine
 from engine import assumptions as assume
+from engine import maturities
+from engine import saved_docs
 from engine import slide_wishes as wishes
 from engine import slides as deck
 from engine import deck_cw
@@ -227,10 +229,19 @@ CSS = """
     align-items:center; justify-content:center; width:1.7rem; height:1.7rem; margin-right:.7rem; border-radius:50%;
     background:#F2C230; color:#5C1530; font-size:1rem; font-weight:700; vertical-align:.1rem}
 [role="tabpanel"] [data-testid="stHeading"] h3 a {color:#fff}
+/* a section's title bar runs the full width of its box, with the Sources box inside it on the right */
+div[class*="st-key-sechead_"] {background:#861F41; border-radius:6px; margin:.1rem 0 .35rem 0; padding-right:.6rem}
+div[class*="st-key-sechead_"] [data-testid="stHeading"] h3 {margin:0; background:none}
+div[class*="st-key-sechead_"] [data-testid="stColumn"]:last-child [data-testid="stVerticalBlock"] {align-items:flex-end}
+div[class*="st-key-sechead_"] [data-testid="stPopover"] button {background:#F2C230; color:#3D0E21;
+    border:1px solid #F2C230; font-weight:600}
+div[class*="st-key-sechead_"] [data-testid="stPopover"] button:hover {background:#FFD95A; border-color:#FFD95A;
+    color:#3D0E21}
+div[class*="st-key-sechead_"] [data-testid="stPopover"] button p {color:#3D0E21}
 /* One look (maroon for structure and buttons, gold for accents and things to do) */
 [data-testid="stHeading"] h1 {border-bottom:3px solid #F2C230; padding-bottom:.15rem; display:inline-block}
 [data-testid="stMainBlockContainer"], .block-container {padding-top:2.6rem !important}
-header[data-testid="stHeader"] {height:2.25rem !important; min-height:2.25rem !important}
+header[data-testid="stHeader"] {height:2.25rem !important; min-height:2.25rem !important; background:#F3E4EA !important; border-bottom:2px solid #F2C230}
 header[data-testid="stHeader"] [data-testid="stToolbar"] {top:0; right:.5rem; height:2.25rem; align-items:center}
 header[data-testid="stHeader"] button {transform:scale(.85)}
 .st-key-cw_head [data-testid="stHorizontalBlock"] {justify-content:center; gap:.6rem}
@@ -286,18 +297,31 @@ a.more {font-size:.85rem; white-space:nowrap}
 .ct .st {font-weight:600}
 .ct .df {background:rgba(100,140,200,.10)}
 .ct .why {text-align:left; white-space:normal; font-size:.8rem; opacity:.85; min-width:260px}
+/* tables shrink a step when their box is narrow, so they always sit inside it */
+[data-testid=stMarkdownContainer]:has(> table.ct) {container-type:inline-size}
+@container (max-width:1240px) {table.ct {font-size:.8rem} table.ct td, table.ct th {padding:4px 5px}
+    table.ct td.lab {min-width:170px} table.ct .why {min-width:200px}}
+@container (max-width:1000px) {table.ct {font-size:.74rem} table.ct td, table.ct th {padding:3px 4px}
+    table.ct td.lab {min-width:140px} table.ct .why {min-width:160px}}
+@container (max-width:800px) {table.ct {font-size:.7rem} table.ct td, table.ct th {padding:3px 3px}
+    table.ct td.lab {min-width:120px}}
+@container (max-width:640px) {table.ct {display:block; overflow-x:auto}}
 .fx {display:block; font-size:.74rem; opacity:.6; font-weight:400; margin-top:1px}
+.ct td .fx {white-space:normal}
 .tip {position:relative; cursor:help}
 .tip .tt {visibility:hidden; opacity:0; transition:opacity .12s; position:absolute; z-index:9999; top:100%;
           left:0; margin-top:4px; width:max-content; max-width:330px; background:#1f2430; color:#f4f6fa;
           padding:7px 10px; border-radius:6px; font-size:.78rem; font-weight:400; line-height:1.4;
           white-space:normal; text-align:left; box-shadow:0 4px 14px rgba(0,0,0,.25)}
 .tip:hover .tt {visibility:visible; opacity:1}
+/* the box being hovered sits above everything after it (the next section's title no longer covers it) */
+[data-testid="stVerticalBlock"] > :has(.tip:hover), [data-testid="stLayoutWrapper"]:has(.tip:hover),
+.card:has(.tip:hover) {position:relative; z-index:1000}
 .tip.r .tt {left:auto; right:0}
 .arw {display:inline-block; font-size:.85rem; opacity:.55; padding:0 6px; margin-left:2px; color:#4a6fa5}
 .g {border-bottom:1px dotted currentColor}
 .note {font-size:.9rem; line-height:1.5; margin:0 0 8px 0}
-.note.small {font-size:.82rem; opacity:.8}
+.note.small {font-size:.82rem; color:rgba(49,51,63,.8)}
 .covh {margin:14px 0 0 0; font-size:.98rem}
 .alerts {border:1px solid rgba(128,128,128,.35); border-radius:8px; padding:10px 14px; margin:4px 0 14px 0}
 .alerts h4 {font-size:.85rem; margin:8px 0 2px 0; padding:0; letter-spacing:.02em; text-transform:uppercase}
@@ -317,7 +341,7 @@ a.more {font-size:.85rem; white-space:nowrap}
 .docs .have .mk {color:#2e8540} .docs .miss {opacity:.7} .docs .miss .mk {color:#888}
 .cards {display:flex; gap:14px; flex-wrap:wrap; align-items:stretch; margin:4px 0 12px 0}
 .card {border-radius:8px; padding:10px 14px; min-width:150px}
-.card .cl {font-size:.78rem; opacity:.7}
+.card .cl {font-size:.78rem; color:rgba(49,51,63,.7)}
 .card .cv {font-size:1.5rem; font-weight:600; line-height:1.3}
 .card .cs {font-size:.76rem; opacity:.65}
 .card.rep {border:1px dashed rgba(128,128,128,.6); background:rgba(128,128,128,.08); opacity:.85}
@@ -625,23 +649,44 @@ def save_row_choice(model_name: str, key: str, row) -> None:
 BOND_FUNCTION, MODEL_FUNCTION = "Interpret the results for the bond", "Analyze and improve the model"
 SAMPLE_MODEL = ROOT / "XPO_CREDIT_Underwriting_Model Base.xlsx"
 
-MODEL_PURPOSE = """**What this function is for**
+MODEL_PURPOSE = """**Function's Purpose:**
 
-Upload your team's model and the app lists what to change, each with the tab, the cells, what looks wrong and
-a suggested fix. **It only reads your model; it never changes it.**
+A credit call is only as good as the model behind it. This function puts your team's model next to the
+company's own filings and management's guidance, and lists what to fix, what to combine and how to project each
+line, so every actual year matches what the company reported and every projection can be defended. Each
+suggestion names the tab and cells, what looks wrong and a suggested fix.
+**It only reads your model; it never changes it.**
 
-**What it checks**
+**What it checks, tab by tab**
 
-1. **The model by itself** (ready): Excel errors, projections that stop part-way or fall to zero, totals that
-   do not link to the tabs they add up, margins projected well outside their past range, and hidden adjustments
-   that need a label.
-2. **The model against the 10-Ks** (ready): five years of segment numbers, income statement and balance sheet
-   from the 10-Ks, read through your AI chat with a page and quote for each, compared with your model's actual
-   years: numbers that differ, rows that add up several reported lines, reported lines the model does not use, and
-   which income statement and balance sheet lines to keep separate or combine.
-3. **The assumptions** (ready): every projection against management's guidance from the earnings call, the
-   investor presentation and the 10-Q (in line, more optimistic, more cautious, or no guidance), each with the
-   page and quote."""
+*Model Check and Consolidations*
+- **Suggestions for your model:** Excel errors, projections that stop part-way or fall to zero, totals that do
+  not link to the tabs they add up, ratios averaged over different years, and adjustments that need a label.
+- **Against the 10-Ks:** five years of segment, income statement and balance sheet numbers, read from the 10-Ks
+  through your AI chat with a page and quote for each, compared with your model's actual years: numbers that
+  differ, rows that add up several reported lines, and reported lines the model leaves out.
+- **Income statement and balance sheet, keep separate or combine:** which lines to keep on their own and which
+  to fold together, following CREDIT's standard.
+
+*Projections*
+- **How to project each line:** the recommended way to project every income statement and balance sheet line
+  (for example as a share of revenue, by days receivable, or from the debt schedule), and whether your model
+  already does it that way.
+- **Checks against management's guidance:** every projection compared with what management said on the
+  earnings call, in the investor presentation and in the 10-Q: more optimistic, more cautious, no guidance,
+  could not check, or in line. Hover for management's page and quote; projections with no guidance are compared
+  with the company's own past years.
+
+*Revenue build*
+- Each segment's revenue built from **volume × price** where the 10-Ks give both (otherwise from the growth of
+  each piece they report), started from history and management's guidance, with a sentence on what each segment
+  does. Change any input, switch to the downside case or a simpler version, and hover over a line for what it
+  is and how it is projected.
+
+*Cost build*
+- Each segment's costs line by line as the 10-K reports them (salaries from wage inflation and volume, other
+  costs as a share of revenue), adding up to each segment's adjusted EBITDA, margin and operating ratio.
+- Download the revenue and cost builds as an Excel file to bring into your model."""
 
 
 DOCS_BOND = """**Interpret the results for the bond**
@@ -670,6 +715,9 @@ To compare the model with the company's numbers (optional, but most of the check
 
 
 MODEL_STEPS = """**Follow the steps on the left-hand side:**
+
+**Saved companies** (at the top): pick a company saved earlier and every box below fills itself, with what has
+already been read. After uploading a new company's documents, save them there for next time.
 
 1. **Your model:** upload your model file (.xlsx).
 2. **The company's 10-Ks:** upload the latest 10-K and the one from two years before (.pdf), for five years of
@@ -741,7 +789,7 @@ def show_findings(res) -> None:
                   for g, _, fs in groups]
         note(f"{total} suggestion{'s' if total != 1 else ''}: " + "; ".join(counts) + ".")
     for g, desc, fs in groups:
-        with st.expander(f"{g} ({len(fs)})", expanded=True):
+        with st.expander(f"{g} ({len(fs)})", expanded=False):
             st.caption(desc)
             findings_table(fs, lambda f, d=desc: d + " " + how_read(f.sheet))
 
@@ -975,12 +1023,14 @@ def show_tenk_section(data: bytes, name: str, ups: list, sample: bool):
         line = (f"{rd.document}: {what}, every number found in its quote and every quote on its page." if not bad
                 else f"{rd.document}: {what}; {len(bad)} left out because their quote or number could not be found "
                      "in the 10-K.")
+        if not bad and not ups:
+            continue                          # all checked: nothing to say
         c1, c2 = st.columns([5, 1], vertical_alignment="center")
         with c1:
             if bad:
                 note(line, small=True)
             else:
-                st.caption(line)
+                st.caption(rd.document)
         if ups:
             fp = next(d.fingerprint for d in docs if d.name == rd.document)
             c2.button("Read again", key=f"seg_again_{fp[:12]}", on_click=forget_tenk_reading, args=(fp,),
@@ -1027,7 +1077,7 @@ def show_tenk_section(data: bytes, name: str, ups: list, sample: bool):
     for g, desc, fs in keep:
         title = {mcompare.DIFFERS[0]: "To fix: " + g[0].lower() + g[1:],
                  mcompare.MISSING[0]: "Questions: " + g[0].lower() + g[1:]}.get(g, g)
-        with st.expander(f"{title} ({len(fs)})", expanded=True):
+        with st.expander(f"{title} ({len(fs)})", expanded=False):
             st.caption(desc)
             first = "10-K line" if g == mcompare.MISSING[0] else "Row in your model"
             findings_table(fs, lambda f, d=desc: d + (" From " + f.source if f.source else ""), first,
@@ -1215,7 +1265,7 @@ def show_statement_section(data: bytes, name: str, got, part: str = "layout") ->
         years = [y for y in st_.years if any(y in x.values for x in lines)][-3:]
         n = sum(not g.agrees for g in gs)
         with st.expander(f"{title} ({len(gs)} lines in the model" + (f", {n} to look at)" if n else ")"),
-                         expanded=True):
+                         expanded=False):
             layout_table(gs, years)
     st.caption(tab_links("How to project each line is in the Projections tab."), unsafe_allow_html=True)
 
@@ -1296,7 +1346,8 @@ def verdict_table(vs: list) -> None:
     rows = []
     for v in vs:
         hover = (("From " + v.source) if v.source else "No guidance from management on this.") + (
-            f" In your model: {v.sheet}." if v.sheet else "")
+            f" In your model: {v.sheet}." if v.sheet else "") + (f" How the model's number is worked out: {v.how}"
+                                                                 if getattr(v, "how", "") else "")
         rows.append(f"<tr><td class='lab'>{esc(v.projection)}{tip(arrow, hover)}</td><td>{esc(v.model)}</td>"
                     f"<td class='wrap'>{esc(v.guidance)}</td><td class='wrap'>{esc(v.what)}</td>"
                     f"<td class='wrap'>{esc(v.fix)}</td></tr>")
@@ -1321,11 +1372,15 @@ def show_guidance_section(data: bytes, name: str, got, review_res, ups: list, sa
                 "with the company's past years:")
     for d, items in lists:
         bad = [g for g in items if not g.checked]
+        if not bad and not ups:
+            continue                          # all checked: nothing to say
         c1, c2 = st.columns([5, 1], vertical_alignment="center")
         with c1:
-            note(f"{d.name}: {len(items)} pieces of guidance read" + (
-                ", every number found in its quote and every quote on its page." if not bad else
-                f"; {len(bad)} left out because their quote or number could not be found."), small=True)
+            if bad:
+                note(f"{d.name}: {len(bad)} pieces of guidance left out because their quote or number could not be "
+                     "found.", small=True)
+            else:
+                st.caption(d.name)
         if ups:
             c2.button("Read again", key=f"gd_again_{d.fingerprint[:12]}", on_click=guide_engine.forget_reading,
                       args=(SEG_CACHE, d.fingerprint),
@@ -1346,9 +1401,6 @@ def show_guidance_section(data: bytes, name: str, got, review_res, ups: list, sa
     if not vs:
         st.success("Nothing to check yet.")
         return
-    counts = [f"{sum(v.group == g for v in vs)} {g[0].lower() + g[1:]}" for g, _ in assume.GROUPS
-              if any(v.group == g for v in vs)]
-    note("; ".join(counts) + ".")
     st.caption("Hover over the ▸ next to a projection for management's page and quote. Where the model has no row "
                "for a number (e.g. a segment's operating ratio), the app works it out from the rows the 10-K "
                "comparison matched, and says how.")
@@ -1356,7 +1408,7 @@ def show_guidance_section(data: bytes, name: str, got, review_res, ups: list, sa
         group = [v for v in vs if v.group == g]
         if not group:
             continue
-        with st.expander(f"{g} ({len(group)})", expanded=g in (assume.OPTIMISTIC[0], assume.CAUTIOUS[0])):
+        with st.expander(f"{g} ({len(group)})", expanded=False):
             st.caption(desc)
             verdict_table(group)
 
@@ -1364,7 +1416,7 @@ def show_guidance_section(data: bytes, name: str, got, review_res, ups: list, sa
 SEG_INTRO = """Each segment's revenue is **volume × price** where the 10-Ks give both (the app finds the pair that
 matches reported revenue every year), otherwise the growth of each piece the 10-Ks report (e.g. by country).
 **Light blue rows are inputs**, started from history and management's guidance: change them under each segment.
-Hover over a line's name for how it was set, with the 10-K's page and quote."""
+Hover over a line's name for what it is and how it is projected."""
 
 
 NO_GUIDANCE = ("No guidance read yet, so the starting projections follow history only. Add management's "
@@ -1425,6 +1477,14 @@ def why_numbers(s, edits: dict, case: str) -> None:
 _fmt = sbuild.cell_text
 
 
+def segment_about(h, name: str) -> None:
+    """One sentence on what the segment does, as read from the 10-K (its quote was found on its page)."""
+    text = next((t for k, t in (getattr(h, "descriptions", None) or {}).items() if segs._key(k) == segs._key(name)),
+                "")
+    if text:
+        st.markdown(f"<div class='note small'><b>What it does:</b> {esc(text)}</div>", unsafe_allow_html=True)
+
+
 def build_table(a, s, edits: dict) -> None:
     """One segment's build: actual years, then projected years (shaded); inputs light blue; changed inputs marked."""
     head = "<th>Line</th>" + "".join(f"<th>{y}</th>" for y in a.actual) + "".join(
@@ -1433,7 +1493,9 @@ def build_table(a, s, edits: dict) -> None:
     rows = []
     for r in s.rows:
         i = by.get(r.input_key)
-        hover = (i.why if i else "") + (f" 10-K: {r.source}" if r.source else "")
+        seg = "" if s.name == "All" else s.name
+        hover = line_help.explain_build(r.name, seg, r.unit) + (f" How it is projected: {i.why}" if i and i.why
+                                                                 else "")
         name = tip(f"<span class='g'>{esc(r.name)}</span>", hover) if hover.strip() else esc(r.name)
         unit = esc(sbuild.unit_label(r, a.units))
         note_ = f"<span class='nt'>{esc(r.note)}</span>" if r.note else ""
@@ -1543,6 +1605,7 @@ def show_segment_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool
     for s in a.segments:
         with st.container(border=True):
             st.markdown(f"#### {esc(s.name)}")
+            segment_about(h, s.name)
             st.caption(f"Built from {'volume × price' if s.method == 'volume x price' else 'growth'}: {s.how}")
             slot = st.empty()
             st.markdown("**Change the projections** (growth and shares in %; days as days)")
@@ -1583,7 +1646,7 @@ COST_INTRO = """Each segment's costs, **line by line as the 10-K reports them**,
 **salaries** from wage inflation × volume growth less a productivity gain (set from management's margin guidance);
 **other costs as a share of revenue**; lines that swing (gains on sales, pension) at their average; corporate held
 flat. The result is each segment's **adjusted EBITDA** and **operating ratio**. **Light blue rows are inputs**: change
-them under each segment. Hover over a line's name for how it was set, with the 10-K's page and quote."""
+them under each segment. Hover over a line's name for what it is and how it is projected."""
 
 
 def ebitda_chart(c) -> None:
@@ -1651,6 +1714,7 @@ def show_cost_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -
     for s in c.segments:
         with st.container(border=True):
             st.markdown(f"#### {esc(s.name)}")
+            segment_about(h, s.name)
             st.caption(s.how)
             slot = st.empty()
             st.markdown(f"**Change the projections** (shares and rates in %; amounts in {esc(c.units)})")
@@ -1733,22 +1797,183 @@ if (!doc.body.dataset.cwTabLinks) {
 """
 
 
+EXTRACT_CACHE = Path(os.environ.get("CREDIT_EXTRACT_CACHE") or ROOT / "extraction_cache")
+SAVED_DIR = ROOT / "saved_companies"
+NONE_SAVED = "None: upload below"
+# each upload box and the kind of document it holds (what gets saved, and what a saved company fills)
+UPLOAD_KINDS = [("review_upload", "model"), ("model_uploads", "bond_models"), ("doc_uploads", "bond_documents"),
+                ("seg_upload", "tenks"), ("slide_seg_upload", "tenks"), ("gd_upload", "guidance"),
+                ("slide_gd_upload", "guidance")]
+
+
+@st.cache_resource(show_spinner=False)
+def saved_store():
+    return saved_docs.store(SAVED_DIR)
+
+
+@st.cache_data(ttl=60, show_spinner=False)          # companies others save show within a minute
+def _saved_listing(version: int) -> dict:
+    return saved_store().listing()
+
+
+@st.cache_data(show_spinner=False, max_entries=80)
+def _saved_file(company: str, kind: str, name: str, version: int) -> bytes:
+    return saved_store().read(company, kind, name)
+
+
+def saved_listing() -> dict:
+    try:
+        return _saved_listing(ss.get("saved_version", 0))
+    except saved_docs.SaveError as e:
+        st.warning(f"Saved companies are not available right now: {e}")
+        return {}
+
+
+def saved(kind: str) -> list:
+    """The picked company's saved documents of this kind, as uploads. The two model kinds stand in for each
+    other, so a model saved in one function is there in the other."""
+    c = ss.get("saved_company")
+    if not c or c == NONE_SAVED:
+        return []
+    kinds = saved_listing().get(c, {})
+    names = kinds.get(kind) or []
+    other = {"model": "bond_models", "bond_models": "model"}.get(kind)
+    if not names and other and kinds.get(other):
+        kind, names = other, kinds[other]
+    try:
+        return [saved_docs.SavedFile(n, _saved_file(c, kind, n, ss.get("saved_version", 0))) for n in names]
+    except saved_docs.SaveError as e:
+        st.warning(f"Could not load the saved documents: {e}")
+        return []
+
+
+def using_saved(files: list) -> None:
+    if files:
+        st.caption(md("Using the saved " + ", ".join(f.name for f in files) + "."))
+
+
+def _reading_files(datas: list) -> list:
+    """The app's readings of these documents, named so they go back to the right folder."""
+    out = [(f"extract__{n}", d) for n, d in saved_docs.readings_for(datas, [EXTRACT_CACHE])]
+    out += [(f"seg__{n}", d) for n, d in saved_docs.readings_for(datas, [SEG_CACHE])]
+    return out
+
+
+def _restore_readings(company: str, kinds: dict) -> None:
+    """Copy the company's saved readings into the app's reading folders, so its documents count as read."""
+    for name in kinds.get(saved_docs.READINGS, []):
+        prefix, _, file = name.partition("__")
+        folder = {"extract": EXTRACT_CACHE, "seg": SEG_CACHE}.get(prefix)
+        if folder is None or (folder / file).exists():
+            continue
+        try:
+            data = _saved_file(company, saved_docs.READINGS, name, ss.get("saved_version", 0))
+        except saved_docs.SaveError:
+            return
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / file).write_bytes(data)
+
+
+def _sync_readings(company: str, kinds: dict) -> None:
+    """Readings made since the company was saved (e.g. its 10-Ks read through the AI chat) are saved with it."""
+    datas = [f.data for k in saved_docs.KINDS for f in saved(k) if k in kinds]
+    have = set(kinds.get(saved_docs.READINGS, []))
+    new = [(saved_docs.READINGS, n, d) for n, d in _reading_files(datas) if n not in have]
+    if not new:
+        return
+    try:
+        saved_store().save(company, new)
+        ss["saved_version"] = ss.get("saved_version", 0) + 1
+    except saved_docs.SaveError:
+        pass                                 # tried again on the next run
+
+
+def save_uploads() -> None:
+    """'Save' button: every file in the upload boxes, and the app's readings of them, under the company's name."""
+    company = saved_docs.folder_name(ss.get("save_as", ""))
+    if not company:
+        ss["save_msg"] = ("error", "Type the company's name first.")
+        return
+    items, seen = [], set()
+    for key, kind in UPLOAD_KINDS:
+        v = ss.get(key)
+        for f in (v if isinstance(v, list) else [v] if v else []):
+            if (kind, f.name) not in seen:
+                seen.add((kind, f.name))
+                items.append((kind, f.name, f.getvalue()))
+    if not items:
+        ss["save_msg"] = ("error", "Upload the company's documents in the boxes below first, then save them.")
+        return
+    n = len(items)
+    items += [(saved_docs.READINGS, name, d) for name, d in _reading_files([d for _, _, d in items])]
+    try:
+        with st.spinner("Saving..."):
+            saved_store().save(company, items)
+    except saved_docs.SaveError as e:
+        ss["save_msg"] = ("error", f"Not saved: {e}")
+        return
+    ss["saved_version"] = ss.get("saved_version", 0) + 1
+    ss["saved_company"] = company
+    ss["save_msg"] = ("success", f"Saved {n} document{'s' if n != 1 else ''} for {company} "
+                                 f"{saved_store().where}.")
+
+
+def saved_companies_box() -> None:
+    """Top of the sidebar in both functions: pick a company to fill every upload box with its saved documents."""
+    st.header("Saved companies")
+    listing = saved_listing()
+    names = list(listing)
+    if ss.get("saved_company") not in [NONE_SAVED] + names:
+        ss["saved_company"] = NONE_SAVED
+    st.selectbox("Load a company's saved documents", [NONE_SAVED] + names, key="saved_company",
+                 help="Documents uploaded earlier for this company fill every upload box below, in both functions, "
+                      "with what the app has already read from them. A file you upload yourself is used instead "
+                      "of the saved one.")
+    c = ss.get("saved_company")
+    if c and c != NONE_SAVED:
+        kinds = listing.get(c, {})
+        st.caption(md("  \n".join(f"**{label}:** {', '.join(kinds[k])}" for k, label in saved_docs.KINDS.items()
+                                    if kinds.get(k))))
+        _restore_readings(c, kinds)
+        _sync_readings(c, kinds)
+        if not ss.get("save_as"):
+            ss["save_as"] = c
+    with st.expander("Save my uploads for next time"):
+        st.text_input("Company name", key="save_as", placeholder="e.g. XPO")
+        st.button("Save", on_click=save_uploads, type="primary", key="save_uploads")
+        st.caption(f"Saves every file in the upload boxes below {saved_store().where}, with what the app has read "
+                   "from them. Anyone using the app can then load them from the list above.")
+    msg = ss.pop("save_msg", None)
+    if msg:
+        (st.success if msg[0] == "success" else st.error)(msg[1])
+
+
 def show_modeling_function() -> None:
     """The second function: checks on the team's model. Suggestions only; the model is never changed."""
     with st.sidebar:
+        saved_companies_box()
         st.header("1. Your model")
         up = st.file_uploader("Upload your model (.xlsx)", type=["xlsx"], key="review_upload")
+        if up is None and saved("model"):
+            up = saved("model")[0]
+            using_saved([up])
         st.checkbox("Use the XPO sample model", key="review_sample", disabled=up is not None,
                     help="To try the checks. Ignored when you upload your own file.")
         st.header("2. The company's 10-Ks")
         tenks = st.file_uploader("Upload the 10-Ks (.pdf)", type=["pdf"], accept_multiple_files=True,
                                  key="seg_upload")
+        if not tenks:
+            tenks = saved("tenks")
+            using_saved(tenks)
         st.checkbox("Use the XPO sample 10-Ks (2025 and 2023)", key="seg_sample", disabled=bool(tenks),
                     help="Readings of XPO's 2025 and 2023 10-Ks, already checked, to try the comparison.")
         st.caption("The latest 10-K and the one from two years earlier give five years.")
         st.header("3. Management's guidance")
         guides = st.file_uploader("Upload the earnings call transcript, investor presentation and 10-Q (.pdf)",
                                   type=["pdf"], accept_multiple_files=True, key="gd_upload")
+        if not guides:
+            guides = saved("guidance")
+            using_saved(guides)
         guides = (guides or []) + paste_box("gd", st)
         st.checkbox("Use the XPO sample (Q3 2026 call, presentation and 10-Q)", key="gd_sample",
                     disabled=bool(guides), help="Readings of XPO's Q3 2026 documents, already checked.")
@@ -1790,8 +2015,6 @@ def show_modeling_function() -> None:
             got = show_tenk_section(data, name, tenks or [], bool(ss.get("seg_sample")))
         with st.container(border=True):
             show_statement_section(data, name, got, "layout")
-        with st.expander("What this function checks"):
-            st.markdown(MODEL_PURPOSE)
     with proj_tab:
         with st.container(border=True):
             show_statement_section(data, name, got, "howto")
@@ -1822,9 +2045,13 @@ if FUNCTION == MODEL_FUNCTION:
 st.divider()
 
 with st.sidebar:
+    saved_companies_box()
     st.header("1. Your models")
     uploads = st.file_uploader("Upload your model files (.xlsx), one per scenario", type=["xlsx"],
-                               accept_multiple_files=True)
+                               accept_multiple_files=True, key="model_uploads")
+    if not uploads:
+        uploads = saved("bond_models")
+        using_saved(uploads)
     ss.setdefault("use_samples", False)      # off at the start: nothing is shown until you load something
     use_samples = st.checkbox("Use the XPO sample models (Base + Downside)", key="use_samples",
                               disabled=bool(uploads), help="To try the app. Ignored when you upload your own files.")
@@ -1867,8 +2094,7 @@ def show_how_models_were_read() -> None:
     """Sidebar: for each model, which row each main line item came from, and a way to pick another row."""
     if not models:
         return
-    with models_box.expander("How your model was read", expanded=any(
-            r.status in ("close", "missing") for m in models for r in m.read if r.need != "extra")):
+    with models_box.expander("How your model was read", expanded=False):
         for m in models:
             name = Path(m.path).name
             st.markdown(f"**{esc(name)}** ({esc(m.scenario_name)})")
@@ -2230,6 +2456,9 @@ def cards(*items: str) -> None:
     st.markdown(f"<div class='cards'>{''.join(items)}</div>", unsafe_allow_html=True)
 
 
+SECTION_NO = [0]        # a key for each section's title bar
+
+
 def section(title: str, explanations: list, estimate: bool = False, intro: str = "") -> None:
     """Section heading with a 'Sources' box in its top-right corner (only when there are sources)."""
     seen, srcs = set(), []
@@ -2241,26 +2470,18 @@ def section(title: str, explanations: list, estimate: bool = False, intro: str =
                 srcs.append(s)
     flush_cards()
     EXPORT["title"] = title
-    left, right = st.columns([6, 1], vertical_alignment="bottom")
-    left.subheader(title + ("  :orange-badge[ESTIMATE]" if estimate else ""))
-    if srcs:
-        with right.popover("Sources", help="Document, PDF page, section and quote"):
-            for s in srcs:
-                page = f", p.{s.page}" if s.page else ""
-                st.markdown(md(f"**{s.document}{page}** · {s.section}"))
-                st.caption(md(f"“{s.quote}”"))
+    SECTION_NO[0] += 1
+    with st.container(key=f"sechead_{SECTION_NO[0]}"):
+        left, right = st.columns([6, 1], vertical_alignment="center")
+        left.subheader(title + ("  :orange-badge[ESTIMATE]" if estimate else ""))
+        if srcs:
+            with right.popover("Sources", help="Document, PDF page, section and quote"):
+                for s in srcs:
+                    page = f", p.{s.page}" if s.page else ""
+                    st.markdown(md(f"**{s.document}{page}** · {s.section}"))
+                    st.caption(md(f"“{s.quote}”"))
     if intro:
         note(intro)
-
-
-def legend() -> None:
-    chips = " ".join(f"<span class='chip' style='{colour_css(c)}'>{label}</span>"
-                     for c, label in [("green", "OK"), ("yellow", "Close to the limit"),
-                                      ("red", "Breaks the limit / in the red FCCR band"),
-                                      ("Available", "Allowed (permission open)"), ("n.a.", "Cannot be computed")])
-    st.markdown(f"<div style='margin:0 0 6px 0'>{chips}</div><div style='opacity:.65;font-size:.85rem;"
-                "margin:0 0 8px 0'>Hover over a ▸ or a number for how it is worked out and its source.</div>",
-                unsafe_allow_html=True)
 
 
 def sub(a, b):
@@ -2591,6 +2812,8 @@ def show_capacity(s, terms, p, result, choice) -> None:
           "secured debt can really be added.", cls="indent"),
     ]
     table(ks, rows)
+    show_maturities(cap)
+    capacity_explainer(s, terms, ks, caps, bp, mode, result, lim)
     reading = cm.capacity_reading(s, terms)
     if reading:
         st.markdown(f"<div class='note' style='margin:4px 0 6px 0'><b>What this means for {esc(terms.company)}:</b> "
@@ -2598,6 +2821,132 @@ def show_capacity(s, terms, p, result, choice) -> None:
     comment(cm.capacity(s, terms))
     shock_caption(bp, mode)
     shock_controls(key, "new debt capacity")
+
+
+MATURITY_TITLE = "Debt maturities and revolver"
+
+
+def show_maturities(cap_) -> None:
+    """Bars by year of the debt coming due, by kind, with the revolver's full commitment in the year it matures
+    (the same view as Bloomberg's DDIS screen). Drawn once (it does not depend on the scenario); it also goes in
+    the downloads and on its own slide."""
+    if HIDDEN["on"]:
+        return
+    prof = maturities.profile(cap_)
+    if prof is None:
+        return
+    years = [str(y) for y in prof.years]
+    st.markdown(f"#### {MATURITY_TITLE}")
+    note("When each piece of debt comes due, from the debt table (the same view as Bloomberg's DDIS screen). The "
+         "revolver shows its full commitment in the year it matures: the drawn part is debt, the undrawn part is "
+         "money the company can still borrow until then. Hover over a bar for what it is.", small=True)
+    order = {k: n for n, k in enumerate(prof.kinds)}
+    df = pd.DataFrame([{"Year": y, "Kind": k, "Amount": v / 1000.0, "Order": order[k],
+                        "What": "; ".join(prof.items.get(int(y), []))}
+                       for k in prof.kinds for y, v in zip(years, prof.amounts[k]) if v])
+    x = alt.X("Year:N", scale=alt.Scale(domain=years), title=None, axis=alt.Axis(labelAngle=0))
+    bars = alt.Chart(df).mark_bar(size=34, stroke="white", strokeWidth=1).encode(
+        x=x, y=alt.Y("sum(Amount):Q", title="$mm", axis=alt.Axis(format=",.0f")),
+        color=alt.Color("Kind:N", scale=alt.Scale(domain=prof.kinds,
+                                                  range=[maturities.COLOURS[k] for k in prof.kinds]),
+                        legend=alt.Legend(orient="top", title=None)),
+        order=alt.Order("Order:Q"),
+        tooltip=["Year", "Kind", alt.Tooltip("Amount:Q", title="$mm", format=",.0f"), "What"])
+    tops = pd.DataFrame([{"Year": y, "Height": sum(prof.amounts[k][j] for k in prof.kinds) / 1000.0,
+                          "Label": money(prof.total(int(y)))} for j, y in enumerate(years) if prof.total(int(y))])
+    labels = alt.Chart(tops).mark_text(dy=-8, fontSize=11, color="#3D0E21").encode(
+        x=x, y="Height:Q", text="Label:N") if len(tops) else None
+    st.altair_chart((bars + labels if labels is not None else bars).properties(height=280), width="stretch")
+    if prof.undated:
+        note("Not on the chart (no maturity date): " + "; ".join(prof.undated) + ".", small=True)
+    # downloads and slides: its own section, under the company-wide sheet
+    old = EXPORT["sheet"], EXPORT["title"]
+    EXPORT["sheet"], EXPORT["title"] = "Company-wide", MATURITY_TITLE
+    record(years, [R(k, [C(money(v) if v else "—") for v in prof.amounts[k]]) for k in prof.kinds] +
+           [R("Total debt due", [C(money(prof.total(int(y)))) for y in years], cls="total")], "Maturing in")
+    EXPORT["charts"][MATURITY_TITLE] = prof.chart()
+    due = {y: prof.total(y) for y in prof.years}
+    peak = max(due, key=due.get)
+    bullets = [f"Most debt comes due in {peak}: {money(due[peak])} ({', '.join(prof.items[peak])})."]
+    ours = prof.amounts[maturities.OUR_BOND]
+    if any(ours):
+        y = prof.years[next(j for j, v in enumerate(ours) if v)]
+        before = sum(v for yy, v in due.items() if yy < y)
+        bullets.append(f"Our bond matures in {y}; {money(before)} of debt comes due before it.")
+    rv_ = next((i for i in cap_.instruments if i.is_revolver and i.maturity_date), None)
+    if rv_:
+        bullets.append(f"Revolver: {money(rv_.commitment)} commitment, {money(rv_.principal)} drawn, matures "
+                       f"{rv_.maturity_date:%b %Y}.")
+    comment(bullets)
+    EXPORT["sheet"], EXPORT["title"] = old
+
+
+def capacity_explainer(s, terms, ks, caps, bp, mode, result, lim) -> None:
+    """A drop-down: what each line of the new debt capacity table is, its formula, and one year worked through."""
+    if HIDDEN["on"]:
+        return
+    k = "LTM" if "LTM" in ks else next((x for x in ks if not str(x).endswith("A")), ks[0])
+    q, _ = shocked(s.pdata[k], bp, mode)
+    e, intr, rate = q.ebitda.get(s.bases[k]), q.interest, result.capacity_rate
+    c = caps[k]
+    cov = calc.bond_coverage_covenant(terms)
+    cf, gen, gl = (terms.baskets.get(x) for x in ("credit_facilities", "general_debt", "general_liens"))
+    cf_used = calc.credit_facilities_used(cap)
+    gen_used = terms.basket_usage.get("general_debt", {}).get("used", 0) or 0
+    liens = next((x for x in terms.covenants if x.family == "secured_leverage" and x.is_our_bond), None)
+    bank = next((x for x in terms.covenants if x.family == "secured_leverage" and x.kind == "maintenance"
+                 and x.active), None)
+    net_sec = (q.secured_debt or 0) - (q.cash or 0)
+    ok = e is not None and intr is not None and cov is not None and rate
+    co = terms.company
+    parts = [
+        ("(1) Ratio debt (FCCR test)",
+         f"Debt {co} can add while it still passes the bond's coverage test: EBITDA ÷ interest must stay at or "
+         f"above {lim}. As long as the test is met, the bond puts no cap on the amount. The room is the extra "
+         "interest the company could carry, turned into dollars of debt at today's rate on new debt.",
+         f"(EBITDA ÷ {lim} − interest paid today) ÷ rate on new debt",
+         f"({money(e)} ÷ {lim} − {money(intr)}) ÷ {pct(rate, 3)} = {money(c.ratio_debt)}" if ok else ""),
+        ("(2) Bank-loan basket left",
+         "A fixed allowance for bank debt (revolver and term loans) that the company can use even if it fails the "
+         "ratio test. The revolver counts at its full commitment, drawn or not, because it can be drawn at any "
+         "time.",
+         f"Basket size ({cf.formula_text or 'from the indenture'}) − bank debt already counted (revolver commitment "
+         "+ term loans)" if cf else "No bank-loan basket was found in the bond.",
+         f"{money(cf.size(e))} − {money(cf_used)} = {money(c.credit_facilities_left)}" if cf and e is not None
+         else ""),
+        ("(3) General debt basket left",
+         "A catch-all allowance for any kind of debt, on top of the ratio and the bank-loan basket.",
+         f"Basket size ({gen.formula_text or 'from the indenture'}) − amount already used" if gen else
+         "No general debt basket was found in the bond.",
+         f"{money(gen.size(e))} − {money(gen_used)} = {money(c.general_basket_left)}" if gen and e is not None
+         else ""),
+        ("Total new debt capacity",
+         "All three allowances added up: the most new debt the bond's rules allow. It is an upper bound: debt "
+         "taken from the baskets also adds interest, which would shrink the ratio room in (1).",
+         "(1) + (2) + (3)",
+         f"{money(c.ratio_debt)} + {money(c.credit_facilities_left)} + {money(c.general_basket_left)} = "
+         f"{c.display}"),
+        ("of which can be secured (liens test)",
+         "The part of the new debt that could be secured on the company's assets. Secured lenders are repaid "
+         "first in a default, so this is the debt that could rank ahead of us.",
+         (f"The smaller of the total and the larger of: (2) + the general liens basket, or {liens.limit:.2f}x × "
+          "EBITDA − (secured debt − cash)") if liens else "No liens test was found in the bond.",
+         (f"larger of {money(c.credit_facilities_left + (gl.size(e) if gl else 0))} and "
+          f"{money(max(0.0, liens.limit * e - net_sec))}, capped at the total = {c.secured_display}")
+         if liens and e is not None else ""),
+        ("secured room the banks allow",
+         "The bank loans have their own test on secured net leverage, checked every quarter. It is tighter than "
+         "the bond's, so in practice it limits secured borrowing first.",
+         f"{bank.limit:.2f}x × EBITDA − (secured debt − cash)" if bank else "No bank secured leverage test found.",
+         f"{bank.limit:.2f}x × {money(e)} − {money(net_sec)} = {money(c.bank_secured_room)}"
+         if bank and e is not None and c.bank_secured_room is not None else ""),
+    ]
+    with st.expander("How each line is worked out"):
+        st.caption(f"Each line in plain words, its formula, and {k} worked through. Every year works the same way "
+                   "with that year's EBITDA and interest; hover over any number for its own figures.")
+        for name, what, formula, example in parts:
+            st.markdown(md(f"**{name}**  \n{what}  \nFormula: {formula}" +
+                           (f"  \n{k}: {example}" if example else "")))
 
 
 def show_liquidity(s, terms, p) -> None:
@@ -3273,12 +3622,11 @@ def show_refinancing(result) -> None:
     i = r.instrument
     when = f"{i.maturity_date:%b %Y}" if i.maturity_date else "n.a."
     is_bbg = "Bloomberg" in r.used_source
-    built = "; ".join(f"{v.kind}: {v.rate * 100:.3f}% = {v.built_from}" for v in result.new_debt_rates.values())
     cards(card("Next large maturity", money(i.principal), f"{i.name} · due {when} · {pct(i.rate, 3)} today", "plain",
                "The first maturity that is at least 10% of total debt."),
           card("New rate", f"{r.used_rate * 100:.2f}%", r.used_source, "main",
-               "Bloomberg yield to worst you entered." if is_bbg else
-               f"{r.used_source}: see the table above. How other new-debt rates are built: {built}"),
+               "The Bloomberg yield to worst you entered." if is_bbg else
+               "The rate the maturing debt would be refinanced at (the ✓ row in the table above)."),
           card("Interest change a year", ("+" if r.change > 0 else "") + money(r.change, 1),
                f"{money(r.current_interest, 1)} → {money(r.new_interest, 1)}", "plain",
                f"{money(i.principal)} × {r.used_rate * 100:.2f}% − {money(i.principal)} × {pct(i.rate, 3)}"))
@@ -3353,7 +3701,7 @@ def seed_sample_readings() -> None:
 
 
 def load_documents() -> tuple:
-    files = [(f.name, f.getvalue()) for f in (ss.get("doc_uploads") or [])]
+    files = [(f.name, f.getvalue()) for f in (ss.get("doc_uploads") or saved("bond_documents"))]
     folder_problem = ""
     if not ONLINE and (ss.get("doc_folder") or "").strip():
         found, folder_problem = folder_files(ss.doc_folder)
@@ -3380,7 +3728,6 @@ def load_documents() -> tuple:
 # only read once.
 # The answers are grouped by company, and the Results tab shows the company picked in the sidebar.
 
-EXTRACT_CACHE = Path(os.environ.get("CREDIT_EXTRACT_CACHE") or ROOT / "extraction_cache")
 RESULT_COLOUR = {ai.SAME: flags.GREEN, ai.DIFFERENT: flags.RED, ai.MISSING: flags.YELLOW, ai.EXTRA: flags.NA}
 CHECK_COLOUR = {docs_engine.FOUND: flags.GREEN, "corrected": flags.YELLOW, docs_engine.NOT_FOUND: flags.RED,
                 docs_engine.NO_DOCUMENT: flags.NA}
@@ -3425,12 +3772,14 @@ def sidebar_documents() -> list:
                      accept_multiple_files=True, key="doc_uploads",
                      help="Any number of files, for one or more companies. You can select every file in a folder "
                           "at once. Each document is read once and saved.")
+    if not ss.get("doc_uploads"):
+        using_saved(saved("bond_documents"))
     if not ONLINE:
         st.text_input("Or read every PDF in a folder on this computer", key="doc_folder",
                       placeholder="Paste the folder's path from File Explorer",
                       help="Every .pdf file in that folder is read. Leave empty to skip.")
     st.checkbox("Read the sample documents behind the saved terms", key="use_sample_docs", value=False,
-                disabled=bool(ss.get("doc_uploads") or ss.get("doc_folder")),
+                disabled=bool(ss.get("doc_uploads") or ss.get("doc_folder") or saved("bond_documents")),
                 help="The XPO PDFs in the project folder. Ignored when you upload files or read a folder.")
     docs, problems = load_documents()
     for p in problems:
@@ -3697,7 +4046,7 @@ def show_terms_and_sources() -> None:
         st.warning(md(f"{unverified} quote{'s' if unverified != 1 else ''} could not be found in the documents. "
                       "Those terms are marked ✗ unverified in 'Terms and sources'. Check them before relying on "
                       "them."))
-    with st.expander(title, expanded=bool(ss.get("company_problems"))):
+    with st.expander(title, expanded=False):
         rows = ai.rows(bundle)
         docs_info = bundle["terms"].get("documents", {})
         table(["Type", "Value", "Document", "Page", "Quote", "Check"],
@@ -3903,13 +4252,16 @@ review_open = rv.open_items(ss.review["items"], ss.review["decisions"]) if ss.ge
 TAB_NAMES = ["Home", "EBITDA and covenants", "Cash flow, debt capacity and liquidity", "Loss, recovery and value",
              "Defaults", "Slides and downloads"]
 
-START_PURPOSE = """**What this app is for**
+START_PURPOSE = """**Function's Purpose:**
 
-A bond is a loan to a company. Before you buy one, you want to know two things: will the company keep paying, and
-are you protected if things go wrong? Credit Wizard answers both. You give it your model of the company's finances
-and the company's legal documents (the bond's indenture, its bank loan agreements and its latest quarterly
-report). It reads the rules the company agreed to with its lenders, then checks your numbers against those rules,
-year by year, in your normal case and your bad case.
+Buying a bond means lending money to a company, so two questions decide the call: can the company keep paying
+us, and what protects us if it cannot? This function answers both. Give it your model (one file per scenario,
+such as Base and Downside) and the company's legal documents: the bond's indenture, its bank loan agreements and
+its latest 10-Q. It reads the promises the company made to its lenders (its covenants and baskets, each with a
+page and quote), then runs your numbers through them year by year in every scenario: how close the company is
+to its limits, how much more debt could be added ahead of us, whether its cash and revolver cover what comes
+due, and how much we would get back in a default. The results come as tables, charts and slides ready for the
+pitch.
 
 **What it finds, tab by tab**
 
@@ -3934,7 +4286,8 @@ year by year, in your normal case and your bad case.
 *Cash flow, debt capacity and liquidity*
 - **Free cash flow:** the cash left each year after capital spending and interest, and how much goes to
   shareholders and how much pays down debt.
-- **New debt capacity** (estimate): how much more the company could borrow under the bond's rules.
+- **New debt capacity** (estimate): how much more the company could borrow under the bond's rules, with each
+  line's formula worked through, and a chart of when each loan and bond comes due (with the revolver).
 - **Liquidity vs. maturities:** whether cash and the revolver cover the debt coming due each year.
 - **Debt instruments:** every loan and bond, with its size, rate, issue date and maturity.
 
@@ -3958,6 +4311,9 @@ year by year, in your normal case and your bad case.
 Each result has a "how" box with the inputs, the math and the source."""
 
 START_STEPS = """**Follow the steps on the left-hand side:**
+
+**Saved companies** (at the top): pick a company saved earlier and every box below fills itself, with what has
+already been read. After uploading a new company's documents, save them there for next time.
 
 1. **Your models:** upload your model files (.xlsx), one per scenario (for example Base and Downside).
 2. **Company documents:** upload the bond's indenture, the credit agreements (revolver, term loan) and the
@@ -4001,7 +4357,7 @@ download_slot.download_button("Download these terms (.json)", json.dumps(current
 # =================================================================== results
 
 def debt_box(open_: bool = False) -> None:
-    with st.expander("Change the debt table (from the 10-Q)", expanded=open_):
+    with st.expander("Change the debt table (from the 10-Q)", expanded=False):
         debt_inputs(ss.base_bundle, "debt")
 
 
@@ -4035,9 +4391,6 @@ def show_bond_picker() -> None:
                 st.rerun()
     else:
         st.caption(md(f"Bond we're analyzing: {opt.label}"))
-    if opt.document:
-        doc = (base_terms.get("documents") or {}).get(opt.document) or {}
-        st.caption(md(f"Bond covenants from: {doc.get('file') or doc.get('short_name') or opt.document}"))
     for w in bond_choice.warnings:
         st.warning(md(w))
 
@@ -4478,6 +4831,9 @@ CAT_TABLES = {"debt": ["fccr"], "liens": ["permissions liens"], "rp": ["permissi
               "bank_tests": ["covenant tests"]}
 
 
+HANDBOOK_URL = "https://www.stblaw.com/docs/default-source/Publications/leveraged-finance-101---a-covenant-handbook"
+
+
 def show_covenants(result, terms, choice) -> None:
     """Milestone 8: the scorecard, then one box per handbook category (what it is, what our documents say,
     compared with typical, what it means for us), with that category's yearly tables inside its box."""
@@ -4501,6 +4857,9 @@ def show_covenants(result, terms, choice) -> None:
         if not ss.get("review"):
             with st.expander("Other documents worth reading (covenants can sit in documents not uploaded)"):
                 other_documents_box(terms, cats, heading=False)
+        with st.expander("The covenant handbook (PDF)"):
+            st.markdown(f"[Download *Leveraged Finance 101: A Covenant Handbook*]({HANDBOOK_URL}) (Simpson Thacher, "
+                        "2022, free on the firm's website). The categories and the 'p.' page numbers here follow it.")
     # the two compact covenant slides (on by default; the detailed covenant slides stay available, unticked)
     EXPORT["title"] = "Covenants: key findings"
     srows, sbullets = K.summary_slide(cats, terms, result)
@@ -4690,7 +5049,7 @@ def slide_build_sections() -> list:
     """The Revenue build and Cost build as slide sections, from the 10-Ks and guidance read so far ([] if none)."""
     sample_ok = bool(ss.get("use_samples"))
     with st.expander("3. Add the company's documents (10-Ks and guidance)",
-                     expanded=bool(ss.get("slide_seg_upload") or ss.get("slide_seg_sample"))):
+                     expanded=False):
         st.caption(SLIDE_BUILD_HELP)
         c1, c2 = st.columns(2)
         tenks = c1.file_uploader("The company's 10-Ks (.pdf)", type=["pdf"], accept_multiple_files=True,
@@ -4753,7 +5112,7 @@ WISH_HELP = ("Optional. Say in your own words what the slides should show or foc
 
 def slide_wishes_box(secs: list, company: str, bond: str):
     """The optional instructions box. Returns the plan from the AI's pasted reply, or None (use the ticks)."""
-    with st.expander("Tell the app what you want in the slides (optional)", expanded=bool(ss.get("slide_wish"))):
+    with st.expander("Tell the app what you want in the slides (optional)", expanded=False):
         wish = st.text_area("What should the slides show or focus on?", key="slide_wish", help=WISH_HELP,
                             placeholder="e.g. Only covenants, liquidity and recovery. Put recovery first. "
                                         "Focus the commentary on refinancing risk.")
@@ -4789,7 +5148,8 @@ def slide_documents() -> list:
     docs = []
     for key, sample_key, samples in (("slide_seg_upload", "slide_seg_sample", sample_tenks),
                                      ("slide_gd_upload", "slide_gd_sample", sample_guidance)):
-        ups = (ss.get(key) or []) + (ss.get("slide_gd_pasted") or [] if key == "slide_gd_upload" else [])
+        ups = (ss.get(key) or saved("tenks" if key == "slide_seg_upload" else "guidance")) + (
+            ss.get("slide_gd_pasted") or [] if key == "slide_gd_upload" else [])
         if ups:
             docs += [read_any(u) for u in ups]
         elif ss.get(sample_key) and ss.get("use_samples"):
@@ -5020,7 +5380,7 @@ def show_slides_tab(tables: list, notes: dict, charts: dict, company: str, bond:
                            mime="application/vnd.openxmlformats-officedocument.presentationml.presentation")
         rep = ss.get("slides_report") or []
         if rep:
-            with st.expander("Format check: what the app checked and fixed", expanded=any("Slide " in x for x in rep)):
+            with st.expander("Format check: what the app checked and fixed", expanded=False):
                 bullets(rep)
         if ss.get("slides_verify"):
             show_verify(ss.slides_verify)
@@ -5071,8 +5431,7 @@ def show_missing(slot, result) -> None:
     total = sum(len(g) for _, g in groups)
     if not total:
         return
-    broken = bool(groups[0][1] or groups[1][1])
-    with slot.expander(f"What's missing or didn't work ({total})", expanded=broken, icon="⚠️"):
+    with slot.expander(f"What's missing or didn't work ({total})", expanded=False, icon="⚠️"):
         st.caption("The app ran with the information it has. Each line says what is missing and what it affects.")
         for title, items in groups:
             if items:
@@ -5218,7 +5577,6 @@ with tab_home:      # Home: the bond, the documents, what's missing, downloads, 
 
     SECTION_PROBLEMS.clear()
     missing_slot = st.container()
-    legend()
 with tab_slides:        # the downloads sit with the slides: every way to take the results out of the app
     with st.container(border=True):
         st.subheader("Download the results")

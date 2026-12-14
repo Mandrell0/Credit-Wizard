@@ -195,15 +195,15 @@
    "sources": [
     {
      "page": 99,
-     "quote": "United States $ 4,572 $ \u2014 $ 4,572"
+     "quote": "United States $ 4,572 $ — $ 4,572"
     },
     {
      "page": 99,
-     "quote": "United States $ 4,549 $ \u2014 $ 4,549"
+     "quote": "United States $ 4,549 $ — $ 4,549"
     },
     {
      "page": 99,
-     "quote": "United States $ 4,036 $ \u2014 $ 4,036"
+     "quote": "United States $ 4,036 $ — $ 4,036"
     }
    ]
   },
@@ -220,15 +220,15 @@
    "sources": [
     {
      "page": 99,
-     "quote": "North America (excluding United States) 99 \u2014 99"
+     "quote": "North America (excluding United States) 99 — 99"
     },
     {
      "page": 99,
-     "quote": "North America (excluding United States) 96 \u2014 96"
+     "quote": "North America (excluding United States) 96 — 96"
     },
     {
      "page": 99,
-     "quote": "North America (excluding United States) 89 \u2014 89"
+     "quote": "North America (excluding United States) 89 — 89"
     }
    ]
   },
@@ -245,15 +245,15 @@
    "sources": [
     {
      "page": 99,
-     "quote": "France \u2014 1,291 1,291"
+     "quote": "France — 1,291 1,291"
     },
     {
      "page": 99,
-     "quote": "France \u2014 1,328 1,328"
+     "quote": "France — 1,328 1,328"
     },
     {
      "page": 99,
-     "quote": "France \u2014 1,354 1,354"
+     "quote": "France — 1,354 1,354"
     }
    ]
   },
@@ -270,15 +270,15 @@
    "sources": [
     {
      "page": 99,
-     "quote": "United Kingdom \u2014 905 905"
+     "quote": "United Kingdom — 905 905"
     },
     {
      "page": 99,
-     "quote": "United Kingdom \u2014 878 878"
+     "quote": "United Kingdom — 878 878"
     },
     {
      "page": 99,
-     "quote": "United Kingdom \u2014 879 879"
+     "quote": "United Kingdom — 879 879"
     }
    ]
   },
@@ -295,15 +295,15 @@
    "sources": [
     {
      "page": 99,
-     "quote": "Europe (excluding France and United Kingdom) \u2014 877 877"
+     "quote": "Europe (excluding France and United Kingdom) — 877 877"
     },
     {
      "page": 99,
-     "quote": "Europe (excluding France and United Kingdom) \u2014 867 867"
+     "quote": "Europe (excluding France and United Kingdom) — 867 867"
     },
     {
      "page": 99,
-     "quote": "Europe (excluding France and United Kingdom) \u2014 844 844"
+     "quote": "Europe (excluding France and United Kingdom) — 844 844"
     }
    ]
   },
@@ -340,7 +340,7 @@
    "sources": [
     {
      "page": 51,
-     "quote": "Pounds per day (thousands) 70,196 70,163 \u2014 %"
+     "quote": "Pounds per day (thousands) 70,196 70,163 — %"
     },
     {
      "page": 52,
@@ -386,7 +386,7 @@
     },
     {
      "page": 52,
-     "quote": "Average weight per shipment (in pounds) 1,424 1,424 \u2014 %"
+     "quote": "Average weight per shipment (in pounds) 1,424 1,424 — %"
     }
    ]
   },
@@ -569,7 +569,7 @@
    "sources": [
     {
      "page": 74,
-     "quote": "Goodwill impairment \u2014 64 \u2014"
+     "quote": "Goodwill impairment — 64 —"
     }
    ]
   },
@@ -587,7 +587,7 @@
    "sources": [
     {
      "page": 74,
-     "quote": "Litigation matter 8 \u2014 \u2014"
+     "quote": "Litigation matter 8 — —"
     }
    ]
   },
@@ -853,7 +853,7 @@
    "sources": [
     {
      "page": 73,
-     "quote": "Current assets of discontinued operations \u2014 17"
+     "quote": "Current assets of discontinued operations — 17"
     }
    ]
   },
@@ -1091,7 +1091,7 @@
    "sources": [
     {
      "page": 73,
-     "quote": "Current liabilities of discontinued operations \u2014 16"
+     "quote": "Current liabilities of discontinued operations — 16"
     }
    ]
   },
@@ -1302,5 +1302,25 @@
  ],
  "not_found": [
   "Segment expenses by line are not reported in this 10-K (required from 2024)."
+ ],
+ "segment_descriptions": [
+  {
+   "segment": "North American LTL",
+   "description": "XPO's main business: less-than-truckload freight (many customers' smaller shipments sharing one truck) across the U.S., Mexico, Canada and the Caribbean, run with its own trucks and terminals; it also includes trailer manufacturing.",
+   "page": 97,
+   "quote": "In our asset-based North American LTL segment, we provide shippers with geographic density and day-definite domestic and cross-border services"
+  },
+  {
+   "segment": "European Transportation",
+   "description": "XPO's business in Europe: truckload, less-than-truckload, brokerage, managed transportation, last-mile delivery, freight forwarding and road-rail and road-sea transport for consumer, trade and industrial customers.",
+   "page": 97,
+   "quote": "In our European Transportation segment, we serve an extensive base of customers within the consumer, trade and industrial markets."
+  },
+  {
+   "segment": "Corporate",
+   "description": "Head-office costs (executives, legal and finance) and other items that are not part of either segment.",
+   "page": 97,
+   "quote": "Corporate includes corporate headquarters costs for executive officers and certain legal and financial functions"
+  }
  ]
 }

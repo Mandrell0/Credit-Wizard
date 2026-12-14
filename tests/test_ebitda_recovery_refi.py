@@ -260,7 +260,7 @@ def test_rate_options_in_order(cap):
     assert [o.key for o in opts] == ["bloomberg", "loan", "rating", "spread"]
     assert [o.check for o in opts] == [False, False, True, True]
     loan = opts[1]
-    assert loan.rate == pytest.approx(0.0559) and "Term Loan B" in loan.how and "today's pricing" in loan.how
+    assert loan.rate == pytest.approx(0.0559) and "Term Loan B" in loan.how and "newest secured loan" in loan.how
     assert opts[2].rate == 0.0610 and "BB" in opts[2].how
     spread = opts[3]
     # the 2028 secured notes (issued May 24, 2023, 5-year term): 6.25% - 3.70% Treasury that day = 255bp, on today's

@@ -95,7 +95,7 @@ def test_results_order_maturity_cards_hidden_z_chart_and_similar_table():
     assert any("What this means for" in t for t in text)
     assert any("Why similar" in t for t in text)
     assert at.toggle(key="graph_zscore").value is False
-    assert len(at.get("vega_lite_chart")) == 1              # only the industry chart until a graph is asked for
+    assert len(at.get("vega_lite_chart")) == 2              # the industry and maturity charts until a graph is asked for
     at.toggle(key="graph_zscore").set_value(True).run()
     assert len(at.get("vega_lite_chart")) >= 2
 

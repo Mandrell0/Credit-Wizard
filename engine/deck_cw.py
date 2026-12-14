@@ -432,6 +432,9 @@ def _chart(m: Made, slide, data: dict, x: float, y: float, w: float, h: float, c
         _plain(c, caption)
         _place(c._element, x, y, w, 0.25)
         top += 0.27
+    if data.get("kind") == "stacked":                # bars by kind (the debt maturity chart): drawn fresh
+        old.add_stacked_chart(slide, data, x, top, w, h - (top - y))
+        return
     ch = _add_chart(m.prs, slide, src, F.shape_by_id(src, cid)._element)
     _place(ch._element, x, top, w, h - (top - y))
     series = {}

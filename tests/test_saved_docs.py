@@ -1,0 +1,96 @@
+"""Saved companies: documents saved once (with the app's readings of them) fill the upload boxes again, in both
+functions, from a drop-down."""
+import json
+import os
+from pathlib import Path
+
+from streamlit.testing.v1 import AppTest
+
+from engine import saved_docs as S
+
+ROOT = Path(__file__).resolve().parents[1]
+SAMPLE_MODEL = ROOT / "XPO_CREDIT_Underwriting_Model Base.xlsx"
+
+
+def test_saved_files_come_back_by_company_and_kind(tmp_path):
+    st_ = S.LocalStore(tmp_path)
+    co = S.folder_name("XPO, Inc.")                                  # Windows drops a final dot
+    st_.save(co, [("model", "m.xlsx", b"abc"), ("tenks", "a.pdf", b"1"), ("tenks", "b.pdf", b"2"),
+                           (S.READINGS, "seg__x.json", b"{}")])
+    assert st_.listing() == {co: {"model": ["m.xlsx"], "tenks": ["a.pdf", "b.pdf"],
+                                           S.READINGS: ["seg__x.json"]}}
+    assert st_.read(co, "tenks", "b.pdf") == b"2"
+    st_.save("Readings only", [(S.READINGS, "r.json", b"{}")])
+    assert "Readings only" not in st_.listing()                    # a company needs documents to be listed
+    f = S.SavedFile("m.xlsx", b"abc")
+    assert f.getvalue() == b"abc" and f.size == 3                  # stands in for an uploaded file
+
+
+def test_company_names_make_safe_folder_names():
+    assert S.folder_name("  XPO, Inc. ") == "XPO, Inc"
+    assert S.folder_name("A/B: C") == "A_B_ C"
+    assert S.folder_name("   ") == ""
+
+
+def test_readings_are_found_by_the_documents_fingerprint(tmp_path):
+    from engine.documents import fingerprint
+    data = b"a document"
+    fp = fingerprint(data)
+    (tmp_path / f"{fp[:16]}.json").write_text("{}")
+    (tmp_path / f"guidance_{fp}.json").write_text("{}")
+    (tmp_path / "other.json").write_text("{}")
+    assert sorted(n for n, _ in S.readings_for([data], [tmp_path])) == sorted([f"{fp[:16]}.json",
+                                                                               f"guidance_{fp}.json"])
+
+
+def test_github_saves_every_file_in_one_commit(monkeypatch):
+    calls = []
+
+    def fake(self, method, path, body=None, raw=False):
+        calls.append((method, path, body))
+        return {"": {"default_branch": "main"}, "git/ref/heads/main": {"object": {"sha": "head"}},
+                "git/commits/head": {"tree": {"sha": "base"}}, "git/blobs": {"sha": f"blob{len(calls)}"},
+                "git/trees": {"sha": "tree"}, "git/commits": {"sha": "new"}}.get(path, {})
+
+    monkeypatch.setattr(S.GitHubStore, "_call", fake)
+    S.GitHubStore("team/saved", "token").save("XPO", [("tenks", "a.pdf", b"1"), ("model", "m.xlsx", b"2")])
+    paths = [(m, p) for m, p, _ in calls]
+    assert paths == [("GET", ""), ("GET", "git/ref/heads/main"), ("GET", "git/commits/head"), ("POST", "git/blobs"),
+                     ("POST", "git/blobs"), ("POST", "git/trees"), ("POST", "git/commits"),
+                     ("PATCH", "git/refs/heads/main")]
+    tree = next(b for m, p, b in calls if p == "git/trees")
+    assert tree["base_tree"] == "base" and [e["path"] for e in tree["tree"]] == ["XPO/tenks/a.pdf", "XPO/model/m.xlsx"]
+    assert next(b for m, p, b in calls if p == "git/refs/heads/main")["sha"] == "new"
+
+
+def test_the_github_store_is_used_only_with_both_settings(monkeypatch, tmp_path):
+    monkeypatch.delenv("CREDIT_SAVED_DIR", raising=False)
+    monkeypatch.setattr(S, "ENV_FILE", tmp_path / "none.env")
+    monkeypatch.setenv("SAVED_DOCS_REPO", "team/saved")
+    monkeypatch.delenv("SAVED_DOCS_TOKEN", raising=False)
+    assert isinstance(S.store(tmp_path), S.LocalStore)
+    monkeypatch.setenv("SAVED_DOCS_TOKEN", "t")
+    assert isinstance(S.store(tmp_path), S.GitHubStore)
+
+
+def test_a_saved_company_fills_the_upload_boxes_in_both_functions():
+    folder = Path(os.environ["CREDIT_SAVED_DIR"])
+    S.LocalStore(folder).save("Test Co", [("model", SAMPLE_MODEL.name, SAMPLE_MODEL.read_bytes())])
+    import streamlit as st
+    st.cache_data.clear()                         # the list of companies as earlier tests left it
+    at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=240)
+    at.session_state["function"] = "Analyze and improve the model"
+    at.run()
+    assert not at.exception, at.exception
+    assert "Test Co" in at.selectbox(key="saved_company").options
+    at.selectbox(key="saved_company").set_value("Test Co").run()
+    assert not at.exception, at.exception
+    captions = " ".join(str(c.value) for c in at.sidebar.caption)
+    assert f"Using the saved {SAMPLE_MODEL.name}" in captions                  # the model box is filled
+    assert at.checkbox(key="review_sample").disabled                           # so the sample is not needed
+    # switching function keeps the company, and its model fills the other function's model box
+    at.radio(key="function").set_value("Interpret the results for the bond").run()
+    assert not at.exception, at.exception
+    assert at.selectbox(key="saved_company").value == "Test Co"
+    assert f"Using the saved {SAMPLE_MODEL.name}" in " ".join(str(c.value) for c in at.sidebar.caption)
+    assert at.checkbox(key="use_samples").disabled

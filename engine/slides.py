@@ -1143,7 +1143,48 @@ def _draw_bullets(slide, style: Style, top: float, items: list, height: float):
             _font(r2, style, style.body_size, style.text)
 
 
+def stacked_bars(ch, data: dict, text_rgb: str, grid_rgb: str) -> None:
+    """A stacked bar chart's look: each kind in its own colour (data["colours"]), a legend on top, a thin grid."""
+    ch.has_legend = True
+    ch.legend.position = XL_LEGEND_POSITION.TOP
+    ch.legend.include_in_layout = False
+    ch.legend.font.size = Pt(10)
+    ch.legend.font.color.rgb = RGBColor.from_string(text_rgb)
+    plot = ch.plots[0]
+    plot.gap_width = 60
+    plot.overlap = 100
+    for s, col in zip(ch.series, data.get("colours") or []):
+        s.format.fill.solid()
+        s.format.fill.fore_color.rgb = RGBColor.from_string(col.lstrip("#"))
+        s.format.line.color.rgb = RGBColor.from_string("FFFFFF")
+        s.format.line.width = Pt(0.75)
+    for ax in (ch.category_axis, ch.value_axis):
+        ax.tick_labels.font.size = Pt(10)
+        ax.tick_labels.font.color.rgb = RGBColor.from_string(text_rgb)
+    ch.value_axis.tick_labels.number_format = '"$"#,##0"mm"'
+    ch.value_axis.tick_labels.number_format_is_linked = False
+    ch.value_axis.has_major_gridlines = True
+    ch.value_axis.major_gridlines.format.line.color.rgb = RGBColor.from_string(grid_rgb)
+    ch.category_axis.has_major_gridlines = False
+
+
+def add_stacked_chart(slide, data: dict, x: float, y: float, w: float, h: float, text_rgb: str = "595959",
+                      grid_rgb: str = "E3E3E3"):
+    cd = CategoryChartData()
+    cd.categories = data["categories"]
+    for name, vals in data["series"]:
+        cd.add_series(name, vals)
+    gf = slide.shapes.add_chart(XL_CHART_TYPE.COLUMN_STACKED, Inches(x), Inches(y), Inches(w), Inches(h), cd)
+    gf.name = "Maturity chart"
+    stacked_bars(gf.chart, data, text_rgb, grid_rgb)
+    return gf
+
+
 def _draw_chart(slide, style: Style, top: float, data: dict, height: float):
+    if data.get("kind") == "stacked":
+        bg = style.background
+        return add_stacked_chart(slide, data, style.left, top, style.width, height,
+                                 look.readable(style.muted, bg), look.mix(bg, style.text, 0.12))
     cd = CategoryChartData()
     cd.categories = data["categories"]
     for name, vals in data["series"]:
