@@ -52,6 +52,14 @@ def grade_range(grade: str) -> str:
     return ""
 
 
+def grade_mid(grade: str) -> Optional[float]:
+    """The middle of a recovery grade's % band ('2' -> 80.0; '1+' -> 100.0), for when only the grade is known."""
+    for k, (g, floor, _) in enumerate(SP_SCALE):
+        if g == grade:
+            return floor if k == 0 else (floor + SP_SCALE[k - 1][1]) / 2
+    return None
+
+
 def notch_rating(issuer_rating: str, notches: int) -> Optional[str]:
     if issuer_rating not in RATING_LADDER:
         return None

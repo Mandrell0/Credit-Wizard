@@ -136,6 +136,15 @@ def test_recovery_switch_changes_the_expected_loss():
     assert loss_card() == pytest.approx(1.50, abs=0.01)                # 1.5% x 99.7% loss
     at.radio(key="el_recovery").set_value("historical").run()
     assert loss_card() == pytest.approx(0.90, abs=0.01)                # 1.5% x 60% loss
+    # S&P's own published recovery for our bond (the sample has grade '6' and 0%)
+    assert at.radio(key="el_recovery").options == ["S&P method (0.3%)", "S&P published (0%)", "Historical average (40%)"]
+    at.radio(key="el_recovery").set_value("sp_published").run()
+    assert loss_card() == pytest.approx(1.50, abs=0.01)                # 1.5% x 100% loss
+    grade = next(b for b in at.selectbox if str(b.key).startswith("sp_grade_"))
+    grade.set_value("3").run()                                         # a grade alone: the middle of 50-70%
+    assert not at.exception, at.exception
+    assert loss_card() == pytest.approx(0.60, abs=0.01)                # 1.5% x 40% loss
+    assert any("recovery grade (50-70%)" in str(m.value) for m in at.markdown)          # said in the card's note
 
 
 def test_missing_interest_rates_do_not_crash_the_analysis(terms, sp, tmp_path):

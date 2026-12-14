@@ -4523,10 +4523,24 @@ def show_pricing(terms) -> None:
          "This ignores convexity, so it is best for small spread moves.", small=True)
 
 
-SP_RECOVERY, HIST_RECOVERY = "sp", "historical"
+SP_RECOVERY, HIST_RECOVERY, SP_PUBLISHED = "sp", "historical", "sp_published"
 
 
-def show_expected_loss(result, terms) -> None:
+def published_recovery(sp: dict) -> tuple | None:
+    """(recovery %, where it comes from) for S&P's published recovery on our bond: the % typed in, else the middle
+    of the grade's band; None when neither is entered."""
+    pub = (sp or {}).get("published", {})
+    p, grade = pub.get("unsecured_recovery_pct"), pub.get("unsecured_recovery_grade")
+    if p is not None:
+        return float(p), f"S&P's published recovery for our bond ({float(p):.0f}%, grade '{grade}')"
+    mid = rec.grade_mid(grade) if grade not in (None, "", "n.a.") else None
+    if mid is None:
+        return None
+    return mid, (f"the middle of S&P's '{grade}' recovery grade ({grade_range(grade)}): only the grade was "
+                 "entered, so type S&P's % above for its exact number")
+
+
+def show_expected_loss(result, terms, sp=None) -> None:
     s = result.scenarios[0]
     section("Expected loss and market-implied default", [], estimate=True,
             intro="Expected loss: the chance of default × the share we would lose. Market-implied default: the "
@@ -4553,20 +4567,27 @@ def show_expected_loss(result, terms) -> None:
                         format="%.1f", key="drsk_other_years", placeholder="e.g. 5",
                         help="The time frame that default probability covers.")
     sp_pct = s.recovery[0].recovery_pct if s.recovery else None
+    published = published_recovery(sp)
+    options = [SP_RECOVERY, SP_PUBLISHED, HIST_RECOVERY] if published else [SP_RECOVERY, HIST_RECOVERY]
+    if ss.get("el_recovery") not in options:        # S&P's numbers were cleared: back to the app's estimate
+        ss["el_recovery"] = SP_RECOVERY
+    labels = {SP_RECOVERY: f"S&P method ({sp_pct:.1f}%)" if sp_pct is not None else "S&P method",
+              SP_PUBLISHED: f"S&P published ({published[0]:.0f}%)" if published else "S&P published",
+              HIST_RECOVERY: f"Historical average ({dh.HIST_RECOVERY_PCT:.0f}%)"}
     pick = st.radio(
-        "Recovery to use", [SP_RECOVERY, HIST_RECOVERY], key="el_recovery", horizontal=True,
-        format_func=lambda o: (f"S&P method ({sp_pct:.1f}%)" if o == SP_RECOVERY and sp_pct is not None else
-                               ("S&P method" if o == SP_RECOVERY else
-                                f"Historical average ({dh.HIST_RECOVERY_PCT:.0f}%)")),
-        help="How much of the bond we get back if the company defaults. S&P method: today's recovery from the "
-             "section above (S&P's stressed default, with all secured debt and priority claims paid first). "
+        "Recovery to use", options, key="el_recovery", horizontal=True, format_func=labels.get,
+        help="How much of the bond we get back if the company defaults. S&P method: the app's own estimate, "
+             "today's recovery from the section above (S&P's stressed default, with all secured debt and priority "
+             "claims paid first). S&P published: the recovery S&P itself gives our bond, as typed in the Recovery "
+             "section (shown once entered). "
              f"Historical average: about {dh.HIST_RECOVERY_PCT:.0f}%, what senior unsecured bonds have recovered "
              "on average.")
     el = s.expected_loss
-    if el is not None and pick == HIST_RECOVERY:
-        el = rec.expected_loss(el.default_prob, dh.HIST_RECOVERY_PCT, el.bond_yield, el.position, el.yield_label)
-    rec_note = ("today's S&P-method recovery above" if pick == SP_RECOVERY else
-                f"the historical average recovery for senior unsecured bonds ({dh.HIST_RECOVERY_PCT:.0f}%)")
+    use = {HIST_RECOVERY: dh.HIST_RECOVERY_PCT, SP_PUBLISHED: published[0] if published else None}.get(pick)
+    if el is not None and use is not None:
+        el = rec.expected_loss(el.default_prob, use, el.bond_yield, el.position, el.yield_label)
+    rec_note = ("today's S&P-method recovery above" if pick == SP_RECOVERY else published[1] if pick == SP_PUBLISHED
+                else f"the historical average recovery for senior unsecured bonds ({dh.HIST_RECOVERY_PCT:.0f}%)")
     if el is None:
         note(f"Enter the DRSK default rate above to see the expected loss and expected yield on a "
              f"${Options().position:,.0f} position.", small=True)
@@ -6768,7 +6789,7 @@ with tab_value:
     run_section("Equity cushion (market value)", show_equity_cushion, terms, cap, models)
     run_section("Recovery (S&P method)", show_recovery, result, edited_recovery, terms)
     run_section("The recovery assumptions", recovery_box)
-    run_section("Expected loss and market-implied default", show_expected_loss, result, terms)
+    run_section("Expected loss and market-implied default", show_expected_loss, result, terms, edited_recovery)
     if WRDS_UPLOADS:
         run_section("Credit default swap spread (Markit)", show_cds, terms)
     run_section("Fair price", show_pricing, terms)
