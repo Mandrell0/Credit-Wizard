@@ -1,7 +1,8 @@
 """Market rates for the refinancing estimate (Addendum 3 j): the US Treasury yield curve and the market yield for
 a rating, both free and with no key.
 
-- Treasury: the Treasury's daily par yield curve (home.treasury.gov), one file per year.
+- Treasury: the Treasury's daily par yield curve (home.treasury.gov), one file per year; if that site does not
+  answer, the same constant-maturity yields from FRED (DGS1 ... DGS30).
 - Rating yields: the ICE BofA US High Yield indices' effective yields on FRED (BB, B, CCC; BBB for comparison).
 
 FRED's keyless download does not answer from every network; with a free FRED API key (FRED_API_KEY in the
@@ -31,6 +32,7 @@ FRED_API = ("https://api.stlouisfed.org/fred/series/observations?series_id={sid}
             "&observation_start={start}")
 ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
 TENORS = {"1 Yr": 1, "2 Yr": 2, "3 Yr": 3, "5 Yr": 5, "7 Yr": 7, "10 Yr": 10, "20 Yr": 20, "30 Yr": 30}
+FRED_TREASURY = {1: "DGS1", 2: "DGS2", 3: "DGS3", 5: "DGS5", 7: "DGS7", 10: "DGS10", 20: "DGS20", 30: "DGS30"}
 INDEX = {"BBB": "BAMLC0A4CBBBEY", "BB": "BAMLH0A1HYBBEY", "B": "BAMLH0A2HYBEY", "CCC": "BAMLH0A3HYCEY"}
 INDEX_NAME = {"BBB": "ICE BofA BBB US Corporate Index", "BB": "ICE BofA BB US High Yield Index",
               "B": "ICE BofA Single-B US High Yield Index", "CCC": "ICE BofA CCC & Lower US High Yield Index"}
@@ -138,6 +140,21 @@ def _fred(sid: str, start: str, timeout: float) -> dict:
     return out
 
 
+def _treasury_year_fred(year: int, timeout: float) -> dict:
+    """The same constant-maturity yields from FRED (the Fed's copy of the Treasury's numbers): the backup when the
+    Treasury's site does not answer. Needs the FRED key."""
+    if not fred_key():
+        raise RuntimeError("no FRED key")
+    out = {}
+    for years, sid in FRED_TREASURY.items():
+        for day, v in _fred(sid, f"{year}-01-01", timeout).items():
+            if day.startswith(str(year)):
+                out.setdefault(day, {})[str(years)] = v
+    if not out:
+        raise RuntimeError("no Treasury yields on FRED")
+    return out
+
+
 def load(years: list, grades: list, today: Optional[dt.date] = None, cache: Path = CACHE,
          fetch: Optional[bool] = None, timeout: float = 8.0) -> Rates:
     """The rates for the years and rating grades asked for: from the saved copy, refreshed from the internet where
@@ -152,11 +169,15 @@ def load(years: list, grades: list, today: Optional[dt.date] = None, cache: Path
         tag = f"treasury {y}"
         stale = tag not in r.fetched or (y >= today.year and r.fetched[tag] < today.isoformat())
         if fetch and stale:
-            try:
-                r.treasury.update(_treasury_year(y, timeout))
-                r.fetched[tag] = today.isoformat()
-                changed = True
-            except Exception:
+            for get in (_treasury_year, _treasury_year_fred):     # the Treasury's site, else FRED
+                try:
+                    r.treasury.update(get(y, timeout))
+                    r.fetched[tag] = today.isoformat()
+                    changed = True
+                    break
+                except Exception:
+                    pass
+            else:
                 r.offline.append(f"Treasury yields for {y}")
         elif stale:
             r.offline.append(f"Treasury yields for {y}")

@@ -177,7 +177,7 @@ def test_dividends_table_and_zscore():
     z = find_table(at, "Base case")
     assert row_cells(z, "Base case")[3] == "4.79"                    # LTM Z" score
     assert "BB+" in z
-    assert len(at.get("vega_lite_chart")) == 2                   # Z-score chart hidden until asked for (the
+    assert len(at.get("vega_lite_chart")) == 3                   # + the rating index spread chart; Z-score chart hidden until asked for (the
                                                                   # other one is the debt maturity chart)
     at.toggle(key="graph_zscore").set_value(True).run()
     assert len(at.get("vega_lite_chart")) >= 2
@@ -1083,3 +1083,39 @@ def test_zscore_names_its_version_industry_rank_and_explains_each_piece():
         assert f"**{x}:" in inner
     assert "X5" not in inner.split("Altman")[0] or "original Z only" not in inner   # Z" has no X5 line
     assert "= **4.79**" in inner and "safe above 5.85, distress below 4.35" in inner
+
+
+def test_fred_adds_the_rating_index_spread_and_todays_sofr():
+    at = run_app()
+    assert not at.exception, at.exception
+    text = " ".join(str(m.value) for m in at.markdown)
+    assert "**The market's spread for BB bonds (S&P rates XPO, Inc. BB+)**" in text
+    caps = " ".join(str(c.value) for c in at.caption)
+    assert "SOFR today:" in caps and "in your model for 2026P" in caps
+    assert "fred.stlouisfed.org/series/BAMLH0A1HYBB" in caps
+
+
+def test_fred_checks_the_builds_against_industry_demand_and_wages():
+    at = run_app()
+    at.radio(key="function").set_value("Analyze and improve the model").run()
+    at.checkbox(key="seg_sample").check().run()
+    assert not at.exception, at.exception
+    rev = " ".join(str(m.value) for m in at.tabs[2].markdown)
+    assert "#### Industry demand check (FRED)" in rev and "Industry: truck tonnage" in rev
+    assert "2009: -8.6%" in rev and "The downside case's weakest year is" in rev
+    cost = " ".join(str(m.value) for m in at.tabs[3].markdown)
+    assert "#### Wage inflation check (FRED)" in cost and "Industry: hourly pay, Transportation" in cost
+    assert "North American LTL: wage inflation" in cost
+
+
+def test_oil_and_gas_demand_check_adds_oil_and_gas_prices():
+    at = run_app()
+    at.radio(key="function").set_value("Analyze and improve the model").run()
+    at.checkbox(key="seg_sample").check().run()
+    at.selectbox(key="demand_industry").set_value("Oil and gas").run()
+    assert not at.exception, at.exception
+    rev = " ".join(str(m.value) for m in at.tabs[2].markdown)
+    assert "WTI crude oil price" in rev and "Henry Hub natural gas price" in rev
+    assert "2015" in rev and "together moved revenue by about -44%" in rev
+    caps = " ".join(str(c.value) for c in at.tabs[2].caption)
+    assert "Revenue follows prices more than volumes" in caps and "DCOILWTICO" in caps

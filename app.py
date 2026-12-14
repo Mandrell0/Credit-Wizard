@@ -33,6 +33,7 @@ import json
 import math
 import os
 import re
+import statistics
 import urllib.parse
 import zlib
 from dataclasses import replace
@@ -94,6 +95,7 @@ from engine import segment_build as sbuild
 from engine import cost_build as cbuild
 from engine import build_excel
 from engine import rates as rates_engine
+from engine import fred
 from engine import refinancing as refi_engine
 from engine import assumptions as assume
 from engine import maturities
@@ -1600,6 +1602,86 @@ def build_inputs(tenks: list, sample: bool, guide_ups: list, gd_sample: bool, wh
     return h, guides, lists, key
 
 
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def fred_series(ids: tuple, day: str) -> dict:
+    """FRED series, refreshed at most every few hours (the saved copy if FRED cannot be reached)."""
+    return fred.load(list(ids), today=dt.date.fromisoformat(day))
+
+
+def fred_bp(pct_value: float) -> str:
+    return f"{pct_value * 100:,.0f}bp"            # FRED gives spreads in percent
+
+
+def _growth(d: dict) -> dict:
+    return {y: d[y] / d[y - 1] - 1 for y in d if y - 1 in d and d[y - 1] and d[y] is not None}
+
+
+def industry_demand(company: str, a, down) -> None:
+    """The industry's demand on FRED next to the revenue build: growth year by year, and how far it fell in 2009
+    and 2020 against the downside case's weakest year."""
+    st.markdown("#### Industry demand check (FRED)")
+    found = dh.lookup_sic(company)
+    sic_industry = dh.industry_of_sic(found["sic"]) if found else None
+    options = list(fred.DEMAND)
+    start = options.index(sic_industry) if sic_industry in options else 0
+    industry = st.selectbox(
+        "Industry", options, index=start, key="demand_industry",
+        help=(f"From the company's SIC code on SEC EDGAR: {found['sic']} ({found['sic_name']})"
+              + ("" if sic_industry in options else f", in {sic_industry}, which has no single demand series on "
+                 "FRED") + ". Change it if another fits better.") if found else
+             "The company's SIC code could not be found on SEC EDGAR, so pick its industry.")
+    sid, what = fred.DEMAND[industry]
+    prices = fred.PRICES.get(industry, [])
+    got = fred_series((sid,) + tuple(p for p, _ in prices), dt.date.today().isoformat())
+    s = got.get(sid)
+    if not s or not s.obs:
+        note("The industry series could not be fetched from FRED and there is no saved copy.", small=True)
+        return
+    prices = [(got[p], name) for p, name in prices if got.get(p) and got[p].obs]
+    ind, rev = s.growth(), _growth(a.total)
+    last = s.last12_growth()
+    st.caption(md(f"**{what}** against the company's total revenue growth in the build above. Calendar years "
+                  "for the industry, fiscal years for the company."
+                  + (f" Latest 12 months (to {last[0][:7]}): **{last[1] * 100:+.1f}%** on the 12 before."
+                     if last and last[1] is not None else "")))
+    rows = [sbuild.Row(f"Industry: {what}", "%", {y: g for y, g in ind.items() if y in a.years}, "growth")]
+    rows += [sbuild.Row(f"{name.split(' (')[0]}", "%", {y: g for y, g in ps.growth().items() if y in a.years},
+                        "growth") for ps, name in prices]
+    rows.append(sbuild.Row(f"{company} revenue growth", "%", rev, "growth"))
+    build_table(a, sbuild.Segment("Industry", "", "", [], rows=rows), {})
+    for ps, name in prices:
+        day, v = ps.latest()
+        avg = ps.annual()
+        yr = max(avg) if avg else None
+        st.caption(md(f"**{name}**: {v:,.2f} on {day}" + (f"; {yr} average {avg[yr]:,.2f}" if yr else "")
+                      + ". Revenue follows prices more than volumes here, so check the model's price "
+                      "assumptions against these. " + ", ".join(
+                          f"{y}: {g * 100:+.0f}%" for y, g in fred.downturn_falls(ps, industry).items())
+                      + " in past downturns (yearly average)."))
+    falls = fred.downturn_falls(s, industry)
+    dg = {y: g for y, g in _growth(down.total).items() if y in down.projected}
+    worst = min(dg.items(), key=lambda kv: kv[1]) if dg else None
+    parts = [f"{y}: {g * 100:+.1f}%" for y, g in falls.items()]
+    text = (f"In past downturns the industry's demand changed by {', '.join(parts)} (yearly average)." if parts
+            else "The series does not go back to 2009 or 2020.")
+    if worst:
+        # revenue = volume x price: where prices lead, the deepest fall is volume and price together
+        lows = [(g, "the industry's worst downturn year") for g in falls.values()]
+        if prices:
+            pf = fred.downturn_falls(prices[0][0], industry)
+            lows += [((1 + falls.get(y, 0.0)) * (1 + g) - 1,
+                      f"{y}, when {what} and the {prices[0][1].split(' (')[0]} together moved revenue by "
+                      f"about {((1 + falls.get(y, 0.0)) * (1 + g) - 1) * 100:+.0f}%") for y, g in pf.items()]
+        deepest = min(lows, key=lambda x: x[0]) if lows else None
+        text += (f" The downside case's weakest year is {worst[0]}E at **{worst[1] * 100:+.1f}%** revenue growth"
+                 + ("" if deepest is None else
+                    (f", a milder drop than {deepest[1]}." if worst[1] > deepest[0] else
+                     f", at least as deep as {deepest[1]}.")))
+    st.markdown(md(text))
+    st.caption(md("Revenue can fall more or less than its industry (pricing, market share, mix). Source: "
+                  + "; ".join(x.source() for x in [s] + [ps for ps, _ in prices])))
+
+
 def show_segment_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -> None:
     st.subheader("Revenue build")
     got = build_inputs(tenks, sample, guide_ups, gd_sample, "revenue build")
@@ -1655,6 +1737,12 @@ def show_segment_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool
         tot.append(sbuild.Row("Base case total revenue", a.units, base.total, "calc", note="for comparison"))
     build_table(a, sbuild.Segment("All", "", "", [], rows=tot), {})
     revenue_chart(a)
+    if case == "downside":
+        down = a
+    else:
+        down = segment_analysis(key, h, guides, simple, "downside")
+        sbuild.compute(down, ss.get(f"rev_edits_downside_{int(simple)}", {}))
+    industry_demand(h.company, a, down)
     excel_download(a, None, h.company, "revenue_build", "rev_xlsx")
     st.caption(tab_links("Costs and adjusted EBITDA are in the Cost build tab; its Excel download has both builds."),
                unsafe_allow_html=True)
@@ -1698,6 +1786,34 @@ def guidance_checks(checks: list) -> None:
         items.append(f"<li>{name}: the build gives "
                      f"<b>{v:,.1f}{esc(unit)}</b> {mark}</li>")
     st.markdown("**Management's guidance**<ul class='gchk'>" + "".join(items) + "</ul>", unsafe_allow_html=True)
+
+
+def wage_check(company: str, c) -> None:
+    """The industry's wage growth on FRED next to the cost build's wage inflation, where a segment projects
+    salaries from wage inflation."""
+    wage_rows = [(s.name, r) for s in c.segments for r in s.rows if r.name == "Wage inflation"]
+    if not wage_rows:
+        return
+    found = dh.lookup_sic(company)
+    industry = dh.industry_of_sic(found["sic"]) if found else None
+    sid = fred.wage_series(industry)
+    s = fred_series((sid,), dt.date.today().isoformat()).get(sid)
+    if not s or not s.obs:
+        return
+    who = s.title.replace("Average Hourly Earnings of All Employees, ", "").replace("Total Private",
+                                                                                     "all private-sector jobs")
+    st.markdown("#### Wage inflation check (FRED)")
+    g, last = s.growth(), s.last12_growth()
+    st.caption(md(f"Average hourly pay for US workers in **{who}**"
+                  + (f" (the company's industry: {industry})" if industry else "")
+                  + " against the wage inflation in the build above. Calendar years for the industry."
+                  + (f" Latest 12 months (to {last[0][:7]}): **{last[1] * 100:+.1f}%** on the 12 before."
+                     if last and last[1] is not None else "")))
+    rows = [sbuild.Row(f"Industry: hourly pay, {who}", "%", {y: v for y, v in g.items() if y in c.years}, "growth")]
+    rows += [sbuild.Row(f"{name}: wage inflation", "%", r.values, "growth") for name, r in wage_rows]
+    build_table(c, sbuild.Segment("Wages", "", "", [], rows=rows), {})
+    st.caption(md("Company pay can grow faster or slower than the industry's (union contracts, mix of jobs, "
+                  f"location). Source: {s.source()}"))
 
 
 def show_cost_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -> None:
@@ -1751,6 +1867,7 @@ def show_cost_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -
             why_numbers(s, e, case)
     cbuild.compute(c, a, edits)
     ss[f"cost_edits_{case}_{int(rsimple)}{int(csimple)}"] = edits
+    wage_check(h.company, c)
     st.markdown("#### All segments")
     st.caption("The cost lines for the whole company, the lines of the income statement they feed: "
                + ("the 10-K's totals for actual years, the segments added up for projected years." if not csimple else
@@ -2532,12 +2649,42 @@ def shock_values(key: str) -> tuple:
     return float(ss.get(f"{key}_bp") or 0), ss.get(f"{key}_mode", FLOATING)
 
 
+def model_sofr(models):
+    """(SOFR as a fraction, the year) from the first model's first projected year, if it has a SOFR row."""
+    try:
+        m = models[0]
+        p0 = m.projected[0].key
+        v = m.value("sofr", p0) if m.lines.get("sofr") else None
+        return (v, p0) if v is not None else None
+    except Exception:
+        return None
+
+
+def sofr_check() -> str:
+    """Today's SOFR from FRED next to the model's, as a hint for the rate change."""
+    s = fred_series((fred.SOFR,), dt.date.today().isoformat()).get(fred.SOFR)
+    if not s or not s.latest():
+        return ""
+    day, today = s.latest()
+    ms = ss.get("model_sofr")
+    head = f"**SOFR today: {today:.2f}%** ({day}, [FRED]({s.url}))"
+    if not ms:
+        return head + ". Your model has no SOFR row to compare with."
+    gap = round(today - ms[0] * 100, 2) * 100
+    return (head + f" vs. **{ms[0] * 100:.2f}%** in your model for {ms[1]}. " +
+            (f"To see today's rate instead, enter **{gap:+.0f}bp** on floating-rate debt." if abs(gap) >= 5 else
+             "About the same."))
+
+
 def shock_controls(key: str, what: str) -> None:
     """Rate-change inputs placed right under the table they change."""
-    a, b, _ = st.columns([1.3, 2.2, 4])
+    a, b, c = st.columns([1.3, 2.2, 4])
     a.number_input("Rate change (bp)", value=0, step=25, key=f"{key}_bp",
                    help=f"Changes the {what} table just above. Positive = rates go up. 0 = no change.")
     b.radio("Apply it to", [FLOATING, ALL_DEBT], format_func=MODE_SHORT.get, key=f"{key}_mode", horizontal=True)
+    hint = sofr_check()
+    if hint:
+        c.caption(hint)
 
 
 def shocked(p, bp: float, mode: str) -> tuple:
@@ -3560,6 +3707,65 @@ PRICE_INPUTS = [
 ]
 
 
+def saved_rating() -> str:
+    """The S&P issuer rating: the Recovery box if drawn, else the one saved with the recovery inputs."""
+    key = f"sp_rating_{ss.bundle_version}"
+    r = (ss.get(key) if key in ss else ss.get("saved_issuer_rating")) or ""
+    return "" if r == SP_NOT_RATED else r
+
+
+def show_spread_benchmark(terms) -> None:
+    """Our bond's spread next to the ICE BofA index spread for its rating, and where that index sits in its range."""
+    rating = saved_rating()
+    grade = rates_engine.grade_of(rating)
+    band = grade if grade in fred.OAS else "HY"
+    got = fred_series((fred.OAS[band],), dt.date.today().isoformat())
+    s = got.get(fred.OAS[band])
+    if not s or not s.latest():
+        note("The market spread for the bond's rating could not be fetched from FRED and there is no saved copy.",
+             small=True)
+        return
+    day, v = s.latest()
+    since = dt.date.fromisoformat(day) - dt.timedelta(days=round(365.25 * fred.SPREAD_YEARS))
+    xs = s.since(since)
+    lo, med, hi = min(xs), statistics.median(xs), max(xs)
+    pctl = s.percentile(v, since)
+    level = ("tight: lower than most of the period" if pctl < 33 else
+             "wide: higher than most of the period" if pctl > 67 else "about average for the period")
+    who = (f"{band} bonds (S&P rates {terms.company} {rating})" if grade else
+           "all high-yield bonds (no S&P rating entered in Recovery above)")
+    st.markdown(f"**The market's spread for {who}**")
+    ours = ss.get("px_oas")
+    items = [card(f"{band} index spread today", fred_bp(v), day, "plain",
+                  f"The extra yield over Treasuries the average {band} bond pays (option-adjusted). {s.source()}"),
+             card(f"Last {fred.SPREAD_YEARS} years", f"{fred_bp(lo)} to {fred_bp(hi)}", f"median {fred_bp(med)}",
+                  "plain", f"FRED publishes the last {fred.SPREAD_YEARS} years of ICE BofA data."),
+             card("Today in that range", f"{pctl:.0f}th percentile", level, "plain",
+                  f"{pctl:.0f}% of the trading days in the last {fred.SPREAD_YEARS} years had a lower spread.")]
+    if ours is not None:
+        gap = ours - v * 100
+        items.append(card("Our bond vs. the index", f"{gap:+,.0f}bp",
+                          "wider: pays more than its rating peers" if gap > 0 else
+                          "tighter: pays less than its rating peers" if gap < 0 else "the same as its rating peers",
+                          "main", f"Our OAS {ours:,.0f}bp − index {fred_bp(v)}. Wider is cheaper, unless the extra "
+                                  "spread is paying for real extra risk."))
+    cards(*items)
+    df = pd.DataFrame([{"Date": k, "Spread (bp)": round(x * 100)} for k, x in sorted(s.obs.items())
+                       if k >= since.isoformat()])
+    line = alt.Chart(df).mark_line(color="#861F41", strokeWidth=1.5).encode(
+        x=alt.X("Date:T", title=None), y=alt.Y("Spread (bp):Q", scale=alt.Scale(zero=False)),
+        tooltip=["Date:T", "Spread (bp):Q"])
+    layers = [line]
+    if ours is not None:
+        layers.append(alt.Chart(pd.DataFrame([{"y": ours, "Label": f"Our bond {ours:,.0f}bp"}])).mark_rule(
+            color="#F2C230", strokeWidth=2, strokeDash=[6, 3]).encode(y="y:Q", tooltip=["Label:N"]))
+    st.altair_chart(alt.layer(*layers).properties(height=200, title=f"ICE BofA {band} index spread (OAS)"),
+                    width="stretch")
+    st.caption(md(f"A starting point for the fair spread: the {band} index's {fred_bp(v)} today, adjusted for how "
+                  f"our bond differs from the average {band} bond (covenants, recovery, size, maturity). "
+                  f"Source: {s.source()}"))
+
+
 def show_pricing(terms) -> None:
     section("Fair price (hold to maturity)", [], estimate=True,
             intro="Is the bond cheap or expensive? Work out what the price would be if its spread moved to where "
@@ -3569,6 +3775,7 @@ def show_pricing(terms) -> None:
     for col, (key, label, where, fmt, ph) in zip(cols, PRICE_INPUTS):
         col.number_input(f"{label}", value=None, format=fmt, key=key, placeholder=ph, help=f"Where: {where}")
         col.markdown(f"<div class='note small'>{esc(where)}</div>", unsafe_allow_html=True)
+    show_spread_benchmark(terms)
     vals = {k: ss.get(k) for k, *_ in PRICE_INPUTS}
     if any(v is None for v in vals.values()):
         note("Enter all five inputs to see the fair price.", small=True)
@@ -5703,8 +5910,9 @@ with tab_home:      # Home: the bond, the documents, what's missing, downloads, 
     our_ytw = ss.get("our_ytw")
     ytw = ss.get("ytw")
     own = ss.get("refi_own")
-    ss.refi_options = refi_options(cap, (ytw / 100) if ytw else None,
-                                   (edited_recovery or {}).get("published", {}).get("issuer_rating") or "")
+    ss.saved_issuer_rating = (edited_recovery or {}).get("published", {}).get("issuer_rating") or ""
+    ss.refi_options = refi_options(cap, (ytw / 100) if ytw else None, ss.saved_issuer_rating)
+    ss.model_sofr = model_sofr(models)
     refi_rate, refi_source = refi_engine.choose(ss.refi_options, (own / 100) if own else None)
     opts = Options(                 # SOFR comes from the model; new-debt spreads use the standard defaults
         ebitda_choice=choice, shock_bp=0.0, refi_rate=refi_rate, refi_source=refi_source,
