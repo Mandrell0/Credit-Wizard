@@ -18,3 +18,6 @@ Project Plan*.pdf
 
 # licensed data downloaded from WRDS / SDC: never uploaded
 wrds_samples/
+# per-server running state: the shared key's daily count and fetched share prices
+data/alpha_vantage_usage.json
+data/market_cache.json

@@ -98,6 +98,7 @@ from engine import rates as rates_engine
 from engine import fred
 from engine import eia
 from engine import market
+from engine import keys
 from engine import wrds_files as wf
 from engine import refinancing as refi_engine
 from engine import assumptions as assume
@@ -257,6 +258,10 @@ header[data-testid="stHeader"] button {transform:scale(.85)}
 .st-key-cw_head [data-testid="stHorizontalBlock"] {justify-content:center; gap:.6rem}
 .st-key-cw_head [data-testid="stColumn"] {flex:0 0 auto !important; width:auto !important; min-width:0 !important}
 section[data-testid="stSidebar"] {background-color:#F7F3EE}
+/* gold line down the right side of the left column, meeting the top bar's gold line: the top-left corner, where the
+   two light bars join, has no line */
+section[data-testid="stSidebar"]::after {content:""; position:absolute; top:calc(2.25rem - 2px); right:0; bottom:0;
+        width:2px; background:#F2C230; pointer-events:none; z-index:5}
 section[data-testid="stSidebar"] h2 {color:#861F41; border-left:4px solid #F2C230; padding-left:.55rem}
 .ct th {background:#F6EDF0; border-bottom:2px solid #861F41 !important; color:#3D0E21}
 .card {border-top:3px solid #F2C230 !important; box-shadow:0 1px 3px rgba(0,0,0,.06)}
@@ -1984,13 +1989,15 @@ UPLOAD_KINDS = [("review_upload", "model"), ("model_uploads", "bond_models"), ("
 
 
 @st.cache_resource(show_spinner=False)
-def _store_for(key: str):
+def _store_for(key: str, engine_version: str):
     return saved_docs.store(SAVED_DIR)
 
 
 def saved_store():
-    """Read the settings on every run, so secrets added while the app runs are used straight away."""
-    return _store_for(saved_docs.store_key(SAVED_DIR))
+    """Read the settings on every run, so secrets added while the app runs are used straight away. A new engine
+    (after a push) gets a new store: an old one would raise errors of the old engine's classes, which the
+    `except saved_docs.SaveError` lines would not catch."""
+    return _store_for(saved_docs.store_key(SAVED_DIR), ENGINE_VERSION)
 
 
 @st.cache_data(ttl=60, show_spinner=False)          # companies others save show within a minute
@@ -3808,9 +3815,24 @@ def show_spread_benchmark(terms) -> None:
                   f"Source: {s.source()}"))
 
 
-@st.cache_data(ttl=6 * 3600, show_spinner=False)
-def market_value(cik: str, day: str) -> tuple:
-    return market.load(cik, today=dt.date.fromisoformat(day))
+def price_button(cik: str, mv) -> None:
+    """Alpha Vantage's free key allows 25 requests a day for everyone using the app: fetched only on a press."""
+    left = market.uses_left()
+    today = dt.date.today()
+    friday = today - dt.timedelta(days=today.weekday() - 4)
+    fresh = mv is not None and (mv.fetched == today.isoformat() or         # got today, or a weekend with
+                                (today.weekday() >= 5 and mv.price_date >= friday.isoformat()))  # Friday's close
+    a, b = st.columns([1.4, 3], vertical_alignment="center")
+    pressed = a.button("Get today's share price", key="get_price", disabled=not cik or left == 0 or fresh,
+                       help="Uses one of the day's requests on the shared Alpha Vantage key.")
+    b.markdown(md(f"**{left} of {market.DAILY_LIMIT} uses left today.** Limited use per day for all users, so be "
+                  "careful using it too much." + (" The saved price is recent enough: no need to use one." if fresh
+                                                   else "")))
+    if pressed:
+        with st.spinner("Getting the share price..."):
+            got, msg = market.load(cik, today=dt.date.today(), fetch=True)
+        ss.price_msg = msg
+        st.rerun()
 
 
 def show_equity_cushion(terms, cap, models) -> None:
@@ -3819,7 +3841,12 @@ def show_equity_cushion(terms, cap, models) -> None:
                   "The bigger that cushion, the further the business's value could fall before lenders lose "
                   "money. Loan-to-value = debt ÷ (debt + market value of the shares).")
     found = dh.lookup_sic(terms.company)
-    mv, msg = market_value(found["cik"] if found else "", dt.date.today().isoformat())
+    cik = found["cik"] if found else ""
+    mv, msg = market.load(cik, today=dt.date.today(), fetch=False)
+    if found and keys.secret(keys.ALPHA_VANTAGE):
+        price_button(cik, mv)
+    if ss.get("price_msg"):
+        note(ss.pop("price_msg"), small=True)
     if mv is None:
         note(msg, small=True)
         return
@@ -3837,7 +3864,7 @@ def show_equity_cushion(terms, cap, models) -> None:
     px, day = (m.scalars.get("share_price"), m.scalars.get("share_price_date")) if m else (None, None)
     if px:
         gap = mv.price / px - 1
-        note(f"Your model's share price: ${px:,.2f}" + (f" (as of {day})" if day else "") +
+        note(f"Your model's share price: ${px:,.2f}" + (f" (as of {str(day)[:10]})" if day else "") +
              f"; today's is ${mv.price:,.2f} ({gap * 100:+.0f}%). The original Z-score's market-value piece uses "
              "the model's price" + (", so consider updating it." if abs(gap) >= 0.05 else ", which is up to date."),
              small=True)
@@ -3965,56 +3992,6 @@ def show_cds(terms) -> None:
             tooltip=["Date:T", "5-year CDS (bp):Q"]).properties(height=200, title="5-year CDS spread"),
             width="stretch")
     st.caption(f"Source: Markit CDS Composites via WRDS ({name}).")
-
-
-SDC_HOW = ("**Where:** SDC Platinum → New Issues → US corporate bonds. Pick high-yield issues from the last 12 "
-           "months, ideally the same industry or rating. Columns: Issuer, Issue Date, Principal Amount, Coupon, "
-           "Maturity, Yield to Maturity, Spread to Benchmark, S&P Rating. Export to Excel.")
-
-
-def show_new_issues(terms, refi) -> None:
-    section("Comparable new bond issues (SDC Platinum)", [],
-            intro="What similar companies paid to borrow recently. A check on the fair spread above and on the rate "
-                  "the refinancing estimate assumes.")
-    got = wrds_upload("sdc_file", "Upload the SDC Platinum new issues file", SDC_HOW)
-    if got is None:
-        return
-    df, name = got
-    try:
-        issues, _ = wf.read_sdc(df)
-    except wf.FileProblem as e:
-        st.warning(md(f"{name}: {e}"))
-        return
-    band = rates_engine.grade_of(saved_rating())
-    same = [i for i in issues if band and wf.grade(i.rating) == band]
-    use = same if len(same) >= 3 else issues
-    which = (f"the {len(same)} rated {band} (our bond's band)" if use is same else
-             f"all {len(issues)} issues" + (f" (only {len(same)} rated {band})" if band else ""))
-    ylds = [i.yld for i in use if i.yld is not None]
-    sprs = [i.spread_bp for i in use if i.spread_bp is not None]
-    items = []
-    if ylds:
-        items.append(card("Median new-issue yield", f"{statistics.median(ylds):.2f}%", which, "plain",
-                          f"Range {min(ylds):.2f}% to {max(ylds):.2f}%."))
-    if refi is not None:
-        items.append(card("Refinancing rate used", f"{refi * 100:.2f}%", "Refinancing section", "plain",
-                          "The rate the app assumes the company pays to refinance."))
-    if sprs:
-        items.append(card("Median new-issue spread", f"{statistics.median(sprs):,.0f}bp", which, "plain",
-                          f"Range {min(sprs):,.0f} to {max(sprs):,.0f}bp."))
-    fair = ss.get("px_fair")
-    if fair is not None and sprs:
-        items.append(card("Your fair spread vs. them", f"{fair - statistics.median(sprs):+,.0f}bp",
-                          f"{fair:,.0f}bp − median", "main",
-                          "New issues usually pay a small premium over bonds already trading."))
-    cards(*items)
-    table(["Date", "Amount", "Coupon", "Maturity", "Yield", "Spread", "S&P"],
-          [R(i.issuer[:40], [C(i.date), C("n.a." if i.amount_mm is None else f"${i.amount_mm:,.0f}mm"),
-                             C("n.a." if i.coupon is None else f"{i.coupon:.3f}%"), C(i.maturity or "n.a."),
-                             C("n.a." if i.yld is None else f"{i.yld:.2f}%"),
-                             C("n.a." if i.spread_bp is None else f"{i.spread_bp:,.0f}bp"), C(i.rating or "n.a.")])
-           for i in use[:15]], first="Issuer")
-    st.caption(f"The {min(len(use), 15)} most recent of {which}. Source: SDC Platinum ({name}).")
 
 
 def show_pricing(terms) -> None:
@@ -6208,7 +6185,6 @@ with tab_value:
     run_section("Expected loss and market-implied default", show_expected_loss, result, terms)
     run_section("Credit default swap spread (Markit)", show_cds, terms)
     run_section("Fair price", show_pricing, terms)
-    run_section("Comparable new bond issues (SDC Platinum)", show_new_issues, terms, refi_rate)
     flush_cards()
 
 with tab_defaults:

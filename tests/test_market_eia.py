@@ -28,9 +28,27 @@ def test_a_new_quote_is_saved(tmp_path, monkeypatch):
     monkeypatch.setattr(market, "_ticker", lambda cik, t: "XPO")
     monkeypatch.setattr(market, "_quote", lambda tk, k, t: (151.5, "2026-12-11"))
     monkeypatch.setattr(market, "_shares", lambda cik, t: (118e6, "2026-10-24", "10-Q"))
-    mv, msg = market.load("1166691", today=dt.date(2026, 12, 13), cache=tmp_path / "m.json", fetch=True)
-    assert msg == "" and mv.price == 151.5
+    usage = tmp_path / "u.json"
+    mv, msg = market.load("1166691", today=dt.date(2026, 12, 13), cache=tmp_path / "m.json", fetch=True,
+                          usage=usage)
+    assert msg == "" and mv.price == 151.5 and mv.fetched == "2026-12-13"
     assert json.loads((tmp_path / "m.json").read_text())["1166691"]["fetched"] == "2026-12-13"
+    assert market.uses_left(usage) == market.DAILY_LIMIT - 1                     # each press counts once
+    mv, _ = market.load("1166691", cache=tmp_path / "m.json", fetch=False, usage=usage)
+    assert mv.price == 151.5 and market.uses_left(usage) == market.DAILY_LIMIT - 1   # the saved copy is free
+
+
+def test_the_daily_limit_message_uses_up_the_count(tmp_path, monkeypatch):
+    monkeypatch.setattr(market.keys, "secret", lambda name: "k")
+    monkeypatch.setattr(market, "_ticker", lambda cik, t: "XPO")
+    monkeypatch.setattr(market, "_get", lambda url, t: {"Information": "25 requests per day"})
+    usage = tmp_path / "u.json"
+    mv, msg = market.load("1166691", cache=tmp_path / "m.json", fetch=True, usage=usage)
+    assert mv is None and "daily limit" in msg and market.uses_left(usage) == 0
+    called = []
+    monkeypatch.setattr(market, "_quote", lambda *a: called.append(1))
+    market.load("1166691", cache=tmp_path / "m.json", fetch=True, usage=usage)
+    assert called == []                                                         # none left: no request sent
 
 
 def test_eia_outlook_from_the_saved_copy_and_without_a_key(tmp_path, monkeypatch):

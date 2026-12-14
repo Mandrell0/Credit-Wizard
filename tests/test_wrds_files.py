@@ -1,4 +1,4 @@
-"""IBES, Markit and SDC Platinum files (made-up sample rows in each export's layout, tests/data)."""
+"""IBES and Markit files (made-up sample rows in each export's layout, tests/data)."""
 from pathlib import Path
 
 import pytest
@@ -29,17 +29,8 @@ def test_markit_picks_the_standard_contract_and_converts_to_bp():
     assert wf.cds_implied_default(185.0, 0.4) == pytest.approx(0.0185 / 0.6)
 
 
-def test_sdc_reads_long_column_titles():
-    issues, cols = wf.read_sdc(table("sdc_sample.csv"))
-    assert [i.issuer for i in issues][:2] == ["Trucker One Inc", "Freight Two LLC"]     # newest first
-    i = issues[0]
-    assert (i.date, i.amount_mm, i.coupon, i.maturity, i.yld, i.spread_bp, i.rating) == \
-        ("2026-11-18", 500, 6.25, "2031-11-15", 6.25, 215, "BB")
-    assert [wf.grade(x.rating) for x in issues] == ["BB", "BB", "BB", "B"]
-
-
 def test_a_wrong_file_says_which_columns_are_missing():
     with pytest.raises(wf.FileProblem, match="Columns not found: measure"):
-        wf.read_ibes(table("sdc_sample.csv"))
+        wf.read_ibes(table("markit_sample.csv"))
     with pytest.raises(wf.FileProblem, match="could not be read"):
         wf.read_table(b"\x00\x01", "x.xlsx")

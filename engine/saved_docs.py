@@ -130,7 +130,10 @@ class GitHubStore:
                 raise SaveError("GitHub refused the token: check SAVED_DOCS_TOKEN (it needs read and write access "
                                 "to the repository's contents).") from None
             if e.code == 404:
-                raise SaveError(f"GitHub could not find the repository {self.repo}: check SAVED_DOCS_REPO.") from None
+                raise SaveError(f"GitHub could not open the repository {self.repo}. Either the name in "
+                                "SAVED_DOCS_REPO is wrong, or (most often) the token in SAVED_DOCS_TOKEN has no "
+                                "access to it: GitHub answers 'not found' for a private repository the token cannot "
+                                "see.") from None
             if e.code == 409:
                 raise SaveError(f"The repository {self.repo} is empty: add a README file to it on GitHub "
                                 "once, then try again.") from None

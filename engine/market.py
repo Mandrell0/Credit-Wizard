@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-import os
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,6 +21,30 @@ UA = "CreditWizard research script admin@example.com"
 QUOTE = "https://www.alphavantage.co/query?function=GLOBAL_QUOTE&symbol={t}&apikey={k}"
 FACTS = "https://data.sec.gov/api/xbrl/companyconcept/CIK{cik}/dei/EntityCommonStockSharesOutstanding.json"
 TICKERS = "https://www.sec.gov/files/company_tickers.json"
+USAGE = Path(__file__).resolve().parent.parent / "data" / "alpha_vantage_usage.json"
+DAILY_LIMIT = 25                 # Alpha Vantage's free key: requests a day, shared by everyone using the app
+
+
+def _today_utc() -> str:
+    return dt.datetime.now(dt.timezone.utc).date().isoformat()
+
+
+def uses_left(usage: Path = USAGE) -> int:
+    """Requests left today on the shared key, as counted by this app (the free key resets daily)."""
+    try:
+        u = json.loads(usage.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return DAILY_LIMIT
+    return max(0, DAILY_LIMIT - u.get("used", 0)) if u.get("date") == _today_utc() else DAILY_LIMIT
+
+
+def _count_use(usage: Path, all_gone: bool = False) -> None:
+    used = DAILY_LIMIT if all_gone else DAILY_LIMIT - uses_left(usage) + 1
+    try:
+        usage.parent.mkdir(parents=True, exist_ok=True)
+        usage.write_text(json.dumps({"date": _today_utc(), "used": used}), encoding="utf-8")
+    except OSError:
+        pass
 
 
 @dataclass
@@ -32,6 +55,7 @@ class MarketValue:
     shares: float              # shares outstanding
     shares_date: str           # the date on the filing's cover page
     shares_form: str           # 10-K / 10-Q
+    fetched: str = ""          # the day the app asked Alpha Vantage
 
     @property
     def value_mm(self) -> float:
@@ -62,30 +86,42 @@ def _shares(cik: str, timeout: float) -> tuple:
     return float(r["val"]), r["end"], r["form"]
 
 
+class LimitReached(RuntimeError):
+    pass
+
+
 def _quote(ticker: str, key: str, timeout: float) -> tuple:
-    q = _get(QUOTE.format(t=ticker, k=key), timeout).get("Global Quote") or {}
+    got = _get(QUOTE.format(t=ticker, k=key), timeout)
+    q = got.get("Global Quote") or {}
     if not q.get("05. price"):
-        raise RuntimeError("no quote (daily limit reached or unknown ticker)")
+        if "Information" in got or "Note" in got:            # Alpha Vantage's daily-limit message
+            raise LimitReached("the daily limit is used up")
+        raise RuntimeError("no quote for this ticker")
     return float(q["05. price"]), q["07. latest trading day"]
 
 
 def load(cik: Optional[str], today: Optional[dt.date] = None, cache: Path = CACHE, fetch: Optional[bool] = None,
-         timeout: float = 15.0) -> tuple:
-    """(MarketValue or None, message)."""
+         timeout: float = 15.0, usage: Path = USAGE) -> tuple:
+    """(MarketValue or None, message). fetch=True asks Alpha Vantage (one of the day's requests), otherwise the
+    saved price is used: the app fetches only when the user presses the button."""
     if not cik:
         return None, "The company was not found on SEC EDGAR (private companies have no share price)."
     today = today or dt.date.today()
-    if fetch is None:
-        fetch = not os.environ.get("CREDIT_OFFLINE_RATES")
+    fetch = bool(fetch)
     saved = json.loads(cache.read_text(encoding="utf-8")) if cache.exists() else {}
     hit = saved.get(str(int(cik)))
     key = keys.secret(keys.ALPHA_VANTAGE)
-    if fetch and key and (hit is None or hit.get("fetched", "") < today.isoformat()):
+    if fetch and key and uses_left(usage) > 0:
         try:
             ticker = (hit or {}).get("ticker") or _ticker(cik, timeout)
             if not ticker:
                 return None, "The company has no stock ticker on SEC EDGAR (it may not be listed)."
-            price, day = _quote(ticker, key, timeout)
+            try:
+                price, day = _quote(ticker, key, timeout)
+                _count_use(usage)
+            except LimitReached:
+                _count_use(usage, all_gone=True)
+                raise
             shares, sdate, form = _shares(cik, timeout)
             hit = {"ticker": ticker, "price": price, "price_date": day, "shares": shares, "shares_date": sdate,
                    "shares_form": form, "fetched": today.isoformat()}
@@ -95,16 +131,15 @@ def load(cik: Optional[str], today: Optional[dt.date] = None, cache: Path = CACH
                 cache.write_text(json.dumps(saved, indent=1), encoding="utf-8")
             except OSError:
                 pass
-            return MarketValue(**{k: v for k, v in hit.items() if k != "fetched"}), ""
+            return MarketValue(**hit), ""
         except Exception:
             pass
     if hit is None:
         return None, ("Add a free Alpha Vantage key (ALPHAVANTAGE_API_KEY) to the secrets to see the market value."
-                      if not key else "The share price could not be fetched right now (the free key allows 25 a "
-                                      "day).")
-    note = "" if hit.get("fetched", "") >= today.isoformat() or not fetch else \
-        f"The share price could not be refreshed: the copy from {hit['price_date']} is shown."
-    return MarketValue(**{k: v for k, v in hit.items() if k != "fetched"}), note
+                      if not key else "No share price saved yet for this company: press the button to get it."
+                      if not fetch else "The share price could not be fetched (the daily limit may be used up).")
+    note = "" if not fetch else f"The share price could not be refreshed: the copy from {hit['price_date']} is shown."
+    return MarketValue(**hit), note
 
 
 def loan_to_value(debt_mm: float, mv: MarketValue) -> float:

@@ -1,13 +1,12 @@
-"""Files the user downloads from VT's subscriptions and uploads to the app (no API key: WRDS and SDC are used through
+"""Files the user downloads from VT's subscriptions and uploads to the app (no API key: WRDS is used through
 each person's own login, and their data cannot be fetched by a shared app):
 
 - IBES summary statistics (WRDS > IBES > Summary History, non-EPS: statsum_xepsus): analysts' consensus revenue,
   EBITDA and EBIT by fiscal year, to put next to the model's projections;
 - Markit CDS composites (WRDS > Markit > CDS): the company's credit default swap spread, the market's price of its
-  default risk;
-- SDC Platinum new issues (SDC > New Issues, corporate bonds): yields and spreads of recent comparable bond deals.
+  default risk.
 
-Column names differ between exports (WRDS uses short codes, SDC long titles), so each column is found by a list of
+Column names differ between exports (short codes or long titles), so each column is found by a list of
 names it may carry; the result says which column was used for what, and which ones are missing.
 """
 from __future__ import annotations
@@ -190,68 +189,3 @@ def read_markit(df: pd.DataFrame) -> CdsFile:
 def cds_implied_default(spread_bp: float, recovery: float) -> float:
     """Yearly chance of default the CDS price pays for: spread ÷ (1 − recovery)."""
     return spread_bp / 10000.0 / (1 - recovery)
-
-
-# ------------------------------------------------------------------ SDC Platinum new issues
-
-@dataclass
-class Issue:
-    issuer: str
-    date: str
-    amount_mm: Optional[float]
-    coupon: Optional[float]          # %
-    maturity: str
-    yld: Optional[float]             # offer yield to maturity, %
-    spread_bp: Optional[float]       # spread to the Treasury benchmark
-    rating: str
-    security: str
-
-
-def read_sdc(df: pd.DataFrame) -> tuple:
-    """([Issue], columns used)."""
-    c = _need(df, {"issuer": (("issuer", "issuer name", "issuer borrower name", "company name"),
-                              (("issuer",), ("borrower",))),
-                   "issue date": (("issue date", "dated date", "offer date", "settlement date"),
-                                  (("issue", "date"), ("offer", "date")))})
-    c.update({"amount": find(df, ("principal amount", "amount", "proceeds"),
-                             (("principal", "amt"), ("principal", "amount"), ("amount",), ("proceeds",))),
-              "coupon": find(df, ("coupon", "coupon rate"), (("coupon",),)),
-              "maturity": find(df, ("maturity", "final maturity", "maturity date"), (("maturity",),)),
-              "yield": find(df, ("yield to maturity", "offer ytm", "ytm", "offer yield"),
-                            (("yield", "maturity"), ("offer", "yield"), ("ytm",))),
-              "spread": find(df, ("spread to benchmark", "spread", "treasury spread"),
-                             (("spread", "bench"), ("spread", "treas"), ("spread",))),
-              "rating": find(df, ("sp rating", "s&p rating", "standard poors rating"),
-                             (("s", "p", "rating"), ("rating",))),
-              "security": find(df, ("security type", "type of security", "security description"),
-                               (("security",),))})
-    out = []
-    for _, r in df.iterrows():
-        t = pd.to_datetime(r[c["issue date"]], errors="coerce")
-        name = str(r[c["issuer"]]).strip()
-        if pd.isna(t) or not name or name.lower() == "nan":
-            continue
-        def txt(k):
-            v = r[c[k]] if c[k] else ""
-            return "" if pd.isna(v) else str(v).strip()
-        m = pd.to_datetime(r[c["maturity"]], errors="coerce") if c["maturity"] else pd.NaT
-        out.append(Issue(name, t.date().isoformat(), _num(r[c["amount"]]) if c["amount"] else None,
-                         _num(r[c["coupon"]]) if c["coupon"] else None,
-                         "" if pd.isna(m) else m.date().isoformat(),
-                         _num(r[c["yield"]]) if c["yield"] else None,
-                         _num(r[c["spread"]]) if c["spread"] else None, txt("rating"), txt("security")))
-    if not out:
-        raise FileProblem("No dated bond issues in the file.")
-    if not c["yield"] and not c["spread"]:
-        raise FileProblem("The file has no yield or spread column: add 'Yield to Maturity' or 'Spread to Benchmark' "
-                          "to the SDC report.")
-    return sorted(out, key=lambda i: i.date, reverse=True), c
-
-
-def grade(rating: str) -> str:
-    """'BB-' -> 'BB'; 'B+' -> 'B'; 'CCC+' -> 'CCC'; else ''."""
-    r = (rating or "").upper().replace("*", "").strip().rstrip("+-")
-    for g in ("BBB", "BB", "B", "CCC", "CC", "C"):
-        if r == g:
-            return "CCC" if g in ("CC", "C") else g
-    return ""
