@@ -23,6 +23,29 @@ TOTAL_FILL = PatternFill("solid", fgColor="F2F2F2")
 BOLD = Font(bold=True)
 WHITE = Font(bold=True, color="FFFFFF")
 TOP = Border(top=Side(style="thin", color="808080"))
+TOP_DOUBLE = Border(top=Side(style="thin", color="808080"), bottom=Side(style="double", color="808080"))
+BAND_FILL = PatternFill("solid", fgColor="F2E4E9")          # a light CREDIT maroon: where revenue / costs start
+BAND_FONT = Font(bold=True, color="861F41")
+BAND_TOP = Border(top=Side(style="medium", color="861F41"))
+
+
+def _level(row) -> int:
+    """How far a line is indented: totals at the left, the lines that make them up one step in, and the
+    percentages and rates that drive those lines one step further."""
+    if row.kind in ("total", "sub"):
+        return 0
+    if row.f and row.f[0] == "ref":                  # the segment's revenue at the top of its cost build
+        return 0
+    if row.kind == "growth" or row.unit == "%" or (row.f and row.f[0] in ("growth", "div", "or", "staffed_gap")):
+        return 2
+    return 1
+
+
+def _label(ws, r: int, text: str, level: int = 0, bold: bool = False, italic: bool = False):
+    c = ws.cell(r, 1, text)
+    c.alignment = Alignment(indent=level * 2)
+    c.font = Font(bold=bold, italic=italic)
+    return c
 FIRST_ROW = 6                                                 # the year headings are on row 5
 
 
@@ -135,10 +158,31 @@ def _volume_specs(rows: list) -> list:
     return out
 
 
-def _lay_out(b: _Book, title: str, rows: list) -> list:
-    """Give every row (and each growth-rate row under a growing input) its Excel row; return the plan of lines."""
-    plan, r = [], FIRST_ROW
+def _drivers_below(rows: list) -> list:
+    """The builds list a line's drivers (its % of revenue, wage inflation...) just before it; in the sheet each
+    driver goes just below the line it drives, indented under it."""
+    out, pending = [], []
     for row in rows:
+        lv = _level(row)
+        if lv == 2 and row.kind != "growth" and not (row.f and row.f[0] == "growth"):
+            pending.append(row)
+            continue
+        if lv == 0:
+            out += pending
+            pending = []
+            out.append(row)
+            continue
+        out.append(row)
+        if lv == 1:
+            out += pending
+            pending = []
+    return out + pending
+
+
+def _lay_out(b: _Book, title: str, rows: list, start: int = FIRST_ROW) -> list:
+    """Give every row (and each growth-rate row under a growing input) its Excel row; return the plan of lines."""
+    plan, r = [], start
+    for row in _drivers_below(rows):
         b.at[id(row)] = (title, r)
         plan.append(("row", row, r))
         r += 1
@@ -169,7 +213,14 @@ def _write_sheet(ws, b: _Book, plan: list, money: str) -> None:
     here = ws.title
     for kind, item, r in plan:
         if kind == "heading":
-            ws.cell(r, 1, item).font = BOLD
+            ws.cell(r, 1, item).font = Font(bold=True, underline="single")
+            continue
+        if kind == "band":                           # REVENUE / COSTS: where each block starts
+            for col in range(1, len(b.years) + 2):
+                ws.cell(r, col).fill = BAND_FILL
+                if item == "COSTS":
+                    ws.cell(r, col).border = BAND_TOP
+            ws.cell(r, 1, item).font = BAND_FONT
             continue
         if kind == "section":
             ws.cell(r, 1, item).font = BOLD
@@ -177,9 +228,9 @@ def _write_sheet(ws, b: _Book, plan: list, money: str) -> None:
         if kind == "row":
             row = item
             fmt = _number_format(row, money)
-            label = ws.cell(r, 1, row.name)
-            if row.kind in ("total", "sub"):
-                label.font = BOLD
+            lv = _level(row)
+            _label(ws, r, row.name, lv, bold=row.kind in ("total", "sub"),
+                   italic=lv == 2 or (row.f is not None and row.f[0] == "ref"))
             for y in b.years:
                 cell = f"{b.col(y)}{r}"
                 v = row.values.get(y)
@@ -196,13 +247,15 @@ def _write_sheet(ws, b: _Book, plan: list, money: str) -> None:
                     _write_value(ws, cell, v, fmt)
                 if row.kind in ("total", "sub"):
                     ws[cell].font = BOLD
-                    ws[cell].border = TOP
+                    ws[cell].border = TOP_DOUBLE if row.f and row.f[0] == "ebitda" else TOP
+                elif lv == 2:
+                    ws[cell].font = Font(italic=True)
             if row.kind == "total":
                 for c in range(1, len(b.years) + 2):
                     ws.cell(r, c).fill = TOTAL_FILL
         elif kind == "growth":
             row = item
-            ws.cell(r, 1, f"{row.name}: growth")
+            _label(ws, r, f"{row.name}: growth", 2, italic=True)
             line = b.at[id(row)][1]
             for y in b.years:
                 cell = f"{b.col(y)}{r}"
@@ -213,7 +266,7 @@ def _write_sheet(ws, b: _Book, plan: list, money: str) -> None:
                     ws[cell].number_format = "0.0%"
         elif kind == "volume":
             count, days = item[1], item[2]
-            ws.cell(r, 1, "Volume" + (f" ({count.name.lower()} × {days.name.lower()})" if days else ""))
+            _label(ws, r, "Volume" + (f" ({count.name.lower()} × {days.name.lower()})" if days else ""), 1)
             for y in b.years:
                 if y in count.values and (days is None or y in days.values):
                     cell = f"{b.col(y)}{r}"
@@ -222,7 +275,7 @@ def _write_sheet(ws, b: _Book, plan: list, money: str) -> None:
         elif kind == "staffed":
             flex = item[3]
             vol_r = r - 1
-            ws.cell(r, 1, "Staffed volume")
+            _label(ws, r, "Staffed volume", 1)
             last = b.actual[-1]
             ws[f"{b.col(last)}{r}"] = f"={b.col(last)}{vol_r}"
             ws[f"{b.col(last)}{r}"].number_format = "#,##0"
@@ -293,16 +346,20 @@ def workbook(a, c=None, company: str = "") -> bytes:
     return out.getvalue()
 
 
-def _write_summary(ws, b: _Book, a, c, company: str, units: str, revs: dict, costs: dict) -> None:
-    _head(ws, b, f"{company} summary".strip(), _case(a, c), units)
-    here = "Summary"
-    r = FIRST_ROW
+def _write_summary(ws, b: _Book, a, c, company: str, units: str, revs: dict, costs: dict,
+                   start: int = FIRST_ROW, head: bool = True) -> dict:
+    """The whole company: each segment's revenue and adjusted EBITDA, linked to its build. Returns the Excel rows
+    of the totals: {"rev_total", "growth", "eb_total", "eb_margin"} (the last two only with a cost build)."""
+    if head:
+        _head(ws, b, f"{company} summary".strip(), _case(a, c), units)
+    here = ws.title
+    r = start
     seg_rows = []
     for s in a.segments:
         total = next((x for x in s.rows if x.name == f"{s.name} revenue"), None)
         if total is None:
             continue
-        ws.cell(r, 1, f"{s.name} revenue")
+        _label(ws, r, f"{s.name} revenue", 1)
         for y in b.years:
             if y in total.values:
                 ws[f"{b.col(y)}{r}"] = f"={b.ref(total, y, here)}"
@@ -310,7 +367,7 @@ def _write_summary(ws, b: _Book, a, c, company: str, units: str, revs: dict, cos
         seg_rows.append(r)
         r += 1
     if any(abs(v) > 0.5 for v in a.other.values()):
-        ws.cell(r, 1, "Other (reported total less the segments)")
+        _label(ws, r, "Other (reported total less the segments)", 1)
         for y in b.years:
             cell = f"{b.col(y)}{r}"
             if y in b.projected and a.other_share is not None:
@@ -328,19 +385,22 @@ def _write_summary(ws, b: _Book, a, c, company: str, units: str, revs: dict, cos
         ws[cell] = "=" + "+".join(f"{b.col(y)}{k}" for k in seg_rows)
         ws[cell].number_format, ws[cell].font, ws[cell].border = "#,##0", BOLD, TOP
     r += 1
-    ws.cell(r, 1, "Growth")
+    _label(ws, r, "Growth", 2, italic=True)
     for y in b.years[1:]:
         ws[f"{b.col(y)}{r}"] = f"={b.col(y)}{rev_total}/{b.col(y - 1)}{rev_total}-1"
         ws[f"{b.col(y)}{r}"].number_format = "0.0%"
+        ws[f"{b.col(y)}{r}"].font = Font(italic=True)
+    out = {"rev_total": rev_total, "growth": r}
     if not c:
-        return
+        return out
     r += 2
+    _label(ws, r - 1, "Adjusted EBITDA by segment", 0, bold=True).font = Font(bold=True, underline="single")
     eb_rows = []
     for name, s in costs.items():
         row = next((x for x in s.rows if x.name == "Adjusted EBITDA"), None)
         if row is None:
             continue
-        ws.cell(r, 1, f"{name} adjusted EBITDA")
+        _label(ws, r, f"{name} adjusted EBITDA", 1)
         for y in b.years:
             if y in row.values:
                 ws[f"{b.col(y)}{r}"] = f"={b.ref(row, y, here)}"
@@ -358,10 +418,73 @@ def _write_summary(ws, b: _Book, a, c, company: str, units: str, revs: dict, cos
         else:
             ws[cell] = "=" + "+".join(f"{b.col(y)}{k}" for k in eb_rows)
             ws[cell].number_format = "#,##0"
-        ws[cell].font, ws[cell].border = BOLD, TOP
+        ws[cell].font, ws[cell].border = BOLD, TOP_DOUBLE
     r += 1
-    ws.cell(r, 1, "Adjusted EBITDA margin")
+    _label(ws, r, "Adjusted EBITDA margin", 2, italic=True)
     for y in b.years:
         if y in total or y in b.projected:
             ws[f"{b.col(y)}{r}"] = f"={b.col(y)}{eb_total}/{b.col(y)}{rev_total}"
             ws[f"{b.col(y)}{r}"].number_format = "0.0%"
+    out.update(eb_total=eb_total, eb_margin=r)
+    return out
+
+
+def _summary_height(a, c) -> int:
+    """How many rows _write_summary takes."""
+    n = sum(1 for s in a.segments if any(x.name == f"{s.name} revenue" for x in s.rows))
+    n += 1 if any(abs(v) > 0.5 for v in a.other.values()) else 0
+    n += 2                                                   # total revenue, growth
+    if c:
+        n += 2 + sum(1 for s in c.segments if any(x.name == "Adjusted EBITDA" for x in s.rows)) + 2
+    return n
+
+
+def one_sheet(ws, a, c=None, company: str = "") -> dict:
+    """The Revenue build and Cost build on one sheet: the whole company first (each segment's revenue and adjusted
+    EBITDA, the totals, growth and margin), then each segment's revenue build and cost build, every projected year a
+    live formula. Returns {"col": {year: column letter}, "rev_total", "growth", "eb_total", "eb_margin"} (Excel
+    rows), for other sheets to link to."""
+    years = list(a.years)
+    b = _Book(years, list(a.actual))
+    here = ws.title
+    costs = {s.name: s for s in (c.segments if c else [])}
+    revs = {s.name: s for s in a.segments}
+    names = [s.name for s in a.segments] + [n for n in costs if n not in revs]
+    units = f"{a.units}" if a.units else ""
+    r = FIRST_ROW + _summary_height(a, c) + 2
+    plans = []
+    for name in names:
+        rs, cs = revs.get(name), costs.get(name)
+        rows = (rs.rows if rs else []) + (cs.rows if cs else [])
+        if not rows:
+            continue
+        plan = [("section", name, r), ("band", "REVENUE" if rs else "COSTS", r + 1)] + _lay_out(b, here, rows, r + 2)
+        if rs and cs:                                        # a blank line, then the COSTS band
+            k = next(i for i, p in enumerate(plan) if p[0] == "row" and p[1] is cs.rows[0])
+            band = plan[k][2] + 1
+            plan = plan[:k] + [("band", "COSTS", band)] + [(p[0], p[1], p[2] + 2) for p in plan[k:]]
+            k += 1
+            for p in plan[k:]:
+                if p[0] == "row":
+                    b.at[id(p[1])] = (here, p[2])
+                elif p[0] == "growth":
+                    b.growth_at[id(p[1])] = p[2]
+                elif p[0] == "volume":
+                    b.helpers[id(p[1])] = (p[2], p[2] + 1)
+        plans.append(plan)
+        r = max(p[2] for p in plan) + 3
+    _head(ws, b, f"{company} Segment Analysis: Revenue and Cost Builds".strip(), _case(a, c), units)
+    ws.cell(FIRST_ROW - 1, 1, "Whole company").font = WHITE
+    out = _write_summary(ws, b, a, c, company, units, revs, costs, head=False)
+    for plan in plans:
+        _write_sheet(ws, b, plan, a.units)
+        for kind, item, row in plan:
+            if kind == "section":
+                ws.cell(row, 1).font = Font(bold=True, size=12, color="861F41", underline="single")
+    out["col"] = {y: b.col(y) for y in years}
+    out["items"] = {}                                        # {cost item: [its row in each segment's cost build]}
+    for s in (c.segments if c else []):
+        for row in s.rows:
+            if row.name in s.costs and id(row) in b.at:
+                out["items"].setdefault(row.name, []).append(b.at[id(row)][1])
+    return out

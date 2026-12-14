@@ -60,3 +60,23 @@ def test_eia_outlook_from_the_saved_copy_and_without_a_key(tmp_path, monkeypatch
                                  {"WTIPUUS": "dollars per barrel"}, "fetched": "2026-12-13"}))
     o, msg = eia.load(today=dt.date(2026, 12, 13), cache=cache, fetch=False)
     assert o.values["WTIPUUS"][2027] == 78.85 and o.forecast_years(dt.date(2026, 12, 13)) == [2026, 2027]
+
+
+def test_analysts_forecasts_saved_and_counted(tmp_path, monkeypatch):
+    from engine import market
+    raw = {"estimates": [{"date": "2027-12-31", "horizon": "fiscal year", "revenue_estimate_average": "9695785880.00",
+                          "revenue_estimate_low": "9.5e9", "revenue_estimate_high": "9.9e9",
+                          "revenue_estimate_analyst_count": "21.00", "eps_estimate_average": "6.87"},
+                         {"date": "2027-03-31", "horizon": "next fiscal quarter", "revenue_estimate_average": "1"}]}
+    monkeypatch.setenv("ALPHAVANTAGE_API_KEY", "test")
+    monkeypatch.setattr(market, "_ticker", lambda cik, timeout: "XPO")
+    monkeypatch.setattr(market, "_get", lambda url, timeout: raw)
+    cache, usage = tmp_path / "e.json", tmp_path / "u.json"
+    fc, ticker, fetched, msg = market.load_estimates("1166003", cache=cache, usage=usage)
+    assert fc == [] and "press the button" in msg                       # nothing saved, no request made
+    fc, ticker, fetched, msg = market.load_estimates("1166003", fetch=True, cache=cache, usage=usage)
+    assert ticker == "XPO" and msg == "" and len(fc) == 1                # the quarter is left out
+    assert fc[0].year == 2027 and round(fc[0].revenue_mm) == 9696 and fc[0].analysts == 21
+    assert market.uses_left(usage) == market.DAILY_LIMIT - 1
+    fc2, *_ = market.load_estimates("1166003", cache=cache, usage=usage)  # the saved copy, no new request
+    assert fc2 == fc and market.uses_left(usage) == market.DAILY_LIMIT - 1

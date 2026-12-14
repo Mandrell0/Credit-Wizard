@@ -594,26 +594,19 @@ def test_how_the_model_was_read_and_picking_a_row(monkeypatch, tmp_path):
 
 def test_sp_boxes_in_the_recovery_section(tmp_path):
     at = run_app()
-    box = lambda label: next(w for w in list(at.selectbox) + list(at.number_input) if w.label == label)
-    assert box("S&P issuer rating").value == "BB+" and box("S&P recovery grade").value == "6"   # XPO's saved
+    box = lambda label: next(w for w in list(at.selectbox) + list(at.text_input) if w.label == label)
+    assert box("S&P issuer rating").value == "BB+" and box("S&P recovery rating on our bond").value == "6"
+    assert "S&P recovery %" not in [w.label for w in at.number_input]          # one recovery box, not two
+    assert box("Date of the S&P report (optional)").value == "2023-12-05"
     md = " ".join(str(m.value) for m in at.markdown)
     assert "spglobal.com/ratings" in md and "google.com/search" in md
-    captions = " ".join(str(c.value) for c in at.caption)
-    assert "Either box is enough" in captions and "works out the grade" in captions
-    # only a %: the grade is worked out
-    box("S&P recovery grade").set_value("None published")
-    box("S&P recovery %").set_value(75)
+    # a new grade: its % range is shown (the saved 0% of grade '6' is not kept)
+    box("S&P recovery rating on our bond").set_value("3")
     box("S&P issuer rating").set_value("BBB-")
     at.run()
     assert not at.exception, at.exception
     text = all_text(at).replace("&#x27;", "'")
-    assert "75%" in text and "grade '2'" in text and "BBB-" in text
-    # only a grade: its % range is shown
-    box("S&P recovery %").set_value(None)
-    box("S&P recovery grade").set_value("3")
-    at.run()
-    text = all_text(at).replace("&#x27;", "'")
-    assert "50-70%" in text and "grade '3'" in text
+    assert "50-70%" in text and "grade '3'" in text and "BBB-" in text
     from engine.recovery import grade_range
     assert [grade_range(g) for g in ("1+", "1", "2", "3", "6")] == ["100%", "90-100%", "70-90%", "50-70%", "0-10%"]
 
@@ -868,12 +861,14 @@ def test_which_function_question_switches_between_the_bond_and_modeling_help():
     assert len(at.tabs) == 6                                            # the bond side, as before
     q.set_value("Analyze and improve the model").run()
     assert not at.exception, at.exception
-    assert len(at.tabs) == 0                                            # none of the bond tabs
+    assert [t.label for t in at.tabs] == ["Model Check and Consolidations", "Projections", "Revenue build",
+                                          "Cost build", "Full model export"]       # none of the bond tabs
     text = " ".join(str(m.value) for m in at.markdown)
-    assert "It only reads your model; it never changes it." in text
+    assert "It never changes your model" in text and "No model yet?" in text
     at.checkbox(key="review_sample").check().run()                     # the XPO sample model is checked
     assert not at.exception, at.exception
-    assert [t.label for t in at.tabs] == ["Model Check and Consolidations", "Projections", "Revenue build", "Cost build"]
+    assert [t.label for t in at.tabs] == ["Model Check and Consolidations", "Projections", "Revenue build", "Cost build",
+                                          "Full model export"]
     assert [s.value for s in at.tabs[0].subheader] == [
         "Suggestions for XPO_CREDIT_Underwriting_Model Base.xlsx", "Against the 10-Ks",
         "Income statement and balance sheet: keep separate or combine"]
@@ -917,7 +912,7 @@ def test_the_segment_analysis_builds_xpo_revenue_and_takes_edits():
     assert not at.exception, at.exception
     seg = at.tabs[2]
     assert [s.value for s in seg.subheader] == ["Revenue build"]
-    assert any("Upload your model on the left to check it" in str(i.value) for i in at.tabs[0].info)
+    assert any("needs your model" in str(i.value) and "Full model export" in str(i.value) for i in at.tabs[0].info)
     html_ = " ".join(str(m.value) for m in seg.markdown)
     assert "#### North American LTL" in html_ and "#### European Transportation" in html_
     assert "Working days" in html_ and "2030E" in html_ and "10,319" not in html_   # no guidance yet
@@ -1122,7 +1117,29 @@ def test_oil_and_gas_demand_check_adds_oil_and_gas_prices():
     assert "Revenue follows prices more than volumes" in caps and "DCOILWTICO" in caps
 
 
-def test_ibes_and_markit_files_add_their_sections():
+def test_wrds_sections_hidden_and_free_forecasts_shown(tmp_path, monkeypatch):
+    import json
+    from engine import default_history as dh, market
+    monkeypatch.delenv("WRDS_UPLOADS", raising=False)
+    cik = dh.lookup_sic("XPO, Inc.", online=False)["cik"]
+    est = {"estimates": [{"date": f"{y}-12-31", "horizon": "fiscal year", "revenue_estimate_average": str(v * 1e6),
+                          "revenue_estimate_low": str(v * 0.95e6), "revenue_estimate_high": str(v * 1.05e6),
+                          "revenue_estimate_analyst_count": "20.00", "eps_estimate_average": "5.0"}
+                         for y, v in ((2026, 9000), (2027, 9500))]}           # made-up numbers
+    cache = tmp_path / "est.json"
+    cache.write_text(json.dumps({str(int(cik)): {"ticker": "XPO", "fetched": "2026-12-14", "raw": est}}))
+    monkeypatch.setattr(market, "ESTIMATES_CACHE", cache)
+    at = run_app()
+    assert not at.exception, at.exception
+    text = " ".join(str(m.value) for m in at.markdown)
+    assert "Revenue: consensus (average)" in text and "9,000mm" in text and "9,500mm" in text
+    assert "Revenue: your base case" in text and "+1.7%" in text and "earnings-per-share forecasts, not" in text
+    assert "IBES consensus" not in text and "Credit default swap spread" not in text
+    assert "Upload the IBES consensus file" not in [u.label for u in at.get("file_uploader")]
+
+
+def test_ibes_and_markit_files_add_their_sections(monkeypatch):
+    monkeypatch.setenv("WRDS_UPLOADS", "on")
     data = Path(__file__).parent / "data"
     at = AppTest.from_file(APP, default_timeout=90)
     at.session_state["function"] = "Interpret the results for the bond"
@@ -1134,3 +1151,148 @@ def test_ibes_and_markit_files_add_their_sections():
     text = " ".join(str(m.value) for m in at.markdown)
     assert "Revenue: consensus (median)" in text and "8,900mm" in text and "Revenue: your base case" in text
     assert "5-year CDS spread" in text and "185bp" in text and "3.08% a year" in text
+
+
+def test_without_an_sp_report_the_app_estimates_the_recovery_assumptions():
+    at = run_app()
+    b = at.session_state["base_bundle"]
+    b["recovery"]["assumptions"]["ebitda_at_emergence"] = 0
+    b["recovery"]["source"]["date"] = "not entered"
+    at.session_state["base_bundle"] = b
+    at.session_state["bundle_version"] = at.session_state["bundle_version"] + 1     # fresh boxes
+    at.run()
+    assert not at.exception, at.exception
+    text = all_text(at) + " ".join(str(i.value) for i in at.info)
+    assert "the app worked out each starting number itself" in text
+    assert "How each starting number was worked out" in text and "typical distressed multiple for Transportation" in text
+    ebitda = next(w for w in at.number_input if w.label == "EBITDA at default ($mm)")
+    assert 380 < ebitda.value < 480
+
+
+def _offline_xpo(tmp_path, monkeypatch) -> dict:
+    """XPO's filings, SOFR, the Fed's outlook and its debt, all from tests/data (no network)."""
+    import json
+    import openpyxl
+    from engine import model_build as mb, sec_facts as sf
+    data = Path(__file__).parent / "data"
+    cache = tmp_path / "facts"
+    cache.mkdir()
+    (cache / "0001166003.json").write_text((data / "sec_xpo_facts.json").read_text())
+    monkeypatch.setattr(sf, "CACHE", cache)
+    monkeypatch.setattr(sf, "load", lambda cik, fetch=True, cache=cache, keep=None, timeout=30.0:
+                        (sf.Facts(json.loads((data / "sec_xpo_facts.json").read_text())["raw"]), ""))
+    monkeypatch.setattr(sf, "companies", lambda fetch=True: [("XPO", "XPO, Inc.", 1166003),
+                                                              ("XPOF", "Xponential Fitness, Inc.", 1802156)])
+    from engine import fred
+    monkeypatch.setattr(mb, "sofr_history", lambda fetch=True: fred.Series(
+        **json.loads((data / "sofr_history_sample.json").read_text())))
+    from engine import sec_statements as secst
+    real = secst.annual
+    pages = {"ok": True}
+    monkeypatch.setattr(secst, "annual", lambda cik, ends, fetch=True, cache=None:
+                        real(cik, ends, fetch=False, cache=data / "sec_statements") if pages["ok"] else None)
+    from engine import debt_stack, rate_outlook
+    real_stack = debt_stack.read
+    monkeypatch.setattr(debt_stack, "read", lambda cik, fetch=True, cache=None:
+                        real_stack(cik, fetch=False, cache=data / "sec_statements"))
+    monkeypatch.setattr(rate_outlook, "load", lambda fetch=None, today=None: rate_outlook.from_json(
+        json.loads((data / "rate_outlook_sample.json").read_text())))
+    real_check = secst.ltm_check
+    monkeypatch.setattr(secst, "ltm_check", lambda cik, fetch=True, cache=None:
+                        real_check(cik, fetch=False, cache=data / "sec_statements"))
+    from engine import deck_premake
+    monkeypatch.setattr(deck_premake, "sic_of", lambda cik, fetch=True: "4213")
+    return pages
+
+
+def test_full_model_export_builds_the_template_for_any_company(tmp_path, monkeypatch):
+    pages = _offline_xpo(tmp_path, monkeypatch)
+    at = AppTest.from_file(APP, default_timeout=180)
+    at.session_state["function"] = "Analyze and improve the model"
+    at.run()
+    assert not at.exception, at.exception
+    tab = at.tabs[4]
+    assert tab.label == "Full model export"
+    tab.text_input(key="mx_query").set_value("XPO").run()
+    assert at.selectbox(key="mx_pick").value[1] == "XPO, Inc."
+    at.button(key="mx_build").click().run()
+    assert not at.exception, at.exception
+    text = " ".join(str(m.value) for m in at.markdown) + " ".join(str(m.value) for m in at.success)
+    assert "fiscal years 2021-2025" in text and "2026-09-30" in text
+    assert "add up to the 10-K's net income in every year" in text and "net income 316mm vs. the 10-K" in text
+    assert "Salaries, wages and employee benefits" in text and "Worth checking against the documents" in text
+    assert "Recommended: build the model yourself" in text and "Read about the industry" in text
+    assert any("Industry: **Transportation**" in str(c.value) and "TRUCKD11" in str(c.value) for c in at.caption)
+    assert not at.warning                                                   # the fitted model, not the template
+    assert any("LTM column:" in str(i.value) and "Q3" in str(i.value) for i in at.info)   # said before the build
+    assert "Where this model needed the most judgment" in text
+    got = at.get("download_button")[0]
+    assert got.proto.label == "Download the model (.xlsx)"
+    # the statement pages can't be read: the template layout instead, and the app says so
+    pages["ok"] = False
+    at.button(key="mx_build").click().run()
+    assert not at.exception, at.exception
+    assert any("couldn't be fitted" in str(w.value) for w in at.warning)
+    text = " ".join(str(m.value) for m in at.markdown)
+    assert "Revenue growth:" in text and at.get("download_button")
+
+
+def test_the_bond_function_can_build_the_model_from_the_filings(tmp_path, monkeypatch):
+    pytest.importorskip("formulas")
+    _offline_xpo(tmp_path, monkeypatch)
+    at = AppTest.from_file(APP, default_timeout=300)
+    at.session_state["function"] = "Interpret the results for the bond"
+    at.run()
+    assert not at.exception, at.exception
+    at.text_input(key="bm_query").set_value("XPO").run()
+    at.button(key="bm_build").click().run()
+    assert not at.exception, at.exception
+    assert any("Using the model built for **XPO, Inc.**" in str(x.value) for x in at.success)
+    text = " ".join(str(m.value) for m in at.markdown)
+    assert "Base case (built by Credit Wizard)" in text or "XPO, Inc." in text
+    assert not any("could not open" in str(e.value) for e in at.error)
+    everything = " ".join(str(x.value) for kind in (at.markdown, at.error, at.warning, at.info, at.caption) for x in kind)
+    for wrong in ("FCCR does not match", "EBITDA + add-backs", "does not roll forward"):
+        assert wrong not in everything, wrong         # a model the app built reads as cleanly as the team's
+    assert "past share repurchases" in everything                 # (the issue list itself is read)
+    assert at.checkbox(key="use_samples").disabled                      # the built model is used, not the samples
+    assert any("Base case (built by Credit Wizard)" in str(e.label) for e in at.expander) or \
+        "Base case (built by Credit Wizard)" in " ".join(str(m.value) for m in at.sidebar.markdown)
+    at.button(key="bm_clear").click().run()
+    assert not at.exception and "bond_built" not in at.session_state
+
+
+def test_full_presentation_can_be_premade(monkeypatch):
+    import io
+    import json
+    from pptx import Presentation
+    from engine import deck_premake, fred, sec_facts as sf
+    data = Path(__file__).parent / "data"
+    facts = lambda: sf.Facts(json.loads((data / "sec_xpo_facts.json").read_text())["raw"])   # noqa: E731
+    monkeypatch.setattr(sf, "companies", lambda fetch=True: [("XPO", "XPO, Inc.", 1166003),
+                                                              ("PEER", "Peer Freight Inc.", 1802156)])
+    monkeypatch.setattr(sf, "load", lambda cik, fetch=True, keep=None, **k: (facts(), ""))
+    monkeypatch.setattr(deck_premake, "revenues", lambda year, fetch=True: {1802156: 7.0e9})
+    monkeypatch.setattr(deck_premake, "sic_of", lambda cik, fetch=True: "4700")
+    monkeypatch.setattr(deck_premake, "peer_candidates",
+                        lambda cik, rev, rows, revs, most=8, sic="": [("PEER", "Peer Freight Inc.", 1802156)])
+    obs = {f"{y}-{m:02d}-01": 100.0 + y for y in range(2014, 2026) for m in range(1, 13)}
+    monkeypatch.setattr(fred, "load", lambda sids, **k: {"TRUCKD11": fred.Series("TRUCKD11", "", "", "Monthly", obs)})
+    at = run_app()
+    at.radio(key="slide_what").set_value("The full presentation")
+    at.run()
+    box = at.checkbox(key="slide_premake")
+    assert not box.value                                                # off until ticked
+    box.check().run()
+    assert not at.exception, at.exception
+    assert at.text_input(key="slide_peers_1166003").value == "PEER"     # suggested peers, editable
+    made = " ".join(str(s.value) for s in at.success)
+    assert "Income Statement" in made and "Peer Comparison" in made and "TRUCKD11" in made
+    next(b for b in at.button if b.key == "make_slides").click()
+    at.run()
+    assert not at.exception, at.exception
+    titles = [sh.text_frame.text for s in Presentation(io.BytesIO(at.session_state["slides_bytes"])).slides
+              for sh in s.shapes if sh.has_text_frame and sh.name.startswith("Title")]
+    assert "Peer Comparison" in titles and any(t.endswith("| Income Statement") for t in titles)
+    todo = " ".join(w for _, w in at.session_state["slides_verify"])
+    assert "Paste the model's balance sheet" not in todo

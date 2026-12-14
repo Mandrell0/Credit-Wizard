@@ -98,8 +98,17 @@ from engine import rates as rates_engine
 from engine import fred
 from engine import eia
 from engine import market
+from engine import sec_statements as secst
+from engine import model_fit
+from engine import rate_outlook
+from engine import debt_stack
+from engine import model_values
 from engine import keys
 from engine import wrds_files as wf
+from engine import recovery_estimate as rec_est
+from engine import sec_facts
+from engine import model_build as mbuild
+from engine import deck_premake
 from engine import refinancing as refi_engine
 from engine import assumptions as assume
 from engine import maturities
@@ -252,16 +261,15 @@ div[class*="st-key-sechead_"] [data-testid="stPopover"] button p {color:#3D0E21}
 /* One look (maroon for structure and buttons, gold for accents and things to do) */
 [data-testid="stHeading"] h1 {border-bottom:3px solid #F2C230; padding-bottom:.15rem; display:inline-block}
 [data-testid="stMainBlockContainer"], .block-container {padding-top:2.6rem !important}
-header[data-testid="stHeader"] {height:2.25rem !important; min-height:2.25rem !important; background:#F7F3EE !important; border-bottom:2px solid #F2C230}
+header[data-testid="stHeader"] {height:2.25rem !important; min-height:2.25rem !important; background:#F7F3EE !important}
 header[data-testid="stHeader"] [data-testid="stToolbar"] {top:0; right:.5rem; height:2.25rem; align-items:center}
 header[data-testid="stHeader"] button {transform:scale(.85)}
 .st-key-cw_head [data-testid="stHorizontalBlock"] {justify-content:center; gap:.6rem}
 .st-key-cw_head [data-testid="stColumn"] {flex:0 0 auto !important; width:auto !important; min-width:0 !important}
 section[data-testid="stSidebar"] {background-color:#F7F3EE}
-/* gold line down the right side of the left column, meeting the top bar's gold line: the top-left corner, where the
-   two light bars join, has no line */
-section[data-testid="stSidebar"]::after {content:""; position:absolute; top:calc(2.25rem - 2px); right:0; bottom:0;
-        width:2px; background:#F2C230; pointer-events:none; z-index:5}
+/* Streamlit's thin line down the left column's edge: none beside the top bar, where the two light bars join */
+[data-testid="stSidebarResizeHandle"] {-webkit-mask-image:linear-gradient(to bottom, transparent 2.25rem, #000 2.25rem);
+    mask-image:linear-gradient(to bottom, transparent 2.25rem, #000 2.25rem)}
 section[data-testid="stSidebar"] h2 {color:#861F41; border-left:4px solid #F2C230; padding-left:.55rem}
 .ct th {background:#F6EDF0; border-bottom:2px solid #861F41 !important; color:#3D0E21}
 .card {border-top:3px solid #F2C230 !important; box-shadow:0 1px 3px rgba(0,0,0,.06)}
@@ -677,7 +685,8 @@ A credit call is only as good as the model behind it. This function puts your te
 company's own filings and management's guidance, and lists what to fix, what to combine and how to project each
 line, so every actual year matches what the company reported and every projection can be defended. Each
 suggestion names the tab and cells, what looks wrong and a suggested fix.
-**It only reads your model; it never changes it.**
+It never changes your model. **No model yet?** The Full model export tab builds a full one from the
+company's filings, and the bond function can use it in place of yours.
 
 **What it checks, tab by tab**
 
@@ -708,13 +717,22 @@ suggestion names the tab and cells, what looks wrong and a suggested fix.
 *Cost build*
 - Each segment's costs line by line as the 10-K reports them (salaries from wage inflation and volume, other
   costs as a share of revenue), adding up to each segment's adjusted EBITDA, margin and operating ratio.
-- Download the revenue and cost builds as an Excel file to bring into your model."""
+- Download the revenue and cost builds as an Excel file to bring into your model, or let the Full model export
+  build them into a full model.
+
+*Full model export*
+- A full model in CREDIT's underwriting template, fitted to any US-listed company: its own 10-K lines, five years
+  from its 10-Ks, the last twelve months from its latest 10-Q, a cash flow statement built from them, and five
+  projected years with the reason for each (SOFR from the Fed's projections, the debt's own rates from the 10-K).
+  Needs nothing uploaded: type the company's name or ticker. The bond function can use it in place of your model.
+  It's still recommended to build the model yourself: the tab lists what to read first."""
 
 
 DOCS_BOND = """**Interpret the results for the bond**
 
 Needed:
-- **Your model** (.xlsx), one file per scenario, e.g. Base and Downside.
+- **Your model** (.xlsx), one file per scenario, e.g. Base and Downside. No model yet? Choose **Build the model
+  from the company's filings** on the left: the app builds a full Base case model for you.
 - **The bond's indenture**: our bond's covenants, baskets and definitions.
 - **The revolving credit agreement**: the banks' covenants and the revolver's size.
 - **The term loan credit agreement**, if the company has a term loan.
@@ -727,7 +745,8 @@ Only for the full slide presentation (optional):
 DOCS_MODEL = """**Analyze and improve the model**
 
 Needed:
-- **Your model** (.xlsx).
+- **Your model** (.xlsx), for the Model Check and Projections tabs. No model yet? The Revenue build, Cost build and
+  Full model export tabs work without one: the export builds the full model from the company's filings.
 
 To compare the model with the company's numbers (optional, but most of the checks need them):
 - **The 10-Ks**: the latest and the one from two years before, for five years of numbers.
@@ -740,7 +759,8 @@ MODEL_STEPS = """**Follow the steps on the left-hand side:**
 
 Saved this company before? Go straight to step 5.
 
-1. **Your model:** upload your model file (.xlsx).
+1. **Your model:** upload your model file (.xlsx). No model yet? Skip it: the Revenue build, Cost build and
+   Full model export tabs work from the documents alone, and the export builds the full model.
 2. **The company's 10-Ks:** upload the latest 10-K and the one from two years before (.pdf), for five years of
    numbers.
 3. **Management's guidance:** upload the latest earnings call transcript, investor presentation and 10-Q (.pdf).
@@ -1200,7 +1220,8 @@ def _way_cell(way: str, recommended: bool, why: str) -> str:
 
 
 BUILD_TABS = ("Revenue build", "Cost build")
-MODEL_TABS = ("Model Check and Consolidations", "Projections", *BUILD_TABS)
+EXPORT_TAB = "Full model export"
+MODEL_TABS = ("Model Check and Consolidations", "Projections", *BUILD_TABS, EXPORT_TAB)
 
 
 def tab_links(html_: str) -> str:
@@ -1771,6 +1792,9 @@ def show_segment_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool
             why_numbers(s, e, case)
     sbuild.compute(a, edits)
     ss[f"rev_edits_{case}_{int(simple)}"] = edits      # the Cost build tab works from the revenue as changed here
+    if case == "base":
+        ss["export_rev_build"] = a                     # the Full model export's Segment analysis tab uses it
+        ss.pop("export_cost_build", None)              # set again by the Cost build tab, from this same revenue
     st.markdown("#### All segments")
     tot = [sbuild.Row(s.name + " revenue", a.units, s.revenue, "calc") for s in a.segments]
     if any(abs(v or 0) > 1e-9 for v in a.other.values()):
@@ -1914,6 +1938,8 @@ def show_cost_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -
             why_numbers(s, e, case)
     cbuild.compute(c, a, edits)
     ss[f"cost_edits_{case}_{int(rsimple)}{int(csimple)}"] = edits
+    if case == "base":                                 # the Full model export: both builds replace Segment analysis
+        ss["export_rev_build"], ss["export_cost_build"] = a, c
     wage_check(h.company, c)
     st.markdown("#### All segments")
     st.caption("The cost lines for the whole company, the lines of the income statement they feed: "
@@ -2149,6 +2175,330 @@ def saved_companies_box() -> None:
         (st.success if msg[0] == "success" else st.error)(msg[1])
 
 
+EXPORT_INTRO = """Builds CREDIT's underwriting model (the August 2026 template) for any US-listed company, fitted to the
+company: its income statement and balance sheet use the company's own 10-K lines (split or combined as the Revenue and
+Cost build tabs recommend), the cash flow statement is worked out from those lines, and schedules are added or changed
+where the company needs them (a rental fleet, accumulated depreciation, intangibles, vehicle debt). Five years of 10-K
+numbers, the last twelve months from the latest 10-Q, and five projected years. Every projection's reason is on the
+Projection Explanations tab, and a cell note explains each line or schedule the template doesn't usually have. It is a
+full model: the bond function can use it in place of your own (choose **Build the model from the company's filings**
+there)."""
+
+EXPORT_SOURCES = ("Numbers: SEC EDGAR, the figures the company tags in its 10-Ks and 10-Qs (free, nothing read by "
+                  "AI); each bond's and loan's amount, rate and due year from the 10-K's tagged debt note. SOFR (actual, and "
+                  "the Fed's projections) and market yields by rating: FRED. Share price: the one saved in the bond function's Equity cushion, if any. The "
+                  "Segment analysis tab is replaced by the Revenue build and Cost build tabs (base case, with your "
+                  "changes) when the 10-Ks are loaded: the model's revenue and costs then follow them, so its Adj. "
+                  "EBITDA equals the builds' adjusted EBITDA every year. Otherwise it is the whole company on one "
+                  "line.")
+
+EXPORT_LEFT = ("**Worth checking against the documents you've read:** the 1st and 2nd lien leverage lines "
+               "(Output: they follow the debt documents' liens), finance leases the debt lines may leave out (Output, "
+               "Capital Leases), and add-backs from the investor presentation that the 10-K doesn't tag.")
+
+EXPORT_LINES = [("Revenue", "revenue", 1), ("Cost of sales", "cogs", 1), ("SG&A and other operating costs", "sga", 1),
+                ("Operating profit (EBIT)", "ebit", 1), ("D&A", "dna", 1), ("Interest expense", "int_expense", 1),
+                ("Pre-tax profit", "pretax", 1), ("Taxes", "tax", 1), ("Cash", "cash", 1),
+                ("Total assets", "assets", 1), ("Long-term debt", "lt_debt", 1), ("Total equity", "equity", 1),
+                ("Operating cash flow", "cfo", 1), ("Capex", "capex", 1)]
+
+
+def sec_company_list() -> list:
+    """Every company SEC lists (saved to a file for a week by sec_facts)."""
+    return sec_facts.companies()
+
+
+def _mm(x) -> str:
+    return "n.a." if x is None else f"{x / 1000:,.0f}"
+
+
+BUILT_TAG = "built by Credit Wizard"
+BUILD_SPINNER = ("Getting the 10-K and 10-Q numbers, statements and debt from SEC EDGAR, and SOFR, the Fed's "
+                 "projections and market yields from FRED (the first time for a company this can take a minute)...")
+
+
+def build_company_model(cik, ticker: str):
+    """The company's model from its filings (and the Revenue and Cost builds, if made): (b, xlsx bytes, fitted
+    model or None, why it couldn't be fitted), or a message saying why nothing could be built."""
+    facts, msg = sec_facts.load(cik, fetch=True, keep=mbuild.KEEP_TAGS)
+    if facts is None:
+        return msg
+    mv, _ = market.load(str(cik).zfill(10), fetch=False)
+    a_, c_ = ss.get("export_rev_build"), ss.get("export_cost_build")
+    try:
+        try:
+            outlook = rate_outlook.load()
+        except Exception:                                 # noqa: BLE001  (FRED down: the template's step)
+            outlook = None
+        b = mbuild.gather(facts, ticker, segments=a_, sofr=mbuild.sofr_history(), market=mv, costs=c_,
+                          outlook=outlook)
+    except ValueError as e:
+        return str(e)
+    fit, why_not, data = None, "", None
+    try:
+        got = secst.annual(cik, b.years)
+        if got is not None and got.statements.of(stmts.IS) and got.statements.of(stmts.BS):
+            try:
+                stack = debt_stack.read(cik)
+            except Exception:                             # noqa: BLE001  (the debt data can't be read)
+                stack = None
+            fit = model_fit.build(b, got, stmts.layout(got.statements, None), a_, c_, stack=stack)
+            if not all(ok for ok, _ in fit.checks):
+                why_not = " ".join(t for ok, t in fit.checks if not ok)
+                fit = None
+        else:
+            why_not = "the 10-K statement pages could not be read."
+        data = model_fit.workbook(fit) if fit is not None else None
+    except Exception as e:                       # the fitted model failed: the template model instead
+        fit, why_not = None, f"({type(e).__name__}: {e})"
+    if fit is None:
+        data = mbuild.workbook(b)
+    return b, data, fit, why_not
+
+
+def company_picker(key: str, hint: str = "", label: str = "Company name or ticker"):
+    """(ticker, name, cik) of the company typed in, or None (with a message when nothing matches)."""
+    ss.setdefault(f"{key}_query", hint)
+    q = st.text_input(label, key=f"{key}_query", placeholder="e.g. XPO or United Rentals")
+    if not q.strip():
+        return None
+    rows = sec_company_list()
+    if not rows:
+        st.warning("SEC EDGAR's company list could not be reached. Try again in a minute.")
+        return None
+    found = sec_facts.find(q, rows)
+    if not found:
+        st.warning(md(f"No US-listed company matches '{q}'. Try its ticker, or its full name as SEC lists it."))
+        return None
+    pick = found[0]
+    if len(found) > 1:
+        pick = st.selectbox("Which company?", found, key=f"{key}_pick", format_func=lambda r: f"{r[1]} ({r[0]})")
+    return pick
+
+
+READ_COMPANY = [
+    "**The latest 10-K:** Business (what it sells, to whom, through which segments), Risk Factors, MD&A (what "
+    "drove revenue and margins), the segment note, the debt note, and Liquidity and Capital Resources.",
+    "**The 10-K from two years before:** how the business, its segments and its debt have changed.",
+    "**Every 10-Q since the latest 10-K:** the newest quarters and any change in the outlook.",
+    "**The last 2–4 earnings call transcripts:** management's guidance, and what analysts keep asking about.",
+    "**The latest investor presentation** (and investor day, if recent): targets and what drives each segment.",
+    "**The bond indenture and the credit agreements** (revolver, term loan): covenants, baskets and how they "
+    "define EBITDA.",
+    "**8-Ks since the 10-K:** acquisitions, sales of businesses, refinancings and management changes.",
+    "**Rating agency reports** (S&P, Moody's): through Bloomberg or the VT library.",
+    "**The proxy statement (DEF 14A):** how management is paid, and so what it is pushed to deliver.",
+]
+READ_INDUSTRY = [
+    "**2–3 peers' latest 10-Ks** (Business and Risk Factors): how competitors describe demand, pricing and costs.",
+    "**The peers' latest earnings calls:** is the whole industry guiding up or down, or just this company?",
+    "**An industry report:** the VT library's business databases (for example IBISWorld) cover market size, "
+    "growth, the main costs and the biggest players.",
+    "**The rating agencies' sector outlooks:** S&P and Moody's each publish one per industry, with the risks "
+    "they watch.",
+    "**The industry's demand data:** the FRED series the app uses for the company's industry (named below once "
+    "you pick the company; also in the Revenue build's Industry demand check).",
+    "**The industry's trade association and trade press:** volumes, prices and capacity news between filings.",
+]
+
+EXPORT_ADVICE = """**Recommended: build the model yourself.** This export is a strong starting point and a
+check on your work, but the credit call is only as good as your understanding of the company. Before you build:
+- **Learn every part of the Credit Wizard model function:** the Model Check and Consolidations, Projections, Revenue
+  build and Cost build tabs, and what each check means for the model.
+- **Read the documents below**, so you can build the projections properly, defend each one and know the industry
+  the company competes in. Tick each one off as you go."""
+
+
+def reading_lists() -> None:
+    with st.container(border=True):
+        st.markdown(md(EXPORT_ADVICE))
+        left, right = st.columns(2)
+        for col, title, items, key in ((left, "Read about the company", READ_COMPANY, "rc"),
+                                       (right, "Read about the industry", READ_INDUSTRY, "ri")):
+            with col:
+                done = sum(bool(ss.get(f"{key}_{i}")) for i in range(len(items)))
+                st.markdown(f"**{title}** ({done} of {len(items)} read)")
+                for i, t in enumerate(items):
+                    st.checkbox(md(t), key=f"{key}_{i}")
+
+
+def industry_reading(cik) -> None:
+    """The company's industry and the FRED demand series for it, under the reading list."""
+    try:
+        ind = deck_premake.industry_of(cik)
+    except Exception:                                # noqa: BLE001  (SEC unreachable)
+        ind = None
+    if ind and ind in fred.DEMAND:
+        sid, what = fred.DEMAND[ind]
+        st.caption(md(f"Industry: **{ind}**. Its demand data on FRED: {what} (series {sid}, "
+                      f"fred.stlouisfed.org/series/{sid})."))
+    elif ind:
+        st.caption(md(f"Industry: **{ind}**."))
+
+
+def bond_build_box(have_uploads: bool) -> None:
+    """Bond function, step 1: build the company's model from its filings and use it as the Base case."""
+    if have_uploads:
+        st.caption("Your uploaded models are used. Remove them to use a built model instead.")
+        return
+    st.caption("Builds a full Base case model from the company's 10-Ks and 10-Qs (and your Revenue and Cost builds, "
+               "if you made them in the model function), the same model as the Full model export, and uses it "
+               "here as your model. It's recommended to build your own: see the Full model export tab.")
+    pick = company_picker("bm")
+    if pick is None:
+        return
+    ticker, name, cik = pick
+    if st.button(f"Build and use the model for {name}", key="bm_build", type="primary"):
+        with st.spinner(BUILD_SPINNER):
+            built = build_company_model(cik, ticker)
+        if isinstance(built, str):
+            st.warning(built)
+            return
+        b, data, fit, why_not = built
+        with st.spinner("Working out the model's numbers, as Excel would (about 20 seconds)..."):
+            try:
+                values = model_values.calculate(data)
+            except Exception as e:                       # noqa: BLE001
+                st.warning(f"The model was built but its numbers couldn't be worked out here ({e}). Download it from "
+                           "the Full model export tab, open and save it in Excel, and upload it above.")
+                return
+        ss["bond_built"] = (f"{b.ticker or 'Company'} Base case ({BUILT_TAG}).xlsx", values, data,
+                            b.company)
+        st.rerun()                                       # the page again, now with the built model loaded
+    got = ss.get("bond_built")
+    if got:
+        st.success(md(f"Using the model built for **{got[3]}** as your Base case."))
+        st.download_button("Download it (.xlsx)", got[2], key="bm_download", file_name=got[0],
+                           mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        if st.button("Stop using it", key="bm_clear"):
+            ss.pop("bond_built", None)
+            st.rerun()
+
+
+def show_export_tab(hint: str = "") -> None:
+    st.subheader("Full model export")
+    reading_lists()
+    st.markdown(md(EXPORT_INTRO))
+    st.caption(EXPORT_SOURCES)
+    pick = company_picker("mx", hint)
+    if pick is None:
+        return
+    ticker, name, cik = pick
+    industry_reading(cik)
+    have = ss.get("mx_result")
+    if have and (have[0] != cik or len(have) != 5):
+        have = None
+    plans = ss.setdefault("mx_ltm_plans", {})
+    if cik not in plans:
+        try:
+            plans[cik] = secst.ltm_check(cik)
+        except Exception:                            # noqa: BLE001  (SEC unreachable: the build says so later)
+            plans[cik] = None
+    plan = plans[cik]
+    if plan is not None:
+        if plan.missing:
+            st.warning(md("**LTM column:** an accurate last twelve months needs " + ", ".join(plan.missing) +
+                          ", and SEC doesn't have it yet. The model will be built with the LTM column left blank."))
+        else:
+            st.info(md(f"**LTM column:** {plan.note} The LTM is built only if the 10-Q lines add up to its own net "
+                       "income and totals; if not (or after a merger), the column is left blank and the app says why."))
+    if st.button(f"Build the model for {name}", key="mx_build", type="primary"):
+        with st.spinner(BUILD_SPINNER):
+            built = build_company_model(cik, ticker)
+        if isinstance(built, str):
+            st.warning(built)
+            return
+        ss.mx_result = have = (cik, *built)
+    if not have:
+        st.caption("Press the button: it can take up to a minute the first time, and it can be done for as many "
+                   "companies as you like.")
+        return
+    _, b, data, fit, why_not = have
+    st.success(md(f"**{b.company}**: fiscal years {b.years[0][:4]}-{b.last_year} from its 10-Ks, the last twelve "
+                  f"months to {b.ltm_end} and projections for {b.last_year + 1}-{b.last_year + 5}."))
+    if b.cost_build is not None:
+        st.info("Segment analysis tab: your Revenue build and Cost build, with live formulas. The model's revenue "
+                "growth and costs are linked to them, so its Adj. EBITDA equals the builds' adjusted EBITDA every "
+                "projected year. Changed a build since? Press the button again.")
+    elif b.rev_build is not None:
+        st.info("Segment analysis tab: your Revenue build, with live formulas, linked to the model's revenue growth. "
+                "Open the Cost build tab and press the button again to bring in the costs too.")
+    st.download_button("Download the model (.xlsx)", data, key="mx_download", type="primary",
+                       file_name=f"{b.ticker or 'Company'}_CREDIT_Underwriting_Model.xlsx",
+                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    st.caption("Excel works out the projections when the file opens (it calculates the interest loop itself). "
+               "Inputs are blue, as in the template; change any of them and everything below follows.")
+    if fit is None:
+        st.warning(md("The model couldn't be fitted to this company's own 10-K lines, so this file is the template "
+                      f"layout (every 10-K line added into the template's rows). Why: {why_not}"))
+    st.markdown("**Checks against the 10-Ks**")
+    checks = list(b.checks)
+    if fit is not None:                              # the template's row checks don't apply to the fitted model
+        checks = fit.checks + [(ok, t) for ok, t in checks if not re.search(r"\brows? \d|interest expense is", t)]
+    st.markdown(md("\n".join(f"- {'✓' if ok else '⚠'} {t}" for ok, t in checks) or "- Nothing to flag."))
+    for n in (fit.notes if fit is not None else []) + list(b.notes):
+        st.caption(n)
+    if fit is not None and fit.judgment:
+        with st.container(border=True):
+            st.markdown("**Where this model needed the most judgment: check these first**")
+            st.markdown(md("\n".join(f"{k}. **{t}.** {x}" for k, (t, x) in enumerate(fit.judgment, 1))))
+    if fit is not None:
+        with st.expander("How the model fits this company: each line and how it is projected"):
+            st.markdown(md(_fit_lines(fit)))
+        st.markdown(md(EXPORT_LEFT))
+        return
+    st.markdown("**The projections and why**")
+    A = b.assumptions
+    lines = [f"- **Revenue growth:** {b.segment_why}."]
+    for k in ("gross_margin", "sga", "rnd", "tax", "capex", "dso", "dpo", "dio", "payout", "buybacks", "min_cash",
+              "debt_rate", "current_portion", "issuance", "cash_spread"):
+        a = A[k]
+        lines.append(f"- **{a.label}:** {a.why}.")
+    lines.append(f"- **SOFR:** {b.sofr_why}.")
+    st.markdown(md("\n".join(lines)))
+    st.markdown(md(EXPORT_LEFT))
+    with st.expander("The actual years, and where each number came from ($ millions)"):
+        cols = mbuild._cols(b.years) + [mbuild.LTM]
+        heads = [y[:4] for y in b.years] + [f"LTM {b.ltm_end}"]
+        out = ["| | " + " | ".join(heads) + " |", "|---" * (len(heads) + 1) + "|"]
+        for label, key, _ in EXPORT_LINES:
+            vals = b.hist.get(key, {})
+            out.append(f"| {label} | " + " | ".join(_mm(vals.get(c)) for c in cols) + " |")
+        st.markdown(md("\n".join(out)))
+        src = []
+        for label, key, _ in EXPORT_LINES:
+            got = b.sources.get(key, {})
+            if got:
+                last = got.get(cols[-2]) or next(iter(got.values()))
+                src.append(f"- **{label}:** {last}")
+        st.markdown(md("\n".join(src)))
+        st.caption("Lines the template has no row for are added into the 'other' line of their section, so every "
+                   "total ties to the 10-K. One-offs (restructuring, impairments, deal costs) stay in operating "
+                   "costs and are added back on the Adjusted EBITDA tab.")
+
+
+def _fit_lines(f) -> str:
+    """The fitted model's lines, in order, with how each is projected (plain English, for the export tab)."""
+    out = ["**Income statement**"]
+    for i in f.is_items:
+        out.append(f"- **{i.name}:** {i.why or _FIT_WAY.get(i.way, i.way.replace('_', ' '))}.")
+    out.append("\n**Balance sheet**")
+    for i in f.bs_items:
+        out.append(f"- **{i.name}:** {i.why or _FIT_WAY.get(i.way, i.way.replace('_', ' '))}.")
+    out.append("\n**Cash flow statement:** worked out from the lines above: net income, non-cash costs, the change "
+               "in each working-capital and other balance sheet line, capex and disposals from the PP&E schedule, "
+               "and the debt, buybacks and dividends from their schedules. As in the template, the actual years are "
+               "left blank.")
+    return "\n".join(out)
+
+
+_FIT_WAY = {"revenue_build": "from your Revenue build (Segment analysis tab)", "growth": "grows with revenue growth",
+            "cost_build": "from your Cost build", "ppe_schedule": "from the PP&E schedule",
+            "debt_schedule": "from the debt and interest schedules", "cash_flow": "last year's cash + the year's cash flow",
+            "zero": "zero: a one-off", "flat": "held at last year's amount", "re_roll": "last year + net income − dividends",
+            "equity_roll": "last year + stock pay − buybacks", "tax_avg": "the average tax rate of recent years"}
+
+
 def show_modeling_function() -> None:
     """The second function: checks on the team's model. Suggestions only; the model is never changed."""
     prepare_saved()
@@ -2186,27 +2536,37 @@ def show_modeling_function() -> None:
         data, name = SAMPLE_MODEL.read_bytes(), SAMPLE_MODEL.name
     else:
         data, name = None, None
-    if data is None and not tenks and not ss.get("seg_sample"):
-        st.markdown(MODEL_PURPOSE)
-        documents_needed()
-        st.divider()
-        st.markdown(MODEL_STEPS)
-        st.info("Upload your model on the left to see the suggestions, or the company's 10-Ks for the segment "
-                "analysis.")
-        return
     with st.container(key="model_tabs"):
-        check_tab, proj_tab, rev_tab, cost_tab = st.tabs(list(MODEL_TABS))
+        check_tab, proj_tab, rev_tab, cost_tab, export_tab = st.tabs(list(MODEL_TABS))
     with st.container(key="model_tab_script"):
         st.iframe(MODEL_TAB_SCRIPT, height=1)
+    if data is None and not tenks and not ss.get("seg_sample"):
+        with check_tab:
+            st.markdown(MODEL_PURPOSE)
+            documents_needed()
+            st.divider()
+            st.markdown(MODEL_STEPS)
+            st.info("Upload your model on the left to see the suggestions, or the company's 10-Ks for the segment "
+                    "analysis. No model yet? The Full model export tab builds a full one from the company's filings.")
+        for tab in (proj_tab, rev_tab, cost_tab):
+            with tab:
+                st.info("Upload your model or the company's 10-Ks on the left first.")
+        with export_tab:
+            show_export_tab()
+        return
     with rev_tab:
         show_segment_tab(tenks or [], bool(ss.get("seg_sample")), guides or [], bool(ss.get("gd_sample")))
     with cost_tab:
         show_cost_tab(tenks or [], bool(ss.get("seg_sample")), guides or [], bool(ss.get("gd_sample")))
+    with export_tab:
+        show_export_tab("XPO" if ss.get("review_sample") or ss.get("seg_sample") else "")
     if data is None:
         for tab in (check_tab, proj_tab):
             with tab:
-                st.info("Upload your model on the left to check it. The Revenue build and Cost build tabs need "
-                        "only the 10-Ks.")
+                st.info("This tab checks your own model against the filings, so it needs your model (upload it on "
+                        "the left). No model yet? The Revenue build and Cost build tabs need only the 10-Ks, and the "
+                        "Full model export tab builds the full model from the company's filings (the bond function can "
+                        "use it too).")
         return
     with st.spinner("Checking the model..."):
         res = review_model(data, name)
@@ -2237,10 +2597,10 @@ with st.container(key="cw_head"):
     head_r.title("Credit Wizard")
 ss.setdefault("function", MODEL_FUNCTION)
 FUNCTION = st.radio("Which function do you want to use?", [MODEL_FUNCTION, BOND_FUNCTION], key="function",
-                    horizontal=True, captions=["Upload your model; the app lists what to change and why. It "
-                                               "never changes the model.",
-                                               "Covenants, debt capacity, recovery and value, from your model and "
-                                               "the company's documents."])
+                    horizontal=True, captions=["Checks your model against the filings, or builds a full model "
+                                               "from them.",
+                                               "Covenants, debt capacity, recovery and value, from your model (or "
+                                               "one the app builds) and the company's documents."])
 if FUNCTION == MODEL_FUNCTION:
     show_modeling_function()
     st.stop()
@@ -2255,8 +2615,13 @@ with st.sidebar:
         uploads = saved("bond_models")
         using_saved(uploads)
     ss.setdefault("use_samples", False)      # off at the start: nothing is shown until you load something
+    built_model = ss.get("bond_built") if not uploads else None
     use_samples = st.checkbox("Use the XPO sample models (Base + Downside)", key="use_samples",
-                              disabled=bool(uploads), help="To try the app. Ignored when you upload your own files.")
+                              disabled=bool(uploads) or bool(built_model),
+                              help="To try the app. Ignored when you upload your own files.")
+    with st.expander("No model yet? Build the model from the company's filings", expanded=False):
+        bond_build_box(bool(uploads))
+        built_model = ss.get("bond_built") if not uploads else None
     models_box = st.container()     # how each model was read (filled once the models are loaded)
 
     docs_box = st.container()       # 2. company documents   (filled below, once that code is defined)
@@ -2272,6 +2637,7 @@ model_errors = []
 models = []
 model_files = []        # (name, bytes) for each loaded model, in the same order
 sources = [(f.name, f.getvalue()) for f in uploads] if uploads else \
+    [(built_model[0], built_model[1])] if built_model else \
     ([(p.name, p.read_bytes()) for p in SAMPLE_MODELS if p.exists()] if use_samples else [])
 row_choices = load_row_choices()
 for name, data in sources:
@@ -2362,7 +2728,7 @@ class _Quiet:
     def caption(self, *a, **k):
         pass
 
-    subheader = caption
+    subheader = info = markdown = caption
 
     def number_input(self, label, value=None, key=None, **k):
         return ss.get(key, value)
@@ -2419,6 +2785,8 @@ def apply_sp_lookup(r: dict) -> None:
     rating, grade, p = ss.get(f"sp_rating_{v}"), ss.get(f"sp_grade_{v}"), ss.get(f"sp_pct_{v}")
     pub["issuer_rating"] = "n.a." if rating in (None, SP_NOT_RATED) else rating
     grade = None if grade in (None, SP_NO_GRADE) else grade
+    if p is not None and grade is not None and sp_grade(float(p))[0] != grade:
+        p = None                       # the saved % belongs to an older grade: the grade picked now wins
     if p is not None and grade is None:
         grade = sp_grade(float(p))[0]
         pub["filled_in"] = f"grade '{grade}' worked out from the {p:.0f}% you entered"
@@ -2451,20 +2819,15 @@ def show_sp_inputs(company: str, r: dict) -> None:
     ss.setdefault(f"sp_pct_{v}", None if saved is None or grade not in SP_GRADES else int(saved))
     ss.setdefault(f"sp_rating_{v}", rating if rating in SP_RATINGS else SP_NOT_RATED)
     ss.setdefault(f"sp_date_{v}", "" if date == "not entered" else date)
-    c1, c2 = st.columns(2)
-    c1.selectbox("S&P recovery grade", SP_GRADES, key=f"sp_grade_{v}")
-    c1.caption("S&P's recovery rating on our bond, from '1+' (all of it back) to '6' (0-10% back). If you only "
-               "have the grade, the app shows the % range that grade stands for.")
-    c2.number_input("S&P recovery %", min_value=0, max_value=100, step=5, value=None, key=f"sp_pct_{v}",
-                    placeholder="e.g. 65")        # value=None: the box can be left empty
-    c2.caption("The rounded % S&P expects us to get back. If you only have the %, the app works out the grade. "
-               "Either box is enough.")
-    c3, c4 = st.columns(2)
-    c3.selectbox("S&P issuer rating", SP_RATINGS, key=f"sp_rating_{v}")
-    c3.caption("The company's overall S&P rating. The recovery grade moves our bond's rating up or down from it "
-               "(e.g. grade '2' = one notch up), so the cards below can show the bond's rating.")
-    c4.text_input("Date of the S&P report", key=f"sp_date_{v}", placeholder="e.g. 2026-03-15")
-    c4.caption("When S&P published it, so you can see how old it is. Debt may have changed since.")
+    c1, c2, c3 = st.columns([1.1, 1.3, 1])
+    c1.selectbox("S&P issuer rating", SP_RATINGS, key=f"sp_rating_{v}")
+    c1.caption("The company's overall S&P rating: picks the market spread and default rates used elsewhere.")
+    c2.selectbox("S&P recovery rating on our bond", SP_GRADES, key=f"sp_grade_{v}",
+                 format_func=lambda g: g if g == SP_NO_GRADE else f"'{g}' ({grade_range(g)} back)")
+    c2.caption("From '1+' (all of it back) to '6' (0-10% back). Moves our bond's rating up or down from the "
+               "issuer's (e.g. '2' = one notch up).")
+    c3.text_input("Date of the S&P report (optional)", key=f"sp_date_{v}", placeholder="e.g. 2026-03-15")
+    c3.caption("Shows how old the numbers are.")
 
 
 def debt_inputs(base: dict, draw: str = "") -> tuple:
@@ -2535,8 +2898,25 @@ def debt_inputs(base: dict, draw: str = "") -> tuple:
             "note": row.get("note") or "", "source": src_from(row, "10q")})
 
     ui = st if draw == "recovery" else quiet
+    est = None
+    if not rec_est.has_sp_assumptions(r):          # no S&P report: start from the app's own estimate (S&P method)
+        try:
+            company = (base.get("terms") or {}).get("company") or r.get("company") or ""
+            found = dh.lookup_sic(company, online=False) or dh.lookup_sic(company)
+            est = rec_est.estimate(capital_structure_from_dict(c), models[0] if models else None,
+                                   dh.industry_of_sic(found["sic"]) if found else None)
+            r["assumptions"].update(est.assumptions)
+            r["source"] = {"document": "Estimated by Credit Wizard from your model and the 10-Q (S&P's method)",
+                           "url": "", "criteria": "Recovery Rating Criteria For Speculative-Grade Corporate "
+                                                  "Issuers (approach)", "date": "today"}
+        except Exception:                          # noqa: BLE001  (a debt table still being filled in)
+            est = None
     a = r["assumptions"]
     v = ss.bundle_version
+    if est is not None:
+        ui.info(md("**No S&P recovery report entered, so the app worked out each starting number itself**, the way "
+                   "S&P's recovery criteria do. Change any box below; S&P's own numbers are better when you have "
+                   "its report."))
     c1, c2, c3 = ui.columns(3)
     a["ebitda_at_emergence"] = from_mm(c1.number_input("EBITDA at default ($mm)", value=float(to_mm(a.get("ebitda_at_emergence")) or 0), key=f"r1_{v}"))
     a["ebitda_multiple"] = c2.number_input("EBITDA multiple (x)", value=float(a.get("ebitda_multiple") or 5.0), step=0.25, key=f"r2_{v}")
@@ -2544,6 +2924,14 @@ def debt_inputs(base: dict, draw: str = "") -> tuple:
     a["admin_cost_pct"] = from_pct(c1.number_input("Admin costs (%)", value=float(to_pct(a.get("admin_cost_pct")) or 5), key=f"r4_{v}"))
     a["priority_claims"] = from_mm(c2.number_input("Priority claims ($mm)", value=float(to_mm(a.get("priority_claims")) or 0), key=f"r5_{v}"))
     a["revolver_draw_at_default"] = from_pct(c3.number_input("Revolver drawn at default (%)", value=float(to_pct(a.get("revolver_draw_at_default")) or 85), key=f"r6_{v}"))
+    if est is not None:
+        ui.markdown("**How each starting number was worked out**")
+        ui.markdown(md("\n".join(f"- **{lab}:** {est.how[k]}" for k, lab in (
+            ("ebitda_at_emergence", "EBITDA at default"), ("ebitda_multiple", "EBITDA multiple"),
+            ("discrete_asset_value", "Discrete asset value"), ("admin_cost_pct", "Admin costs"),
+            ("priority_claims", "Priority claims"), ("revolver_draw_at_default", "Revolver drawn at default")))))
+        ui.caption(md("EBITDA at default = " + " + ".join(f"{n} {money(x)}" for n, x in est.parts)
+                      + f" = **{money(sum(x for _, x in est.parts))}**."))
     src = r.get("source", {})
     ui.caption(md(f"Source: {src.get('document', '')} ({src.get('date', '')}); criteria: {src.get('criteria', '')}. "
                   f"{src.get('url', '')}"))
@@ -3409,6 +3797,8 @@ def build_alerts(result, terms, cap) -> tuple:
         for w in s.warnings:
             add(errors if w.startswith(("Optional row", "No '")) else app_issues, s.name, w.replace("WARNING: ", ""))
         out = m.output_rows.get("FCCR", {})
+        if BUILT_TAG in fname:          # a model the app built: its Output tab uses the template's FCCR definition
+            out = {}
         off = [k for k in s.periods if isinstance(out.get(k), (int, float)) and s.fccr[k]["credit_team"].value
                is not None and abs(out[k] - s.fccr[k]["credit_team"].value) > 0.01]
         if off:
@@ -3896,10 +4286,75 @@ IBES_HOW = ("**Where:** WRDS → IBES → IBES Academic → Summary History → 
             "Fiscal period: annual. Output: .csv or Excel. All amounts are in $ millions.")
 
 
-def show_consensus(models) -> None:
-    section("Analysts' forecasts (IBES)", [],
-            intro="What Wall Street's analysts expect for revenue and EBITDA, next to your base case. A model well "
-                  "above the consensus needs a reason; one well below it may be too cautious.")
+# IBES and Markit come from WRDS, which students can't use: their upload boxes stay hidden unless the secret
+# WRDS_UPLOADS is set (e.g. WRDS_UPLOADS = "on" once someone with WRDS access can download the files).
+WRDS_UPLOADS = bool(keys.secret("WRDS_UPLOADS"))
+FORECASTS_FRESH_DAYS = 7          # analysts' forecasts change slowly: a saved copy this recent needs no new request
+
+
+def forecast_button(cik: str, fetched: str) -> None:
+    """Uses one of the day's requests on the shared Alpha Vantage key, only when pressed."""
+    left = market.uses_left()
+    try:
+        age = (dt.date.today() - dt.date.fromisoformat(fetched)).days if fetched else None
+    except ValueError:
+        age = None
+    fresh = age is not None and age < FORECASTS_FRESH_DAYS
+    a, b = st.columns([1.4, 3], vertical_alignment="center")
+    pressed = a.button("Get analysts' forecasts", key="get_forecasts", disabled=not cik or left == 0 or fresh,
+                       help="Uses one of the day's requests on the shared Alpha Vantage key.")
+    b.markdown(md(f"**{left} of {market.DAILY_LIMIT} uses left today.** Limited use per day for all users, so be "
+                  "careful using it too much." + (f" The saved forecasts are under {FORECASTS_FRESH_DAYS} days old: "
+                                                  "no need to use one." if fresh else "")))
+    if pressed:
+        with st.spinner("Getting the analysts' forecasts..."):
+            _, _, _, msg = market.load_estimates(cik, fetch=True)
+        ss.forecast_msg = msg
+        st.rerun()
+
+
+def show_consensus(models, terms) -> None:
+    section("Analysts' forecasts", [],
+            intro="What Wall Street's analysts expect for revenue, next to your base case. A model well above the "
+                  "consensus needs a reason; one well below it may be too cautious.")
+    found = dh.lookup_sic(terms.company)
+    cik = found["cik"] if found else ""
+    fc, ticker, fetched, msg = market.load_estimates(cik)
+    if found and keys.secret(keys.ALPHA_VANTAGE):
+        forecast_button(cik, fetched)
+    if ss.get("forecast_msg"):
+        st.warning(md(ss.pop("forecast_msg")))
+    m = models[0] if models else None
+    rev = {pp.year: m.value("revenue", pp.key) / 1000.0 for pp in (m.projected if m else [])
+           if m.lines.get("revenue") and m.value("revenue", pp.key) is not None}
+    shown = [f for f in fc if f.revenue_mm]
+    if not shown:
+        note(msg or "No revenue forecasts for this company.", small=True)
+    else:
+        def diff(f):
+            if f.year not in rev:
+                return C("n.a.")
+            d = rev[f.year] / f.revenue_mm - 1
+            return C(f"{d * 100:+.1f}%", flags.RED if abs(d) > 0.10 else "")
+        rows = [R("Revenue: consensus (average)", [C(f"${f.revenue_mm:,.0f}mm") for f in shown]),
+                R("Range (lowest to highest analyst)",
+                  [C(f"${f.low_mm:,.0f}-{f.high_mm:,.0f}mm" if f.low_mm and f.high_mm else "n.a.") for f in shown]),
+                R("Analysts", [C(str(f.analysts or "n.a.")) for f in shown]),
+                R("Revenue: your base case", [C(f"${rev[f.year]:,.0f}mm" if f.year in rev else "n.a.")
+                                              for f in shown]),
+                R("Difference", [diff(f) for f in shown], cls="total")]
+        table([str(f.year) for f in shown], rows, first="Fiscal year")
+        red = any(f.year in rev and abs(rev[f.year] / f.revenue_mm - 1) > 0.10 for f in shown)
+        note(("Red: more than 10% away from the consensus. Check the assumptions behind those years. " if red else
+              "Your base case is within 10% of the consensus in every year both cover. ") +
+             "The free source gives revenue and earnings-per-share forecasts, not EBITDA.", small=True)
+        st.caption(md(f"Source: analysts' estimates from Alpha Vantage ({ticker}), saved {fetched}."))
+    if WRDS_UPLOADS:
+        show_ibes(models)
+
+
+def show_ibes(models) -> None:
+    st.markdown("**IBES consensus (from WRDS), with EBITDA**")
     got = wrds_upload("ibes_file", "Upload the IBES consensus file", IBES_HOW)
     if got is None:
         return
@@ -5584,6 +6039,10 @@ SLIDE_STEPS = """**How to make the slides**
    each reply. The app checks every quote against its page and every number against the quotes and the Credit
    Wizard results; anything that does not check out is left empty and listed in "To verify". You can skip this
    step: the boxes then stay [to write].
+   **Pre-make the whole deck** (a tick box under the format) fills the slides the presentation used to leave
+   empty, with nothing to do: the income statement, balance sheet and financial snapshot from the company's
+   10-Ks and latest 10-Q on SEC EDGAR, a peer comparison (the peers' own SEC numbers; change the tickers if a
+   closer competitor is missing) and the industry charts from FRED. Your AI's file then has these numbers too.
 6. **Press "Make the slides"**: a wheel shows while they are made, with about how long it takes. Then download
    them.
 7. **Finish them in PowerPoint**: fill in the boxes marked [fill in] on the title slide and paste the company's logo
@@ -5619,6 +6078,90 @@ def slide_format(full: bool = False) -> tuple:
 SLIDE_BUILD_HELP = ("The Revenue build and Cost build slides come from the 10-Ks (five years of segment numbers) and, "
                     "when read, management's guidance, the same way as the build tabs of the \"Analyze and improve "
                     "the model\" function. Changes made in those tabs during this visit are used.")
+
+
+PREMAKE_HELP = ("Fills, from what the app can get by itself (no AI, nothing to pay): the income statement, balance "
+                "sheet and financial snapshot (five years from the 10-Ks and the last twelve months from the latest "
+                "10-Q, as tagged on SEC EDGAR), a peer comparison and the industry charts (FRED). They are added to "
+                "the slide list in step 4 and to the file for your AI in step 5, so the writing can quote them.")
+
+
+@st.cache_data(ttl=86400, show_spinner=False, max_entries=8)
+def premake_company(cik: int, ticker: str) -> tuple:
+    """(Build or None, message, suggested peers [(ticker, name, cik)]) for the company, from SEC EDGAR."""
+    facts, msg = sec_facts.load(cik, fetch=True, keep=mbuild.KEEP_TAGS)
+    if facts is None:
+        return None, msg, []
+    try:
+        b = mbuild.gather(facts, ticker)
+    except Exception as e:                                   # noqa: BLE001
+        return None, f"Not enough tagged 10-K numbers on SEC EDGAR ({e}).", []
+    c = mbuild._cols(b.years)[-1]
+    rev = (b.hist["revenue"].get(c) or 0.0) * 1000.0
+    revs = deck_premake.revenues(deck_premake.frame_year(b.years[-1]))
+    peers = deck_premake.peer_candidates(cik, rev, sec_company_list(), revs, most=8,
+                                         sic=deck_premake.sic_of(cik) or "")
+    return b, "", peers
+
+
+@st.cache_data(ttl=86400, show_spinner=False, max_entries=8)
+def premake_peers(cik: int, ticker: str, chosen: tuple) -> tuple:
+    b, _, _ = premake_company(cik, ticker)
+    builds, problems = deck_premake.load_peers(b, list(chosen))
+    return builds, problems
+
+
+def premake_box(company: str, fmt: str) -> tuple:
+    """The 'Pre-make the whole deck' box: ([slide sections], {chart slot: chart})."""
+    on = st.checkbox("Pre-make the whole deck for me", key="slide_premake", help=PREMAKE_HELP,
+                     disabled=fmt is None)
+    if not on:
+        st.caption("Tick to fill the income statement, balance sheet, financial snapshot, peer and industry slides "
+                   "from SEC EDGAR and FRED.")
+        return [], {}
+    rows = sec_company_list()
+    found = sec_facts.find(company, rows) if company and company != "Company" else []
+    if not found:
+        st.warning(md(f"'{company}' was not found on SEC EDGAR (only US-listed companies file there), so these "
+                      "slides stay empty."))
+        return [], {}
+    ticker, name, cik = found[0]
+    if len(found) > 1 and found[0][1].lower().rstrip(".") != company.lower().rstrip("."):
+        ticker, name, cik = st.selectbox("Which company on SEC EDGAR?", found, key="slide_premake_co",
+                                         format_func=lambda r: f"{r[1]} ({r[0]})")
+    with st.spinner("Getting the 10-K and 10-Q numbers from SEC EDGAR: about 10 seconds..."):
+        b, msg, suggested = premake_company(cik, ticker)
+    if b is None:
+        st.warning(md(msg))
+        return [], {}
+    secs = deck_premake.statement_sections(b)
+    key = f"slide_peers_{cik}"
+    if key not in ss:
+        ss[key] = ", ".join(t for t, _, _ in suggested[:deck_premake.PEERS])
+    typed = st.text_input("Peers (tickers, separated by commas)", key=key,
+                          help="Suggested: listed companies with the closest SEC industry code and revenue. SEC's "
+                               "codes are broad, so check them and type a closer competitor's ticker if one is "
+                               "missing.")
+    chosen, unknown = [], []
+    for t in [x.strip().upper() for x in typed.split(",") if x.strip()][:8]:
+        hit = next((r for r in rows if r[0].upper() == t), None)
+        (chosen.append(hit) if hit and hit[2] != cik else unknown.append(t))
+    if unknown:
+        st.caption("Not found on SEC EDGAR: " + ", ".join(unknown))
+    if chosen:
+        with st.spinner(f"Getting {len(chosen)} peers' numbers from SEC EDGAR: about {3 * len(chosen)} seconds..."):
+            builds, problems = premake_peers(cik, ticker, tuple(chosen))
+        for x in problems:
+            st.caption(x)
+        peer = deck_premake.peer_section(b, builds)
+        if peer:
+            secs.append(peer)
+    charts = deck_premake.industry_charts(deck_premake.industry_of(cik))
+    texts, done = deck_premake.chart_texts(fmt, charts)
+    made = [s.name for s in secs] + [f"Industry chart: {w}" for _, w in done]
+    st.success(md(f"**Pre-made from {b.company}'s filings:** " + "; ".join(made) + ". They are in the slide list "
+                  "below, ticked."))
+    return secs, texts
 
 
 def slide_build_sections() -> list:
@@ -5875,8 +6418,11 @@ def show_slides_tab(tables: list, notes: dict, charts: dict, company: str, bond:
             return
         with st.expander(f"What the app took from '{label}'"):
             bullets(style.found)
+    premade, premade_texts = [], {}
+    if full:
+        premade, premade_texts = premake_box(company, fmt)
 
-    secs = deck.sections(tables, notes, charts) + slide_build_sections()
+    secs = deck.sections(tables, notes, charts) + slide_build_sections() + premade
     st.markdown("**4. The Credit Wizard slides**" + (" to put in the presentation" if full else ""))
     rows = [{"Include": True, "Detail": deck.FULL, "Commentary": False,
              "Slide": deck.TITLE_SLIDE + f": {company}"}]
@@ -5919,6 +6465,7 @@ def show_slides_tab(tables: list, notes: dict, charts: dict, company: str, bond:
         st.caption(f"The presentation keeps every slide of the format and adds these {len(cw_reqs)}.")
         texts, extra = deck_writing_box(fmt, cw_reqs, company, bond, secs,
                                         deck_facts(terms or {}, cap or {}, ss.get("our_ytw")))
+        texts = {**texts, **premade_texts}
     label_ = "6. Make the full presentation" if full else "6. Make the slides"
     if st.button(label_, type="primary", disabled=not (requests or full), key="make_slides"):
         when = dt.date.today().strftime("%B %Y")
@@ -6167,7 +6714,7 @@ with tab_home:
 with tab_cov:
     EXPORT["sheet"] = "EBITDA"
     run_section("EBITDA: issuer vs. yours", show_ebitda, result)
-    run_section("Analysts' forecasts (IBES)", show_consensus, models)
+    run_section("Analysts' forecasts", show_consensus, models, terms)
     run_section("Covenants, by category", show_covenants, result, terms, choice)
     flush_cards()
 
@@ -6183,7 +6730,8 @@ with tab_value:
     run_section("Recovery (S&P method)", show_recovery, result, edited_recovery, terms)
     run_section("The recovery assumptions", recovery_box)
     run_section("Expected loss and market-implied default", show_expected_loss, result, terms)
-    run_section("Credit default swap spread (Markit)", show_cds, terms)
+    if WRDS_UPLOADS:
+        run_section("Credit default swap spread (Markit)", show_cds, terms)
     run_section("Fair price", show_pricing, terms)
     flush_cards()
 

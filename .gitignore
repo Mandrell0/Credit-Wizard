@@ -21,3 +21,13 @@ wrds_samples/
 # per-server running state: the shared key's daily count and fetched share prices
 data/alpha_vantage_usage.json
 data/market_cache.json
+data/estimates_cache.json
+data/sec_facts/
+data/sofr_history.json
+data/company_tickers.json
+data/sec_frames/
+data/sec_sic.json
+
+# cached SEC statement pages (public, re-fetched when missing)
+data/sec_statements/
+sample_models/

@@ -1,0 +1,219 @@
+"""The company-fitted full model: the company's own 10-K lines, a cash flow built from them, and changed schedules
+(XPO, its 10-K statement pages saved offline)."""
+import io
+import json
+import subprocess
+from pathlib import Path
+
+import openpyxl
+import pytest
+
+from engine import debt_stack as ds, fred, model_build as mb, model_fit as mf, rate_outlook as ro, sec_facts as sf
+from engine import sec_statements as ss
+from engine import statements as T
+
+DATA = Path(__file__).parent / "data"
+PAGES = DATA / "sec_statements"
+
+
+def _gather(builds: bool):
+    facts = sf.Facts(json.loads((DATA / "sec_xpo_facts.json").read_text())["raw"])
+    sofr = fred.Series(**json.loads((DATA / "sofr_history_sample.json").read_text()))
+    a = c = None
+    if builds:
+        from test_build_excel import _built
+        a, c = _built(case="base")
+    outlook = ro.from_json(json.loads((DATA / "rate_outlook_sample.json").read_text()))
+    return mb.gather(facts, "XPO", sofr=sofr, segments=a, costs=c, outlook=outlook), a, c
+
+
+def fitted(builds: bool = True):
+    b, a, c = _gather(builds)
+    got = ss.annual(1166003, b.years, fetch=False, cache=PAGES)
+    return mf.build(b, got, T.layout(got.statements, None), a, c,
+                    stack=ds.read(1166003, fetch=False, cache=PAGES))
+
+
+@pytest.fixture(scope="module")
+def xpo():
+    return fitted()
+
+
+def test_the_10k_pages_are_read_line_by_line(xpo):
+    got = xpo.got
+    names = [x.item for x in got.statements.of(T.IS)]
+    assert "Salaries, wages and employee benefits" in names and "Purchased transportation" in names
+    assert any("Total assets" == x.item for x in got.statements.of(T.BS))
+    assert got.cf["capex"] and got.cf["cfo"]                             # the cash flow page, every year
+    assert all(ok for ok, _ in xpo.checks), xpo.checks                   # ties to net income and total assets
+
+
+def test_each_line_gets_a_way_that_fits_it(xpo):
+    way = {i.name: i.way for i in xpo.is_items}
+    assert way["Revenue"] == "revenue_build"                             # the Revenue build drives revenue
+    assert way["Interest expense"] == "debt_schedule"
+    assert way["Depreciation and amortization expense"] == "ppe_schedule"
+    assert any(i.kind == "tax" and i.way == "tax_avg" for i in xpo.is_items)
+    tags = {i.tag for i in xpo.bs_items}
+    assert {"cash", "wc", "ppe", "debt", "re"} <= tags
+    assert xpo.cost_map                                                  # Cost build items mapped to model lines
+
+
+def test_the_workbook_has_the_fitted_lines_and_notes_only_where_needed(xpo):
+    wb = openpyxl.load_workbook(io.BytesIO(mf.workbook(xpo)))
+    assert {"Financial model input", "Segment analysis", "Output", "Adjusted EBITDA",
+            "Projection Explanations"} <= set(wb.sheetnames)
+    ws = wb["Financial model input"]
+    labels = {}
+    for r in range(13, ws.max_row + 1):
+        if ws.cell(r, 3).value:
+            labels.setdefault(ws.cell(r, 3).value, r)
+    for need in ("Salaries, wages and employee benefits", "Balance check", "Cash from operating activities",
+                 "Net change in cash during period"):
+        assert need in labels, need
+    assert not [x for x in labels if "(actual years only)" in str(x) or "ncrease" in str(x)]   # plain line names
+    notes = [ws.cell(r, 3).comment for r in labels.values() if ws.cell(r, 3).comment]
+    assert notes and all(n.author == "Credit Wizard" for n in notes)
+    for plain in ("Net income", "Balance check", "Cash and cash equivalents", "Revenue growth", "Tax rate",
+                  "Adj. EBITDA", "Interest expense", "Revenue"):           # the template's own rows: no notes
+        assert plain not in labels or ws.cell(labels[plain], 3).comment is None, plain
+
+
+def _excel(path, rows):
+    try:
+        got = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                              str(Path(__file__).parent / "excel_check.ps1"), "-Path", str(path), "-Rows", rows],
+                             capture_output=True, text=True, timeout=240)
+    except (subprocess.TimeoutExpired, FileNotFoundError):
+        pytest.skip("Excel did not answer")
+    if "ComObject" in got.stderr or "80040154" in got.stderr:
+        pytest.skip("Excel is not installed")
+    lines = got.stdout.splitlines()
+    assert not [ln for ln in lines if ln.startswith("ERROR")], lines[:10]
+    return {k: float(v) for ln in lines if ln.startswith("ROW") for k, v in (p.split("=") for p in ln.split("\t")[2:])}
+
+
+def test_excel_recalculates_it_and_it_balances(xpo, tmp_path):
+    path = tmp_path / "xpo_fit.xlsx"
+    path.write_bytes(mf.workbook(xpo))
+    ws = openpyxl.load_workbook(path)["Financial model input"]
+    row = {}
+    for r in range(13, ws.max_row + 1):
+        if ws.cell(r, 3).value:
+            row.setdefault(ws.cell(r, 3).value, r)
+    cols = ["D", "E", "F", "G", "H", "I", "J", "K", "L", "M"]
+    bal, ni, ebitda = row["Balance check"], row["Net income"], row["Adj. EBITDA"]
+    vals = _excel(path, ";".join("Financial model input|" + ",".join(f"{c}{r}" for c in cols)
+                                 for r in (bal, ni, ebitda)))
+    assert all(abs(vals[f"{c}{bal}"]) < 1 for c in cols), vals             # balances, every year
+    assert all(300000 < vals[f"{c}{ni}"] < 1200000 for c in "IJKLM")
+    assert all(1200000 < vals[f"{c}{ebitda}"] < 2600000 for c in "IJKLM")
+
+
+def test_without_the_builds_revenue_grows_on_its_own():
+    f = fitted(builds=False)
+    assert all(ok for ok, _ in f.checks)
+    assert [i.way for i in f.is_items if i.kind == "rev"] == ["growth"]
+    assert all(i.way != "cost_build" for i in f.is_items)
+
+
+def test_the_template_look_and_a_cash_flow_with_no_actual_years(xpo):
+    wb = openpyxl.load_workbook(io.BytesIO(mf.workbook(xpo)))
+    ws = wb["Financial model input"]
+    tmpl = openpyxl.load_workbook(mb.TEMPLATE)["Financial model input"]
+    row = {}
+    for r in range(13, ws.max_row + 1):
+        if ws.cell(r, 3).value:
+            row.setdefault(ws.cell(r, 3).value, r)
+    rev = row["Revenue"]
+    assert ws[f"D{rev}"].fill.fgColor.theme == tmpl["D18"].fill.fgColor.theme      # 10-K numbers: light blue
+    assert ws[f"D{rev}"].fill.fgColor.tint == tmpl["D18"].fill.fgColor.tint
+    assert ws[f"I{rev}"].fill.fill_type is None                                    # formulas: no shading
+    assert ws.cell(row["INCOME STATEMENT"], 4).border.bottom.style == "thin"       # the title's line, C to M
+    assert ws[f"D{row['Fiscal year  ']}"].number_format == tmpl["D15"].number_format  # 2021A ... 2026P
+    assert ws.cell(row["Growth rates & margins"], 3).font.u == "single"
+    first = row["CASH FLOW STATEMENT"]
+    cfo = next(r for r in range(first, ws.max_row) if ws.cell(r, 3).value == "Cash from operating activities")
+    for r in range(first + 3, cfo + 1):                                             # actual years left blank
+        assert all(ws[f"{c}{r}"].value is None for c in "DEFGH"), r
+        assert ws[f"I{r}"].value is not None or str(ws.cell(r, 3).value or ":").endswith(":"), r  # filled
+
+
+def test_the_ltm_is_planned_before_the_build_and_kept_only_if_it_ties_out(xpo):
+    plan = ss.ltm_check(1166003, fetch=False, cache=PAGES)
+    assert plan.ok and plan.end == "2026-09-30" and len(plan.filings) == 1 and "Q3" in plan.named[0]
+    assert xpo.ltm_ok and xpo.got.ltm and not xpo.got.ltm_why
+    f = fitted(builds=False)
+    f.got.ltm, f.got.ltm_why = {}, "a test"                                         # as if it didn't tie out
+    f = mf.build(f.b, f.got, T.layout(f.got.statements, None), None, None)
+    assert not f.ltm_ok
+    ws = openpyxl.load_workbook(io.BytesIO(mf.workbook(f)))["Financial model input"]
+    assert all(ws[f"O{r}"].value in (None, "LTM", "not built") for r in range(13, ws.max_row + 1))
+    assert f.judgment[0][0] == "The LTM column is blank" and "a test" in f.judgment[0][1]
+
+
+def test_the_judgment_list_points_at_rows(xpo):
+    mf.workbook(xpo)
+    titles = [t for t, _ in xpo.judgment]
+    assert titles and any("biggest cost assumption" in t for t in titles)
+    assert all("row " in x for t, x in xpo.judgment if "cost assumption" in t)
+
+
+def _rows(ws):
+    out = {}
+    for r in range(13, ws.max_row + 1):
+        if ws.cell(r, 3).value:
+            out.setdefault(ws.cell(r, 3).value, r)
+    return out
+
+
+def test_lines_are_indented_under_their_totals(xpo):
+    ws = openpyxl.load_workbook(io.BytesIO(mf.workbook(xpo)))["Financial model input"]
+    row = _rows(ws)
+    level = (lambda label: int(ws.cell(row[label], 3).alignment.indent or 0))
+    assert level("Operating profit (EBIT)") == 0 and level("Total assets") == 0
+    assert level("Salaries, wages and employee benefits") == 1 and level("Accounts receivable") == 1
+    head = row["Changes in operating assets and liabilities:"]
+    assert level("Changes in operating assets and liabilities:") == 1
+    assert int(ws.cell(head + 1, 3).alignment.indent or 0) == 2                  # the moves under it
+    assert level("Cash from operating activities") == 0
+
+
+def test_sofr_follows_the_feds_projections_and_the_debt_its_own_rates(xpo):
+    b = xpo.b
+    assert all(c in b.sofr for c in mb.PROJ) and len({round(b.sofr[c], 4) for c in mb.PROJ}) > 1
+    assert "FEDTARMD" in b.sofr_why and "FEDTARMDLR" in b.sofr_why
+    d = xpo.debt
+    assert d["used"] and len(d["instruments"]) == 5 and 0.9 < d["cover"] < 1.0
+    assert abs(d["revolver"] - 0.01625) < 1e-9 and d["band"] == "BB" and abs(d["refi"] - 0.0707) < 1e-9
+    ws = openpyxl.load_workbook(io.BytesIO(mf.workbook(xpo)))["Financial model input"]
+    row = _rows(ws)
+    sofr = row["SOFR (Secured Overnight Financing Rate) (S)"]
+    assert [ws[f"{c}{sofr}"].value for c in mb.PROJ] == [round(b.sofr[c], 5) for c in mb.PROJ]
+    assert ws[f"P{sofr}"].value == 0
+    notes = row["6.25% Senior Notes Due 2028"]
+    assert ws[f"D{notes}"].value == 830000 and ws[f"F{notes}"].value == 0.0625 and ws[f"G{notes}"].value == 2028
+    avg = row["Weighted average rate"]
+    rates = [r for r in range(13, ws.max_row) if ws.cell(r, 3).value == "Weighted average interest rate"]
+    assert any(str(ws[f"I{r}"].value).startswith(f"=I{avg}") for r in rates)      # the schedule uses the table
+    assert any(t == "Refinancing yield: the rating is a guess" for t, _ in xpo.judgment)
+
+
+def test_debt_names_and_coupons_are_read_from_xbrl_members():
+    assert ds._name_rate("A675SeniorUnsecuredNotesDue2026Member") == 0.0675
+    assert ds._name_rate("SeniorNotes4875PercentOneMember") == 0.04875
+    assert ds._name_rate("A65SeniorUnsecuredNotesDue2028Member") == 0.065
+    assert ds._name_rate("A7.125SeniorNotesDue2031Member") == 0.07125
+    assert ds._due("FixedRate6625NotesDueOctober2030Member") == 2030
+    i = ds.Instrument("A6625SeniorUnsecuredNotesDue2027Member", "", 1.0, coupon=0.06625, due=2027)
+    assert ds._name(i) == "6.625% Senior Unsecured Notes Due 2027"
+
+
+def test_fiscal_sofr_walks_from_today_to_the_feds_year_ends():
+    import datetime as dt
+    s = fred.Series("SOFR", "", "", "", {"2026-06-01": 4.0, "2026-06-30": 4.0})
+    o = ro.Outlook(sep={2026: 4.0, 2027: 3.0}, sep_date="2026-06-17", long_run=3.0, mid_now=4.0,
+                   mid_date="2026-06-30", changed="2026-06-01")
+    got = ro.fiscal_sofr(s, o, ["2026-12-31", "2027-12-31", "2029-12-31"], today=dt.date(2026, 6, 30))
+    assert got["2026-12-31"] == 0.04 and 0.03 < got["2027-12-31"] < 0.04 and got["2029-12-31"] == 0.03
+    assert ro.band_for(1.5) == "BBB" and ro.band_for(3.0) == "BB" and ro.band_for(5.0) == "B"

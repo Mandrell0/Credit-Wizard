@@ -406,6 +406,25 @@ def write_chart(sh, categories: list, series: dict) -> None:
     for name, values in series.items():
         data.add_series(name, values)
     sh.chart.replace_data(data)
+    _drop_empty_groups(sh.chart)
+
+
+def _drop_empty_groups(chart) -> None:
+    """A chart drawn as two types (bars and a line) given fewer series than it had: a type left with no series, and
+    the axes only it used, are taken out (PowerPoint refuses to open a chart with a type or axes left empty)."""
+    ns = "{http://schemas.openxmlformats.org/drawingml/2006/chart}"
+    plot = chart._chartSpace.find(f"{ns}chart/{ns}plotArea")
+    if plot is None:
+        return
+    groups = [el for el in plot if el.tag.endswith("Chart")]
+    for g in groups:
+        if g.find(f"{ns}ser") is None and len(groups) > 1:
+            plot.remove(g)
+    used = {a.get("val") for g in plot if g.tag.endswith("Chart") for a in g.findall(f"{ns}axId")}
+    for ax in [el for el in plot if el.tag.endswith(("valAx", "catAx", "dateAx", "serAx"))]:
+        aid = ax.find(f"{ns}axId")
+        if aid is not None and aid.get("val") not in used:
+            plot.remove(ax)
 
 
 # ------------------------------------------------------------------------------------------------ slides

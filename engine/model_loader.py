@@ -146,8 +146,9 @@ ITEMS = {
     "revolver_flow": Item(FMI, "Revolver drawn / repaid", (("Revolver", "exact"),), section=CF),
     "net_change_cash": Item(FMI, "Change in cash", (("Net change in cash during period", "exact"),),
                             aliases=("Net change in cash",), section=CF),
+    # the first one: an add-back row by EBITDA if the model has one (the models the app builds), else the cash flow's
     "sbc": Item(FMI, "Stock-based compensation", (("Stock-based compensation", "prefix"),),
-                aliases=("Stock based compensation",), section=CF),
+                aliases=("Stock based compensation",), exclude=NOT_RATIOS),
     # equity roll-forward row; it also covers past years, which the cash flow forecast leaves blank
     "buybacks_equity": Item(FMI, "Share repurchases (equity roll-forward)", (("Share repurchases (retired", "prefix"),),
                             sign=-1),

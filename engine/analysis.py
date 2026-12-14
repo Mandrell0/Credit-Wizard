@@ -195,7 +195,7 @@ def analyze(models_or_paths: list, terms: CovenantTerms, cap: CapitalStructure, 
 
     first = models[0]
     sofr = opts.sofr
-    sofr_text = "entered by user"
+    sofr_text = "your entry"
     if sofr is None:
         p0 = first.projected[0].key
         sofr = first.value("sofr", p0) if first.lines.get("sofr") else None
@@ -209,7 +209,7 @@ def analyze(models_or_paths: list, terms: CovenantTerms, cap: CapitalStructure, 
                                                                          opts.leverage_spread), {})
     unsecured = rates.get("unsecured_fixed")
     capacity_rate = unsecured.rate if unsecured else 0.0
-    rate_text = f"New-debt rate built as: {unsecured.built_from} (SOFR {pct(sofr, 2)} from the {sofr_text})." \
+    rate_text = f"New-debt rate built as: {unsecured.built_from} (SOFR {pct(sofr, 2)} from {sofr_text})." \
         if unsecured else ""
 
     scenarios = []

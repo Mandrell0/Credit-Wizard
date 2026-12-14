@@ -106,3 +106,28 @@ def test_the_store_key_follows_the_settings_without_showing_the_token(monkeypatc
     monkeypatch.setenv("SAVED_DOCS_TOKEN", "secret-token")
     k = S.store_key(tmp_path)                       # secrets added later: a new key, so a new store
     assert k.startswith("github:team/saved:") and "secret-token" not in k
+
+
+def test_github_errors_say_why_the_token_stopped_working(monkeypatch):
+    import email.message
+    import urllib.error
+    import urllib.request
+    import pytest
+    from engine import saved_docs as sd
+
+    def answer(code, **headers):
+        h = email.message.Message()
+        for k, v in headers.items():
+            h[k.replace("_", "-")] = v
+
+        def fail(req, timeout=None):
+            raise urllib.error.HTTPError(req.full_url, code, "", h, None)
+        monkeypatch.setattr(urllib.request, "urlopen", fail)
+
+    store = sd.GitHubStore("owner/repo", "not-a-real-token", branch="main")
+    for code, headers, says in ((401, {}, "expired, been deleted"), (403, {}, "Read and write"),
+                                (403, {"x_ratelimit_remaining": "0"}, "hourly limit"),
+                                (404, {}, "could not open the repository")):
+        answer(code, **headers)
+        with pytest.raises(sd.SaveError, match=says):
+            store.listing()

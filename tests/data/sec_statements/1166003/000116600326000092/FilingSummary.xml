@@ -1,0 +1,560 @@
+<?xml version='1.0' encoding='utf-8'?>
+<FilingSummary>
+  <Version>3.26.3</Version>
+  <ProcessingTime/>
+  <ReportFormat>html</ReportFormat>
+  <ContextCount>225</ContextCount>
+  <ElementCount>215</ElementCount>
+  <EntityCount>1</EntityCount>
+  <FootnotesReported>false</FootnotesReported>
+  <SegmentCount>51</SegmentCount>
+  <ScenarioCount>0</ScenarioCount>
+  <TuplesReported>false</TuplesReported>
+  <UnitCount>9</UnitCount>
+  <MyReports>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R1.htm</HtmlFileName>
+      <LongName>0000001 - Document - Cover Page</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/CoverPage</Role>
+      <ShortName>Cover Page</ShortName>
+      <MenuCategory>Cover</MenuCategory>
+      <Position>1</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R2.htm</HtmlFileName>
+      <LongName>9952151 - Statement - Condensed Consolidated Balance Sheets</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/CondensedConsolidatedBalanceSheets</Role>
+      <ShortName>Condensed Consolidated Balance Sheets</ShortName>
+      <MenuCategory>Statements</MenuCategory>
+      <Position>2</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R3.htm</HtmlFileName>
+      <LongName>9952152 - Statement - Condensed Consolidated Balance Sheets (Parenthetical)</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/CondensedConsolidatedBalanceSheetsParenthetical</Role>
+      <ShortName>Condensed Consolidated Balance Sheets (Parenthetical)</ShortName>
+      <MenuCategory>Statements</MenuCategory>
+      <Position>3</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R4.htm</HtmlFileName>
+      <LongName>9952153 - Statement - Condensed Consolidated Statements of Income</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/CondensedConsolidatedStatementsofIncome</Role>
+      <ShortName>Condensed Consolidated Statements of Income</ShortName>
+      <MenuCategory>Statements</MenuCategory>
+      <Position>4</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R5.htm</HtmlFileName>
+      <LongName>9952154 - Statement - Condensed Consolidated Statements of Comprehensive Income</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/CondensedConsolidatedStatementsofComprehensiveIncome</Role>
+      <ShortName>Condensed Consolidated Statements of Comprehensive Income</ShortName>
+      <MenuCategory>Statements</MenuCategory>
+      <Position>5</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R6.htm</HtmlFileName>
+      <LongName>9952155 - Statement - Condensed Consolidated Statements of Comprehensive Income (Parenthetical)</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/CondensedConsolidatedStatementsofComprehensiveIncomeParenthetical</Role>
+      <ShortName>Condensed Consolidated Statements of Comprehensive Income (Parenthetical)</ShortName>
+      <MenuCategory>Statements</MenuCategory>
+      <Position>6</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R7.htm</HtmlFileName>
+      <LongName>9952156 - Statement - Condensed Consolidated Statements of Cash Flows</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/CondensedConsolidatedStatementsofCashFlows</Role>
+      <ShortName>Condensed Consolidated Statements of Cash Flows</ShortName>
+      <MenuCategory>Statements</MenuCategory>
+      <Position>7</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R8.htm</HtmlFileName>
+      <LongName>9952157 - Statement - Condensed Consolidated Statements of Changes in Equity</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/CondensedConsolidatedStatementsofChangesinEquity</Role>
+      <ShortName>Condensed Consolidated Statements of Changes in Equity</ShortName>
+      <MenuCategory>Statements</MenuCategory>
+      <Position>8</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R9.htm</HtmlFileName>
+      <LongName>9952158 - Disclosure - Description of Business and Basis of Presentation</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/DescriptionofBusinessandBasisofPresentation</Role>
+      <ShortName>Description of Business and Basis of Presentation</ShortName>
+      <MenuCategory>Notes</MenuCategory>
+      <Position>9</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R10.htm</HtmlFileName>
+      <LongName>9952159 - Disclosure - Segment Reporting</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/SegmentReporting</Role>
+      <ShortName>Segment Reporting</ShortName>
+      <MenuCategory>Notes</MenuCategory>
+      <Position>10</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R11.htm</HtmlFileName>
+      <LongName>9952160 - Disclosure - Revenue Recognition</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/RevenueRecognition</Role>
+      <ShortName>Revenue Recognition</ShortName>
+      <MenuCategory>Notes</MenuCategory>
+      <Position>11</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R12.htm</HtmlFileName>
+      <LongName>9952161 - Disclosure - Restructuring Charges</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/RestructuringCharges</Role>
+      <ShortName>Restructuring Charges</ShortName>
+      <MenuCategory>Notes</MenuCategory>
+      <Position>12</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R13.htm</HtmlFileName>
+      <LongName>9952162 - Disclosure - Derivative Instruments</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/DerivativeInstruments</Role>
+      <ShortName>Derivative Instruments</ShortName>
+      <MenuCategory>Notes</MenuCategory>
+      <Position>13</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R14.htm</HtmlFileName>
+      <LongName>9952163 - Disclosure - Debt</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/Debt</Role>
+      <ShortName>Debt</ShortName>
+      <MenuCategory>Notes</MenuCategory>
+      <Position>14</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R15.htm</HtmlFileName>
+      <LongName>9952164 - Disclosure - Stockholders' Equity</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/StockholdersEquity</Role>
+      <ShortName>Stockholders' Equity</ShortName>
+      <MenuCategory>Notes</MenuCategory>
+      <Position>15</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R16.htm</HtmlFileName>
+      <LongName>9952165 - Disclosure - Earnings per Share</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/EarningsperShare</Role>
+      <ShortName>Earnings per Share</ShortName>
+      <MenuCategory>Notes</MenuCategory>
+      <Position>16</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R17.htm</HtmlFileName>
+      <LongName>9952166 - Disclosure - Commitments and Contingencies</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/CommitmentsandContingencies</Role>
+      <ShortName>Commitments and Contingencies</ShortName>
+      <MenuCategory>Notes</MenuCategory>
+      <Position>17</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R18.htm</HtmlFileName>
+      <LongName>995445 - Disclosure - Insider Trading Arrangements</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://xbrl.sec.gov/ecd/role/InsiderTradingArrangements</Role>
+      <ShortName>Insider Trading Arrangements</ShortName>
+      <MenuCategory>Notes</MenuCategory>
+      <Position>18</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R19.htm</HtmlFileName>
+      <LongName>9955511 - Disclosure - Description of Business and Basis of Presentation (Policies)</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/DescriptionofBusinessandBasisofPresentationPolicies</Role>
+      <ShortName>Description of Business and Basis of Presentation (Policies)</ShortName>
+      <MenuCategory>Policies</MenuCategory>
+      <Position>19</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R20.htm</HtmlFileName>
+      <LongName>9955512 - Disclosure - Description of Business and Basis of Presentation (Tables)</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/DescriptionofBusinessandBasisofPresentationTables</Role>
+      <ShortName>Description of Business and Basis of Presentation (Tables)</ShortName>
+      <MenuCategory>Tables</MenuCategory>
+      <ParentRole>http://www.xpologistics.com/role/DescriptionofBusinessandBasisofPresentation</ParentRole>
+      <Position>20</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R21.htm</HtmlFileName>
+      <LongName>9955513 - Disclosure - Segment Reporting (Tables)</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/SegmentReportingTables</Role>
+      <ShortName>Segment Reporting (Tables)</ShortName>
+      <MenuCategory>Tables</MenuCategory>
+      <ParentRole>http://www.xpologistics.com/role/SegmentReporting</ParentRole>
+      <Position>21</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R22.htm</HtmlFileName>
+      <LongName>9955514 - Disclosure - Revenue Recognition (Tables)</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/RevenueRecognitionTables</Role>
+      <ShortName>Revenue Recognition (Tables)</ShortName>
+      <MenuCategory>Tables</MenuCategory>
+      <ParentRole>http://www.xpologistics.com/role/RevenueRecognition</ParentRole>
+      <Position>22</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R23.htm</HtmlFileName>
+      <LongName>9955515 - Disclosure - Restructuring Charges (Tables)</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/RestructuringChargesTables</Role>
+      <ShortName>Restructuring Charges (Tables)</ShortName>
+      <MenuCategory>Tables</MenuCategory>
+      <ParentRole>http://www.xpologistics.com/role/RestructuringCharges</ParentRole>
+      <Position>23</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R24.htm</HtmlFileName>
+      <LongName>9955516 - Disclosure - Derivative Instruments (Tables)</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/DerivativeInstrumentsTables</Role>
+      <ShortName>Derivative Instruments (Tables)</ShortName>
+      <MenuCategory>Tables</MenuCategory>
+      <ParentRole>http://www.xpologistics.com/role/DerivativeInstruments</ParentRole>
+      <Position>24</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R25.htm</HtmlFileName>
+      <LongName>9955517 - Disclosure - Debt (Tables)</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/DebtTables</Role>
+      <ShortName>Debt (Tables)</ShortName>
+      <MenuCategory>Tables</MenuCategory>
+      <ParentRole>http://www.xpologistics.com/role/Debt</ParentRole>
+      <Position>25</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R26.htm</HtmlFileName>
+      <LongName>9955518 - Disclosure - Earnings per Share (Tables)</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/EarningsperShareTables</Role>
+      <ShortName>Earnings per Share (Tables)</ShortName>
+      <MenuCategory>Tables</MenuCategory>
+      <ParentRole>http://www.xpologistics.com/role/EarningsperShare</ParentRole>
+      <Position>26</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R27.htm</HtmlFileName>
+      <LongName>9955519 - Disclosure - Description of Business and Basis of Presentation - Narrative (Details)</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/DescriptionofBusinessandBasisofPresentationNarrativeDetails</Role>
+      <ShortName>Description of Business and Basis of Presentation - Narrative (Details)</ShortName>
+      <MenuCategory>Details</MenuCategory>
+      <ParentRole>http://www.xpologistics.com/role/DescriptionofBusinessandBasisofPresentationTables</ParentRole>
+      <Position>27</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R28.htm</HtmlFileName>
+      <LongName>9955520 - Disclosure - Description of Business and Basis of Presentation - Schedule of Accounts Receivable Securitization and Factoring Programs (Details)</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/DescriptionofBusinessandBasisofPresentationScheduleofAccountsReceivableSecuritizationandFactoringProgramsDetails</Role>
+      <ShortName>Description of Business and Basis of Presentation - Schedule of Accounts Receivable Securitization and Factoring Programs (Details)</ShortName>
+      <MenuCategory>Details</MenuCategory>
+      <Position>28</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R29.htm</HtmlFileName>
+      <LongName>9955521 - Disclosure - Description of Business and Basis of Presentation - Schedule of Fair Value Hierarchy of Cash Equivalents (Details)</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/DescriptionofBusinessandBasisofPresentationScheduleofFairValueHierarchyofCashEquivalentsDetails</Role>
+      <ShortName>Description of Business and Basis of Presentation - Schedule of Fair Value Hierarchy of Cash Equivalents (Details)</ShortName>
+      <MenuCategory>Details</MenuCategory>
+      <Position>29</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R30.htm</HtmlFileName>
+      <LongName>9955522 - Disclosure - Segment Reporting - Narrative (Details)</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/SegmentReportingNarrativeDetails</Role>
+      <ShortName>Segment Reporting - Narrative (Details)</ShortName>
+      <MenuCategory>Details</MenuCategory>
+      <Position>30</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R31.htm</HtmlFileName>
+      <LongName>9955523 - Disclosure - Segment Reporting - Schedule of Consolidated Segment Expense (Details)</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/SegmentReportingScheduleofConsolidatedSegmentExpenseDetails</Role>
+      <ShortName>Segment Reporting - Schedule of Consolidated Segment Expense (Details)</ShortName>
+      <MenuCategory>Details</MenuCategory>
+      <Position>31</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R32.htm</HtmlFileName>
+      <LongName>9955524 - Disclosure - Segment Reporting - Schedule of Selected Financial Data for Each Reportable Segment (Details)</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/SegmentReportingScheduleofSelectedFinancialDataforEachReportableSegmentDetails</Role>
+      <ShortName>Segment Reporting - Schedule of Selected Financial Data for Each Reportable Segment (Details)</ShortName>
+      <MenuCategory>Details</MenuCategory>
+      <Position>32</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R33.htm</HtmlFileName>
+      <LongName>9955525 - Disclosure - Revenue Recognition (Details)</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/RevenueRecognitionDetails</Role>
+      <ShortName>Revenue Recognition (Details)</ShortName>
+      <MenuCategory>Details</MenuCategory>
+      <ParentRole>http://www.xpologistics.com/role/RevenueRecognitionTables</ParentRole>
+      <Position>33</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R34.htm</HtmlFileName>
+      <LongName>9955526 - Disclosure - Restructuring Charges - Schedule of Restructuring (Details)</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/RestructuringChargesScheduleofRestructuringDetails</Role>
+      <ShortName>Restructuring Charges - Schedule of Restructuring (Details)</ShortName>
+      <MenuCategory>Details</MenuCategory>
+      <Position>34</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R35.htm</HtmlFileName>
+      <LongName>9955527 - Disclosure - Restructuring Charges - Narrative (Details)</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/RestructuringChargesNarrativeDetails</Role>
+      <ShortName>Restructuring Charges - Narrative (Details)</ShortName>
+      <MenuCategory>Details</MenuCategory>
+      <Position>35</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R36.htm</HtmlFileName>
+      <LongName>9955528 - Disclosure - Derivative Instruments - Schedule of Derivative Instruments Measured at Fair Value in Consolidated Balance Sheet (Details)</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/DerivativeInstrumentsScheduleofDerivativeInstrumentsMeasuredatFairValueinConsolidatedBalanceSheetDetails</Role>
+      <ShortName>Derivative Instruments - Schedule of Derivative Instruments Measured at Fair Value in Consolidated Balance Sheet (Details)</ShortName>
+      <MenuCategory>Details</MenuCategory>
+      <Position>36</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R37.htm</HtmlFileName>
+      <LongName>9955529 - Disclosure - Derivative Instruments - Schedule of Gains and Losses Recognized on Consolidated Statements of Operations for Derivate Instruments (Details)</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/DerivativeInstrumentsScheduleofGainsandLossesRecognizedonConsolidatedStatementsofOperationsforDerivateInstrumentsDetails</Role>
+      <ShortName>Derivative Instruments - Schedule of Gains and Losses Recognized on Consolidated Statements of Operations for Derivate Instruments (Details)</ShortName>
+      <MenuCategory>Details</MenuCategory>
+      <Position>37</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R38.htm</HtmlFileName>
+      <LongName>9955530 - Disclosure - Derivative Instruments - Narrative (Details)</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/DerivativeInstrumentsNarrativeDetails</Role>
+      <ShortName>Derivative Instruments - Narrative (Details)</ShortName>
+      <MenuCategory>Details</MenuCategory>
+      <Position>38</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R39.htm</HtmlFileName>
+      <LongName>9955531 - Disclosure - Debt - Schedule of Long-Term Debt (Details)</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/DebtScheduleofLongTermDebtDetails</Role>
+      <ShortName>Debt - Schedule of Long-Term Debt (Details)</ShortName>
+      <MenuCategory>Details</MenuCategory>
+      <Position>39</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R40.htm</HtmlFileName>
+      <LongName>9955532 - Disclosure - Debt - Schedule of Fair Value of Debt (Details)</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/DebtScheduleofFairValueofDebtDetails</Role>
+      <ShortName>Debt - Schedule of Fair Value of Debt (Details)</ShortName>
+      <MenuCategory>Details</MenuCategory>
+      <Position>40</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R41.htm</HtmlFileName>
+      <LongName>9955533 - Disclosure - Debt - Revolving Credit Facility (Details)</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/DebtRevolvingCreditFacilityDetails</Role>
+      <ShortName>Debt - Revolving Credit Facility (Details)</ShortName>
+      <MenuCategory>Details</MenuCategory>
+      <Position>41</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R42.htm</HtmlFileName>
+      <LongName>9955534 - Disclosure - Debt - Letters of Credit Facility (Details)</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/DebtLettersofCreditFacilityDetails</Role>
+      <ShortName>Debt - Letters of Credit Facility (Details)</ShortName>
+      <MenuCategory>Details</MenuCategory>
+      <Position>42</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R43.htm</HtmlFileName>
+      <LongName>9955535 - Disclosure - Debt - Term Loan Facilities (Details)</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/DebtTermLoanFacilitiesDetails</Role>
+      <ShortName>Debt - Term Loan Facilities (Details)</ShortName>
+      <MenuCategory>Details</MenuCategory>
+      <Position>43</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R44.htm</HtmlFileName>
+      <LongName>9955536 - Disclosure - Stockholders' Equity (Details)</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/StockholdersEquityDetails</Role>
+      <ShortName>Stockholders' Equity (Details)</ShortName>
+      <MenuCategory>Details</MenuCategory>
+      <ParentRole>http://www.xpologistics.com/role/StockholdersEquity</ParentRole>
+      <Position>44</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R45.htm</HtmlFileName>
+      <LongName>9955537 - Disclosure - Earnings per Share (Details)</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/EarningsperShareDetails</Role>
+      <ShortName>Earnings per Share (Details)</ShortName>
+      <MenuCategory>Details</MenuCategory>
+      <ParentRole>http://www.xpologistics.com/role/EarningsperShareTables</ParentRole>
+      <Position>45</Position>
+    </Report>
+    <Report instance="xpo-20260930.htm">
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <HtmlFileName>R46.htm</HtmlFileName>
+      <LongName>9955538 - Disclosure - Commitments and Contingencies (Details)</LongName>
+      <ReportType>Sheet</ReportType>
+      <Role>http://www.xpologistics.com/role/CommitmentsandContingenciesDetails</Role>
+      <ShortName>Commitments and Contingencies (Details)</ShortName>
+      <MenuCategory>Details</MenuCategory>
+      <ParentRole>http://www.xpologistics.com/role/CommitmentsandContingencies</ParentRole>
+      <Position>46</Position>
+    </Report>
+    <Report>
+      <IsDefault>false</IsDefault>
+      <HasEmbeddedReports>false</HasEmbeddedReports>
+      <LongName>All Reports</LongName>
+      <ReportType>Book</ReportType>
+      <ShortName>All Reports</ShortName>
+    </Report>
+  </MyReports>
+  <InputFiles>
+    <File doctype="10-Q" isDefinitelyFs="true" isUsgaap="true" original="xpo-20260930.htm">xpo-20260930.htm</File>
+    <File>xpo-20260930.xsd</File>
+    <File>xpo-20260930_cal.xml</File>
+    <File>xpo-20260930_def.xml</File>
+    <File>xpo-20260930_lab.xml</File>
+    <File>xpo-20260930_pre.xml</File>
+  </InputFiles>
+  <SupplementalFiles>
+    <File>xpo-20260930_g1.jpg</File>
+  </SupplementalFiles>
+  <BaseTaxonomies>
+    <BaseTaxonomy items="1">http://fasb.org/srt/2026</BaseTaxonomy>
+    <BaseTaxonomy items="796">http://fasb.org/us-gaap/2026</BaseTaxonomy>
+    <BaseTaxonomy items="29">http://xbrl.sec.gov/dei/2026</BaseTaxonomy>
+    <BaseTaxonomy items="19">http://xbrl.sec.gov/ecd/2026</BaseTaxonomy>
+  </BaseTaxonomies>
+  <HasPresentationLinkbase>true</HasPresentationLinkbase>
+  <HasCalculationLinkbase>true</HasCalculationLinkbase>
+</FilingSummary>

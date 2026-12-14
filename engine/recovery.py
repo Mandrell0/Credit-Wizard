@@ -143,7 +143,9 @@ def run_recovery(cap: CapitalStructure, sp: dict, case: str = "today", extra_sec
         inputs={"EBITDA at default": money(ebitda), "Multiple": f"{mult:.1f}x",
                 "Default year (S&P)": a.get("default_year"), "Scenario": a.get("default_scenario")},
         steps=steps,
-        assumptions=["S&P's own assumptions are used as defaults; EBITDA and multiple are editable.",
+        assumptions=[("No S&P report was entered: the app worked out each assumption the way S&P's criteria do; "
+                      "all are editable." if str(sp["source"].get("document", "")).startswith("Estimated") else
+                      "S&P's own assumptions are used as defaults; EBITDA and multiple are editable."),
                      "Finance leases are treated as part of S&P's priority claims, not as unsecured claims.",
                      "No pre-petition interest is added to claims; secured deficiency claims are ignored.",
                      f"S&P splits value {pct(a.get('obligor_share', 1), 0)} obligor / "

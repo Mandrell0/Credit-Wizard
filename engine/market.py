@@ -145,3 +145,78 @@ def load(cik: Optional[str], today: Optional[dt.date] = None, cache: Path = CACH
 def loan_to_value(debt_mm: float, mv: MarketValue) -> float:
     """Debt ÷ (debt + market value of equity): how much of the company's market value the debt takes up."""
     return debt_mm / (debt_mm + mv.value_mm) if debt_mm + mv.value_mm > 0 else float("nan")
+
+
+# ------------------------------------------------------------------ analysts' estimates (same key, same daily count)
+
+ESTIMATES = "https://www.alphavantage.co/query?function=EARNINGS_ESTIMATES&symbol={t}&apikey={k}"
+ESTIMATES_CACHE = Path(__file__).resolve().parent.parent / "data" / "estimates_cache.json"
+
+
+@dataclass
+class Forecast:
+    year: int                  # the fiscal year (the year its period ends)
+    revenue_mm: Optional[float]
+    low_mm: Optional[float]
+    high_mm: Optional[float]
+    analysts: Optional[int]
+    eps: Optional[float]
+
+
+def _f(v) -> Optional[float]:
+    try:
+        return None if v in (None, "", "None") else float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def parse_estimates(got: dict) -> list:
+    out = []
+    for e in got.get("estimates") or []:
+        if e.get("horizon") != "fiscal year":
+            continue
+        rev, lo, hi = (_f(e.get(k)) for k in ("revenue_estimate_average", "revenue_estimate_low",
+                                                "revenue_estimate_high"))
+        n = _f(e.get("revenue_estimate_analyst_count"))
+        out.append(Forecast(int(e["date"][:4]), rev / 1e6 if rev else None, lo / 1e6 if lo else None,
+                            hi / 1e6 if hi else None, int(n) if n else None, _f(e.get("eps_estimate_average"))))
+    return sorted(out, key=lambda f: f.year)
+
+
+def load_estimates(cik: Optional[str], fetch: bool = False, cache: Optional[Path] = None,
+                   usage: Optional[Path] = None, timeout: float = 15.0) -> tuple:
+    """([Forecast], ticker, the day fetched, message): the saved copy, or a new one when fetch=True (one of the
+    day's requests on the shared key)."""
+    cache, usage = cache or ESTIMATES_CACHE, usage or USAGE
+    if not cik:
+        return [], "", "", "The company was not found on SEC EDGAR (private companies have no analyst coverage)."
+    saved = json.loads(cache.read_text(encoding="utf-8")) if cache.exists() else {}
+    hit = saved.get(str(int(cik)))
+    key = keys.secret(keys.ALPHA_VANTAGE)
+    if fetch and key and uses_left(usage) > 0:
+        try:
+            ticker = (hit or {}).get("ticker") or _ticker(cik, timeout)
+            if not ticker:
+                return [], "", "", "The company has no stock ticker on SEC EDGAR (it may not be listed)."
+            got = _get(ESTIMATES.format(t=ticker, k=key), timeout)
+            if "estimates" not in got:
+                if "Information" in got or "Note" in got:
+                    _count_use(usage, all_gone=True)
+                    raise LimitReached("the daily limit is used up")
+                raise RuntimeError("no estimates for this ticker")
+            _count_use(usage)
+            hit = {"ticker": ticker, "fetched": _today_utc(), "raw": got}
+            saved[str(int(cik))] = hit
+            try:
+                cache.parent.mkdir(parents=True, exist_ok=True)
+                cache.write_text(json.dumps(saved), encoding="utf-8")
+            except OSError:
+                pass
+        except Exception as e:
+            if hit is None:
+                return [], "", "", f"The analysts' forecasts could not be fetched ({e})."
+    if hit is None:
+        return [], "", "", ("Add a free Alpha Vantage key (ALPHAVANTAGE_API_KEY) to the secrets to see analysts' "
+                            "forecasts." if not key else "No forecasts saved yet for this company: press the button "
+                                                        "to get them.")
+    return parse_estimates(hit["raw"]), hit["ticker"], hit["fetched"], ""

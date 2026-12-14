@@ -176,13 +176,15 @@ def income_statement_ties(model) -> list:
             bad.append(f"{p.key}: EBITDA {money(e)} vs. EBIT + D&A {money(ebit + dna)}")
     if bad:
         out.append(Finding(MODEL, "EBITDA does not equal EBIT + D&A in " + "; ".join(bad) + ".", FMI))
-    adj, e, ab = (model.lines.get(k, {}) for k in ("adj_ebitda", "ebitda", "ebitda_addbacks"))
+    adj, e, ab, sbc = (model.lines.get(k, {}) for k in ("adj_ebitda", "ebitda", "ebitda_addbacks", "sbc"))
+    # stock-based compensation may be its own add-back row (the models the app builds put it there)
     bad = [p.key for p in model.periods if None not in (adj.get(p.key), e.get(p.key), ab.get(p.key))
-           and abs(adj[p.key] - e[p.key] - ab[p.key]) > 1000]
+           and abs(adj[p.key] - e[p.key] - ab[p.key]) > 1000
+           and abs(adj[p.key] - e[p.key] - ab[p.key] - (sbc.get(p.key) or 0)) > 1000]
     if bad:
         out.append(Finding(MODEL, "Adj. EBITDA does not equal EBITDA + add-backs in " + ", ".join(bad) + ".", FMI))
     cash, chg = model.lines.get("cash", {}), model.lines.get("net_change_cash", {})
-    keys = [p.key for p in model.periods if p.kind in ("A", "P")]
+    keys = [p.key for p in model.periods if p.kind in ("A", "P") and not p.extended]    # not the years the app adds
     bad = []
     for a, b in zip(keys, keys[1:]):
         if b.endswith("P") and None not in (cash.get(a), cash.get(b), chg.get(b)) and \

@@ -1,0 +1,1151 @@
+"""The full model export: CREDIT's underwriting template (August 2026) filled in for any US-listed company.
+
+    gather(facts, segments=None, sofr=None, market=None) -> Build    history, LTM, projections and the reasons
+    workbook(build) -> bytes                                         the template with every tab filled in
+
+History comes from the company's own XBRL-tagged 10-K and 10-Q numbers (engine/sec_facts.py), consolidated into
+the template's lines the way the app's consolidation guidance does it (engine/statements.py):
+  - one-offs (restructuring, impairments, deal costs) stay inside operating costs, as the 10-K reports them, and
+    are added back on the Adjusted EBITDA tab; they are projected at zero
+  - every line the template has no row for goes into the "other" line of its section, so each total ties to the
+    10-K (total assets, operating income, pre-tax profit)
+Projections follow the app's projection guidance (statements.METHODS): revenue from the Segment analysis tab
+(the app's revenue build when the 10-Ks were read, otherwise growth), costs as a share of revenue, working capital
+in days, capex and depreciation through the PP&E schedule, interest through the debt schedule at SOFR + the
+company's own spread, SOFR itself from FRED. Each assumption keeps the reason written on the Projection
+Explanations tab.
+
+Changes to the template's own formulas (each one fixes a link the blank template leaves open):
+  - the tax rate (row 42) now reads the scenario section, as revenue growth and the margins do
+  - treasury stock rolls forward (last year + this year's buybacks) and the cash flow takes the buybacks from it
+  - the Adjusted EBITDA tab adds its lines up (it took the negative of the sum)
+  - the rate on cash can't go below zero
+  - the circularity switch is on, so interest is worked out (the workbook calculates iteratively), and the
+    interest links fall back to 0 for a moment instead of locking in an error
+"""
+from __future__ import annotations
+
+import datetime as dt
+import io
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Optional
+
+import openpyxl
+from openpyxl.styles import Font
+from openpyxl.utils import get_column_letter
+
+TEMPLATE = Path(__file__).resolve().parent.parent / "templates" / "credit_model_2026.xlsx"
+IN = "Financial model input"
+HIST = ["D", "E", "F", "G", "H"]                  # five fiscal years, oldest first
+PROJ = ["I", "J", "K", "L", "M"]
+LTM = "O"
+MONEY = "#,##0_);(#,##0)"
+PCT = "0.0%_);\\(0.0%\\);@_)"
+DAYS = "#,##0.0_);(#,##0.0)"
+BLUE = "FF0000FF"
+LONG_RUN_GROWTH = 0.03
+MIN_CASH_SHARE = 0.05                             # minimum cash: the lower of today's cash and 5% of revenue
+SOFR_STEP = -0.0025                               # the template's own step for SOFR
+
+# ---------------------------------------------------------------------------------------------- which tags, which line
+T = {
+    "revenue": ["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet",
+                "RevenueFromContractWithCustomerIncludingAssessedTax", "SalesRevenueGoodsNet",
+                "SalesRevenueServicesNet", "RevenuesNetOfInterestExpense"],
+    "cogs": ["CostOfRevenue", "CostOfGoodsAndServicesSold", "CostOfGoodsSold", "CostOfServices",
+             "CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization"],
+    "gross_profit": ["GrossProfit"],
+    "rnd": ["ResearchAndDevelopmentExpense", "ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost"],
+    "op_income": ["OperatingIncomeLoss"],
+    "int_income": ["InvestmentIncomeInterest", "InterestIncomeOther", "InvestmentIncomeInterestAndDividend",
+                   "InterestAndOtherIncome"],
+    "int_expense": ["InterestExpense", "InterestExpenseNonoperating", "InterestExpenseDebt", "InterestAndDebtExpense"],
+    "int_net": ["InterestIncomeExpenseNonoperatingNet", "InterestIncomeExpenseNet"],
+    "pretax": ["IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
+               "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments",
+               "IncomeLossFromContinuingOperationsBeforeIncomeTaxesForeign"],
+    "tax": ["IncomeTaxExpenseBenefit", "IncomeTaxExpenseBenefitContinuingOperations"],
+    "net_income": ["IncomeLossFromContinuingOperations", "NetIncomeLoss", "ProfitLoss"],
+    "dna": ["DepreciationDepletionAndAmortization", "DepreciationAndAmortization",
+            "DepreciationAmortizationAndAccretionNet", "DepreciationAndAmortizationExcludingAmortizationOfDebtIssuanceCosts"],
+    "depreciation": ["Depreciation", "DepreciationNonproduction"],
+    "dna_in_cost_of_sales": ["CostOfGoodsAndServicesSoldDepreciationAndAmortization",
+                             "CostOfGoodsAndServicesSoldDepreciation"],
+    "dna_oil_gas": ["ResultsOfOperationsDepreciationDepletionAmortizationAndAccretion"],
+    "amortization": ["AmortizationOfIntangibleAssets"],
+    "sbc": ["ShareBasedCompensation", "AllocatedShareBasedCompensationExpense"],
+    # balance sheet
+    "cash": ["CashAndCashEquivalentsAtCarryingValue", "CashCashEquivalentsAndShortTermInvestments", "Cash"],
+    "st_investments": ["ShortTermInvestments", "MarketableSecuritiesCurrent",
+                       "AvailableForSaleSecuritiesDebtSecuritiesCurrent"],
+    "lt_securities": ["MarketableSecuritiesNoncurrent", "AvailableForSaleSecuritiesDebtSecuritiesNoncurrent"],
+    "receivables": ["AccountsReceivableNetCurrent", "ReceivablesNetCurrent", "AccountsNotesAndLoansReceivableNetCurrent"],
+    "inventory": ["InventoryNet", "InventoryFinishedGoodsNetOfReserves"],
+    "assets_current": ["AssetsCurrent"],
+    "ppe": ["PropertyPlantAndEquipmentNet",
+            "PropertyPlantAndEquipmentAndFinanceLeaseRightOfUseAssetAfterAccumulatedDepreciationAndAmortization"],
+    "dta": ["DeferredIncomeTaxAssetsNet", "DeferredTaxAssetsNetNoncurrent"],
+    "assets": ["Assets"],
+    "payables": ["AccountsPayableCurrent", "AccountsPayableTradeCurrent", "AccountsPayableAndAccruedLiabilitiesCurrent"],
+    "st_debt": ["DebtCurrent", "LongTermDebtAndCapitalLeaseObligationsCurrent", "LongTermDebtCurrent",
+                "ShortTermBorrowingsAndCurrentPortionOfLongTermDebt", "SeniorNotesCurrent"],
+    "def_rev_current": ["ContractWithCustomerLiabilityCurrent", "DeferredRevenueCurrent"],
+    "def_rev_noncurrent": ["ContractWithCustomerLiabilityNoncurrent", "DeferredRevenueNoncurrent"],
+    "revolver": ["CommercialPaper", "LineOfCredit", "ShortTermBorrowings"],
+    "liabilities_current": ["LiabilitiesCurrent"],
+    "lt_debt": ["LongTermDebtNoncurrent", "LongTermDebtAndCapitalLeaseObligations",
+                "LongTermDebtAndCapitalLeaseObligationsNoncurrent"],
+    "dtl": ["DeferredIncomeTaxLiabilitiesNet", "DeferredTaxLiabilitiesNoncurrent"],
+    "equity_total": ["StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest", "StockholdersEquity"],
+    "treasury": ["TreasuryStockValue", "TreasuryStockCommonValue"],
+    "retained": ["RetainedEarningsAccumulatedDeficit"],
+    "aoci": ["AccumulatedOtherComprehensiveIncomeLossNetOfTax"],
+    "debt_total": ["LongTermDebt", "DebtAndCapitalLeaseObligations", "DebtLongtermAndShorttermCombinedAmount",
+                   "DebtInstrumentCarryingAmount", "SeniorNotes", "LongTermNotesPayable", "SeniorLongTermNotes"],
+    "pension": ["PensionAndOtherPostretirementDefinedBenefitPlansLiabilitiesNoncurrent",
+                "DefinedBenefitPensionPlanLiabilitiesNoncurrent"],
+    # cash flow
+    "cfo": ["NetCashProvidedByUsedInOperatingActivities", "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"],
+    "cfi": ["NetCashProvidedByUsedInInvestingActivities", "NetCashProvidedByUsedInInvestingActivitiesContinuingOperations"],
+    "cff": ["NetCashProvidedByUsedInFinancingActivities", "NetCashProvidedByUsedInFinancingActivitiesContinuingOperations"],
+    "capex": ["PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets",
+              "PaymentsForCapitalImprovements", "PaymentsToExploreAndDevelopOilAndGasProperties",
+              "PaymentsToAcquireOilAndGasPropertyAndEquipment", "PaymentsToAcquireOilAndGasProperty",
+              "PaymentsForProceedsFromProductiveAssets", "PaymentsToAcquireOtherPropertyPlantAndEquipment"],
+    "deferred_tax_cf": ["DeferredIncomeTaxExpenseBenefit", "DeferredIncomeTaxesAndTaxCredits"],
+    "dividends": ["PaymentsOfDividendsCommonStock", "PaymentsOfDividends"],
+    "buybacks": ["PaymentsForRepurchaseOfCommonStock"],
+    "debt_issued": ["ProceedsFromIssuanceOfLongTermDebt", "ProceedsFromIssuanceOfSeniorLongTermDebt",
+                    "ProceedsFromIssuanceOfDebt", "ProceedsFromDebtNetOfIssuanceCosts"],
+    "debt_repaid": ["RepaymentsOfLongTermDebt", "RepaymentsOfDebt", "RepaymentsOfSeniorDebt",
+                    "RepaymentsOfLongTermDebtAndCapitalSecurities"],
+    "revolver_net": ["ProceedsFromRepaymentsOfLinesOfCredit", "ProceedsFromRepaymentsOfCommercialPaper",
+                     "ProceedsFromRepaymentsOfShortTermDebt"],
+    "wc_ar": ["IncreaseDecreaseInAccountsReceivable", "IncreaseDecreaseInReceivables"],
+    "wc_inv": ["IncreaseDecreaseInInventories"],
+    "wc_other_assets": ["IncreaseDecreaseInPrepaidDeferredExpenseAndOtherAssets", "IncreaseDecreaseInOtherCurrentAssets",
+                        "IncreaseDecreaseInPrepaidExpense"],
+    "wc_ap": ["IncreaseDecreaseInAccountsPayableAndAccruedLiabilities", "IncreaseDecreaseInAccountsPayable",
+              "IncreaseDecreaseInAccountsPayableTrade"],
+    "wc_accrued": ["IncreaseDecreaseInAccruedLiabilitiesAndOtherOperatingLiabilities", "IncreaseDecreaseInAccruedLiabilities",
+                   "IncreaseDecreaseInOtherOperatingLiabilities", "IncreaseDecreaseInEmployeeRelatedLiabilities"],
+    "wc_deferred_rev": ["IncreaseDecreaseInContractWithCustomerLiability", "IncreaseDecreaseInDeferredRevenue"],
+    "shares": ["EntityCommonStockSharesOutstanding", "CommonStockSharesOutstanding"],
+    "lease_payments": ["OperatingLeasePayments"],
+}
+MATURITIES = ["LongTermDebtMaturitiesRepaymentsOfPrincipalInNextTwelveMonths",
+              "LongTermDebtMaturitiesRepaymentsOfPrincipalInYearTwo",
+              "LongTermDebtMaturitiesRepaymentsOfPrincipalInYearThree",
+              "LongTermDebtMaturitiesRepaymentsOfPrincipalInYearFour",
+              "LongTermDebtMaturitiesRepaymentsOfPrincipalInYearFive"]
+# one-offs added back on the Adjusted EBITDA tab: (name, tags; the first tag a year has is used)
+ONE_OFFS = [
+    ("Restructuring", ["RestructuringCostsAndAssetImpairmentCharges", "RestructuringCharges", "RestructuringCosts"]),
+    ("Goodwill impairment", ["GoodwillImpairmentLoss"]),
+    ("Other impairments", ["AssetImpairmentCharges", "ImpairmentOfIntangibleAssetsExcludingGoodwill",
+                           "ImpairmentOfLongLivedAssetsHeldForUse", "ImpairmentOfLongLivedAssetsToBeDisposedOf"]),
+    ("Acquisition and integration costs", ["BusinessCombinationAcquisitionRelatedCosts",
+                                           "BusinessCombinationIntegrationRelatedCosts"]),
+]
+ALL_TAGS = {t for v in T.values() for t in v} | {t for _, v in ONE_OFFS for t in v} | set(MATURITIES)
+
+
+@dataclass
+class Assumption:
+    key: str
+    label: str
+    values: list                      # one per projected year
+    why: str
+
+
+@dataclass
+class Build:
+    company: str
+    ticker: str
+    cik: str
+    years: list                       # fiscal year-end dates, oldest first (strings)
+    ltm_end: str
+    hist: dict                        # line -> {column letter: value in $000s (template signs)}
+    sources: dict                     # line -> {column: "where it came from"}
+    one_offs: list                    # [(name, {col: value})]
+    assumptions: dict                 # key -> Assumption
+    segments: list                    # [(name, {col: revenue}, [growth per projected year])], Segment analysis columns
+    segment_why: str
+    sofr: dict                        # column -> SOFR (decimal), history + the first projected year
+    sofr_why: str
+    outlook: object = None                           # engine/rate_outlook.Outlook, or None
+    price: Optional[float] = None
+    price_date: str = ""
+    shares_mm: Optional[float] = None
+    maturities: list = field(default_factory=list)   # debt due in each of the next five years ($000s or None)
+    rev_build: object = None          # the app's Revenue build (segment_build.Analysis) when the export uses it
+    cost_build: object = None         # the app's Cost build (cost_build.Costs): it then drives the model's costs
+    checks: list = field(default_factory=list)       # (ok, text)
+    notes: list = field(default_factory=list)
+
+    @property
+    def last_year(self) -> int:
+        return int(self.years[-1][:4])
+
+
+def _k(v) -> Optional[float]:
+    return None if v is None else v.value / 1000.0
+
+
+def _flow(facts, tags, fy_end: str, fy_start: str = "", quarter=None):
+    """A flow for the fiscal year ending fy_end, or for the last twelve months when quarter is given."""
+    return facts.annual(tags, fy_end) if quarter is None else facts.ltm(tags, fy_start, fy_end, quarter)
+
+
+def _avg(xs: list) -> Optional[float]:
+    """The middle of the years given (the median), so one unusual year doesn't drive the projection."""
+    xs = sorted(x for x in xs if x is not None)
+    if not xs:
+        return None
+    n = len(xs)
+    return xs[n // 2] if n % 2 else (xs[n // 2 - 1] + xs[n // 2]) / 2
+
+
+def _clamp(x: float, lo: float, hi: float) -> float:
+    return max(lo, min(hi, x))
+
+
+def _pct(x: float, d: int = 1) -> str:
+    return "n.a." if x is None else f"{x * 100:.{d}f}%"
+
+
+def _period(facts, fy_end: str, bs_day: str, fy_start: str = "", quarter=None, use_sga: bool = True,
+            use_cogs: bool = True) -> tuple:
+    """(values, sources) for one column: every template line in $000s with the template's signs. Flows are the
+    fiscal year ending fy_end (or the last twelve months to the quarter); balances are on bs_day."""
+    v, src = {}, {}
+
+    def get(key, sign=1.0):
+        got = _flow(facts, T[key], fy_end, fy_start, quarter)
+        if got is not None:
+            src[key] = got.source()
+            return sign * got.value / 1000.0
+        return None
+
+    rev = get("revenue")
+    if rev is None:
+        return None, None
+    rnd = get("rnd", -1) or 0.0
+    pretax = get("pretax")
+    tax = get("tax", -1)
+    ii = get("int_income") or 0.0
+    ie = get("int_expense", -1)
+    if ie is None:
+        net = get("int_net")
+        ie = min(net, 0.0) if net is not None else 0.0
+    ebit = get("op_income")
+    if pretax is None:
+        ni = get("net_income")
+        pretax = (ni or 0.0) - (tax or 0.0)
+    if ebit is None:                                        # no operating income line: other income stays at zero
+        ebit = pretax - ii - ie
+        src["op_income"] = "worked out: pre-tax profit before interest (no operating income line)"
+    best = None
+    for tag in T["dna"]:                                   # the largest of the D&A tags is the total
+        got = _flow(facts, tag, fy_end, fy_start, quarter)
+        if got is not None and (best is None or got.value > best.value):
+            best = got
+    v["dna"] = best.value / 1000.0 if best else 0.0
+    if best:
+        src["dna"] = best.source()
+    # D&A split across tags: depreciation of a rental fleet inside cost of sales, depletion for oil and gas, or
+    # depreciation and amortization tagged apart. The largest whole is used; nothing is counted twice
+    in_cos = get("dna_in_cost_of_sales")
+    if in_cos and in_cos > v["dna"]:                         # the D&A tag left out the cost-of-sales part
+        src["dna"] = (src.get("dna", "") + " + " if v["dna"] else "") + src["dna_in_cost_of_sales"]
+        v["dna"] += in_cos
+    dep_only, am_only, oil = get("depreciation"), get("amortization"), get("dna_oil_gas")
+    if (dep_only or 0.0) + (am_only or 0.0) > v["dna"]:
+        v["dna"] = (dep_only or 0.0) + (am_only or 0.0)
+        src["dna"] = " + ".join(src[k] for k in ("depreciation", "amortization") if k in src)
+    if oil and oil > v["dna"]:
+        v["dna"], src["dna"] = oil, src["dna_oil_gas"]
+    items = {}
+    for name, tags in ONE_OFFS:
+        got = _flow(facts, tags, fy_end, fy_start, quarter)
+        if got is not None and got.value:
+            items[name] = got.value / 1000.0
+            src["one_off:" + name] = got.source()
+    v["one_offs"] = items
+    cogs = get("cogs", -1) if use_cogs else None
+    gp = get("gross_profit") if use_cogs else None
+    if cogs is None and gp is not None:
+        cogs = gp - rev
+    if cogs is None:
+        # costs reported by type, with no cost of sales: cost of sales is every operating cost except SG&A, D&A
+        # and one-offs, so the working-capital days (on cost of sales) still work
+        sga_tag = _flow(facts, ["SellingGeneralAndAdministrativeExpense"], fy_end, fy_start, quarter) if use_sga \
+            else None
+        sga_x = sga_tag.value / 1000.0 if sga_tag else 0.0
+        cogs = -(rev - ebit - v["dna"] - sum(items.values()) - sga_x + rnd)
+        src["cogs"] = ("worked out: the 10-K has no cost of sales line, so it is every operating cost except "
+                       "SG&A, D&A and one-offs")
+        v["no_cogs"] = True
+    v["revenue"], v["cogs"], v["rnd"] = rev, cogs, rnd
+    v["sga"] = ebit - rev - cogs - rnd                    # every other operating cost, D&A and one-offs included
+    v["int_income"], v["int_expense"] = ii, ie
+    v["other"] = pretax - ebit - ii - ie
+    v["tax"] = tax or 0.0
+    v["ebit"], v["pretax"] = ebit, pretax
+    v["sbc"] = get("sbc") or 0.0
+    dep = get("depreciation")
+    if dep is None:
+        am = get("amortization")
+        dep = v["dna"] - (am or 0.0)
+    v["depreciation"] = min(dep, v["dna"]) if v["dna"] else dep
+    v["capex"] = get("capex") or 0.0
+    v["dividends"] = -(get("dividends") or 0.0)
+    v["buybacks"] = -(get("buybacks") or 0.0)
+    v["deferred_tax_cf"] = get("deferred_tax_cf") or 0.0
+    v["cfo"] = get("cfo")
+    v["cfi"], v["cff"] = get("cfi"), get("cff")
+    wc_a = [get(k) for k in ("wc_ar", "wc_inv", "wc_other_assets")]
+    wc_l = [get(k) for k in ("wc_ap", "wc_accrued", "wc_deferred_rev")]
+    v["wc_assets"] = -sum(x for x in wc_a if x is not None)
+    v["wc_liabilities"] = sum(x for x in wc_l if x is not None)
+    v["debt_net"] = (get("debt_issued") or 0.0) - (get("debt_repaid") or 0.0)
+    v["revolver_net"] = get("revolver_net") or 0.0
+    v["lease_payments"] = get("lease_payments")
+    end = bs_day
+
+    # balance sheet on the column's last day
+    def bal(key, sign=1.0):
+        got = facts.instant(T[key], end)
+        if got is not None:
+            src[key] = got.source()
+            return sign * got.value / 1000.0
+        return None
+
+    cash = bal("cash") or 0.0
+    sti = bal("st_investments") or 0.0
+    lts = bal("lt_securities") or 0.0
+    ar, inv = bal("receivables") or 0.0, bal("inventory") or 0.0
+    ac = bal("assets_current")
+    assets = bal("assets")
+    if assets is None:
+        return v, src                                       # no balance sheet for this column
+    ppe, dta = bal("ppe") or 0.0, bal("dta") or 0.0
+    v["cash"], v["receivables"], v["inventory"] = cash + sti + lts, ar, inv
+    v["other_ca"] = (ac - cash - sti - ar - inv) if ac is not None else 0.0
+    v["ppe"], v["dta"] = ppe, dta
+    v["other_nca"] = assets - (ac if ac is not None else cash + sti + ar + inv) - ppe - dta - lts
+    v["assets"] = assets
+    eq = bal("equity_total") or 0.0
+    liab = assets - eq                                       # everything that isn't equity (mezzanine equity too)
+    lc = bal("liabilities_current")
+    ap, std = bal("payables") or 0.0, bal("st_debt") or 0.0
+    drc, drn = bal("def_rev_current") or 0.0, bal("def_rev_noncurrent") or 0.0
+    rev_ = bal("revolver") or 0.0
+    ltd, dtl = bal("lt_debt"), bal("dtl") or 0.0
+    if ltd is None:
+        # no long-term debt line tagged on the balance sheet: the debt note's total, less any current portion
+        total = bal("debt_total")
+        ltd = max((total or 0.0) - std - rev_, 0.0)
+        if total:
+            src["lt_debt"] = src.get("debt_total", "") + " (the debt note's total, less the current portion)"
+    v["payables"], v["st_debt"], v["def_rev"], v["revolver"] = ap, std, drc + drn, rev_
+    v["other_cl"] = (lc - ap - std - drc - rev_) if lc is not None else 0.0
+    v["lt_debt"], v["dtl"] = ltd, dtl
+    v["other_ncl"] = liab - (lc if lc is not None else ap + std + drc + rev_) - ltd - dtl - drn
+    tre = -(abs(bal("treasury") or 0.0))
+    re_, aoci = bal("retained") or 0.0, bal("aoci") or 0.0
+    v["treasury"], v["retained"], v["aoci"] = tre, re_, aoci
+    v["common"] = eq - tre - re_ - aoci                    # paid-in capital, common stock and minority interest
+    v["equity"] = eq
+    v["debt_total_note"] = bal("debt_total")
+    v["pension"] = bal("pension") or 0.0
+    return v, src
+
+
+def _add_years(end: str, n: int) -> str:
+    """A fiscal year end n years later (Feb 29 becomes Feb 28)."""
+    d = dt.date.fromisoformat(end)
+    try:
+        return d.replace(year=d.year + n).isoformat()
+    except ValueError:
+        return d.replace(year=d.year + n, day=28).isoformat()
+
+
+def _cols(years: list) -> list:
+    return HIST[len(HIST) - len(years):]
+
+
+def gather(facts, ticker: str = "", segments=None, sofr=None, market=None, today: Optional[dt.date] = None,
+           costs=None, outlook=None) -> Build:
+    """Everything the template needs, worked out from the company's filings. segments: the app's revenue build
+    (engine/segment_build.Analysis, base case) or None. sofr: a FRED Series of SOFR (daily) or None.
+    market: engine/market.MarketValue or None. outlook: engine/rate_outlook.Outlook (the Fed's projections and
+    market yields from FRED) or None."""
+    today = today or dt.date.today()
+    years = facts.year_ends(5)
+    if not years:
+        raise ValueError("SEC EDGAR has no annual 10-K numbers for this company.")
+    cols = _cols(years)
+    # costs by type: split out SG&A only if the latest 10-K still reports it, so every year is split the same way
+    use_sga = facts.annual(["SellingGeneralAndAdministrativeExpense"], years[-1]) is not None
+    use_cogs = facts.annual(T["cogs"] + T["gross_profit"], years[-1]) is not None
+    hist, sources = {}, {}
+    one_offs = {}
+    for col, end in zip(cols, years):
+        v, src = _period(facts, end, end, use_sga=use_sga, use_cogs=use_cogs)
+        if v is None:
+            continue
+        for k, x in v.items():
+            if k == "one_offs":
+                for name, amt in x.items():
+                    one_offs.setdefault(name, {})[col] = amt
+                continue
+            if x is not None:
+                hist.setdefault(k, {})[col] = x
+        for k, s_ in src.items():
+            sources.setdefault(k, {})[col] = s_
+    fy_start = (dt.date.fromisoformat(years[-1]) - dt.timedelta(days=364)).isoformat()
+    quarter = facts.latest_quarter(years[-1])
+    ltm_end = quarter[0] if quarter else years[-1]
+    v, src = _period(facts, years[-1], ltm_end, fy_start, quarter, use_sga, use_cogs)
+    if v is not None:
+        for k, x in v.items():
+            if k == "one_offs":
+                for name, amt in x.items():
+                    one_offs.setdefault(name, {})[LTM] = amt
+                continue
+            if x is not None:
+                hist.setdefault(k, {})[LTM] = x
+        for k, s_ in src.items():
+            sources.setdefault(k, {})[LTM] = s_
+    # the template's "EBITDA addbacks" line: the one-offs (SBC has its own line)
+    hist["addbacks"] = {c: sum(d.get(c, 0.0) for d in one_offs.values()) for c in cols + [LTM]}
+    b = Build(facts.name, ticker, str(facts.cik or ""), years, ltm_end, hist, sources,
+              sorted(one_offs.items()), {}, [], "", {}, "")
+    for tag in MATURITIES:
+        got = facts.instant(tag, years[-1])
+        b.maturities.append(got.value / 1000.0 if got is not None else None)
+    _checks(b, facts)
+    _segments(b, segments)
+    if b.segments and b.segments[0][0] != "Total company":         # the Revenue build was used
+        b.rev_build = segments
+        if costs is not None and getattr(costs, "segments", None):
+            b.cost_build = costs
+    b.outlook = outlook
+    _sofr(b, sofr, today, outlook)
+    _assumptions(b)
+    if b.rev_build is not None:
+        b.segment_why = ("each segment's revenue as in the app's Revenue build (volume × price where the 10-K gives "
+                         "them, otherwise growth, with management's guidance where it was read): the Segment "
+                         "analysis tab, which links into revenue growth")
+    if b.cost_build is not None:
+        b.assumptions["gross_margin"].why = (
+            "set each year so the model's Adj. EBITDA equals the app's Cost build: the Segment analysis tab's adjusted "
+            "EBITDA margin, less D&A, stock-based compensation and addbacks, plus SG&A and R&D, all as shares of "
+            "revenue. Change the Cost build's inputs on that "
+            "tab and the model's costs follow")
+    if market is not None and getattr(market, "price", None):
+        b.price, b.price_date, b.shares_mm = market.price, market.price_date, market.shares / 1e6
+    else:
+        sh = [x for t in T["shares"] for x in facts._f.get(t, [])]
+        if sh:
+            b.shares_mm = float(max(sh, key=lambda x: (x["end"], x.get("filed", "")))["val"]) / 1e6
+    return b
+
+
+def _checks(b: Build, facts) -> None:
+    h = b.hist
+    for col, end in zip(_cols(b.years), b.years):
+        ni = facts.annual(T["net_income"], end)
+        if ni is not None and col in h.get("pretax", {}):
+            ours = h["pretax"][col] + h["tax"][col]
+            diff = ours - ni.value / 1000.0
+            ok = abs(diff) <= max(1000.0, 0.01 * abs(ni.value / 1000.0))
+            b.checks.append((ok, f"{end[:4]} net income {ours / 1000:,.0f}mm vs. the 10-K's {ni.value / 1e6:,.0f}mm"
+                                 + ("" if ok else f" ({diff / 1000:+,.0f}mm: equity-method income, minority interest "
+                                                  "or discontinued operations, which the template leaves out)")))
+        for line in ("other_ca", "other_nca", "other_cl", "other_ncl"):
+            x = h.get(line, {}).get(col)
+            if x is not None and x < -0.01 * abs(h.get("assets", {}).get(col, 1.0)):
+                b.checks.append((False, f"{end[:4]} {line.replace('_', ' ')} came out negative ({x / 1000:,.0f}mm): "
+                                        "two tags may overlap; check the balance sheet in the 10-K"))
+    end, col = b.years[-1], _cols(b.years)[-1]
+    note = h.get("debt_total_note", {}).get(col)
+    ours = sum(h.get(k, {}).get(col, 0.0) for k in ("st_debt", "revolver", "lt_debt"))
+    if note:
+        ok = abs(note - ours) <= 0.03 * max(note, 1.0)
+        b.checks.append((ok, f"{end[:4]} debt in the model {ours / 1000:,.0f}mm vs. the debt note's "
+                             f"{note / 1000:,.0f}mm" + ("" if ok else ": the difference may be current maturities or "
+                                                                     "leases the balance sheet doesn't tag separately; "
+                                                                     "check the debt lines")))
+    capex, dna = h.get("capex", {}).get(col), h.get("dna", {}).get(col)
+    if not capex and dna:
+        b.checks.append((False, f"{end[:4]} capex not found: the company reports it under a line of its own (a "
+                                "rental fleet, for example), which SEC's standard data leaves out. Enter it from the "
+                                "10-K's cash flow statement in row 98, and the capex % of revenue in row 119"))
+    if not h.get("st_debt", {}).get(col) and note and note - ours > 0:
+        b.notes.append("The balance sheet tags no current portion of debt: any is inside other current liabilities.")
+
+
+def _units(text: str) -> float:
+    t = (text or "").lower()
+    return 1e6 if "billion" in t else 1000.0 if "million" in t else 1.0 if "thousand" in t else 1000.0
+
+
+def _segments(b: Build, a) -> None:
+    """Up to four segments for the Segment analysis tab, from the app's revenue build; otherwise the whole company
+    on one line growing at its recent rate, easing to the long-run rate."""
+    seg_cols = ["C", "D", "E", "F", "G"][5 - len(b.years):]
+    rev = b.hist["revenue"]
+    if a is not None and getattr(a, "segments", None):
+        k = _units(a.units)
+        first_proj = b.last_year + 1
+        segs = [(s.name, s.revenue) for s in a.segments]
+        if any(abs(x or 0) > 1e-9 for x in (a.other or {}).values()):
+            segs.append(("Other and eliminations", a.other))
+        if len(segs) > 4:
+            segs = segs[:3] + [("Other segments", {y: sum((r.get(y) or 0) for _, r in segs[3:]) for y in a.years})]
+        out = []
+        ok = True
+        for name, r in segs:
+            vals = {}
+            for c, end in zip(seg_cols, b.years):
+                y = int(end[:4])
+                if r.get(y) is None:
+                    ok = False
+                vals[c] = (r.get(y) or 0.0) * k
+            g = []
+            for i in range(5):
+                y = first_proj + i
+                prev = r.get(y - 1)
+                g.append((r.get(y) / prev - 1) if r.get(y) is not None and prev else 0.0)
+            out.append((name, vals, g))
+        totals_ok = all(abs(sum(v[c] for _, v, _ in out) - rev.get(hc, 0.0)) <= 0.02 * abs(rev.get(hc, 1.0))
+                        for c, hc in zip(seg_cols, _cols(b.years)) if hc in rev)
+        if ok and totals_ok:
+            b.segments = out
+            b.segment_why = ("each segment grows as in the app's Revenue build (volume × price where the 10-K gives "
+                             "them, otherwise growth, with management's guidance where it was read)")
+            return
+        b.notes.append("The Revenue build's segments don't add up to the 10-K's total revenue in every year, so the "
+                       "Segment analysis tab uses the whole company on one line.")
+    cols = _cols(b.years)
+    ys = [rev.get(c) for c in cols]
+    n = min(3, len(ys) - 1)
+    cagr = (ys[-1] / ys[-1 - n]) ** (1 / n) - 1 if n > 0 and ys[-1 - n] and ys[-1] and ys[-1 - n] > 0 else 0.0
+    start = _clamp(cagr, -0.05, 0.12)
+    g = [start + (LONG_RUN_GROWTH - start) * i / 4 for i in range(5)]
+    b.segments = [("Total company", {c: rev.get(hc, 0.0) for c, hc in zip(seg_cols, cols)}, g)]
+    span = f"{int(b.years[-1 - n][:4])}-{b.last_year}" if n > 0 else str(b.last_year)
+    b.segment_why = (f"the {n}-year revenue growth rate of {_pct(cagr)} a year ({span})"
+                     + (f", capped at {_pct(start)}" if start != cagr else "")
+                     + f", easing to {_pct(LONG_RUN_GROWTH)} (about long-run nominal GDP growth) by "
+                       f"{b.last_year + 5}. Read the 10-Ks in the first tab for a segment build instead")
+
+
+def _fy_average(s, start: str, end: str) -> Optional[float]:
+    xs = [v for k, v in s.obs.items() if start <= k <= end]
+    return sum(xs) / len(xs) / 100.0 if len(xs) >= 150 else None
+
+
+def _sofr(b: Build, s, today: dt.date, outlook=None) -> None:
+    if s is None or not s.obs:
+        b.sofr_why = "SOFR could not be fetched from FRED: the template's own SOFR row is kept"
+        return
+    if outlook is not None:                          # the Fed's projections: each year's own SOFR
+        from . import rate_outlook as ro
+        ends = list(b.years) + [_add_years(b.years[-1], n) for n in range(1, 6)]
+        got = ro.fiscal_sofr(s, outlook, ends, today)
+        for col, end in zip(_cols(b.years) + PROJ, ends):
+            if got.get(end) is not None:
+                b.sofr[col] = got[end]
+        path = ", ".join(f"{y}: {v:.2f}%" for y, v in sorted(outlook.sep.items()))
+        b.sofr_why = (
+            "history: SOFR's average over each fiscal year (FRED, series SOFR). Projected years: the average SOFR "
+            "expected over each fiscal year, from the Fed's own projections of where its rate will be at each "
+            f"year-end (FOMC Summary of Economic Projections of {outlook.sep_date}, median; FRED FEDTARMD: {path}; "
+            f"longer run {outlook.long_run:.2f}%, FEDTARMDLR), joined by straight lines from today's target range "
+            f"midpoint ({outlook.mid_now:.3f}%), plus SOFR's gap to that midpoint since the Fed last moved "
+            f"({ro.sofr_gap(s, outlook) * 100:+.0f} basis points). Days already past use actual SOFR")
+        return
+    for col, end in zip(_cols(b.years), b.years):
+        start = (dt.date.fromisoformat(end) - dt.timedelta(days=364)).isoformat()
+        a = _fy_average(s, start, end)
+        if a is not None:
+            b.sofr[col] = a
+    d, last = s.latest()
+    b.sofr["I"] = last / 100.0
+    b.sofr_why = (f"history: SOFR's average over each fiscal year (FRED, series SOFR); {b.last_year + 1}: SOFR on "
+                  f"{d} ({last:.2f}%), then down {abs(SOFR_STEP) * 100:.2f}% a year as the template assumes")
+
+
+def _ratio(num: dict, den: dict, cols: list, sign: float = 1.0) -> list:
+    return [sign * num[c] / den[c] if c in num and den.get(c) else None for c in cols]
+
+
+def _assumptions(b: Build) -> None:
+    h, cols = b.hist, _cols(b.years)
+    last3 = cols[-3:]
+    yrs = f"{int(b.years[-len(last3)][:4])}-{b.last_year}"
+    A = b.assumptions
+    rev = h["revenue"]
+
+    def add(key, label, value, why):
+        A[key] = Assumption(key, label, value if isinstance(value, list) else [value] * 5, why)
+
+    gm = _avg(_ratio({c: rev[c] + h["cogs"].get(c, 0.0) for c in last3 if c in rev}, rev, last3))
+    if h.get("no_cogs"):
+        add("gross_margin", "Gross margin", gm, f"held at the middle of {yrs}'s, {_pct(gm)}. The 10-K "
+                                                "reports costs by type with no cost of sales, so cost of sales here is "
+                                                "every operating cost except SG&A, D&A and one-offs")
+    else:
+        add("gross_margin", "Gross margin", gm, f"held at the middle of {yrs}'s gross margins, {_pct(gm)}")
+    rnd = _avg(_ratio(h["rnd"], rev, last3, -1)) or 0.0
+    add("rnd", "R&D % of revenue", rnd, "N/A: the company reports no R&D" if not rnd else
+        f"held at the middle of {yrs}'s share of revenue, {_pct(rnd)}")
+    running = {c: h["sga"][c] + h["addbacks"].get(c, 0.0) for c in last3 if c in h["sga"]}
+    sga = _avg(_ratio(running, rev, last3, -1)) or 0.0
+    add("sga", "SG&A % of revenue", sga,
+        f"held at the middle of {yrs}'s share of revenue, {_pct(sga)}. It holds every operating cost "
+        "the template has no line for, D&A included. One-offs (restructuring, impairments, deal costs) are taken out "
+        "first: they are projected at zero, as they should not repeat")
+    other = h["other"].get(cols[-1], 0.0)
+    add("other", "Other expense % of revenue", [None] * 5,
+        f"held flat at {b.last_year}'s amount ({other / 1000:,.1f}mm), as the template does: other income and "
+        "expense below operating profit")
+    taxes = sum(-h["tax"].get(c, 0.0) for c in last3)
+    pre = sum(h["pretax"].get(c, 0.0) for c in last3)
+    rate = taxes / pre if pre > 0 else None
+    if rate is None or not 0.10 <= rate <= 0.35:
+        add("tax", "Effective tax rate", 0.25, f"25%, about the US federal 21% plus state taxes: the company's own "
+                                               f"rate ({yrs}) {'was not meaningful' if rate is None else _pct(rate)} "
+                                               "is outside a normal 10-35% range")
+    else:
+        add("tax", "Effective tax rate", rate, f"the {len(last3)}-year effective tax rate ({yrs}): taxes ÷ pre-tax "
+                                               f"profit = {_pct(rate)}")
+    cx_years = [c for c in last3 if h["capex"].get(c)]
+    capex = _avg(_ratio(h["capex"], rev, cx_years)) or 0.0
+    if len(cx_years) == len(last3):
+        add("capex", "Capex % of revenue", capex, f"held at the middle of {yrs}'s share of revenue, {_pct(capex)}, "
+                                                 "so one year of unusual spending doesn't drive it")
+    elif cx_years:
+        got = ", ".join(b.years[cols.index(c)][:4] for c in cx_years)
+        add("capex", "Capex % of revenue", capex, f"held at the middle of the years whose capex is tagged ({got}), "
+                                                 f"{_pct(capex)}. Check it against the 10-K's cash flow statement")
+    else:
+        add("capex", "Capex % of revenue", 0.0, "not tagged in any recent year: enter it from the 10-K's cash flow "
+                                               "statement")
+    dep = h["depreciation"].get(cols[-1], 0.0)
+    cx = h["capex"].get(cols[-1], 0.0)
+    if cx:
+        add("dep_capex", "PP&E depreciation % of capex", [None] * 5,
+            f"held at {b.last_year}'s ratio ({_pct(dep / cx)}): depreciation keeps its recent relationship to capex")
+    else:
+        with_cx = [c for c in last3 if h["capex"].get(c)]
+        r = _avg([h["depreciation"].get(c, 0.0) / h["capex"][c] for c in with_cx]) if with_cx else None
+        add("dep_capex", "PP&E depreciation % of capex", r or 1.0,
+            (f"the middle of the years with capex ({_pct(r)}): {b.last_year}'s capex isn't tagged" if r else
+             "100%, depreciation equal to capex: no year's capex is tagged to measure it"))
+    other_da = {c: h["dna"][c] - h["depreciation"].get(c, 0.0) for c in last3 if c in h["dna"]}
+    oda = _avg(_ratio(other_da, rev, last3)) or 0.0
+    add("other_da", "Other D&A % of revenue", oda, f"amortization of intangibles and other D&A, held at the "
+                                                   f"middle of {yrs}'s share of revenue, {_pct(oda, 2)}")
+    ni = sum(h["pretax"].get(c, 0.0) + h["tax"].get(c, 0.0) for c in last3)
+    div = sum(h["dividends"].get(c, 0.0) for c in last3)
+    bb = sum(h["buybacks"].get(c, 0.0) for c in last3)
+    pay = _clamp(div / ni, -1.0, 0.0) if ni > 0 else 0.0
+    rep = _clamp(bb / ni, -1.0, 0.0) if ni > 0 else 0.0
+    add("payout", "Dividends % of net income", pay, "N/A: no dividends" if not pay else
+        f"the {len(last3)}-year dividends ÷ net income ({yrs}), {_pct(-pay)}")
+    add("buybacks", "Repurchases % of net income", rep, "N/A: no share buybacks" if not rep else
+        f"the {len(last3)}-year buybacks ÷ net income ({yrs}), {_pct(-rep)}: buybacks are discretionary, so a "
+        "cautious case can set this to zero")
+    for key, num, den, label in (("dso", "receivables", "revenue", "Days sales outstanding"),
+                                 ("dio", "inventory", "cogs", "Days inventory outstanding"),
+                                 ("dpo", "payables", "cogs", "Days payable outstanding")):
+        xs = []
+        for i, c in enumerate(cols[1:], 1):
+            p = cols[i - 1]
+            d = h[den].get(c)
+            if d and c in h[num] and p in h[num]:
+                xs.append(365 * (h[num][c] + h[num][p]) / 2 / abs(d))
+        xs = xs[-3:]
+        val = _avg(xs) or 0.0
+        add(key, label, val, f"held at the middle of the last {len(xs)} years ({val:,.1f} days), as the template "
+                             "measures it"
+            if val else "N/A")
+    cash = h["cash"].get(LTM, h["cash"].get(cols[-1], 0.0))
+    ltm_rev = rev.get(LTM, rev[cols[-1]])
+    add("min_cash", "Minimum cash", min(cash, MIN_CASH_SHARE * ltm_rev),
+        f"the lower of today's cash and {_pct(MIN_CASH_SHARE, 0)} of revenue: below it, the revolver is drawn")
+    debt = {c: sum(h.get(k, {}).get(c, 0.0) for k in ("st_debt", "lt_debt", "revolver")) for c in cols}
+    last, prev = cols[-1], cols[-2] if len(cols) > 1 else cols[-1]
+    avg_debt = (debt[last] + debt[prev]) / 2
+    implied = -h["int_expense"].get(last, 0.0) / avg_debt if avg_debt else None
+    s = b.sofr.get(last)
+    if implied and 0.01 < implied < 0.20:
+        add("debt_rate", "Interest rate on debt", implied,
+            f"held at {b.last_year}'s interest ÷ average debt, {_pct(implied, 2)}: most bonds pay a fixed rate. If "
+            "the debt is mostly floating-rate term loans, tie it to SOFR plus the loans' margin instead")
+    else:
+        rate = (s or 0.04) + 0.02
+        add("debt_rate", "Interest rate on debt", rate,
+            f"SOFR + 2% ({_pct(rate, 2)}), the template's own spread: the 10-K's interest expense "
+            f"({_pct(implied or 0.0, 2)} of average debt) doesn't give a usable rate. Check the debt note")
+        b.checks.append((False, f"{b.last_year} interest expense is {_pct(implied or 0.0, 2)} of average debt: the "
+                                "company may report some of it in operating costs (fleet or vehicle interest). "
+                                "Check the interest rate in row 192"))
+    ii = h["int_income"].get(last, 0.0)
+    avg_cash = (h["cash"].get(last, 0.0) + h["cash"].get(prev, 0.0)) / 2
+    on_cash = ii / avg_cash if avg_cash else 0.0
+    if not ii or s is None:
+        add("cash_spread", "Rate on cash vs. SOFR", 0.0, "cash earns SOFR: the 10-K gives no interest income to "
+                                                         "measure it by")
+    else:
+        cs = _clamp(on_cash - s, -s, 0.0)
+        add("cash_spread", "Rate on cash vs. SOFR", cs,
+            f"{b.last_year}'s interest income ÷ average cash ({_pct(on_cash, 2)}) vs. SOFR: {_pct(cs, 2)}, held")
+    add("revolver_draw", "Discretionary revolver borrowing", 0.0, "none: the revolver is only drawn when cash falls "
+                                                                  "below the minimum")
+    add("amortization", "Debt amortization % of debt", 0.0, "none: the maturities below are refinanced. Add "
+                                                            "scheduled term loan payments here")
+    # the 10-K's maturity schedule: each maturity is current debt a year before it's due, then refinanced
+    beg = h["lt_debt"].get(last, 0.0)
+    prev_cp = h["st_debt"].get(last, 0.0)
+    hold = (prev_cp / h["lt_debt"][prev]) if h["lt_debt"].get(prev) else 0.0
+    have = any(m is not None for m in b.maturities[1:])
+    cp_pct, iss_pct, due = [], [], []
+    for t in range(5):
+        if have:
+            cp = (b.maturities[t + 1] or 0.0) if t + 1 < len(b.maturities) else 0.0
+        else:
+            cp = beg * hold
+        cp = min(max(cp, 0.0), beg)
+        cp_pct.append(cp / beg if beg else 0.0)
+        iss_pct.append(prev_cp / beg if beg else 0.0)
+        due.append(cp)
+        beg, prev_cp = beg - cp + prev_cp, cp
+    years = [b.last_year + 2 + t for t in range(5)]
+    sched = ", ".join(f"{y}: {d / 1000:,.0f}mm" for y, d in zip(years[:4], due[:4]))
+    add("current_portion", "Current portion as % of debt", cp_pct,
+        (f"from the 10-K's debt maturity schedule: each maturity becomes current debt a year before it's due "
+         f"(due in {sched}); the schedule doesn't split the years after that" if have else
+         f"held at {b.last_year}'s share ({_pct(hold)}): the 10-K tags no maturity schedule"))
+    add("issuance", "Debt issuance / (retirement) % of debt", iss_pct,
+        "each maturity is refinanced when it comes due (new debt of the same amount), so total debt stays flat. "
+        "Make it smaller to have the company repay instead")
+
+
+# ------------------------------------------------------------------------------------------------------------ writing
+def _put(ws, cell: str, value, fmt: Optional[str] = None, blue: bool = False) -> None:
+    c = ws[cell]
+    c.value = value
+    if fmt:
+        c.number_format = fmt
+    if blue:
+        f = c.font
+        c.font = Font(name=f.name, size=f.size, bold=f.bold, italic=f.italic, underline=f.underline, color=BLUE)
+
+
+def _date(s: str) -> dt.datetime:
+    return dt.datetime.fromisoformat(s[:10])
+
+
+ROW = {"revenue": 18, "cogs": 19, "rnd": 21, "sga": 22, "int_income": 24, "int_expense": 25, "other": 26, "tax": 28,
+       "dna": 31, "sbc": 33, "addbacks": 34, "cash": 49, "receivables": 50, "inventory": 51, "other_ca": 52,
+       "ppe": 54, "dta": 55, "other_nca": 56, "payables": 60, "st_debt": 61, "other_cl": 62, "def_rev": 63,
+       "revolver": 64, "lt_debt": 66, "dtl": 67, "other_ncl": 68, "common": 71, "treasury": 72, "retained": 73,
+       "aoci": 74}
+
+
+def workbook(b: Build) -> bytes:
+    wb = openpyxl.load_workbook(TEMPLATE)
+    ws = wb[IN]
+    cols = _cols(b.years)
+    all_cols = cols + [LTM]
+    # --- header
+    _put(ws, "F5", b.company, blue=True)
+    _put(ws, "F6", b.ticker or "n.a.", blue=True)
+    _put(ws, "F7", 1, blue=True)                                         # work out interest (iterative calculation)
+    if b.price:
+        _put(ws, "F8", b.price, blue=True)
+        _put(ws, "F9", _date(b.price_date), "m/d/yy;@", blue=True)
+    _put(ws, "F10", _date(b.years[-1]), "m/d/yy;@", blue=True)
+    if b.shares_mm:
+        _put(ws, "F11", round(b.shares_mm, 3), blue=True)
+    _put(ws, "O15", "LTM")
+    _put(ws, "O16", _date(b.ltm_end), "m/d/yy;@")
+    _put(ws, "O47", "LTM")
+    _put(ws, "O48", _date(b.ltm_end), "m/d/yy;@")
+    # --- history and LTM: the 10-K numbers (blue), subtotals as formulas
+    for key, row in ROW.items():
+        for c in all_cols:
+            x = b.hist.get(key, {}).get(c)
+            if x is not None:
+                _put(ws, f"{c}{row}", round(x, 3), MONEY, blue=True)
+    for c in all_cols:
+        if c == LTM:
+            ws[f"{c}20"] = f"=SUM({c}18:{c}19)"
+        ws[f"{c}23"] = f"={c}20+{c}21+{c}22"
+        ws[f"{c}27"] = f"=SUM({c}23:{c}26)"
+        ws[f"{c}29"] = f"=SUM({c}27:{c}28)"
+        ws[f"{c}32"] = f"={c}23+{c}31"
+        ws[f"{c}35"] = f"=SUM({c}32:{c}34)"
+        for r in (20, 23, 27, 29, 32, 35):
+            ws[f"{c}{r}"].number_format = MONEY
+        # cash flow, as reported (the lines the template has), with operating cash flow tied to the 10-K
+        ws[f"{c}88"] = f"={c}29"
+        ws[f"{c}89"] = f"={c}31"
+        ws[f"{c}90"] = f"={c}33"
+        for key, row in (("deferred_tax_cf", 91), ("wc_assets", 92), ("wc_liabilities", 93)):
+            if b.hist.get(key, {}).get(c) is not None:
+                _put(ws, f"{c}{row}", round(b.hist[key][c], 3), MONEY, blue=True)
+        cfo = b.hist.get("cfo", {}).get(c)
+        if cfo is not None:
+            _put(ws, f"{c}96", round(cfo, 3), MONEY, blue=True)
+            ws[f"{c}95"] = f"={c}96-SUM({c}88:{c}94)"                    # everything else in operating cash flow
+            ws[f"{c}95"].number_format = MONEY
+        _put(ws, f"{c}98", round(-b.hist.get("capex", {}).get(c, 0.0), 3), MONEY, blue=True)
+        ws[f"{c}99"] = f"=IFERROR({c}98,0)"
+        # financing: buybacks and dividends only (debt flows aren't tagged consistently enough to show)
+        for key, row in (("buybacks", 103), ("dividends", 104)):
+            _put(ws, f"{c}{row}", round(b.hist.get(key, {}).get(c, 0.0), 3), MONEY, blue=True)
+        for r in (88, 89, 90, 99):
+            ws[f"{c}{r}"].number_format = MONEY
+    for c in cols:
+        _put(ws, f"{c}114", round(b.hist.get("capex", {}).get(c, 0.0), 3), MONEY, blue=True)
+        _put(ws, f"{c}115", round(-b.hist.get("depreciation", {}).get(c, 0.0), 3), MONEY, blue=True)
+        _put(ws, f"{c}135", round(b.hist.get("dividends", {}).get(c, 0.0), 3), MONEY, blue=True)
+        _put(ws, f"{c}141", round(b.hist.get("buybacks", {}).get(c, 0.0), 3), MONEY, blue=True)   # this year's
+    ws["O57"], ws["O69"], ws["O75"] = "=SUM(O49:O56)", "=SUM(O60:O68)", "=SUM(O71:O74)"
+    # --- the template's open links
+    for c in PROJ:
+        # the interest loop (interest -> net income -> cash -> interest) recovers from a passing error instead of
+        # keeping it forever: the template's "NA" text in cash from investing could start one
+        ws[f"{c}24"] = f"=IFERROR({c}197,0)"
+        ws[f"{c}25"] = f"=IFERROR(-{c}171,0)"
+        ws[f"{c}99"] = f"=IFERROR({c}98,0)"
+        ws[f"{c}196"] = f"=MAX(0,{c}173+$P$196)"                         # cash never earns less than nothing
+    for c, src in zip(PROJ, ["G", "H", "I", "J", "K"]):
+        ws[f"{c}42"] = f"={src}220"                                       # tax rate from the scenario section
+        ws[f"{c}42"].number_format = PCT
+        p = get_column_letter(openpyxl.utils.column_index_from_string(c) - 1)
+        ws[f"{c}72"] = f"={p}72+{c}141"                                   # treasury stock rolls forward
+        ws[f"{c}103"] = f"={c}72-{p}72"                                   # buybacks leave cash
+        _put(ws, f"{c}34", 0, MONEY, blue=True)                           # one-offs are not projected
+    A = b.assumptions
+    # --- projection inputs (blue)
+    for i, c in enumerate(PROJ):
+        _put(ws, f"{c}79", round(A["dso"].values[i], 2), DAYS, blue=True)
+        _put(ws, f"{c}80", round(A["dio"].values[i], 2), DAYS, blue=True)
+        _put(ws, f"{c}81", round(A["dpo"].values[i], 2), DAYS, blue=True)
+        _put(ws, f"{c}119", round(A["capex"].values[i], 5), PCT, blue=True)
+        _put(ws, f"{c}123", round(A["other_da"].values[i], 5), PCT, blue=True)
+        _put(ws, f"{c}138", round(A["payout"].values[i], 4), PCT, blue=True)
+        _put(ws, f"{c}142", round(A["buybacks"].values[i], 4), PCT, blue=True)
+        _put(ws, f"{c}157", round(A["min_cash"].values[i], 0), MONEY, blue=True)
+        _put(ws, f"{c}163", 0, MONEY, blue=True)
+        _put(ws, f"{c}187", 0, PCT, blue=True)
+        _put(ws, f"{c}188", round(A["issuance"].values[i], 5), PCT, blue=True)
+        _put(ws, f"{c}189", round(A["current_portion"].values[i], 5), PCT, blue=True)
+        ws[f"{c}192"] = "=H192+$O$192"                                   # fixed rate: last year's, plus any step
+    _put(ws, "O118", 0, PCT, blue=True)                                   # depreciation keeps its ratio to capex
+    if A["dep_capex"].values[0] is not None:                              # no capex last year: no ratio to keep
+        _put(ws, "I118", round(A["dep_capex"].values[0], 5), PCT, blue=True)
+    for c in HIST:
+        if not b.hist["capex"].get(c):
+            ws[f"{c}118"] = None                                          # n.a.: nothing to divide by
+            ws[f"{c}119"] = None
+    for r in (145, 146):
+        _put(ws, f"P{r}", 5, blue=True)
+        ws[f"Q{r}"] = f"=H{r}"                                            # hold the share of revenue
+    _put(ws, "O192", 0, PCT, blue=True)
+    _put(ws, "P196", round(A["cash_spread"].values[0], 5), PCT, blue=True)
+    if b.sofr:
+        for c in cols:
+            if c in b.sofr:
+                _put(ws, f"{c}173", round(b.sofr[c], 5), "0.00%", blue=True)
+        if "I" in b.sofr:
+            _put(ws, "I173", round(b.sofr["I"], 5), "0.00%", blue=True)
+        if all(c in b.sofr for c in PROJ):            # each year from the Fed's projections: no step
+            for c in PROJ:
+                _put(ws, f"{c}173", round(b.sofr[c], 5), "0.00%", blue=True)
+            _put(ws, "O173", 0, "0.00%", blue=True)
+        else:
+            _put(ws, "O173", SOFR_STEP, "0.00%", blue=True)
+    # scenario section: base case inputs
+    for i, c in enumerate(["G", "H", "I", "J", "K"]):
+        _put(ws, f"{c}232", round(A["rnd"].values[i], 5), PCT, blue=True)
+        _put(ws, f"{c}236", round(A["sga"].values[i], 5), PCT, blue=True)
+        ws[f"{c}240"] = f"=IFERROR(-'{IN}'!$H$26/'{IN}'!{PROJ[i]}18,0)"   # the flat amount as a share of revenue
+        ws[f"{c}240"].number_format = PCT
+        _put(ws, f"{c}244", round(A["tax"].values[i], 5), PCT, blue=True)
+    if b.rev_build is not None:
+        _builds_tab(wb, b)
+    else:
+        _segment_tab(wb, b)
+    _ebitda_tab(wb, b)
+    _output_tab(wb, b)
+    _explanations_tab(wb, b)
+    wb.calculation.iterate = True
+    wb.calculation.iterateCount = 100
+    wb.calculation.iterateDelta = 0.001
+    wb.calculation.fullCalcOnLoad = True
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue()
+
+
+def _segment_tab(wb, b: Build) -> None:
+    ws = wb["Segment analysis"]
+    hist_cols = ["C", "D", "E", "F", "G"]
+    used = hist_cols[5 - len(b.years):]
+    in_cols = dict(zip(hist_cols, HIST))
+    ws["C3"] = f"='{IN}'!D15"
+    ws["C4"] = f"='{IN}'!D16"
+    ws["H3"] = "=G3+1"
+    gm = b.assumptions["gross_margin"].values
+    slots = [(6, 7, 16, 17), (8, 9, 18, 19), (10, 11, 20, 21), (12, 13, 22, 23)]
+    for k, (rr, gr, pr, mr) in enumerate(slots):
+        if k < len(b.segments):
+            name, vals, g = b.segments[k]
+            _put(ws, f"B{rr}", name, blue=True)
+            for c in used:
+                _put(ws, f"{c}{rr}", round(vals.get(c, 0.0), 3), MONEY, blue=True)
+                ws[f"{c}{pr}"] = f"={c}{rr}*'{IN}'!{in_cols[c]}39"            # the company's own gross margin
+                ws[f"{c}{pr}"].number_format = MONEY
+            for i, c in enumerate(["H", "I", "J", "K", "L"]):
+                _put(ws, f"{c}{gr}", round(g[i], 5), PCT, blue=True)
+                _put(ws, f"{c}{mr}", round(gm[i], 5), PCT, blue=True)
+                ws[f"{c}{rr}"].number_format = MONEY
+                ws[f"{c}{pr}"].number_format = MONEY
+        else:                                                            # empty slot: zeros keep the totals working
+            _put(ws, f"B{rr}", "n.a.")
+            for c in used + ["H", "I", "J", "K", "L"]:
+                if c in used:
+                    _put(ws, f"{c}{rr}", 0, MONEY, blue=True)
+                    _put(ws, f"{c}{pr}", 0, MONEY, blue=True)
+                else:
+                    _put(ws, f"{c}{gr}", 0, PCT, blue=True)
+                    _put(ws, f"{c}{mr}", 0, PCT, blue=True)
+        for c in hist_cols[1:]:
+            ws[f"{c}{gr}"] = f"=IFERROR({c}{rr}/{get_column_letter(openpyxl.utils.column_index_from_string(c) - 1)}{rr}-1,0)"
+            ws[f"{c}{gr}"].number_format = PCT
+        for c in hist_cols:
+            ws[f"{c}{mr}"] = f"=IFERROR({c}{pr}/{c}{rr},0)"
+            ws[f"{c}{mr}"].number_format = PCT
+    for r in (26, 29):
+        for c in hist_cols + ["H", "I", "J", "K", "L"]:
+            ws[f"{c}{r}"].number_format = MONEY
+    for r in (27, 30):
+        for c in hist_cols + ["H", "I", "J", "K", "L"]:
+            ws[f"{c}{r}"].number_format = PCT
+
+
+def _builds_tab(wb, b: Build) -> None:
+    """The Segment analysis tab replaced by the app's Revenue build and Cost build (engine/build_excel.py, live
+    formulas), linked into the model: revenue growth from the builds' total revenue and, with a Cost build, the gross
+    margin that makes the model's Adj. EBITDA equal the builds' adjusted EBITDA in every projected year."""
+    from . import build_excel
+    name = "Segment analysis"
+    at_index = wb.sheetnames.index(name)
+    wb.remove(wb[name])
+    ws = wb.create_sheet(name, at_index)
+    at = build_excel.one_sheet(ws, b.rev_build, b.cost_build, b.company)
+    fm = wb[IN]
+    q = f"'{name}'!"
+    gm = b.assumptions["gross_margin"].values
+    projected = set(b.rev_build.projected)
+    for i, c in enumerate(["G", "H", "I", "J", "K"]):
+        y, p = b.last_year + 1 + i, PROJ[i]
+        col = at["col"].get(y) if y in projected else None
+        if col:
+            fm[f"{c}224"] = f"={q}{col}{at['growth']}"
+            fm[f"{c}224"].number_format = PCT
+        else:                                                # the build stops short of this year: the long-run rate
+            _put(fm, f"{c}224", LONG_RUN_GROWTH, PCT, blue=True)
+        if col and b.cost_build is not None and "eb_total" in at:
+            fm[f"{c}228"] = (f"=IFERROR({q}{col}{at['eb_total']}/{q}{col}{at['rev_total']}-({p}31+{p}33+{p}34)/{p}18+{c}232+{c}236,"
+                             f"{round(gm[i], 5)})")
+            fm[f"{c}228"].number_format = PCT
+        else:
+            _put(fm, f"{c}228", round(gm[i], 5), PCT, blue=True)
+
+
+def _ebitda_tab(wb, b: Build) -> None:
+    ws = wb["Adjusted EBITDA"]
+    ws["D3"], ws["E3"] = f"='{IN}'!G15", f"='{IN}'!H15"
+    ws["D4"], ws["E4"] = f"='{IN}'!G16", f"='{IN}'!H16"
+    ws["F4"] = f"='{IN}'!O16"
+    for c in ("D4", "E4", "F4"):
+        ws[c].number_format = "m/d/yy;@"
+    ws["D6"], ws["E6"], ws["F6"] = f"='{IN}'!G32", f"='{IN}'!H32", f"='{IN}'!O32"
+    items = [("Stock-based compensation", b.hist.get("sbc", {}))] + list(b.one_offs)
+    for k in range(10):
+        r = 7 + k
+        if k < len(items):
+            name, vals = items[k]
+            _put(ws, f"C{r}", name, blue=True)
+            for c, src in (("D", "G"), ("E", "H"), ("F", LTM)):
+                _put(ws, f"{c}{r}", round(vals.get(src, 0.0), 3), MONEY, blue=True)
+    for c in ("D", "E", "F"):
+        ws[f"{c}18"] = f"=SUM({c}6:{c}16)"                                 # the template took -SUM
+        ws[f"{c}18"].number_format = MONEY
+        ws[f"{c}6"].number_format = MONEY
+
+
+def _output_tab(wb, b: Build) -> None:
+    ws = wb["Output"]
+    q = f"'{IN}'!"
+    # pro forma capitalization at the latest balance sheet
+    ws["C3"] = "PF Balance (LTM)"
+    ws["C4"] = f"={q}O49"
+    ws["C5"] = f"={q}O64"
+    ws["C6"] = f"={q}O66+{q}O61"
+    _put(ws, "C7", 0, MONEY, blue=True)                                   # finance leases sit inside the debt lines
+    pension = b.hist.get("pension", {}).get(LTM, b.hist.get("pension", {}).get(_cols(b.years)[-1], 0.0))
+    _put(ws, "C8", round(pension or 0.0, 3), MONEY, blue=True)
+    ws["C11"] = f"=IFERROR({q}F8*{q}F11*1000,0)"
+    for r in (4, 5, 6, 9, 11, 13):
+        ws[f"C{r}"].number_format = MONEY
+    ws["E4"] = None
+    ws["G4"], ws["H4"] = f"={q}O35", f"={q}O35"                          # management's and CREDIT's (same until changed)
+    ws["I4"] = f"={q}O35+{q}O98"
+    ws["J4"] = f"=IFERROR(-{q}O25/AVERAGE({q}H61+{q}H64+{q}H66,{q}O61+{q}O64+{q}O66),0)"
+    ws["J4"].number_format = "0.00%"
+    for c in ("G4", "H4", "I4"):
+        ws[c].number_format = MONEY
+    # the year columns: three actual years, LTM, five projected
+    m = dict(zip(["C", "D", "E", "F", "G", "H", "I", "J", "K"], ["F", "G", "H", LTM, "I", "J", "K", "L", "M"]))
+    ws["F17"] = f"={q}O16"
+    ws["F17"].number_format = "m/d/yy;@"
+    ws["F55"] = f"={q}O16"
+    ws["F55"].number_format = "m/d/yy;@"
+    lines = {18: "18", 20: "20", 22: "35"}
+    for oc, ic in m.items():
+        for orow, irow in lines.items():
+            ws[f"{oc}{orow}"] = f"={q}{ic}{irow}"
+            ws[f"{oc}{orow}"].number_format = MONEY
+        if oc not in ("D", "E", "F"):
+            ws[f"{oc}25"] = f"={q}{ic}35"
+        ws[f"{oc}26"] = f"={q}{ic}98"
+        ws[f"{oc}28"] = f"={q}{ic}25"
+        ws[f"{oc}29"] = f"={q}{ic}43" if oc != "F" else f"={q}O28+{q}O91"      # cash taxes
+        ws[f"{oc}30"] = f"={q}{ic}92+{q}{ic}93"
+        ws[f"{oc}27"] = f"=SUM({oc}25:{oc}26)"
+        # anything else in operating cash flow, so free cash flow = operating cash flow - capex
+        ws[f"{oc}31"] = f"=IFERROR({q}{ic}96-({oc}25+{oc}28+{oc}29+{oc}30),0)"
+        ws[f"{oc}32"] = f"=SUM({oc}27:{oc}31)"
+        for r in range(25, 33):
+            ws[f"{oc}{r}"].number_format = MONEY
+        debt = f"({q}{ic}61+{q}{ic}64+{q}{ic}66)"
+        ebitda, intr, capex = f"{oc}25", f"-{q}{ic}25", f"{q}{ic}98"
+        ws[f"{oc}37"] = f"=IFERROR({debt}/{ebitda},0)"
+        ws[f"{oc}38"] = f"=IFERROR(({q}{ic}66+{q}{ic}61)/{ebitda},0)"
+        ws[f"{oc}40"] = f"=IFERROR({ebitda}/({intr}),0)"
+        ws[f"{oc}41"] = f"=IFERROR(({ebitda}+{capex})/({intr}),0)"
+        ws[f"{oc}43"] = f"=IFERROR({debt}/{ebitda},0)"
+        ws[f"{oc}44"] = f"=IFERROR(({debt}-{q}{ic}49)/{ebitda},0)"
+        ws[f"{oc}46"] = f"=IFERROR(SUM({q}{ic}49:{q}{ic}52)/SUM({q}{ic}60:{q}{ic}64),0)"
+        ws[f"{oc}47"] = f"=IFERROR(SUM({q}{ic}49:{q}{ic}50)/SUM({q}{ic}60:{q}{ic}64),0)"
+        ws[f"{oc}49"] = f"=IFERROR({oc}32/{debt},0)"
+        ws[f"{oc}50"] = f"=IFERROR(({oc}27+{oc}29+{oc}30)/({intr}+{oc}52+{q}{ic}61),0)"
+        ws[f"{oc}51"] = f"=IFERROR(({oc}27+{oc}29+{oc}30)/({intr}+{q}{ic}61),0)"
+        for r in (37, 38, 40, 41, 43, 44, 46, 47, 50, 51):
+            ws[f"{oc}{r}"].number_format = '0.00"x"'
+        ws[f"{oc}49"].number_format = PCT
+        # balance sheet
+        for orow, expr in ((56, "49"), (57, "50"), (58, "51"), (59, "52"), (60, "54"), (61, "SUM55:56"),
+                           (62, "57"), (64, "60"), (65, "62"), (66, "63"), (67, "64"), (68, "61+66"),
+                           (69, "SUM67:68"), (70, "69"), (72, "71+72"), (73, "73"), (74, "74"), (75, "75"),
+                           (77, "79"), (78, "80"), (79, "81"), (80, "82")):
+            if expr.startswith("SUM"):
+                a_, b_ = expr[3:].split(":")
+                ws[f"{oc}{orow}"] = f"=SUM({q}{ic}{a_}:{q}{ic}{b_})"
+            elif "+" in expr:
+                ws[f"{oc}{orow}"] = "=" + "+".join(f"{q}{ic}{x}" for x in expr.split("+"))
+            else:
+                ws[f"{oc}{orow}"] = f"={q}{ic}{expr}"
+            ws[f"{oc}{orow}"].number_format = DAYS if orow >= 77 else MONEY
+    ws["B52"] = "Lease payments (operating leases)"
+    lp = b.hist.get("lease_payments", {})
+    last_lp = lp.get(LTM, lp.get(_cols(b.years)[-1]))
+    for oc, ic in m.items():
+        x = lp.get(ic) if ic in HIST + [LTM] else last_lp
+        if x is not None:
+            _put(ws, f"{oc}52", round(x, 3), MONEY, blue=True)
+    ws["C25"] = f"={q}F35"
+    ws["F25"] = "='Adjusted EBITDA'!F18"
+    for r in (77, 78, 79, 80):
+        ws[f"F{r}"] = None                                                 # days need a full year
+    ws["G13"] = "=IFERROR(C9/C13,0)"
+
+
+EXPLAIN_ROWS = [  # (row of the % line, what to show: formula on the input sheet's row, assumption key)
+    (5, "38", None), (10, "39", "gross_margin"), (15, "40", "rnd"), (20, "41", "sga"), (25, "OTHER", "other"),
+    (30, "42", "tax"), (35, "119", "capex"), (40, "118", "dep_capex"), (45, "123", "other_da"),
+    (50, "138", "payout"), (55, "142", "buybacks"), (60, "163", "revolver_draw"), (65, "187", "amortization"),
+    (70, "188", "issuance"), (80, "189", "current_portion"), (85, "192", "debt_rate"),
+]
+
+
+def _explanations_tab(wb, b: Build) -> None:
+    ws = wb["Projection Explanations"]
+    q = f"'{IN}'!"
+    cols = ["C", "D", "E", "F", "G", "H"]
+    in_cols = ["H"] + PROJ
+    for row, src, key in EXPLAIN_ROWS:
+        for c, ic in zip(cols, in_cols):
+            if src == "OTHER":
+                ws[f"{c}{row}"] = f"=IFERROR(-{q}{ic}26/{q}{ic}18,0)"
+            elif src == "163":
+                ws[f"{c}{row}"] = f"={q}{ic}163" if ic != "H" else None
+            else:
+                ws[f"{c}{row}"] = f"={q}{ic}{src}"
+            ws[f"{c}{row}"].number_format = MONEY if src == "163" else PCT
+        why = b.segment_why if key is None else b.assumptions[key].why
+        text = why[0].upper() + why[1:] + "."
+        if not text.startswith("N/A"):
+            text += f" {b.last_year + 2}-{b.last_year + 5} follow the same logic."
+        ws[f"D{row + 1}"] = text
+    ws["B80"], ws["B81"] = "Current portion of debt % of debt", "Explanation"
+    ws["B85"], ws["B86"] = "Interest rate on debt", "Explanation"
+    ws["B75"] = "SOFR"
+    ws["D76"] = b.sofr_why[0].upper() + b.sofr_why[1:] + "."
+    for c, ic in zip(cols, in_cols):
+        ws[f"{c}75"] = f"={q}{ic}173"
+        ws[f"{c}75"].number_format = "0.00%"
+    ws["B76"] = "Explanation"
+
+
+SOFR_CACHE = Path(__file__).resolve().parent.parent / "data" / "sofr_history.json"
+
+
+def sofr_history(fetch: bool = True, cache: Path = SOFR_CACHE):
+    """SOFR every day since it began (April 2018), from FRED: saved, and refreshed once a day when asked."""
+    from . import fred
+    saved = None
+    if cache.exists():
+        try:
+            saved = fred.Series(**json.loads(cache.read_text(encoding="utf-8")))
+        except (ValueError, TypeError):
+            saved = None
+    if fetch and (saved is None or saved.fetched < dt.date.today().isoformat()):
+        try:
+            s = fred._fetch(fred.SOFR, "2018-04-01", 20.0)
+            if s.obs:
+                s.fetched = dt.date.today().isoformat()
+                saved = s
+                try:
+                    cache.parent.mkdir(parents=True, exist_ok=True)
+                    cache.write_text(json.dumps(s.__dict__), encoding="utf-8")
+                except OSError:
+                    pass
+        except Exception:                                    # noqa: BLE001  (no key, FRED busy: keep the saved copy)
+            pass
+    return saved
+
+
+KEEP_TAGS = ALL_TAGS | {"SellingGeneralAndAdministrativeExpense", "EntityCommonStockSharesOutstanding"}

@@ -126,9 +126,16 @@ class GitHubStore:
             with urllib.request.urlopen(req, timeout=60) as r:
                 data = r.read()
         except urllib.error.HTTPError as e:
-            if e.code in (401, 403):
-                raise SaveError("GitHub refused the token: check SAVED_DOCS_TOKEN (it needs read and write access "
-                                "to the repository's contents).") from None
+            if e.code == 401:
+                raise SaveError("GitHub no longer accepts the token in SAVED_DOCS_TOKEN: it has expired, been deleted "
+                                "or regenerated on GitHub, or was copied wrong. Make a new one and put it in the "
+                                "Streamlit secrets.") from None
+            if e.code in (403, 429) and (e.headers.get("x-ratelimit-remaining") == "0" or e.headers.get("retry-after")):
+                raise SaveError("GitHub's hourly limit for this token is used up. It resets within the hour; "
+                                "nothing needs changing.") from None
+            if e.code == 403:
+                raise SaveError("GitHub accepts the token but won't let it do this: in the token's settings on "
+                                "GitHub, Contents must be 'Read and write' for this repository.") from None
             if e.code == 404:
                 raise SaveError(f"GitHub could not open the repository {self.repo}. Either the name in "
                                 "SAVED_DOCS_REPO is wrong, or (most often) the token in SAVED_DOCS_TOKEN has no "

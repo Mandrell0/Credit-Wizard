@@ -114,6 +114,11 @@ PLACE = [
     ("Revenue Build: All Segments", {"1": "segments", "2": "segment_revenue"}, "replace"),
     ("Revenue Build", {"1": "appendix_segment_build", "2": "segment_revenue"}, "replace"),
     ("Cost Build", {"1": "appendix_segment_build", "2": "segment_revenue"}, "replace"),
+    # the pre-made deck's slides from the SEC filings (engine/deck_premake.py)
+    ("Income Statement", {"1": "appendix_is", "2": "appendix_is"}, "replace"),
+    ("Balance Sheet", {"1": "appendix_bs", "2": "appendix_bs"}, "replace"),
+    ("Financial Snapshot", {"1": "appendix_snapshot", "2": "ratios"}, "replace"),
+    ("Peer Comparison", {"1": "peers", "2": "peers"}, "replace"),
 ]
 # slides covered by another one's Credit Wizard slides (dropped when that one has any)
 COVERED = {"1": {"appendix_segment_build_2": "appendix_segment_build",
@@ -176,8 +181,10 @@ def _retitle(fmt: str, key: str, r) -> object:
     t = r.section.title
     if fmt == "1" and key == "segments":
         t = "Segment Analysis"
-    elif fmt == "1" and key == "appendix_segment_build":
+    elif fmt == "1" and key in ("appendix_segment_build", "appendix_bs", "appendix_is", "appendix_snapshot"):
         t = "Appendix C | " + t                          # lettered in order at the end
+    elif fmt == "2" and key in ("appendix_bs", "appendix_is"):
+        t = "Appendix: " + t
     elif fmt == "2" and key == "segment_revenue":
         m = re.match(r"(Revenue|Cost) Build: (.+?)( \(downside\))?$", t)
         if m:

@@ -32,7 +32,8 @@ GUESS = [
     (r"^revenue|^net sales|^sales", "revenue"),
     (r"depreciation|amortization", "d_and_a"),
     (r"restructuring|transaction|integration|impairment|litigation|legal matter|environmental|acquisition", "one_off"),
-    (r"extinguishment", "one_off"),
+    (r"extinguishment|reorganization|bankruptcy|legal settlement|(gain|loss|\(gain\)|\(gain\) loss)( \(loss\))? on "
+     r"(the )?sale of (a )?(business|non-vehicle|assets|capital assets|propert)|fair value of (public )?warrants", "one_off"),
     (r"interest expense", "interest"),
     (r"other income|other expense|other \(income\)", "other_income"),
     (r"income tax", "tax"),
@@ -44,7 +45,7 @@ GUESS = [
     (r"lease assets|right[- ]of[- ]use", "lease_asset"),
     (r"lease liabilit", "lease_liability"),
     (r"goodwill", "goodwill"),
-    (r"intangible", "intangibles"),
+    (r"intangible|trade ?names?|trademarks?|customer relationships", "intangibles"),
     (r"payable", "payables"),
     (r"accrued", "accrued"),
     (r"debt|borrowing|notes payable", "debt"),
@@ -164,6 +165,21 @@ def _find(st: Statements, pattern: str, statement: str) -> Optional[Line]:
     return next((x for x in st.of(statement) if re.search(pattern, x.item, re.I)), None)
 
 
+def _revenue(st: Statements) -> Optional[Line]:
+    """Total revenue: the 'Revenue' line, or the total of several revenue lines (a line of its own, or added up)."""
+    tot = _find(st, r"^total (net )?(revenues?|sales)\b|^(net )?revenues?, net$", IS)
+    if tot is not None:
+        return tot
+    revs = [x for x in st.of(IS) if x.role == "revenue"]
+    if len(revs) > 1:
+        vals = {}
+        for x in revs:
+            for y, v in x.values.items():
+                vals[y] = vals.get(y, 0.0) + v
+        return Line(IS, "Total revenue", "subtotal", vals)
+    return _find(st, r"^revenue|^net sales", IS) or (revs[0] if revs else None)
+
+
 def _add_up(st: Statements) -> None:
     ta = _find(st, r"^total assets", BS)
     tle = _find(st, r"^total liabilities and (stockholders.? )?equity", BS)
@@ -172,7 +188,7 @@ def _add_up(st: Statements) -> None:
         (st.problems if bad else st.checks).append(
             f"Total assets do not equal liabilities and equity in {', '.join(map(str, bad))}." if bad else
             "Total assets equal total liabilities and equity in every year.")
-    rev, oi = _find(st, r"^revenue|^net sales", IS), _find(st, r"^operating income", IS)
+    rev, oi = _revenue(st), _find(st, r"^operating income", IS)
     if rev and oi:
         costs = [x for x in st.of(IS) if rev.order < x.order < oi.order and x.role != "subtotal"]
         bad = []
@@ -323,7 +339,7 @@ def calls(st: Statements, source, matched: dict = None) -> list:
     """One call per income statement and balance sheet line (subtotals left out)."""
     if matched is None:
         matched = _match(st, _model_rows(source, set(st.years)))
-    rev = _find(st, r"^revenue|^net sales", IS)
+    rev = _revenue(st)
     ta = _find(st, r"^total assets", BS)
     out = []
     for ln in st.of(IS) + st.of(BS):
@@ -471,10 +487,17 @@ def _method(role: str, name: str, st: Statements, section_current: bool) -> tupl
 def layout(st: Statements, source) -> list:
     """The income statement and balance sheet as the model should have them, each kept line with the lines to add
     into it, how to project it, and what the model does now."""
-    f, v = R._load(source)
-    rows = C._rows(f, v, set(st.years))
-    by_row = {(r.sheet, r.row): r for r in rows}
-    matched = _match(st, rows)
+    if source is None:                    # no team model (the Full model export): "Other ..." lines are the
+        f, rows, by_row = None, [], {}    # catch-alls that small lines go into, as most models have them
+        matched = {(ln.statement, S._key(ln.item)): (("own", "its own row", "", None)
+                                                     if re.match(r"other\b", ln.item, re.I) else
+                                                     ("none", "not in the model", "", None)) for ln in st.lines}
+        matched["__rows__"] = {}
+    else:
+        f, v = R._load(source)
+        rows = C._rows(f, v, set(st.years))
+        by_row = {(r.sheet, r.row): r for r in rows}
+        matched = _match(st, rows)
     cs = {(c.statement, c.item): c for c in calls(st, source, matched)}
     labels = {(r.sheet, r.row): r.label for r in rows}
     sec = _sections(st)
@@ -487,6 +510,14 @@ def layout(st: Statements, source) -> list:
 
         def section(ln):
             return sec.get((statement, S._key(ln.item)))
+
+        oi_line = next((x for x in st.of(statement) if x.role == "subtotal" and
+                        re.match(r"(total )?operating (income|profit|loss)|(income|earnings|loss)( \(loss\))? from "
+                                 r"operations|income \(loss\) from operations", x.item, re.I)), None)
+
+        def below_oi(ln):
+            """Below operating income (debt extinguishment, other non-operating one-offs)."""
+            return ln.order > oi_line.order if oi_line is not None else False
 
         def current(ln):
             names = [x.item for x in st.of(statement) if x.role == "subtotal"]
@@ -520,7 +551,7 @@ def layout(st: Statements, source) -> list:
                 big = [m for m in mates if S._key(m.item) in kept]
                 if big:
                     parent = max(big, key=lambda m: abs(m.values.get(max(m.values), 0)))
-            if parent is None and ln.role == "one_off" and section(ln) != 0:
+            if parent is None and ln.role == "one_off" and below_oi(ln):
                 parent = next((m for m, _ in lines if m.role == "other_income" and S._key(m.item) in kept), None)
             if parent is None and ln.role not in NEW_LINE:
                 same = [m for m, _ in lines if S._key(m.item) in kept and section(m) == section(ln)
@@ -554,7 +585,8 @@ def layout(st: Statements, source) -> list:
                       "goodwill": "neither drives cash, so one line is enough",
                       "equity": "equity detail matters little to a lender: one line is enough"}.get(
                          g.role, "small lines that follow the business: one line is enough"))
-            _model_status(g, state, labels, matched["__rows__"])
+            if source is not None:
+                _model_status(g, state, labels, matched["__rows__"])
             _ways(g, st, current(first), f, by_row)
         groups += out
     return groups

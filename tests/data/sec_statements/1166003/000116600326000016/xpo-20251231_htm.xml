@@ -1,0 +1,574 @@
+<xbrl>
+<context id="c-4">
+        <entity>
+            <identifier scheme="http://www.sec.gov/CIK">0001166003</identifier>
+        </entity>
+        <period>
+            <instant>2025-12-31</instant>
+        </period>
+    </context>
+<context id="c-5">
+        <entity>
+            <identifier scheme="http://www.sec.gov/CIK">0001166003</identifier>
+        </entity>
+        <period>
+            <instant>2024-12-31</instant>
+        </period>
+    </context>
+<context id="c-69">
+        <entity>
+            <identifier scheme="http://www.sec.gov/CIK">0001166003</identifier>
+            <segment>
+                <xbrldi:explicitMember dimension="us-gaap:FairValueByMeasurementBasisAxis">us-gaap:CarryingReportedAmountFairValueDisclosureMember</xbrldi:explicitMember>
+            </segment>
+        </entity>
+        <period>
+            <instant>2025-12-31</instant>
+        </period>
+    </context>
+<context id="c-71">
+        <entity>
+            <identifier scheme="http://www.sec.gov/CIK">0001166003</identifier>
+            <segment>
+                <xbrldi:explicitMember dimension="us-gaap:FairValueByMeasurementBasisAxis">us-gaap:CarryingReportedAmountFairValueDisclosureMember</xbrldi:explicitMember>
+            </segment>
+        </entity>
+        <period>
+            <instant>2024-12-31</instant>
+        </period>
+    </context>
+<context id="c-195">
+        <entity>
+            <identifier scheme="http://www.sec.gov/CIK">0001166003</identifier>
+            <segment>
+                <xbrldi:explicitMember dimension="us-gaap:DebtInstrumentAxis">xpo:NewTermLoanFacilityMember</xbrldi:explicitMember>
+            </segment>
+        </entity>
+        <period>
+            <instant>2025-12-31</instant>
+        </period>
+    </context>
+<context id="c-196">
+        <entity>
+            <identifier scheme="http://www.sec.gov/CIK">0001166003</identifier>
+            <segment>
+                <xbrldi:explicitMember dimension="us-gaap:DebtInstrumentAxis">xpo:NewTermLoanFacilityMember</xbrldi:explicitMember>
+                <xbrldi:explicitMember dimension="us-gaap:FairValueByMeasurementBasisAxis">us-gaap:CarryingReportedAmountFairValueDisclosureMember</xbrldi:explicitMember>
+            </segment>
+        </entity>
+        <period>
+            <instant>2025-12-31</instant>
+        </period>
+    </context>
+<context id="c-197">
+        <entity>
+            <identifier scheme="http://www.sec.gov/CIK">0001166003</identifier>
+            <segment>
+                <xbrldi:explicitMember dimension="us-gaap:DebtInstrumentAxis">xpo:NewTermLoanFacilityMember</xbrldi:explicitMember>
+            </segment>
+        </entity>
+        <period>
+            <instant>2024-12-31</instant>
+        </period>
+    </context>
+<context id="c-198">
+        <entity>
+            <identifier scheme="http://www.sec.gov/CIK">0001166003</identifier>
+            <segment>
+                <xbrldi:explicitMember dimension="us-gaap:DebtInstrumentAxis">xpo:NewTermLoanFacilityMember</xbrldi:explicitMember>
+                <xbrldi:explicitMember dimension="us-gaap:FairValueByMeasurementBasisAxis">us-gaap:CarryingReportedAmountFairValueDisclosureMember</xbrldi:explicitMember>
+            </segment>
+        </entity>
+        <period>
+            <instant>2024-12-31</instant>
+        </period>
+    </context>
+<context id="c-199">
+        <entity>
+            <identifier scheme="http://www.sec.gov/CIK">0001166003</identifier>
+            <segment>
+                <xbrldi:explicitMember dimension="us-gaap:DebtInstrumentAxis">xpo:A6.25SeniorNotesDue2028Member</xbrldi:explicitMember>
+            </segment>
+        </entity>
+        <period>
+            <instant>2025-12-31</instant>
+        </period>
+    </context>
+<context id="c-200">
+        <entity>
+            <identifier scheme="http://www.sec.gov/CIK">0001166003</identifier>
+            <segment>
+                <xbrldi:explicitMember dimension="us-gaap:DebtInstrumentAxis">xpo:A6.25SeniorNotesDue2028Member</xbrldi:explicitMember>
+                <xbrldi:explicitMember dimension="us-gaap:FairValueByMeasurementBasisAxis">us-gaap:CarryingReportedAmountFairValueDisclosureMember</xbrldi:explicitMember>
+            </segment>
+        </entity>
+        <period>
+            <instant>2025-12-31</instant>
+        </period>
+    </context>
+<context id="c-201">
+        <entity>
+            <identifier scheme="http://www.sec.gov/CIK">0001166003</identifier>
+            <segment>
+                <xbrldi:explicitMember dimension="us-gaap:DebtInstrumentAxis">xpo:A6.25SeniorNotesDue2028Member</xbrldi:explicitMember>
+            </segment>
+        </entity>
+        <period>
+            <instant>2024-12-31</instant>
+        </period>
+    </context>
+<context id="c-202">
+        <entity>
+            <identifier scheme="http://www.sec.gov/CIK">0001166003</identifier>
+            <segment>
+                <xbrldi:explicitMember dimension="us-gaap:DebtInstrumentAxis">xpo:A6.25SeniorNotesDue2028Member</xbrldi:explicitMember>
+                <xbrldi:explicitMember dimension="us-gaap:FairValueByMeasurementBasisAxis">us-gaap:CarryingReportedAmountFairValueDisclosureMember</xbrldi:explicitMember>
+            </segment>
+        </entity>
+        <period>
+            <instant>2024-12-31</instant>
+        </period>
+    </context>
+<context id="c-203">
+        <entity>
+            <identifier scheme="http://www.sec.gov/CIK">0001166003</identifier>
+            <segment>
+                <xbrldi:explicitMember dimension="us-gaap:DebtInstrumentAxis">xpo:A7.125SeniorNotesDue2031Member</xbrldi:explicitMember>
+            </segment>
+        </entity>
+        <period>
+            <instant>2025-12-31</instant>
+        </period>
+    </context>
+<context id="c-204">
+        <entity>
+            <identifier scheme="http://www.sec.gov/CIK">0001166003</identifier>
+            <segment>
+                <xbrldi:explicitMember dimension="us-gaap:DebtInstrumentAxis">xpo:A7.125SeniorNotesDue2031Member</xbrldi:explicitMember>
+                <xbrldi:explicitMember dimension="us-gaap:FairValueByMeasurementBasisAxis">us-gaap:CarryingReportedAmountFairValueDisclosureMember</xbrldi:explicitMember>
+            </segment>
+        </entity>
+        <period>
+            <instant>2025-12-31</instant>
+        </period>
+    </context>
+<context id="c-205">
+        <entity>
+            <identifier scheme="http://www.sec.gov/CIK">0001166003</identifier>
+            <segment>
+                <xbrldi:explicitMember dimension="us-gaap:DebtInstrumentAxis">xpo:A7.125SeniorNotesDue2031Member</xbrldi:explicitMember>
+            </segment>
+        </entity>
+        <period>
+            <instant>2024-12-31</instant>
+        </period>
+    </context>
+<context id="c-206">
+        <entity>
+            <identifier scheme="http://www.sec.gov/CIK">0001166003</identifier>
+            <segment>
+                <xbrldi:explicitMember dimension="us-gaap:DebtInstrumentAxis">xpo:A7.125SeniorNotesDue2031Member</xbrldi:explicitMember>
+                <xbrldi:explicitMember dimension="us-gaap:FairValueByMeasurementBasisAxis">us-gaap:CarryingReportedAmountFairValueDisclosureMember</xbrldi:explicitMember>
+            </segment>
+        </entity>
+        <period>
+            <instant>2024-12-31</instant>
+        </period>
+    </context>
+<context id="c-207">
+        <entity>
+            <identifier scheme="http://www.sec.gov/CIK">0001166003</identifier>
+            <segment>
+                <xbrldi:explicitMember dimension="us-gaap:DebtInstrumentAxis">xpo:A7.125SeniorNotesDue2032Member</xbrldi:explicitMember>
+            </segment>
+        </entity>
+        <period>
+            <instant>2025-12-31</instant>
+        </period>
+    </context>
+<context id="c-208">
+        <entity>
+            <identifier scheme="http://www.sec.gov/CIK">0001166003</identifier>
+            <segment>
+                <xbrldi:explicitMember dimension="us-gaap:DebtInstrumentAxis">xpo:A7.125SeniorNotesDue2032Member</xbrldi:explicitMember>
+                <xbrldi:explicitMember dimension="us-gaap:FairValueByMeasurementBasisAxis">us-gaap:CarryingReportedAmountFairValueDisclosureMember</xbrldi:explicitMember>
+            </segment>
+        </entity>
+        <period>
+            <instant>2025-12-31</instant>
+        </period>
+    </context>
+<context id="c-209">
+        <entity>
+            <identifier scheme="http://www.sec.gov/CIK">0001166003</identifier>
+            <segment>
+                <xbrldi:explicitMember dimension="us-gaap:DebtInstrumentAxis">xpo:A7.125SeniorNotesDue2032Member</xbrldi:explicitMember>
+            </segment>
+        </entity>
+        <period>
+            <instant>2024-12-31</instant>
+        </period>
+    </context>
+<context id="c-210">
+        <entity>
+            <identifier scheme="http://www.sec.gov/CIK">0001166003</identifier>
+            <segment>
+                <xbrldi:explicitMember dimension="us-gaap:DebtInstrumentAxis">xpo:A7.125SeniorNotesDue2032Member</xbrldi:explicitMember>
+                <xbrldi:explicitMember dimension="us-gaap:FairValueByMeasurementBasisAxis">us-gaap:CarryingReportedAmountFairValueDisclosureMember</xbrldi:explicitMember>
+            </segment>
+        </entity>
+        <period>
+            <instant>2024-12-31</instant>
+        </period>
+    </context>
+<context id="c-211">
+        <entity>
+            <identifier scheme="http://www.sec.gov/CIK">0001166003</identifier>
+            <segment>
+                <xbrldi:explicitMember dimension="us-gaap:DebtInstrumentAxis">xpo:A6.70SeniorDebenturesDue2034Member</xbrldi:explicitMember>
+            </segment>
+        </entity>
+        <period>
+            <instant>2025-12-31</instant>
+        </period>
+    </context>
+<context id="c-212">
+        <entity>
+            <identifier scheme="http://www.sec.gov/CIK">0001166003</identifier>
+            <segment>
+                <xbrldi:explicitMember dimension="us-gaap:DebtInstrumentAxis">xpo:A6.70SeniorDebenturesDue2034Member</xbrldi:explicitMember>
+                <xbrldi:explicitMember dimension="us-gaap:FairValueByMeasurementBasisAxis">us-gaap:CarryingReportedAmountFairValueDisclosureMember</xbrldi:explicitMember>
+            </segment>
+        </entity>
+        <period>
+            <instant>2025-12-31</instant>
+        </period>
+    </context>
+<context id="c-213">
+        <entity>
+            <identifier scheme="http://www.sec.gov/CIK">0001166003</identifier>
+            <segment>
+                <xbrldi:explicitMember dimension="us-gaap:DebtInstrumentAxis">xpo:A6.70SeniorDebenturesDue2034Member</xbrldi:explicitMember>
+            </segment>
+        </entity>
+        <period>
+            <instant>2024-12-31</instant>
+        </period>
+    </context>
+<context id="c-214">
+        <entity>
+            <identifier scheme="http://www.sec.gov/CIK">0001166003</identifier>
+            <segment>
+                <xbrldi:explicitMember dimension="us-gaap:DebtInstrumentAxis">xpo:A6.70SeniorDebenturesDue2034Member</xbrldi:explicitMember>
+                <xbrldi:explicitMember dimension="us-gaap:FairValueByMeasurementBasisAxis">us-gaap:CarryingReportedAmountFairValueDisclosureMember</xbrldi:explicitMember>
+            </segment>
+        </entity>
+        <period>
+            <instant>2024-12-31</instant>
+        </period>
+    </context>
+<context id="c-222">
+        <entity>
+            <identifier scheme="http://www.sec.gov/CIK">0001166003</identifier>
+            <segment>
+                <xbrldi:explicitMember dimension="srt:RangeAxis">srt:MinimumMember</xbrldi:explicitMember>
+                <xbrldi:explicitMember dimension="us-gaap:CreditFacilityAxis">us-gaap:RevolvingCreditFacilityMember</xbrldi:explicitMember>
+                <xbrldi:explicitMember dimension="us-gaap:VariableRateAxis">us-gaap:BaseRateMember</xbrldi:explicitMember>
+            </segment>
+        </entity>
+        <period>
+            <startDate>2025-02-01</startDate>
+            <endDate>2025-02-28</endDate>
+        </period>
+    </context>
+<context id="c-223">
+        <entity>
+            <identifier scheme="http://www.sec.gov/CIK">0001166003</identifier>
+            <segment>
+                <xbrldi:explicitMember dimension="srt:RangeAxis">srt:MaximumMember</xbrldi:explicitMember>
+                <xbrldi:explicitMember dimension="us-gaap:CreditFacilityAxis">us-gaap:RevolvingCreditFacilityMember</xbrldi:explicitMember>
+                <xbrldi:explicitMember dimension="us-gaap:VariableRateAxis">us-gaap:BaseRateMember</xbrldi:explicitMember>
+            </segment>
+        </entity>
+        <period>
+            <startDate>2025-02-01</startDate>
+            <endDate>2025-02-28</endDate>
+        </period>
+    </context>
+<context id="c-224">
+        <entity>
+            <identifier scheme="http://www.sec.gov/CIK">0001166003</identifier>
+            <segment>
+                <xbrldi:explicitMember dimension="srt:RangeAxis">srt:MinimumMember</xbrldi:explicitMember>
+                <xbrldi:explicitMember dimension="us-gaap:CreditFacilityAxis">us-gaap:RevolvingCreditFacilityMember</xbrldi:explicitMember>
+                <xbrldi:explicitMember dimension="us-gaap:VariableRateAxis">us-gaap:SecuredOvernightFinancingRateSofrMember</xbrldi:explicitMember>
+            </segment>
+        </entity>
+        <period>
+            <startDate>2025-02-01</startDate>
+            <endDate>2025-02-28</endDate>
+        </period>
+    </context>
+<context id="c-225">
+        <entity>
+            <identifier scheme="http://www.sec.gov/CIK">0001166003</identifier>
+            <segment>
+                <xbrldi:explicitMember dimension="srt:RangeAxis">srt:MinimumMember</xbrldi:explicitMember>
+                <xbrldi:explicitMember dimension="us-gaap:CreditFacilityAxis">us-gaap:RevolvingCreditFacilityMember</xbrldi:explicitMember>
+                <xbrldi:explicitMember dimension="us-gaap:VariableRateAxis">xpo:CORRAMember</xbrldi:explicitMember>
+            </segment>
+        </entity>
+        <period>
+            <startDate>2025-02-01</startDate>
+            <endDate>2025-02-28</endDate>
+        </period>
+    </context>
+<context id="c-226">
+        <entity>
+            <identifier scheme="http://www.sec.gov/CIK">0001166003</identifier>
+            <segment>
+                <xbrldi:explicitMember dimension="srt:RangeAxis">srt:MaximumMember</xbrldi:explicitMember>
+                <xbrldi:explicitMember dimension="us-gaap:CreditFacilityAxis">us-gaap:RevolvingCreditFacilityMember</xbrldi:explicitMember>
+                <xbrldi:explicitMember dimension="us-gaap:VariableRateAxis">xpo:CORRAMember</xbrldi:explicitMember>
+            </segment>
+        </entity>
+        <period>
+            <startDate>2025-02-01</startDate>
+            <endDate>2025-02-28</endDate>
+        </period>
+    </context>
+<context id="c-227">
+        <entity>
+            <identifier scheme="http://www.sec.gov/CIK">0001166003</identifier>
+            <segment>
+                <xbrldi:explicitMember dimension="srt:RangeAxis">srt:MaximumMember</xbrldi:explicitMember>
+                <xbrldi:explicitMember dimension="us-gaap:CreditFacilityAxis">us-gaap:RevolvingCreditFacilityMember</xbrldi:explicitMember>
+                <xbrldi:explicitMember dimension="us-gaap:VariableRateAxis">us-gaap:SecuredOvernightFinancingRateSofrMember</xbrldi:explicitMember>
+            </segment>
+        </entity>
+        <period>
+            <startDate>2025-02-01</startDate>
+            <endDate>2025-02-28</endDate>
+        </period>
+    </context>
+<context id="c-237">
+        <entity>
+            <identifier scheme="http://www.sec.gov/CIK">0001166003</identifier>
+            <segment>
+                <xbrldi:explicitMember dimension="us-gaap:CreditFacilityAxis">xpo:RefinancingTermLoanB2FacilityMember</xbrldi:explicitMember>
+                <xbrldi:explicitMember dimension="us-gaap:LongtermDebtTypeAxis">us-gaap:SecuredDebtMember</xbrldi:explicitMember>
+                <xbrldi:explicitMember dimension="us-gaap:VariableRateAxis">us-gaap:BaseRateMember</xbrldi:explicitMember>
+            </segment>
+        </entity>
+        <period>
+            <startDate>2025-02-01</startDate>
+            <endDate>2025-02-28</endDate>
+        </period>
+    </context>
+<context id="c-238">
+        <entity>
+            <identifier scheme="http://www.sec.gov/CIK">0001166003</identifier>
+            <segment>
+                <xbrldi:explicitMember dimension="us-gaap:CreditFacilityAxis">xpo:RefinancingTermLoanB3FacilityMember</xbrldi:explicitMember>
+                <xbrldi:explicitMember dimension="us-gaap:LongtermDebtTypeAxis">us-gaap:SecuredDebtMember</xbrldi:explicitMember>
+                <xbrldi:explicitMember dimension="us-gaap:VariableRateAxis">us-gaap:BaseRateMember</xbrldi:explicitMember>
+            </segment>
+        </entity>
+        <period>
+            <startDate>2025-02-01</startDate>
+            <endDate>2025-02-28</endDate>
+        </period>
+    </context>
+<context id="c-239">
+        <entity>
+            <identifier scheme="http://www.sec.gov/CIK">0001166003</identifier>
+            <segment>
+                <xbrldi:explicitMember dimension="us-gaap:CreditFacilityAxis">xpo:RefinancingTermLoanB2FacilityMember</xbrldi:explicitMember>
+                <xbrldi:explicitMember dimension="us-gaap:LongtermDebtTypeAxis">us-gaap:SecuredDebtMember</xbrldi:explicitMember>
+                <xbrldi:explicitMember dimension="us-gaap:VariableRateAxis">us-gaap:SecuredOvernightFinancingRateSofrMember</xbrldi:explicitMember>
+            </segment>
+        </entity>
+        <period>
+            <startDate>2025-02-01</startDate>
+            <endDate>2025-02-28</endDate>
+        </period>
+    </context>
+<context id="c-240">
+        <entity>
+            <identifier scheme="http://www.sec.gov/CIK">0001166003</identifier>
+            <segment>
+                <xbrldi:explicitMember dimension="us-gaap:CreditFacilityAxis">xpo:RefinancingTermLoanB3FacilityMember</xbrldi:explicitMember>
+                <xbrldi:explicitMember dimension="us-gaap:LongtermDebtTypeAxis">us-gaap:SecuredDebtMember</xbrldi:explicitMember>
+                <xbrldi:explicitMember dimension="us-gaap:VariableRateAxis">us-gaap:SecuredOvernightFinancingRateSofrMember</xbrldi:explicitMember>
+            </segment>
+        </entity>
+        <period>
+            <startDate>2025-02-01</startDate>
+            <endDate>2025-02-28</endDate>
+        </period>
+    </context>
+<context id="c-245">
+        <entity>
+            <identifier scheme="http://www.sec.gov/CIK">0001166003</identifier>
+            <segment>
+                <xbrldi:explicitMember dimension="us-gaap:DebtInstrumentAxis">xpo:A7.125SeniorNotesDue2032Member</xbrldi:explicitMember>
+                <xbrldi:explicitMember dimension="us-gaap:LongtermDebtTypeAxis">us-gaap:SeniorNotesMember</xbrldi:explicitMember>
+            </segment>
+        </entity>
+        <period>
+            <instant>2023-12-31</instant>
+        </period>
+    </context>
+<context id="c-246">
+        <entity>
+            <identifier scheme="http://www.sec.gov/CIK">0001166003</identifier>
+            <segment>
+                <xbrldi:explicitMember dimension="us-gaap:DebtInstrumentAxis">xpo:A6.25SeniorNotesDue2028Member</xbrldi:explicitMember>
+                <xbrldi:explicitMember dimension="us-gaap:LongtermDebtTypeAxis">us-gaap:SeniorNotesMember</xbrldi:explicitMember>
+            </segment>
+        </entity>
+        <period>
+            <instant>2023-05-31</instant>
+        </period>
+    </context>
+<context id="c-247">
+        <entity>
+            <identifier scheme="http://www.sec.gov/CIK">0001166003</identifier>
+            <segment>
+                <xbrldi:explicitMember dimension="us-gaap:DebtInstrumentAxis">xpo:A7.125SeniorNotesDue2031Member</xbrldi:explicitMember>
+                <xbrldi:explicitMember dimension="us-gaap:LongtermDebtTypeAxis">us-gaap:SeniorNotesMember</xbrldi:explicitMember>
+            </segment>
+        </entity>
+        <period>
+            <instant>2023-05-31</instant>
+        </period>
+    </context>
+<context id="c-248">
+        <entity>
+            <identifier scheme="http://www.sec.gov/CIK">0001166003</identifier>
+            <segment>
+                <xbrldi:explicitMember dimension="us-gaap:DebtInstrumentAxis">xpo:A6.70SeniorDebenturesDue2034Member</xbrldi:explicitMember>
+            </segment>
+        </entity>
+        <period>
+            <instant>2015-12-31</instant>
+        </period>
+    </context>
+<us-gaap:LongTermDebtNoncurrent contextRef="c-4" decimals="-6" id="f-93" unitRef="usd">3253000000</us-gaap:LongTermDebtNoncurrent>
+<us-gaap:LongTermDebtNoncurrent contextRef="c-5" decimals="-6" id="f-94" unitRef="usd">3325000000</us-gaap:LongTermDebtNoncurrent>
+<us-gaap:LongTermDebt contextRef="c-195" decimals="-6" id="f-1088" unitRef="usd">985000000</us-gaap:LongTermDebt>
+<us-gaap:LongTermDebtNoncurrent contextRef="c-196" decimals="-6" id="f-1089" unitRef="usd">978000000</us-gaap:LongTermDebtNoncurrent>
+<us-gaap:LongTermDebt contextRef="c-197" decimals="-6" id="f-1090" unitRef="usd">1100000000</us-gaap:LongTermDebt>
+<us-gaap:LongTermDebtNoncurrent contextRef="c-198" decimals="-6" id="f-1091" unitRef="usd">1089000000</us-gaap:LongTermDebtNoncurrent>
+<us-gaap:DebtInstrumentInterestRateStatedPercentage
+      contextRef="c-199"
+      decimals="INF"
+      id="f-1092"
+      unitRef="number">0.0625</us-gaap:DebtInstrumentInterestRateStatedPercentage>
+<us-gaap:LongTermDebt contextRef="c-199" decimals="-6" id="f-1093" unitRef="usd">830000000</us-gaap:LongTermDebt>
+<us-gaap:LongTermDebtNoncurrent contextRef="c-200" decimals="-6" id="f-1094" unitRef="usd">825000000</us-gaap:LongTermDebtNoncurrent>
+<us-gaap:LongTermDebt contextRef="c-201" decimals="-6" id="f-1095" unitRef="usd">830000000</us-gaap:LongTermDebt>
+<us-gaap:LongTermDebtNoncurrent contextRef="c-202" decimals="-6" id="f-1096" unitRef="usd">823000000</us-gaap:LongTermDebtNoncurrent>
+<us-gaap:DebtInstrumentInterestRateStatedPercentage
+      contextRef="c-203"
+      decimals="INF"
+      id="f-1097"
+      unitRef="number">0.07125</us-gaap:DebtInstrumentInterestRateStatedPercentage>
+<us-gaap:LongTermDebt contextRef="c-203" decimals="-6" id="f-1098" unitRef="usd">450000000</us-gaap:LongTermDebt>
+<us-gaap:LongTermDebtNoncurrent contextRef="c-204" decimals="-6" id="f-1099" unitRef="usd">446000000</us-gaap:LongTermDebtNoncurrent>
+<us-gaap:LongTermDebt contextRef="c-205" decimals="-6" id="f-1100" unitRef="usd">450000000</us-gaap:LongTermDebt>
+<us-gaap:LongTermDebtNoncurrent contextRef="c-206" decimals="-6" id="f-1101" unitRef="usd">445000000</us-gaap:LongTermDebtNoncurrent>
+<us-gaap:DebtInstrumentInterestRateStatedPercentage
+      contextRef="c-207"
+      decimals="INF"
+      id="f-1102"
+      unitRef="number">0.07125</us-gaap:DebtInstrumentInterestRateStatedPercentage>
+<us-gaap:LongTermDebt contextRef="c-207" decimals="-6" id="f-1103" unitRef="usd">585000000</us-gaap:LongTermDebt>
+<us-gaap:LongTermDebtNoncurrent contextRef="c-208" decimals="-6" id="f-1104" unitRef="usd">577000000</us-gaap:LongTermDebtNoncurrent>
+<us-gaap:LongTermDebt contextRef="c-209" decimals="-6" id="f-1105" unitRef="usd">585000000</us-gaap:LongTermDebt>
+<us-gaap:LongTermDebtNoncurrent contextRef="c-210" decimals="-6" id="f-1106" unitRef="usd">576000000</us-gaap:LongTermDebtNoncurrent>
+<us-gaap:DebtInstrumentInterestRateStatedPercentage
+      contextRef="c-211"
+      decimals="INF"
+      id="f-1107"
+      unitRef="number">0.0670</us-gaap:DebtInstrumentInterestRateStatedPercentage>
+<us-gaap:LongTermDebt contextRef="c-211" decimals="-6" id="f-1108" unitRef="usd">300000000</us-gaap:LongTermDebt>
+<us-gaap:LongTermDebtNoncurrent contextRef="c-212" decimals="-6" id="f-1109" unitRef="usd">230000000</us-gaap:LongTermDebtNoncurrent>
+<us-gaap:LongTermDebt contextRef="c-213" decimals="-6" id="f-1110" unitRef="usd">300000000</us-gaap:LongTermDebt>
+<us-gaap:LongTermDebtNoncurrent contextRef="c-214" decimals="-6" id="f-1111" unitRef="usd">225000000</us-gaap:LongTermDebtNoncurrent>
+<us-gaap:LongTermDebtNoncurrent contextRef="c-69" decimals="-6" id="f-1125" unitRef="usd">3253000000</us-gaap:LongTermDebtNoncurrent>
+<us-gaap:LongTermDebtNoncurrent contextRef="c-71" decimals="-6" id="f-1127" unitRef="usd">3325000000</us-gaap:LongTermDebtNoncurrent>
+<us-gaap:LineOfCreditFacilityInterestRateDuringPeriod
+      contextRef="c-222"
+      decimals="4"
+      id="f-1145"
+      unitRef="number">0.0025</us-gaap:LineOfCreditFacilityInterestRateDuringPeriod>
+<us-gaap:LineOfCreditFacilityInterestRateDuringPeriod
+      contextRef="c-223"
+      decimals="4"
+      id="f-1146"
+      unitRef="number">0.0100</us-gaap:LineOfCreditFacilityInterestRateDuringPeriod>
+<us-gaap:LineOfCreditFacilityInterestRateDuringPeriod
+      contextRef="c-224"
+      decimals="4"
+      id="f-1147"
+      unitRef="number">0.0125</us-gaap:LineOfCreditFacilityInterestRateDuringPeriod>
+<us-gaap:LineOfCreditFacilityInterestRateDuringPeriod
+      contextRef="c-225"
+      decimals="4"
+      id="f-1148"
+      unitRef="number">0.0125</us-gaap:LineOfCreditFacilityInterestRateDuringPeriod>
+<us-gaap:LineOfCreditFacilityInterestRateDuringPeriod
+      contextRef="c-226"
+      decimals="4"
+      id="f-1149"
+      unitRef="number">0.0200</us-gaap:LineOfCreditFacilityInterestRateDuringPeriod>
+<us-gaap:LineOfCreditFacilityInterestRateDuringPeriod
+      contextRef="c-227"
+      decimals="4"
+      id="f-1150"
+      unitRef="number">0.0200</us-gaap:LineOfCreditFacilityInterestRateDuringPeriod>
+<us-gaap:DebtInstrumentBasisSpreadOnVariableRate1
+      contextRef="c-237"
+      decimals="INF"
+      id="f-1161"
+      unitRef="number">0.0075</us-gaap:DebtInstrumentBasisSpreadOnVariableRate1>
+<us-gaap:DebtInstrumentBasisSpreadOnVariableRate1
+      contextRef="c-238"
+      decimals="INF"
+      id="f-1162"
+      unitRef="number">0.0075</us-gaap:DebtInstrumentBasisSpreadOnVariableRate1>
+<us-gaap:DebtInstrumentBasisSpreadOnVariableRate1
+      contextRef="c-239"
+      decimals="INF"
+      id="f-1163"
+      unitRef="number">0.0175</us-gaap:DebtInstrumentBasisSpreadOnVariableRate1>
+<us-gaap:DebtInstrumentBasisSpreadOnVariableRate1
+      contextRef="c-240"
+      decimals="INF"
+      id="f-1164"
+      unitRef="number">0.0175</us-gaap:DebtInstrumentBasisSpreadOnVariableRate1>
+<us-gaap:DebtInstrumentFaceAmount contextRef="c-245" decimals="INF" id="f-1169" unitRef="usd">585000000</us-gaap:DebtInstrumentFaceAmount>
+<us-gaap:DebtInstrumentInterestRateStatedPercentage
+      contextRef="c-245"
+      decimals="INF"
+      id="f-1170"
+      unitRef="number">0.07125</us-gaap:DebtInstrumentInterestRateStatedPercentage>
+<us-gaap:DebtInstrumentFaceAmount contextRef="c-246" decimals="INF" id="f-1171" unitRef="usd">830000000</us-gaap:DebtInstrumentFaceAmount>
+<us-gaap:DebtInstrumentFaceAmount contextRef="c-247" decimals="INF" id="f-1172" unitRef="usd">450000000</us-gaap:DebtInstrumentFaceAmount>
+<us-gaap:DebtInstrumentInterestRateStatedPercentage
+      contextRef="c-246"
+      decimals="INF"
+      id="f-1173"
+      unitRef="number">0.0625</us-gaap:DebtInstrumentInterestRateStatedPercentage>
+<us-gaap:DebtInstrumentInterestRateStatedPercentage
+      contextRef="c-247"
+      decimals="INF"
+      id="f-1174"
+      unitRef="number">0.07125</us-gaap:DebtInstrumentInterestRateStatedPercentage>
+<us-gaap:DebtInstrumentInterestRateStatedPercentage
+      contextRef="c-248"
+      decimals="INF"
+      id="f-1175"
+      unitRef="number">0.0670</us-gaap:DebtInstrumentInterestRateStatedPercentage>
+</xbrl>
