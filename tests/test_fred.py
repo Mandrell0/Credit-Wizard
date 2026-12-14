@@ -69,3 +69,17 @@ def test_oil_and_gas_has_prices_and_the_2015_16_downturn():
     assert [s for s, _ in fred.PRICES["Oil and gas"]] == ["DCOILWTICO", "DHHNGSP"]
     assert fred.downturn_years("Oil and gas") == (2009, 2015, 2016, 2020)
     assert fred.downturn_years("Transportation") == (2009, 2020)
+
+
+def test_a_notch_spread_sits_between_its_two_letter_indices():
+    days = {"2026-12-09": 0, "2026-12-10": 0}
+    by = {g: fred.Series(sid, obs={d: v for d in days}) for (g, sid), v in
+          zip(((g, fred.OAS[g]) for g in ("BBB", "BB", "B", "CCC")), (1.21, 2.27, 4.17, 13.81))}
+    bb_plus = fred.notch_spread("BB+", by)
+    assert bb_plus.between == ("BBB", "BB") and round(bb_plus.weight, 2) == 0.67
+    assert round(bb_plus.series.latest()[1] * 100) == 184           # 1.21^(1/3) x 2.27^(2/3)
+    assert "one notch from the BB index" in bb_plus.how
+    assert fred.notch_spread("BB", by).series is by["BB"]           # the middle notch is its index
+    assert round(fred.notch_spread("BB-", by).series.latest()[1] * 100) == 278
+    assert fred.notch_spread("CCC+", by).series is by["CCC"] and fred.notch_spread("BBB+", by).series is by["BBB"]
+    assert fred.notch_spread("A", by) is None

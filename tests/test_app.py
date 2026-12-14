@@ -1085,10 +1085,15 @@ def test_fred_adds_the_rating_index_spread_and_todays_sofr():
     at = run_app()
     assert not at.exception, at.exception
     text = " ".join(str(m.value) for m in at.markdown)
-    assert "**The market's spread for BB bonds (S&P rates XPO, Inc. BB+)**" in text
+    assert "**The market's spread for BB+ bonds (S&P rates XPO, Inc. BB+)**" in text
     caps = " ".join(str(c.value) for c in at.caption)
     assert "SOFR today:" in caps and "in your model for 2026P" in caps
-    assert "fred.stlouisfed.org/series/BAMLH0A1HYBB" in caps
+    assert "fred.stlouisfed.org/series/BAMLH0A1HYBB" in caps and "BAMLC0A4CBBB" in caps    # both indices cited
+    assert "the BB+ spread of 184bp today" in caps                       # the notch estimate between BBB and BB
+    assert "67% of the way from the BBB index to the BB index" in text
+    at.number_input(key="px_notch_oas").set_value(175).run()             # Bloomberg's real BB+ spread replaces it
+    assert not at.exception, at.exception
+    assert "the BB+ spread of 175bp today" in " ".join(str(c.value) for c in at.caption)
 
 
 def test_fred_checks_the_builds_against_industry_demand_and_wages():

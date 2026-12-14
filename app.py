@@ -4154,55 +4154,93 @@ def saved_rating() -> str:
 
 
 def show_spread_benchmark(terms) -> None:
-    """Our bond's spread next to the ICE BofA index spread for its rating, and where that index sits in its range."""
+    """Our bond's spread next to the market spread for its exact S&P rating (notch): estimated from the two ICE BofA
+    letter indices around it, or typed in from Bloomberg; with the letter index and where it sits in its range."""
     rating = saved_rating()
     grade = rates_engine.grade_of(rating)
+    got = fred_series(tuple(fred.OAS[g] for g in ("BBB", "BB", "B", "CCC", "HY")), dt.date.today().isoformat())
+    by = {g: got.get(sid) for g, sid in fred.OAS.items()}
     band = grade if grade in fred.OAS else "HY"
-    got = fred_series((fred.OAS[band],), dt.date.today().isoformat())
-    s = got.get(fred.OAS[band])
+    s = by.get(band)
     if not s or not s.latest():
         note("The market spread for the bond's rating could not be fetched from FRED and there is no saved copy.",
              small=True)
         return
-    day, v = s.latest()
+    notch = fred.notch_spread(rating, by) if grade else None
+    if notch is not None and notch.series.latest() is None:
+        notch = None
+    who = (f"{rating} bonds (S&P rates {terms.company} {rating})" if notch else f"{band} bonds (S&P rates "
+           f"{terms.company} {rating})" if grade else "all high-yield bonds (no S&P rating entered in Recovery above)")
+    st.markdown(f"**The market's spread for {who}**")
+    typed = None
+    if notch is not None and len(notch.between) == 2:
+        a, b = st.columns([1, 2.2], vertical_alignment="center")
+        typed = a.number_input(f"Bloomberg spread for {rating} bonds (bp), optional", value=None, format="%.0f",
+                               key="px_notch_oas", placeholder="e.g. 180",
+                               help=f"The option-adjusted spread of a {rating} index or rating breakdown on "
+                                    "Bloomberg. When filled in, it replaces the estimate below.")
+        b.markdown(f"<div class='note small'>{esc(notch.how)} Have Bloomberg? Type the real {esc(rating)} spread "
+                   "and it replaces the estimate.</div>", unsafe_allow_html=True)
+    main = notch.series if notch else s
+    day, v = main.latest()
     since = dt.date.fromisoformat(day) - dt.timedelta(days=round(365.25 * fred.SPREAD_YEARS))
-    xs = s.since(since)
+    xs = main.since(since)
     lo, med, hi = min(xs), statistics.median(xs), max(xs)
-    pctl = s.percentile(v, since)
+    pctl = main.percentile(v, since)
     level = ("tight: lower than most of the period" if pctl < 33 else
              "wide: higher than most of the period" if pctl > 67 else "about average for the period")
-    who = (f"{band} bonds (S&P rates {terms.company} {rating})" if grade else
-           "all high-yield bonds (no S&P rating entered in Recovery above)")
-    st.markdown(f"**The market's spread for {who}**")
+    estimated = notch is not None and len(notch.between) == 2
+    name = rating if notch else band
+    today_bp = typed if typed is not None else v * 100
     ours = ss.get("px_oas")
-    items = [card(f"{band} index spread today", fred_bp(v), day, "plain",
-                  f"The extra yield over Treasuries the average {band} bond pays (option-adjusted). {s.source()}"),
-             card(f"Last {fred.SPREAD_YEARS} years", f"{fred_bp(lo)} to {fred_bp(hi)}", f"median {fred_bp(med)}",
-                  "plain", f"FRED publishes the last {fred.SPREAD_YEARS} years of ICE BofA data."),
-             card("Today in that range", f"{pctl:.0f}th percentile", level, "plain",
-                  f"{pctl:.0f}% of the trading days in the last {fred.SPREAD_YEARS} years had a lower spread.")]
+    items = []
+    if typed is not None:
+        items.append(card(f"{rating} spread today", f"{typed:,.0f}bp", "from Bloomberg (typed in)", "plain",
+                          f"Our estimate from the ICE BofA indices is {fred_bp(v)}."))
+    else:
+        items.append(card(f"{name} spread today", fred_bp(v), day + (" · estimate" if estimated else ""), "plain",
+                          (notch.how + " " if estimated else "") + "The extra yield over Treasuries the average "
+                          f"{name} bond pays (option-adjusted). Source: {s.source()}"))
+    if estimated:
+        for g in notch.between:                     # on the estimate's day (the latest day both indices have)
+            x = by[g].on_or_before(dt.date.fromisoformat(day))
+            items.append(card(f"{g} index today", fred_bp(x[1]), x[0], "plain", by[g].source()))
+    items += [card(f"Last {fred.SPREAD_YEARS} years" + (" (estimate)" if estimated else ""),
+                   f"{fred_bp(lo)} to {fred_bp(hi)}", f"median {fred_bp(med)}", "plain",
+                   f"FRED publishes the last {fred.SPREAD_YEARS} years of ICE BofA data."),
+              card("Today in that range", f"{pctl:.0f}th percentile", level, "plain",
+                   f"{pctl:.0f}% of the trading days in the last {fred.SPREAD_YEARS} years had a lower spread.")]
     if ours is not None:
-        gap = ours - v * 100
-        items.append(card("Our bond vs. the index", f"{gap:+,.0f}bp",
+        gap = ours - today_bp
+        items.append(card(f"Our bond vs. {name}", f"{gap:+,.0f}bp",
                           "wider: pays more than its rating peers" if gap > 0 else
                           "tighter: pays less than its rating peers" if gap < 0 else "the same as its rating peers",
-                          "main", f"Our OAS {ours:,.0f}bp − index {fred_bp(v)}. Wider is cheaper, unless the extra "
-                                  "spread is paying for real extra risk."))
+                          "main", f"Our OAS {ours:,.0f}bp − {name} spread {today_bp:,.0f}bp. Wider is cheaper, "
+                                  "unless the extra spread is paying for real extra risk."))
     cards(*items)
-    df = pd.DataFrame([{"Date": k, "Spread (bp)": round(x * 100)} for k, x in sorted(s.obs.items())
-                       if k >= since.isoformat()])
-    line = alt.Chart(df).mark_line(color="#861F41", strokeWidth=1.5).encode(
+    rows = [{"Date": k, "Spread (bp)": round(x * 100), "Series": f"{name} (estimate)" if estimated else name}
+            for k, x in sorted(main.obs.items()) if k >= since.isoformat()]
+    if estimated:
+        rows += [{"Date": k, "Spread (bp)": round(x * 100), "Series": f"{g} index"} for g in notch.between
+                 for k, x in sorted(by[g].obs.items()) if k >= since.isoformat()]
+    df = pd.DataFrame(rows)
+    order = [r["Series"] for r in rows[:1]] + ([f"{g} index" for g in notch.between] if estimated else [])
+    line = alt.Chart(df).mark_line(strokeWidth=1.5).encode(
         x=alt.X("Date:T", title=None), y=alt.Y("Spread (bp):Q", scale=alt.Scale(zero=False)),
-        tooltip=["Date:T", "Spread (bp):Q"])
+        color=alt.Color("Series:N", sort=order, scale=alt.Scale(domain=order,
+                        range=["#861F41", "#B9A9B0", "#D9CFC4"][:len(order)]), legend=alt.Legend(orient="top",
+                        title=None)),
+        tooltip=["Series:N", "Date:T", "Spread (bp):Q"])
     layers = [line]
     if ours is not None:
         layers.append(alt.Chart(pd.DataFrame([{"y": ours, "Label": f"Our bond {ours:,.0f}bp"}])).mark_rule(
             color="#F2C230", strokeWidth=2, strokeDash=[6, 3]).encode(y="y:Q", tooltip=["Label:N"]))
-    st.altair_chart(alt.layer(*layers).properties(height=200, title=f"ICE BofA {band} index spread (OAS)"),
-                    width="stretch")
-    st.caption(md(f"A starting point for the fair spread: the {band} index's {fred_bp(v)} today, adjusted for how "
-                  f"our bond differs from the average {band} bond (covenants, recovery, size, maturity). "
-                  f"Source: {s.source()}"))
+    title = (f"{rating} spread (estimate) between the ICE BofA {notch.between[0]} and {notch.between[1]} indices"
+             if estimated else f"ICE BofA {band} index spread (OAS)")
+    st.altair_chart(alt.layer(*layers).properties(height=200, title=title), width="stretch")
+    st.caption(md(f"A starting point for the fair spread: the {name} spread of {today_bp:,.0f}bp today, adjusted for "
+                  f"how our bond differs from the average {name} bond (covenants, recovery, size, maturity). Source: "
+                  + "; ".join(by[g].source() for g in (notch.between if estimated else (band,)))))
 
 
 def price_button(cik: str, mv) -> None:
@@ -5537,14 +5575,10 @@ def show_default_history(terms, sp, result=None) -> None:
                 cls=("total slim" if mine else "slim")))
         table([f"{y}-year" for y in dh.HORIZONS], rows, first="Rating", slide=False)
         st.caption(md(
-            "Of the US companies holding each S&P rating at the start of a year, the share that defaulted within "
-            "1, 3, 5 and 10 years: averages over every year from 1981 to 2024 (issuer-weighted cumulative rates). "
-            "It counts companies, not single bonds, and follows them even if their rating changed later. Source: "
-            "S&P Global Ratings, *2024 Annual U.S. Corporate Default and Rating Transition Study*, " +
-            ("table 12 (by letter grade; a grade such as BB averages its three notches)." if by_grade else
-             "table 13 (by notch; S&P does not split AAA or CCC/C).") +
-            (f" Your bond's issuer rating: {rating}." if grade else
-             " No S&P issuer rating is on file for this company, so no row is marked.")))
+            "Company defaults from 1981 to 2024: the share of US companies with each rating that defaulted within "
+            "1, 3, 5 and 10 years. Source: S&P Global Ratings, *2024 Annual U.S. Corporate Default and Rating "
+            "Transition Study*, " + ("table 12." if by_grade else "table 13.") +
+            ("" if grade else " No S&P rating is on file for this company, so no row is highlighted.")))
     mine = [d for d in defaults if d.industry == industry]
     with right:
         if not mine:

@@ -194,3 +194,63 @@ def downturn_falls(s: Series, industry: Optional[str] = None) -> dict:
     """How far the series' yearly average changed in each downturn year (negative = fell)."""
     g = s.growth()
     return {y: g[y] for y in downturn_years(industry) if y in g}
+
+
+# ------------------------------------------------------------------------------- spread for a single rating notch
+# FRED only has the ICE BofA spreads by letter grade. Each letter index is about the middle notch of its three
+# (BB = BB+, BB, BB-), so a notch's spread is estimated between the two neighbouring letter indices, the same
+# proportion wider per notch (geometric: spreads widen by a ratio, not by a fixed number of bp, down the scale).
+NOTCHES = ["BBB+", "BBB", "BBB-", "BB+", "BB", "BB-", "B+", "B", "B-", "CCC+"]
+CENTRE = {"BBB": 1, "BB": 4, "B": 7, "CCC": 10}          # positions in NOTCHES (CCC as if one past CCC+)
+
+
+@dataclass
+class NotchSpread:
+    rating: str
+    series: Series                 # the estimate every day both indices have a value (percent, as FRED gives)
+    between: tuple                 # the letter indices used, e.g. ("BBB", "BB"); one only when it is the index
+    weight: float                  # share of the way from between[0] to between[1]
+    how: str                       # plain words, shown under the number
+
+
+def notch_key(rating: str) -> Optional[str]:
+    r = (rating or "").upper().replace(" ", "")
+    if r in NOTCHES:
+        return r
+    if r.startswith("C"):
+        return "CCC"
+    return None
+
+
+def notch_spread(rating: str, series: dict) -> Optional[NotchSpread]:
+    """The rating's spread estimated from the letter indices in `series` ({band: Series}); None when it can't be.
+    Middle notches (BBB, BB, B) are their index; BBB+ and higher use the BBB index (there is no A index here);
+    CCC+ and lower use the CCC index (ICE and S&P don't split CCC meaningfully)."""
+    key = notch_key(rating)
+    if key is None:
+        return None
+    if key == "CCC" or key == "CCC+":
+        lo = hi = "CCC"
+    elif key == "BBB+":
+        lo = hi = "BBB"
+    else:
+        pos = NOTCHES.index(key)
+        lo = max((g for g, c in CENTRE.items() if c <= pos), key=CENTRE.get)
+        hi = min((g for g, c in CENTRE.items() if c >= pos), key=CENTRE.get)
+    a, b = series.get(lo), series.get(hi)
+    if not a or not a.obs or not b or not b.obs:
+        return None
+    if lo == hi:
+        why = ("its own letter index" if key in CENTRE else
+               "the BBB index (there is no A index to estimate from)" if lo == "BBB" else
+               "the CCC index (CCC ratings aren't split by notch)")
+        return NotchSpread(rating, a, (lo,), 0.0, f"{rating} uses {why}.")
+    w = (NOTCHES.index(key) - CENTRE[lo]) / (CENTRE[hi] - CENTRE[lo])
+    obs = {d: a.obs[d] ** (1 - w) * b.obs[d] ** w for d in a.obs if d in b.obs and a.obs[d] > 0 and b.obs[d] > 0}
+    est = Series(f"{rating} estimate", f"{rating} spread estimated from the ICE BofA {lo} and {hi} indices",
+                 "Percent", a.frequency, obs, a.fetched)
+    near = hi if w > 0.5 else lo
+    how = (f"Estimated: {rating} is {'one notch' if min(w, 1 - w) < 0.5 else 'two notches'} from the {near} "
+           f"index, so it sits {w:.0%} of the way from the {lo} index to the {hi} index (each notch the same "
+           f"proportion wider). FRED only publishes the indices by letter grade.")
+    return NotchSpread(rating, est, (lo, hi), w, how)
