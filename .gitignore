@@ -15,3 +15,6 @@ bond_choices.json
 
 # personal, not part of the app
 Project Plan*.pdf
+
+# licensed data downloaded from WRDS / SDC: never uploaded
+wrds_samples/

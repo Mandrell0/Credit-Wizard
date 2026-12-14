@@ -7,6 +7,7 @@ read the HTML text of each table.
 import os
 import re
 import tempfile
+from pathlib import Path
 
 import pytest
 
@@ -1119,3 +1120,20 @@ def test_oil_and_gas_demand_check_adds_oil_and_gas_prices():
     assert "2015" in rev and "together moved revenue by about -44%" in rev
     caps = " ".join(str(c.value) for c in at.tabs[2].caption)
     assert "Revenue follows prices more than volumes" in caps and "DCOILWTICO" in caps
+
+
+def test_ibes_markit_and_sdc_files_add_their_sections():
+    data = Path(__file__).parent / "data"
+    at = AppTest.from_file(APP, default_timeout=90)
+    at.session_state["function"] = "Interpret the results for the bond"
+    at.session_state["use_samples"] = True
+    for key, f in (("ibes_file", "ibes_sample.csv"), ("markit_file", "markit_sample.csv"),
+                   ("sdc_file", "sdc_sample.csv")):
+        at.session_state[key + "_given"] = ((data / f).read_bytes(), f)
+    at.run()
+    assert not at.exception, at.exception
+    text = " ".join(str(m.value) for m in at.markdown)
+    assert "Revenue: consensus (median)" in text and "8,900mm" in text and "Revenue: your base case" in text
+    assert "5-year CDS spread" in text and "185bp" in text and "3.08% a year" in text
+    assert "Median new-issue yield" in text and "6.25%" in text and "the 3 rated BB" in text
+    assert "Trucker One Inc" in text

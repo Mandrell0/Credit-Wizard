@@ -96,6 +96,9 @@ from engine import cost_build as cbuild
 from engine import build_excel
 from engine import rates as rates_engine
 from engine import fred
+from engine import eia
+from engine import market
+from engine import wrds_files as wf
 from engine import refinancing as refi_engine
 from engine import assumptions as assume
 from engine import maturities
@@ -1616,6 +1619,43 @@ def _growth(d: dict) -> dict:
     return {y: d[y] / d[y - 1] - 1 for y in d if y - 1 in d and d[y - 1] and d[y] is not None}
 
 
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def eia_series(day: str) -> tuple:
+    return eia.load(today=dt.date.fromisoformat(day))
+
+
+def eia_outlook(a) -> None:
+    """EIA's forecasts for oil and gas prices and US production, next to the build's revenue growth."""
+    o, msg = eia_series(dt.date.today().isoformat())
+    st.markdown("**EIA's forecast (Short-Term Energy Outlook)**")
+    if o is None:
+        note(msg, small=True)
+        return
+    today = dt.date.today()
+    years = [today.year - 1] + o.forecast_years(today)
+    short = {"dollars per barrel": "$ a barrel", "dollars per million Btu": "$ per million BTU",
+             "million barrels per day": "million barrels a day", "billion cubic feet per day": "bn cubic feet a day"}
+    head = "| | " + " | ".join(f"{y}{'' if y < today.year else 'E'}" for y in years) + " |"
+    lines = [head, "|---|" + "---:|" * len(years)]
+    for sid, name in eia.SERIES.items():
+        v = o.values.get(sid, {})
+        unit = short.get(o.units.get(sid, ""), o.units.get(sid, ""))
+        lines.append(f"| {name} ({unit}) | " + " | ".join(f"{v[y]:,.2f}" if y in v else "n.a." for y in years)
+                     + " |")
+    st.markdown("\n".join(lines))
+    rev = _growth(a.total)
+    wti = o.values.get("WTIPUUS", {})
+    nxt = [y for y in o.forecast_years(today) if y > today.year]
+    if nxt and wti.get(nxt[0]) and wti.get(nxt[0] - 1):
+        y = nxt[0]
+        g = wti[y] / wti[y - 1] - 1
+        st.markdown(md(f"EIA expects the oil price to change by **{g * 100:+.1f}%** in {y}"
+                       + (f"; the build's revenue growth for {y}E is **{rev[y] * 100:+.1f}%**." if y in rev else ".")
+                       + " Compare the model's price deck with EIA's prices."))
+    st.caption(md((msg + " " if msg else "") + "This year's figure is partly actual, partly forecast. Source: "
+                  + o.source()))
+
+
 def industry_demand(company: str, a, down) -> None:
     """The industry's demand on FRED next to the revenue build: growth year by year, and how far it fell in 2009
     and 2020 against the downside case's weakest year."""
@@ -1658,6 +1698,8 @@ def industry_demand(company: str, a, down) -> None:
                       "assumptions against these. " + ", ".join(
                           f"{y}: {g * 100:+.0f}%" for y, g in fred.downturn_falls(ps, industry).items())
                       + " in past downturns (yearly average)."))
+    if industry == "Oil and gas":
+        eia_outlook(a)
     falls = fred.downturn_falls(s, industry)
     dg = {y: g for y, g in _growth(down.total).items() if y in down.projected}
     worst = min(dg.items(), key=lambda kv: kv[1]) if dg else None
@@ -3764,6 +3806,215 @@ def show_spread_benchmark(terms) -> None:
     st.caption(md(f"A starting point for the fair spread: the {band} index's {fred_bp(v)} today, adjusted for how "
                   f"our bond differs from the average {band} bond (covenants, recovery, size, maturity). "
                   f"Source: {s.source()}"))
+
+
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def market_value(cik: str, day: str) -> tuple:
+    return market.load(cik, today=dt.date.fromisoformat(day))
+
+
+def show_equity_cushion(terms, cap, models) -> None:
+    section("Equity cushion (market value)", [],
+            intro="How much the stock market says the company's shares are worth, sitting below all the debt. "
+                  "The bigger that cushion, the further the business's value could fall before lenders lose "
+                  "money. Loan-to-value = debt ÷ (debt + market value of the shares).")
+    found = dh.lookup_sic(terms.company)
+    mv, msg = market_value(found["cik"] if found else "", dt.date.today().isoformat())
+    if mv is None:
+        note(msg, small=True)
+        return
+    debt = cap.total_debt / 1000.0                     # the debt table is in $ thousands
+    ltv = market.loan_to_value(debt, mv)
+    level = ("a large cushion" if ltv < 0.4 else "a moderate cushion" if ltv <= 0.6 else "a thin cushion")
+    cards(card("Share price", f"${mv.price:,.2f}", f"{mv.ticker}, {mv.price_date}", "plain", mv.source()),
+          card("Shares outstanding", f"{mv.shares / 1e6:,.1f}mm", f"{mv.shares_form} cover, {mv.shares_date}",
+               "plain", "From the cover page of the company's latest 10-K or 10-Q on SEC EDGAR."),
+          card("Market value of equity", f"${mv.value_mm:,.0f}mm", "price × shares", "plain"),
+          card("Loan-to-value", f"{ltv * 100:.0f}%", level, "main",
+               f"Debt ${debt:,.0f}mm (the debt table) ÷ (debt + ${mv.value_mm:,.0f}mm of equity). A rough guide "
+               "used by many high-yield investors: under 40% a large cushion, 40-60% moderate, over 60% thin."))
+    m = models[0] if models else None
+    px, day = (m.scalars.get("share_price"), m.scalars.get("share_price_date")) if m else (None, None)
+    if px:
+        gap = mv.price / px - 1
+        note(f"Your model's share price: ${px:,.2f}" + (f" (as of {day})" if day else "") +
+             f"; today's is ${mv.price:,.2f} ({gap * 100:+.0f}%). The original Z-score's market-value piece uses "
+             "the model's price" + (", so consider updating it." if abs(gap) >= 0.05 else ", which is up to date."),
+             small=True)
+    if msg:
+        note(msg, small=True)
+    st.caption("The stock market's value moves every day and can fall fast in a downturn, exactly when lenders need "
+               "the cushion. Use it next to the recovery analysis, not instead of it.")
+
+
+WRDS_TYPES = ["csv", "xlsx", "xls"]
+
+
+def wrds_upload(key: str, label: str, how: str):
+    """An upload box with where-to-get-it directions; the parsed file, or None (with the reason shown)."""
+    up = st.file_uploader(label, type=WRDS_TYPES, key=key, help=how)
+    st.caption(md(how))
+    data, name = (up.getvalue(), up.name) if up is not None else (ss.get(key + "_given") or (None, None))
+    if data is None:                                    # *_given: a (bytes, name) pair set by the tests
+        return None
+    try:
+        return wf.read_table(data, name), name
+    except wf.FileProblem as e:
+        st.warning(md(f"{name}: {e}"))
+        return None
+
+
+IBES_HOW = ("**Where:** WRDS → IBES → IBES Academic → Summary History → Summary Statistics (Non-EPS, "
+            "statsum_xepsus). Company: the ticker. Measures: **SAL** (revenue), **EBT** (EBITDA), **EBI** (EBIT). "
+            "Fiscal period: annual. Output: .csv or Excel. All amounts are in $ millions.")
+
+
+def show_consensus(models) -> None:
+    section("Analysts' forecasts (IBES)", [],
+            intro="What Wall Street's analysts expect for revenue and EBITDA, next to your base case. A model well "
+                  "above the consensus needs a reason; one well below it may be too cautious.")
+    got = wrds_upload("ibes_file", "Upload the IBES consensus file", IBES_HOW)
+    if got is None:
+        return
+    df, name = got
+    try:
+        f = wf.read_ibes(df)
+    except wf.FileProblem as e:
+        st.warning(md(f"{name}: {e}"))
+        return
+    m = models[0] if models else None
+    proj = [pp for pp in m.projected] if m else []
+    years = sorted({y for v in f.values.values() for y in v})
+    rows = []
+    for measure, keys_ in (("Revenue", ("revenue",)), ("EBITDA", ("adj_ebitda", "ebitda")), ("EBIT", ())):
+        cons = f.values.get(measure)
+        if not cons:
+            continue
+        key = next((k for k in keys_ if m and m.lines.get(k)), None)
+        ours = {pp.year: m.value(key, pp.key) / 1000.0 for pp in proj if key and m.value(key, pp.key) is not None}
+        n = max((c.analysts or 0) for c in cons.values())
+        rows.append(R(f"{measure}: consensus (median)", [C(f"${cons[y].median:,.0f}mm" if y in cons else "n.a.",
+                                                            hover=(f"{cons[y].analysts or '?'} analysts, as of "
+                                                                   f"{cons[y].as_of}; range ${cons[y].low or 0:,.0f}"
+                                                                   f"-{cons[y].high or 0:,.0f}mm") if y in cons
+                                                            else "") for y in years],
+                      hover=f"Up to {n} analysts."))
+        if ours:
+            label = {"adj_ebitda": "Adjusted EBITDA", "ebitda": "EBITDA", "revenue": "Revenue"}[key]
+            rows.append(R(f"{measure}: your base case ({label})",
+                          [C(f"${ours[y]:,.0f}mm" if y in ours else "n.a.") for y in years]))
+            rows.append(R("Difference", [C("n.a." if y not in ours or y not in cons or not cons[y].median else
+                                           f"{(ours[y] / cons[y].median - 1) * 100:+.1f}%",
+                                           flags.RED if y in ours and y in cons and cons[y].median and
+                                           abs(ours[y] / cons[y].median - 1) > 0.10 else "") for y in years],
+                          cls="total"))
+    if not rows:
+        st.warning("The file has no revenue or EBITDA forecasts for these years.")
+        return
+    table([str(y) for y in years], rows, first="Fiscal year")
+    big = [r for r in rows if r["label"] == "Difference" and any(c.get("color") for c in r["cells"])]
+    note(("Red: more than 10% away from the consensus. Check the assumptions behind those years." if big else
+          "Your base case is within 10% of the consensus in every year shown.") +
+         " IBES EBITDA follows each analyst's own definition, closer to reported than adjusted EBITDA.", small=True)
+    st.caption(f"Source: IBES Summary History via WRDS ({name}){', ' + f.company if f.company else ''}.")
+
+
+MARKIT_HOW = ("**Where:** WRDS → Markit → CDS → CDS Composites (daily). Company: its Markit ticker or RED code. "
+              "Columns: date, spread5y, recovery, tier, ccy, docclause. Dates: at least the last year. "
+              "Output: .csv or Excel.")
+
+
+def show_cds(terms) -> None:
+    section("Credit default swap spread (Markit)", [],
+            intro="A CDS is insurance against the company defaulting: its price (the spread) is the market's "
+                  "yearly charge for that risk. Spread ÷ (1 − recovery) gives the chance of default it prices in, "
+                  "the same way as the bond's market-implied default above.")
+    got = wrds_upload("markit_file", "Upload the Markit CDS file", MARKIT_HOW)
+    if got is None:
+        return
+    df, name = got
+    try:
+        f = wf.read_markit(df)
+    except wf.FileProblem as e:
+        st.warning(md(f"{name}: {e}"))
+        return
+    day, bp = f.latest()
+    rec = f.recovery if f.recovery is not None else 0.40
+    pd_cds = wf.cds_implied_default(bp, rec)
+    items = [card("5-year CDS spread", f"{bp:,.0f}bp", day, "plain",
+                  f"{f.entity} {f.tier} {f.currency} {f.clause}".strip()),
+             card("Recovery the CDS assumes", f"{rec * 100:.0f}%", "Markit" if f.recovery is not None else
+                  "standard 40% (none in the file)", "plain"),
+             card("Default chance it prices in", f"{pd_cds * 100:.2f}% a year", f"{bp:,.0f}bp ÷ (1 − {rec:.0%})",
+                  "main", "Yearly chance of default the CDS is paying for.")]
+    drsk = ss.get("drsk")
+    if drsk is not None:
+        items.append(card("Bloomberg DRSK", f"{drsk:.2f}%", "1 year", "plain",
+                          "Higher CDS-implied default than DRSK: the market charges more than the model expects, "
+                          "which supports a buy (as with the bond spread above)."))
+    oas = ss.get("px_oas")
+    if oas is not None:
+        items.append(card("Bond vs. CDS (basis)", f"{oas - bp:+,.0f}bp", f"our OAS {oas:,.0f}bp − CDS", "plain",
+                          "Positive: the bond pays more than the CDS charges, so the bond is cheap against the CDS "
+                          "(the maturities differ, so treat it as a rough guide)."))
+    cards(*items)
+    hist = pd.DataFrame([{"Date": k, "5-year CDS (bp)": round(v)} for k, v in sorted(f.spreads.items())])
+    if len(hist) > 1:
+        st.altair_chart(alt.Chart(hist).mark_line(color="#861F41", strokeWidth=1.5).encode(
+            x=alt.X("Date:T", title=None), y=alt.Y("5-year CDS (bp):Q", scale=alt.Scale(zero=False)),
+            tooltip=["Date:T", "5-year CDS (bp):Q"]).properties(height=200, title="5-year CDS spread"),
+            width="stretch")
+    st.caption(f"Source: Markit CDS Composites via WRDS ({name}).")
+
+
+SDC_HOW = ("**Where:** SDC Platinum → New Issues → US corporate bonds. Pick high-yield issues from the last 12 "
+           "months, ideally the same industry or rating. Columns: Issuer, Issue Date, Principal Amount, Coupon, "
+           "Maturity, Yield to Maturity, Spread to Benchmark, S&P Rating. Export to Excel.")
+
+
+def show_new_issues(terms, refi) -> None:
+    section("Comparable new bond issues (SDC Platinum)", [],
+            intro="What similar companies paid to borrow recently. A check on the fair spread above and on the rate "
+                  "the refinancing estimate assumes.")
+    got = wrds_upload("sdc_file", "Upload the SDC Platinum new issues file", SDC_HOW)
+    if got is None:
+        return
+    df, name = got
+    try:
+        issues, _ = wf.read_sdc(df)
+    except wf.FileProblem as e:
+        st.warning(md(f"{name}: {e}"))
+        return
+    band = rates_engine.grade_of(saved_rating())
+    same = [i for i in issues if band and wf.grade(i.rating) == band]
+    use = same if len(same) >= 3 else issues
+    which = (f"the {len(same)} rated {band} (our bond's band)" if use is same else
+             f"all {len(issues)} issues" + (f" (only {len(same)} rated {band})" if band else ""))
+    ylds = [i.yld for i in use if i.yld is not None]
+    sprs = [i.spread_bp for i in use if i.spread_bp is not None]
+    items = []
+    if ylds:
+        items.append(card("Median new-issue yield", f"{statistics.median(ylds):.2f}%", which, "plain",
+                          f"Range {min(ylds):.2f}% to {max(ylds):.2f}%."))
+    if refi is not None:
+        items.append(card("Refinancing rate used", f"{refi * 100:.2f}%", "Refinancing section", "plain",
+                          "The rate the app assumes the company pays to refinance."))
+    if sprs:
+        items.append(card("Median new-issue spread", f"{statistics.median(sprs):,.0f}bp", which, "plain",
+                          f"Range {min(sprs):,.0f} to {max(sprs):,.0f}bp."))
+    fair = ss.get("px_fair")
+    if fair is not None and sprs:
+        items.append(card("Your fair spread vs. them", f"{fair - statistics.median(sprs):+,.0f}bp",
+                          f"{fair:,.0f}bp − median", "main",
+                          "New issues usually pay a small premium over bonds already trading."))
+    cards(*items)
+    table(["Date", "Amount", "Coupon", "Maturity", "Yield", "Spread", "S&P"],
+          [R(i.issuer[:40], [C(i.date), C("n.a." if i.amount_mm is None else f"${i.amount_mm:,.0f}mm"),
+                             C("n.a." if i.coupon is None else f"{i.coupon:.3f}%"), C(i.maturity or "n.a."),
+                             C("n.a." if i.yld is None else f"{i.yld:.2f}%"),
+                             C("n.a." if i.spread_bp is None else f"{i.spread_bp:,.0f}bp"), C(i.rating or "n.a.")])
+           for i in use[:15]], first="Issuer")
+    st.caption(f"The {min(len(use), 15)} most recent of {which}. Source: SDC Platinum ({name}).")
 
 
 def show_pricing(terms) -> None:
@@ -5939,6 +6190,7 @@ with tab_home:
 with tab_cov:
     EXPORT["sheet"] = "EBITDA"
     run_section("EBITDA: issuer vs. yours", show_ebitda, result)
+    run_section("Analysts' forecasts (IBES)", show_consensus, models)
     run_section("Covenants, by category", show_covenants, result, terms, choice)
     flush_cards()
 
@@ -5950,10 +6202,13 @@ with tab_value:
     EXPORT["sheet"] = "Company-wide"
     run_section("Refinancing the next large maturity", show_refinancing, result)
     run_section("Altman Z-score", show_zscore, result, edited_recovery)
+    run_section("Equity cushion (market value)", show_equity_cushion, terms, cap, models)
     run_section("Recovery (S&P method)", show_recovery, result, edited_recovery, terms)
     run_section("The recovery assumptions", recovery_box)
     run_section("Expected loss and market-implied default", show_expected_loss, result, terms)
+    run_section("Credit default swap spread (Markit)", show_cds, terms)
     run_section("Fair price", show_pricing, terms)
+    run_section("Comparable new bond issues (SDC Platinum)", show_new_issues, terms, refi_rate)
     flush_cards()
 
 with tab_defaults:
