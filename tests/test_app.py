@@ -1068,3 +1068,18 @@ def test_debt_capacity_explains_each_line_and_shows_the_maturity_chart():
     assert text.count("Formula:") == 6 and "LTM:" in text                    # its formula, one year worked
     assert "Debt maturities and revolver" in html_                            # the maturity chart's heading
     assert any("Finance leases" in str(m.value) for m in at.markdown)         # undated debt listed under it
+
+
+def test_zscore_names_its_version_industry_rank_and_explains_each_piece():
+    at = run_app()
+    assert not at.exception, at.exception
+    text = " ".join(str(m.value) for m in at.markdown)
+    assert "Used for XPO, Inc.: Z\"-score (non-manufacturers)" in text and "industry code 4700" in text
+    assert "Industry: **Transportation**" in text and "US public companies with at least" in text
+    assert "500mm of assets" in text and "43%" in text                      # its rank among them
+    how = next(e for e in at.expander if e.label == "How the Z-score is worked out")
+    inner = " ".join(str(m.value) for m in how.markdown)
+    for x in ("X1", "X2", "X3", "X4"):
+        assert f"**{x}:" in inner
+    assert "X5" not in inner.split("Altman")[0] or "original Z only" not in inner   # Z" has no X5 line
+    assert "= **4.79**" in inner and "safe above 5.85, distress below 4.35" in inner

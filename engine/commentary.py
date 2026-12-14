@@ -481,7 +481,7 @@ def refinancing(result) -> list:
 
 # ---------------------------------------------------------------- company-wide
 
-def zscore(result, formula, safe: float, distress: float, sp: Optional[dict] = None) -> list:
+def zscore(result, formula, safe: float, distress: float, sp: Optional[dict] = None, zone_of=None) -> list:
     from engine.recovery import RATING_LADDER
     base = result.scenarios[0]
     zs = base.zscores.get(formula, {})
@@ -492,7 +492,8 @@ def zscore(result, formula, safe: float, distress: float, sp: Optional[dict] = N
            f"{distress:.2f} is distress."]
     k0 = _ltm(ks)
     z0 = zs[k0]
-    out.append(f"{k0} score {z0.value:.2f}: {z0.zone.lower()}, closest to an S&P rating of {z0.rating}.")
+    zn = zone_of(z0.value) if zone_of else z0.zone
+    out.append(f"{k0} score {z0.value:.2f}: {zn.lower()}, closest to an S&P rating of {z0.rating}.")
     actual = ((sp or {}).get("published") or {}).get("issuer_rating")
     if actual and z0.rating in RATING_LADDER and actual in RATING_LADDER:
         gap = RATING_LADDER.index(z0.rating) - RATING_LADDER.index(actual)

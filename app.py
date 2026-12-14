@@ -113,6 +113,7 @@ import engine as _engine_pkg
 if ENGINE_VERSION:
     _engine_pkg._cw_version = ENGINE_VERSION     # the engine loaded now is this version
 from engine import zscore as zs
+from engine import zscore_industry as zind
 from engine import default_history as dh, default_research as dres
 from engine import recovery as rec
 from engine import breach
@@ -245,7 +246,7 @@ div[class*="st-key-sechead_"] [data-testid="stPopover"] button p {color:#3D0E21}
 /* One look (maroon for structure and buttons, gold for accents and things to do) */
 [data-testid="stHeading"] h1 {border-bottom:3px solid #F2C230; padding-bottom:.15rem; display:inline-block}
 [data-testid="stMainBlockContainer"], .block-container {padding-top:2.6rem !important}
-header[data-testid="stHeader"] {height:2.25rem !important; min-height:2.25rem !important; background:#F3E4EA !important; border-bottom:2px solid #F2C230}
+header[data-testid="stHeader"] {height:2.25rem !important; min-height:2.25rem !important; background:#F7F3EE !important; border-bottom:2px solid #F2C230}
 header[data-testid="stHeader"] [data-testid="stToolbar"] {top:0; right:.5rem; height:2.25rem; align-items:center}
 header[data-testid="stHeader"] button {transform:scale(.85)}
 .st-key-cw_head [data-testid="stHorizontalBlock"] {justify-content:center; gap:.6rem}
@@ -287,9 +288,10 @@ ul.findings li {margin:0 0 7px 0; line-height:1.45}
 ul.findings .dot {display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:8px;
         vertical-align:middle; border:1px solid rgba(0,0,0,.15)}
 a.more {font-size:.85rem; white-space:nowrap}
-.st-key-main_tabs {scroll-margin-top:3.75rem}
-.st-key-main_tabs [role="tablist"] {position:sticky; top:3.75rem; z-index:990; background-color:white;
-        padding-top:4px}
+/* the tab bar stays pinned right under the light maroon top bar (2.25rem tall) while scrolling */
+.st-key-main_tabs, .st-key-model_tabs {scroll-margin-top:2.25rem}
+.st-key-main_tabs [role="tablist"], .st-key-model_tabs [role="tablist"] {position:sticky; top:2.25rem;
+        z-index:990; background-color:white; padding-top:4px}
 .ct {width:100%; border-collapse:collapse; font-size:0.86rem; margin:2px 0 6px 0}
 .ct th {text-align:right; padding:5px 8px; border-bottom:2px solid rgba(128,128,128,.45); font-weight:600;
         white-space:nowrap}
@@ -3326,17 +3328,105 @@ def show_ebitda(result) -> None:
 ZONE_COLOUR = {zs.SAFE: flags.GREEN, zs.GREY: "grey", zs.DISTRESS: flags.RED}
 
 
+Z_PIECES = {   # what each piece measures, its formula and its weight in each version
+    "X1": ("Liquidity", "(current assets − current liabilities) ÷ total assets", 6.56, 1.2),
+    "X2": ("Earnings kept over the years", "retained earnings ÷ total assets", 3.26, 1.4),
+    "X3": ("Operating profit", "EBIT ÷ total assets", 6.72, 3.3),
+    "X4": ("Cushion of equity under the debt", "equity ÷ total liabilities (Z″: book equity; Z: market value of "
+           "equity)", 1.05, 0.6),
+    "X5": ("Sales from the assets", "sales ÷ total assets (original Z only)", None, 1.0),
+}
+
+
+def z_setup(company: str):
+    """(formula picked from the industry, why, industry, SEC code); the person's own choice wins for the formula."""
+    found = dh.lookup_sic(company)
+    sic = found["sic"] if found else None
+    auto, why = zind.formula_for_sic(sic)
+    if ss.get("z_formula") not in (zs.Z_DOUBLE_PRIME, zs.Z_ORIGINAL):
+        ss["z_formula"] = auto or zs.Z_DOUBLE_PRIME
+    return auto, why, dh.industry_of_sic(sic), found
+
+
+def z_explainer(first, formula, ks, lines_, safe, distress, auto, why, industry) -> None:
+    """A drop-down: each piece of the formula, one year worked through, the lines and where they come from."""
+    k = "LTM" if "LTM" in ks else next((x for x in ks if first.zscores[formula][x].value is not None), None)
+    z = first.zscores[formula].get(k) if k else None
+    dp = formula == zs.Z_DOUBLE_PRIME
+    with st.expander("How the Z-score is worked out"):
+        st.markdown(md(
+            ('**Z″ = 3.25 + 6.56·X1 + 3.26·X2 + 6.72·X3 + 1.05·X4** (Altman\'s version for non-manufacturers and '
+             'service companies: sales ÷ assets is left out because it differs so much between industries).') if dp
+            else ('**Z = 1.2·X1 + 1.4·X2 + 3.3·X3 + 0.6·X4 + 1.0·X5** (Altman\'s original 1968 version, built on '
+                  'public manufacturers).')))
+        st.caption(md(f"Picked from the company's industry: {why}."))
+        rows = []
+        for x, (what, how, w_dp, w_z) in Z_PIECES.items():
+            w = w_dp if dp else w_z
+            if w is None:
+                continue
+            v = z.parts.get(x) if z and z.value is not None else None
+            rows.append(f"- **{x}: {what}.** {how}. Weight {w}." +
+                        (f" {k}: {v:.3f} × {w} = {v * w:.2f}." if v is not None else ""))
+        st.markdown(md("\n".join(rows)))
+        if z and z.value is not None:
+            terms_ = [z.parts[x] * (Z_PIECES[x][2] if dp else Z_PIECES[x][3]) for x in z.parts]
+            sum_ = ("3.25" if dp else f"{terms_.pop(0):.2f}") + "".join(
+                f" {'−' if t < 0 else '+'} {abs(t):.2f}" for t in terms_)
+            st.markdown(md(f"**{k} score:** {sum_} = **{z.value:.2f}**."))
+            st.caption(md("The model's numbers: " + "; ".join(f"{a} {money(b)}" for a, b in z.inputs.items()) + "."))
+        std_safe, std_distress = zs.ZONES[formula]
+        st.markdown(md(f"**Altman's standard lines:** safe above {std_safe:.2f}, distress below {std_distress:.2f} "
+                       f"(CREDIT's Altman Z-Score guide, p.7)."))
+        if lines_ and lines_.own_lines:
+            st.markdown(md(
+                f"**{industry}'s own lines (used for the colours):** distress below {distress:.2f}, the score that "
+                f"three in four of the industry's {lines_.n_defaults} defaults since 2009 were at or below in their "
+                f"last fiscal year before default; safe above {safe:.2f}, the industry's median company "
+                f"({lines_.n_peers:,} US public companies with at least ${zind.MIN_ASSETS_MM:,}mm of assets)."))
+        elif lines_:
+            st.markdown(md(f"**{industry}:** only {lines_.n_defaults} defaults with a score, fewer than "
+                           f"{zind.MIN_DEFAULTS}, so Altman's standard lines are used for the colours."))
+        st.caption(md("Industry figures: every US public company with at least $500mm of assets (the size of a "
+                      "high-yield issuer), its newest full year; each defaulted company's last fiscal year ending "
+                      "at most 2 years before default. All from what companies report to the SEC (EDGAR XBRL). "
+                      "Defaults: the Bloomberg defaulted-bond sheet. For the original Z, the SEC's market value "
+                      "figure is the public float (shares held by outsiders)."))
+
+
 def show_zscore(result, sp) -> None:
-    formula = ss.get("z_formula", zs.Z_DOUBLE_PRIME)
+    auto, why, industry, found = z_setup(terms.company)
+    formula = ss["z_formula"]
     first = result.scenarios[0]
     section("Altman Z-score", [z.explanation for z in first.zscores[formula].values() if z.explanation],
-            intro="Financial health from the balance sheet and earnings; higher is safer. The colour is Altman's "
-                  "zone (safe, grey or distress); underneath is the S&P rating with the closest 2022 median score. "
-                  "Use the Z″-score for most companies; the original Z-score is only for public manufacturers.")
+            intro="Financial health from the balance sheet and earnings; higher is safer. The colour is the zone "
+                  "(safe, grey or distress), judged against the company's own industry where its past defaults "
+                  "allow; underneath is the S&P rating with the closest 2022 median score.")
+    if auto is None:
+        st.warning(f"{terms.company}: {why}, so the score is shown for reference only.")
     st.radio("Formula", [zs.Z_DOUBLE_PRIME, zs.Z_ORIGINAL], format_func=zs.FORMULA_LABELS.get, key="z_formula",
              horizontal=True)
-    safe, distress = zs.ZONES[formula]
+    lines_ = zind.lines_for(industry, formula)
+    safe, distress = (lines_.safe, lines_.distress) if lines_ else zs.ZONES[formula]
+    zone_of = lines_.zone if lines_ else (lambda v: zs.zone(v, formula))
+    used = zs.FORMULA_LABELS[formula]
+    label = (f"**Used for {terms.company}: {used}**, because {why}." if formula == auto else
+             f"**Used for {terms.company}: {used}** (your choice; by its industry it would be "
+             f"{zs.FORMULA_LABELS.get(auto, 'none')}).")
     ks = first.periods
+    zl0 = first.zscores[formula].get("LTM" if "LTM" in ks else ks[0])
+    if lines_ and zl0 and zl0.value is not None:
+        r_ = lines_.rank(zl0.value)
+        if r_ is not None:
+            label += (f" Industry: **{industry}**. Its {zl0.period} score of {zl0.value:.2f} is higher than "
+                      f"**{r_:.0f}%** of the industry's {lines_.n_peers:,} US public companies with at least "
+                      f"${zind.MIN_ASSETS_MM:,}mm of assets (median "
+                      f"{lines_.peer_median:.2f}).")
+        label += (f" Lines from the industry's own {lines_.n_defaults} past defaults: distress below "
+                  f"{distress:.2f}, safe above {safe:.2f}." if lines_.own_lines else
+                  f" Too few past defaults in the industry ({lines_.n_defaults}) for its own lines, so Altman's "
+                  "standard lines are used.")
+    st.markdown(md(label))
     rows = []
     for s in result.scenarios:
         cells = []
@@ -3346,8 +3436,9 @@ def show_zscore(result, sp) -> None:
                 cells.append(C("n.a.", flags.NA, "Missing in the model: " + ", ".join(z.missing)))
                 continue
             parts = ", ".join(f"{x} {v:.3f}" for x, v in z.parts.items())
-            cells.append(C(f"{z.value:.2f}", ZONE_COLOUR[z.zone],
-                           f"{parts}. Zone: {z.zone} (safe above {safe:.2f}, distress below {distress:.2f}). "
+            zn = zone_of(z.value)
+            cells.append(C(f"{z.value:.2f}", ZONE_COLOUR[zn],
+                           f"{parts}. Zone: {zn} (safe above {safe:.2f}, distress below {distress:.2f}). "
                            f"Rating: {zs.rating_position(z.value, formula)}", under=z.rating))
         rows.append(R(s.name, cells, "Score · closest rating underneath",
                       ('Z″ = 3.25 + 6.56 X1 + 3.26 X2 + 6.72 X3 + 1.05 X4. X1 = working capital ÷ total assets, '
@@ -3356,7 +3447,8 @@ def show_zscore(result, sp) -> None:
                       ('Z = 1.2 X1 + 1.4 X2 + 3.3 X3 + 0.6 X4 + 1.0 X5. X4 = market value of equity ÷ total '
                        'liabilities (today\'s market cap for every year), X5 = sales ÷ total assets.')))
     table(ks, rows)
-    comment(cm.zscore(result, formula, safe, distress, sp))
+    z_explainer(first, formula, ks, lines_, safe, distress, auto, why, industry)
+    comment(cm.zscore(result, formula, safe, distress, sp, zone_of=zone_of))
     chips = " ".join(f"<span class='chip' style='{colour_css(ZONE_COLOUR[zn])}'>{lab}</span>" for zn, lab in
                      ((zs.SAFE, f"Safe: above {safe:.2f}"), (zs.GREY, f"Grey zone: {distress:.2f} to {safe:.2f}"),
                       (zs.DISTRESS, f"Distress: below {distress:.2f}")))
