@@ -215,11 +215,11 @@ def test_free_cash_flow_table_includes_payouts_and_debt_paid_down():
     t = find_table(at, "Total paid to shareholders")
     labels = [re.sub(r"<[^>]+>", "", x).replace("▸", "").strip()
               for x in re.findall(r"<td class='lab'>(.*?)</td>", re.sub(r"<span class='(tt|fx)'>.*?</span>", "", t))]
-    assert labels[0] == "Free cash flow" and "Paid down debt" in labels and "Share buybacks" in labels
-    debt = row_cells(t, "Paid down debt")[3]
+    assert labels[0] == "Free cash flow" and "Debt change" in labels and "Share buybacks" in labels
+    debt = row_cells(t, "Debt change")[3]
     assert debt.startswith("$275mm")                                   # 2026P
     raw = t.replace("&#36;", "$")
-    assert "Debt $3,313mm → $3,038mm" in raw                           # total debt start → end underneath
+    assert "$3,313mm →" not in raw and "Paid down debt" not in raw     # just the year's change
     assert not any(x for x in at.markdown if "Cash generated" in str(x.value))     # the old tables are gone
     assert not any(x for x in at.markdown if "Less: taxes, working capital and other" in str(x.value))
 
@@ -291,8 +291,8 @@ def test_no_documents_tab_and_the_sidebar_steps():
     assert any(e.label.startswith("Change the debt table") for e in at.expander)
     assert any(e.label.startswith("Change the recovery assumptions") for e in at.expander)
     heads = [h.value for h in at.sidebar.header]
-    assert heads == ["Saved companies", "1. Your models", "2. Company documents",
-                     "3. Read them with your AI chat (free)"]   # one company:
+    assert heads == ["1. Your models", "2. Company documents", "3. Read them with your AI chat (free)",
+                     "Saved companies"]   # one company:
     assert not [s for s in at.selectbox if s.key == "company_choice"]                            # no picker
     assert any(e.label == "Save or load terms (.json)" for e in at.sidebar.expander)
     assert any("Terms and sources" in e.label for e in at.expander)
@@ -312,7 +312,8 @@ def test_free_route_has_one_row_per_document(monkeypatch, tmp_path):
     copies = [c for c in at.code if c.value.startswith("INSTRUCTIONS FOR THE AI")]
     assert len(copies) == 4                                               # and the text to copy, if attaching fails
     text = all_text(at)
-    assert "74 quotes, 74 on the cited page" in " ".join(e.label for e in at.expander)   # saved terms checked
+    assert "75 quotes, 74 on the cited page, 1 in a document not uploaded" in \
+        " ".join(e.label for e in at.expander)          # saved terms checked (the lease table is in the 10-K)
     assert "Secured net leverage" in text                                 # results still show meanwhile
     # the documents come first: a yellow tab in front of Home, and a reminder at the top of every other tab
     labels = [t.label for t in at.tabs]

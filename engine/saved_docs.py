@@ -177,6 +177,18 @@ class GitHubStore:
         self._call("PATCH", f"git/refs/heads/{b}", {"sha": commit})
 
 
+def store_key(local_folder: Path) -> str:
+    """Which store the settings point to right now (no token in it): the app keeps one store per key, so secrets
+    added while the app runs take effect on the next click."""
+    if os.environ.get("CREDIT_SAVED_DIR"):
+        return "local:" + os.environ["CREDIT_SAVED_DIR"]
+    repo, token = _setting("SAVED_DOCS_REPO"), _setting("SAVED_DOCS_TOKEN")
+    if repo and token:
+        import hashlib
+        return f"github:{repo}:{hashlib.sha256(token.encode()).hexdigest()[:8]}"
+    return f"local:{local_folder}"
+
+
 def store(local_folder: Path):
     """The GitHub store when its two settings are there, else the folder on this computer. CREDIT_SAVED_DIR (tests)
     always uses a folder."""

@@ -152,6 +152,9 @@ class Instrument:
     note: str = ""
     issue_date: Optional[dt.date] = None          # when it was issued (for its spread over Treasuries at issue)
     issue_source: Optional[Source] = None
+    # debt with no single maturity date (finance leases, asset financing): how it is repaid, year by year, from the
+    # filing's own table: {"years": {2026: 62, ...}, "after": 63, "source": Source}. Only the shares are used.
+    schedule: Optional[dict] = None
 
     @property
     def maturity_year(self) -> Optional[int]:
@@ -377,6 +380,10 @@ def capital_structure_from_dict(raw: dict, problems: Optional[list] = None) -> C
             maturity_year_only=i.get("maturity_year_only", False), note=i.get("note", ""),
             issue_date=_date(i.get("issue_date")),
             issue_source=_source_or_blank(i["issue_source"], docs, w, problems) if i.get("issue_source") else None,
+            schedule=({"years": {int(y): float(v) for y, v in i["schedule"].get("years", {}).items()},
+                       "after": float(i["schedule"].get("after") or 0),
+                       "source": _source_or_blank(i["schedule"].get("source"), docs, w, problems)}
+                      if i.get("schedule") else None),
         )
 
     instruments = [x for x in (_lenient(problems, f"Debt '{i.get('name') or i.get('id', '?')}'",

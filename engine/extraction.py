@@ -342,10 +342,12 @@ OTHER = _obj({"id": {"type": "string", "enum": list(OTHER_IDS)}, "name": STR, "a
               "source": _src()})
 BOND = _obj({"name": STR, "short_name": STR, "coupon": NUM, "principal": NUM, "maturity_date": STR,
              "secured": BOOL, "source": _src()})
+SCHEDULE = _null(_obj({"years": {"type": "array", "items": _obj({"year": STR, "amount": NUM})}, "after": NUM_NULL,
+                       "source": _src()}))
 INSTRUMENT = _obj({"name": STR, "principal": NUM, "commitment": NUM_NULL, "maturity_date": STR_NULL,
                    "maturity_year_only": BOOL, "rate_type": {"type": "string", "enum": ["fixed", "floating"]},
                    "rate": NUM_NULL, "sofr_margin": NUM_NULL, "secured": BOOL_NULL, "bank_facility": BOOL,
-                   "is_revolver": BOOL, "source": _src()})
+                   "is_revolver": BOOL, "schedule": SCHEDULE, "source": _src()})
 BUYBACKS = _obj({"program_size": NUM_NULL, "cumulative_program": NUM_NULL, "year_to_date": NUM_NULL,
                  "dividend_per_share": NUM_NULL, "source": _src()})
 DEBT = _obj({"as_of": STR, "cash": NUM, "cash_source": _src(), "instruments": {"type": "array", "items": INSTRUMENT},
@@ -433,7 +435,10 @@ and each debt instrument in the debt table at its principal amount (not the carr
 give principal drawn and commitment (the facility size), with is_revolver true. bank_facility is true for loans
 under a credit agreement (revolver, term loans). rate_type is floating for SOFR-based loans; give the current
 rate if stated and the SOFR margin if stated. secured is null if the filing does not say. maturity_year_only is
-true when only the year is given (then use December 31 of that year). buybacks: the share repurchase program
+true when only the year is given (then use December 31 of that year). schedule: only for debt with no single
+maturity date (finance leases, asset financing, other debt) when the filing has a table of what is due each year
+(for example "Maturities of lease liabilities"): each year's amount as the table gives it, after = the one total
+it gives for the years after ("Thereafter"), with that table's page and quote; null otherwise. buybacks: the share repurchase program
 size, the total bought back under it to date (cumulative_program), the amount bought this year to date
 (year_to_date), and the dividend per share (0 if the company pays none).
 
@@ -488,7 +493,7 @@ def _ok_type(value, want) -> bool:
 
 
 # Fields added after the first version. An older reply (or saved answer) without them is still fine.
-MAY_BE_MISSING = {"cash_netting_cap", "handbook_terms", "handbook_missing"}
+MAY_BE_MISSING = {"cash_netting_cap", "handbook_terms", "handbook_missing", "schedule"}
 
 
 def validate(value, schema: dict = SCHEMA, where: str = "answer", out: Optional[list] = None) -> list:
@@ -810,7 +815,11 @@ def to_bundle(answer: dict, keyed: dict) -> dict:
                 "maturity_date": maturity, "maturity_year_only": year_only,
                 "rate_type": i.get("rate_type", "fixed"), "rate": i.get("rate"), "sofr_margin": i.get("sofr_margin"),
                 "secured": i.get("secured"), "basket": "credit_facilities" if i.get("bank_facility") else None,
-                "is_our_bond": ours, "source": i["source"]})
+                "is_our_bond": ours, "source": i["source"],
+                "schedule": ({"years": {str(r["year"])[:4]: r["amount"] for r in i["schedule"].get("years") or []
+                                        if str(r.get("year", ""))[:4].isdigit() and r.get("amount") is not None},
+                              "after": i["schedule"].get("after"), "source": i["schedule"].get("source")}
+                             if i.get("schedule") else None)})
         bb = debt.get("buybacks") or {}
         buybacks = {"program_size": bb.get("program_size"), "cumulative_program": bb.get("cumulative_program"),
                     "nine_months": bb.get("year_to_date"), "dividend_per_share": bb.get("dividend_per_share"),

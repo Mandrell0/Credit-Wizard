@@ -231,7 +231,11 @@ CSS = """
 [role="tabpanel"] [data-testid="stHeading"] h3 a {color:#fff}
 /* a section's title bar runs the full width of its box, with the Sources box inside it on the right */
 div[class*="st-key-sechead_"] {background:#861F41; border-radius:6px; margin:.1rem 0 .35rem 0; padding-right:.6rem}
-div[class*="st-key-sechead_"] [data-testid="stHeading"] h3 {margin:0; background:none}
+div[class*="st-key-sechead_"] [data-testid="stHeading"] h3 {margin:0; background:none; padding:.45rem 0 .45rem .9rem;
+    overflow-wrap:anywhere}
+/* Streamlit pulls each heading's bottom up by 1rem: inside a title bar that would push the title out of the bar */
+div[class*="st-key-sechead_"] [data-testid="stHeading"] [data-testid="stMarkdownContainer"] {margin-bottom:0}
+div[class*="st-key-sechead_"] [data-testid="stHeading"] .stMarkdownBadge {white-space:nowrap; vertical-align:.2rem}
 div[class*="st-key-sechead_"] [data-testid="stColumn"]:last-child [data-testid="stVerticalBlock"] {align-items:flex-end}
 div[class*="st-key-sechead_"] [data-testid="stPopover"] button {background:#F2C230; color:#3D0E21;
     border:1px solid #F2C230; font-weight:600}
@@ -256,10 +260,16 @@ section[data-testid="stSidebar"] h2 {color:#861F41; border-left:4px solid #F2C23
 [data-testid="stBaseButton-secondary"] {border-color:rgba(134,31,65,.55); color:#861F41}
 [data-testid="stBaseButton-secondary"]:hover {border-color:#861F41; color:#861F41; background:#F6EDF0}
 [data-testid="stVerticalBlockBorderWrapper"] {border-radius:10px}
-div[class*="st-key-cat_"] [data-testid="stHeading"] h3 {counter-increment:none; background:none; color:inherit;
-    padding:0; font-size:1.2rem}
-div[class*="st-key-cat_"] [data-testid="stHeading"] h3::before {content:none}
-div[class*="st-key-cat_"] [data-testid="stHeading"] h3 a {color:inherit}
+/* Sub-headings (a section inside a category box, a heading inside a drop-down): plain maroon text, no bar, no
+   number; only the main sections of a tab get the maroon bar */
+div[class*="st-key-cat_"] div[class*="st-key-sechead_"] {background:none; padding-right:0}
+div[class*="st-key-cat_"] [data-testid="stHeading"] h3,
+[data-testid="stExpander"] [data-testid="stHeading"] h3 {counter-increment:none; background:none; color:#861F41;
+    padding:.2rem 0; font-size:1.2rem}
+div[class*="st-key-cat_"] [data-testid="stHeading"] h3::before,
+[data-testid="stExpander"] [data-testid="stHeading"] h3::before {content:none}
+div[class*="st-key-cat_"] [data-testid="stHeading"] h3 a,
+[data-testid="stExpander"] [data-testid="stHeading"] h3 a {color:#861F41}
 .st-key-tab_script {display:none}
 .st-key-model_tab_script {display:none}
 a.tablink {font-weight:600; text-decoration:none; color:#861F41; white-space:nowrap}
@@ -716,8 +726,7 @@ To compare the model with the company's numbers (optional, but most of the check
 
 MODEL_STEPS = """**Follow the steps on the left-hand side:**
 
-**Saved companies** (at the top): pick a company saved earlier and every box below fills itself, with what has
-already been read. After uploading a new company's documents, save them there for next time.
+Saved this company before? Go straight to step 5.
 
 1. **Your model:** upload your model file (.xlsx).
 2. **The company's 10-Ks:** upload the latest 10-K and the one from two years before (.pdf), for five years of
@@ -729,6 +738,13 @@ already been read. After uploading a new company's documents, save them there fo
    one new conversation with your AI of choice (Claude preferred) and send the message shown. The AI answers one
    file at a time, each with a copy button: paste each answer into its document's box and press **Check the
    reply**, then type "next" in the chat. Each document is read once and saved.
+5. **Saved companies** (at the bottom of the left side):
+   - **To load a company saved before:** pick it under **Load a company's saved documents**. Every upload box
+     above fills itself with its documents, already read, in both functions, so you can skip steps 1 to 4.
+     A file you upload yourself is used instead of the saved one.
+   - **To save a new company:** once its documents are uploaded, open **Save my uploads for next time**, type
+     the company's name and press **Save**. What your AI chat reads later is added to it on its own. Everyone
+     using the app can then load it from the list.
 
 To try the app first, tick **Use the XPO sample model**, **Use the XPO sample 10-Ks** and **Use the XPO sample
 (Q3 2026 call, presentation and 10-Q)**."""
@@ -1799,7 +1815,7 @@ if (!doc.body.dataset.cwTabLinks) {
 
 EXTRACT_CACHE = Path(os.environ.get("CREDIT_EXTRACT_CACHE") or ROOT / "extraction_cache")
 SAVED_DIR = ROOT / "saved_companies"
-NONE_SAVED = "None: upload below"
+NONE_SAVED = "None: upload above"
 # each upload box and the kind of document it holds (what gets saved, and what a saved company fills)
 UPLOAD_KINDS = [("review_upload", "model"), ("model_uploads", "bond_models"), ("doc_uploads", "bond_documents"),
                 ("seg_upload", "tenks"), ("slide_seg_upload", "tenks"), ("gd_upload", "guidance"),
@@ -1807,23 +1823,28 @@ UPLOAD_KINDS = [("review_upload", "model"), ("model_uploads", "bond_models"), ("
 
 
 @st.cache_resource(show_spinner=False)
-def saved_store():
+def _store_for(key: str):
     return saved_docs.store(SAVED_DIR)
 
 
+def saved_store():
+    """Read the settings on every run, so secrets added while the app runs are used straight away."""
+    return _store_for(saved_docs.store_key(SAVED_DIR))
+
+
 @st.cache_data(ttl=60, show_spinner=False)          # companies others save show within a minute
-def _saved_listing(version: int) -> dict:
+def _saved_listing(version: int, key: str) -> dict:
     return saved_store().listing()
 
 
 @st.cache_data(show_spinner=False, max_entries=80)
-def _saved_file(company: str, kind: str, name: str, version: int) -> bytes:
+def _saved_file(company: str, kind: str, name: str, version: int, key: str) -> bytes:
     return saved_store().read(company, kind, name)
 
 
 def saved_listing() -> dict:
     try:
-        return _saved_listing(ss.get("saved_version", 0))
+        return _saved_listing(ss.get("saved_version", 0), saved_docs.store_key(SAVED_DIR))
     except saved_docs.SaveError as e:
         st.warning(f"Saved companies are not available right now: {e}")
         return {}
@@ -1841,7 +1862,7 @@ def saved(kind: str) -> list:
     if not names and other and kinds.get(other):
         kind, names = other, kinds[other]
     try:
-        return [saved_docs.SavedFile(n, _saved_file(c, kind, n, ss.get("saved_version", 0))) for n in names]
+        return [saved_docs.SavedFile(n, _saved_file(c, kind, n, ss.get("saved_version", 0), saved_docs.store_key(SAVED_DIR))) for n in names]
     except saved_docs.SaveError as e:
         st.warning(f"Could not load the saved documents: {e}")
         return []
@@ -1867,7 +1888,7 @@ def _restore_readings(company: str, kinds: dict) -> None:
         if folder is None or (folder / file).exists():
             continue
         try:
-            data = _saved_file(company, saved_docs.READINGS, name, ss.get("saved_version", 0))
+            data = _saved_file(company, saved_docs.READINGS, name, ss.get("saved_version", 0), saved_docs.store_key(SAVED_DIR))
         except saved_docs.SaveError:
             return
         folder.mkdir(parents=True, exist_ok=True)
@@ -1918,8 +1939,22 @@ def save_uploads() -> None:
                                  f"{saved_store().where}.")
 
 
+def prepare_saved() -> None:
+    """Start of every run (before the upload boxes read them): the picked company's saved readings are put back,
+    and readings made since it was saved are added to it."""
+    c = ss.get("saved_company")
+    if not c or c == NONE_SAVED:
+        return
+    kinds = saved_listing().get(c)
+    if kinds is None:
+        return
+    _restore_readings(c, kinds)
+    _sync_readings(c, kinds)
+
+
 def saved_companies_box() -> None:
-    """Top of the sidebar in both functions: pick a company to fill every upload box with its saved documents."""
+    """End of the sidebar in both functions: pick a company to fill every upload box with its saved documents
+    (the boxes above read the pick from the session, so they fill in the same run)."""
     st.header("Saved companies")
     listing = saved_listing()
     names = list(listing)
@@ -1934,8 +1969,6 @@ def saved_companies_box() -> None:
         kinds = listing.get(c, {})
         st.caption(md("  \n".join(f"**{label}:** {', '.join(kinds[k])}" for k, label in saved_docs.KINDS.items()
                                     if kinds.get(k))))
-        _restore_readings(c, kinds)
-        _sync_readings(c, kinds)
         if not ss.get("save_as"):
             ss["save_as"] = c
     with st.expander("Save my uploads for next time"):
@@ -1950,8 +1983,8 @@ def saved_companies_box() -> None:
 
 def show_modeling_function() -> None:
     """The second function: checks on the team's model. Suggestions only; the model is never changed."""
+    prepare_saved()
     with st.sidebar:
-        saved_companies_box()
         st.header("1. Your model")
         up = st.file_uploader("Upload your model (.xlsx)", type=["xlsx"], key="review_upload")
         if up is None and saved("model"):
@@ -1978,6 +2011,7 @@ def show_modeling_function() -> None:
         st.checkbox("Use the XPO sample (Q3 2026 call, presentation and 10-Q)", key="gd_sample",
                     disabled=bool(guides), help="Readings of XPO's Q3 2026 documents, already checked.")
         st.caption("The most recent ones: guidance changes every quarter.")
+        saved_companies_box()
     if up is not None:
         data, name = up.getvalue(), up.name
     elif ss.get("review_sample") and SAMPLE_MODEL.exists():
@@ -2044,8 +2078,8 @@ if FUNCTION == MODEL_FUNCTION:
     st.stop()
 st.divider()
 
+prepare_saved()
 with st.sidebar:
-    saved_companies_box()
     st.header("1. Your models")
     uploads = st.file_uploader("Upload your model files (.xlsx), one per scenario", type=["xlsx"],
                                accept_multiple_files=True, key="model_uploads")
@@ -2060,6 +2094,8 @@ with st.sidebar:
     docs_box = st.container()       # 2. company documents   (filled below, once that code is defined)
     read_box = st.container()       # 3. reading them with an AI chat
     company_box = st.container()    # 4. which company the Results tab shows
+    with st.container():            # 5. saved companies, at the end
+        saved_companies_box()
 
 
 # ================================================ load models (fail loudly)
@@ -2812,7 +2848,6 @@ def show_capacity(s, terms, p, result, choice) -> None:
           "secured debt can really be added.", cls="indent"),
     ]
     table(ks, rows)
-    show_maturities(cap)
     capacity_explainer(s, terms, ks, caps, bp, mode, result, lim)
     reading = cm.capacity_reading(s, terms)
     if reading:
@@ -2836,13 +2871,15 @@ def show_maturities(cap_) -> None:
     if prof is None:
         return
     years = [str(y) for y in prof.years]
+    key = dict(zip(years, prof.years))
     st.markdown(f"#### {MATURITY_TITLE}")
-    note("When each piece of debt comes due, from the debt table (the same view as Bloomberg's DDIS screen). The "
-         "revolver shows its full commitment in the year it matures: the drawn part is debt, the undrawn part is "
-         "money the company can still borrow until then. Hover over a bar for what it is.", small=True)
+    note("When each piece of debt comes due, from the debt table (the same view as Bloomberg's DDIS screen), every "
+         "loan, bond, finance lease and other debt included. The revolver shows its full commitment in the year it "
+         "matures: the drawn part is debt, the undrawn part is money the company can still borrow until then. "
+         "Hover over a bar for what it is.", small=True)
     order = {k: n for n, k in enumerate(prof.kinds)}
     df = pd.DataFrame([{"Year": y, "Kind": k, "Amount": v / 1000.0, "Order": order[k],
-                        "What": "; ".join(prof.items.get(int(y), []))}
+                        "What": "; ".join(prof.items.get(key[y], []))}
                        for k in prof.kinds for y, v in zip(years, prof.amounts[k]) if v])
     x = alt.X("Year:N", scale=alt.Scale(domain=years), title=None, axis=alt.Axis(labelAngle=0))
     bars = alt.Chart(df).mark_bar(size=34, stroke="white", strokeWidth=1).encode(
@@ -2853,19 +2890,22 @@ def show_maturities(cap_) -> None:
         order=alt.Order("Order:Q"),
         tooltip=["Year", "Kind", alt.Tooltip("Amount:Q", title="$mm", format=",.0f"), "What"])
     tops = pd.DataFrame([{"Year": y, "Height": sum(prof.amounts[k][j] for k in prof.kinds) / 1000.0,
-                          "Label": money(prof.total(int(y)))} for j, y in enumerate(years) if prof.total(int(y))])
+                          "Label": money(prof.total(key[y]))} for j, y in enumerate(years) if prof.total(key[y])])
     labels = alt.Chart(tops).mark_text(dy=-8, fontSize=11, color="#3D0E21").encode(
         x=x, y="Height:Q", text="Label:N") if len(tops) else None
     st.altair_chart((bars + labels if labels is not None else bars).properties(height=280), width="stretch")
+    for n_ in prof.notes:
+        note(n_, small=True)
     if prof.undated:
-        note("Not on the chart (no maturity date): " + "; ".join(prof.undated) + ".", small=True)
+        note(f"{maturities.NO_DATE} (no maturity date or repayment schedule in the documents): "
+             + "; ".join(prof.undated) + ".", small=True)
     # downloads and slides: its own section, under the company-wide sheet
     old = EXPORT["sheet"], EXPORT["title"]
     EXPORT["sheet"], EXPORT["title"] = "Company-wide", MATURITY_TITLE
     record(years, [R(k, [C(money(v) if v else "—") for v in prof.amounts[k]]) for k in prof.kinds] +
-           [R("Total debt due", [C(money(prof.total(int(y)))) for y in years], cls="total")], "Maturing in")
+           [R("Total debt due", [C(money(prof.total(key[y]))) for y in years], cls="total")], "Maturing in")
     EXPORT["charts"][MATURITY_TITLE] = prof.chart()
-    due = {y: prof.total(y) for y in prof.years}
+    due = {y: prof.total(y) for y in prof.years if y != maturities.NO_DATE}
     peak = max(due, key=due.get)
     bullets = [f"Most debt comes due in {peak}: {money(due[peak])} ({', '.join(prof.items[peak])})."]
     ours = prof.amounts[maturities.OUR_BOND]
@@ -2974,6 +3014,7 @@ def show_liquidity(s, terms, p) -> None:
     ]
     table(yrs, rows)
     comment(cm.liquidity(s, terms))
+    show_maturities(cap)
 
 
 def show_payout(s, terms) -> None:
@@ -2994,7 +3035,6 @@ def show_payout(s, terms) -> None:
                         else "From the model's cash flow statement.")
     dv_src = lambda y: (f"No dividend is paid ({terms.company} pays no dividend per the 10-Q)."
                         if y.dividends == 0 and past(y) else "From the model's cash flow statement.")
-    moved = lambda what, a, b: (f"{what} {money(a)} → {money(b)}" if a is not None and b is not None else "")
     debt_hover = lambda y: ("Past years: the change in total debt on the balance sheet. Negative means it "
                             "borrowed more." if past(y) else
                             "Term debt and revolver repaid, net of new borrowing (the model's financing section).")
@@ -3011,10 +3051,10 @@ def show_payout(s, terms) -> None:
                                    f"Free cash flow {money(y.free_cash_flow)} − payouts {money(y.total)}")
                                  for y in rows], "Free cash flow − payouts",
           "Negative means the payouts need cash on hand or new borrowing."),
-        R("Paid down debt", [C(money(y.debt_repaid), flags.RED if (y.debt_repaid or 0) < 0 else "",
-                               debt_hover(y), under=moved("Debt", y.debt_start, y.debt_end)) for y in rows],
-          "Change in total debt (negative = new borrowing)", "Money used to repay debt. This lowers leverage and "
-          "helps bondholders. Underneath: total debt at the start and end of the year."),
+        R("Debt change", [C(money(y.debt_repaid), flags.RED if (y.debt_repaid or 0) < 0 else "",
+                            debt_hover(y)) for y in rows],
+          "(negative = new borrowing)", "How much debt the company paid down in the year. Paying down debt lowers "
+          "leverage and helps bondholders."),
         R("Total net leverage: unlimited payouts allowed?",
           [C(times(y.total_net_leverage), y.rp_status if y.rp_status in PALETTE else flags.NA,
              f"Total net leverage {times(y.total_net_leverage)}; unlimited payouts are allowed while it is at or "
@@ -4041,7 +4081,9 @@ def show_terms_and_sources() -> None:
     if counts.get(docs_engine.NO_DOCUMENT, 0) == n:
         title += " (upload the documents to check them; files read before are checked automatically)"
     else:
-        title += f", {found} on the cited page" + (f", {unverified} not found" if unverified else "")
+        absent = counts.get(docs_engine.NO_DOCUMENT, 0)
+        title += (f", {found} on the cited page" + (f", {unverified} not found" if unverified else "") +
+                  (f", {absent} in a document not uploaded" if absent else ""))
     if unverified:
         st.warning(md(f"{unverified} quote{'s' if unverified != 1 else ''} could not be found in the documents. "
                       "Those terms are marked ✗ unverified in 'Terms and sources'. Check them before relying on "
@@ -4287,8 +4329,9 @@ pitch.
 - **Free cash flow:** the cash left each year after capital spending and interest, and how much goes to
   shareholders and how much pays down debt.
 - **New debt capacity** (estimate): how much more the company could borrow under the bond's rules, with each
-  line's formula worked through, and a chart of when each loan and bond comes due (with the revolver).
-- **Liquidity vs. maturities:** whether cash and the revolver cover the debt coming due each year.
+  line's formula worked through.
+- **Liquidity vs. maturities:** whether cash and the revolver cover the debt coming due each year, and a chart of
+  when each loan and bond comes due (with the revolver).
 - **Debt instruments:** every loan and bond, with its size, rate, issue date and maturity.
 
 *Loss, recovery and value*
@@ -4312,8 +4355,7 @@ Each result has a "how" box with the inputs, the math and the source."""
 
 START_STEPS = """**Follow the steps on the left-hand side:**
 
-**Saved companies** (at the top): pick a company saved earlier and every box below fills itself, with what has
-already been read. After uploading a new company's documents, save them there for next time.
+Saved this company before? Go straight to step 5.
 
 1. **Your models:** upload your model files (.xlsx), one per scenario (for example Base and Downside).
 2. **Company documents:** upload the bond's indenture, the credit agreements (revolver, term loan) and the
@@ -4323,6 +4365,13 @@ already been read. After uploading a new company's documents, save them there fo
    shown, paste the AI's response back into that document's box, and press Run. Each document is read once and
    saved.
 4. **Company:** if the documents are for more than one company, pick which one to show.
+5. **Saved companies** (at the bottom of the left side):
+   - **To load a company saved before:** pick it under **Load a company's saved documents**. Every upload box
+     above fills itself with its documents, already read, in both functions, so you can skip steps 1 to 4.
+     A file you upload yourself is used instead of the saved one.
+   - **To save a new company:** once its documents are uploaded, open **Save my uploads for next time**, type
+     the company's name and press **Save**. What your AI chat reads later is added to it on its own. Everyone
+     using the app can then load it from the list.
 
 The results, slides and downloads appear here once your models and documents are in.
 

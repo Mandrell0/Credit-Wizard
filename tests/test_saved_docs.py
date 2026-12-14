@@ -94,3 +94,15 @@ def test_a_saved_company_fills_the_upload_boxes_in_both_functions():
     assert at.selectbox(key="saved_company").value == "Test Co"
     assert f"Using the saved {SAMPLE_MODEL.name}" in " ".join(str(c.value) for c in at.sidebar.caption)
     assert at.checkbox(key="use_samples").disabled
+
+
+def test_the_store_key_follows_the_settings_without_showing_the_token(monkeypatch, tmp_path):
+    monkeypatch.delenv("CREDIT_SAVED_DIR", raising=False)
+    monkeypatch.setattr(S, "ENV_FILE", tmp_path / "none.env")
+    monkeypatch.delenv("SAVED_DOCS_REPO", raising=False)
+    monkeypatch.delenv("SAVED_DOCS_TOKEN", raising=False)
+    assert S.store_key(tmp_path).startswith("local:")
+    monkeypatch.setenv("SAVED_DOCS_REPO", "team/saved")
+    monkeypatch.setenv("SAVED_DOCS_TOKEN", "secret-token")
+    k = S.store_key(tmp_path)                       # secrets added later: a new key, so a new store
+    assert k.startswith("github:team/saved:") and "secret-token" not in k

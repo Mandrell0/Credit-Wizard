@@ -281,6 +281,37 @@
       "page": 24,
       "section": "Note 6 Debt",
       "quote": "Finance leases and other debt 257 257 257 257"
+     },
+     "schedule": {
+      "years": [
+       {
+        "year": "2026",
+        "amount": 62
+       },
+       {
+        "year": "2027",
+        "amount": 59
+       },
+       {
+        "year": "2028",
+        "amount": 46
+       },
+       {
+        "year": "2029",
+        "amount": 36
+       },
+       {
+        "year": "2030",
+        "amount": 28
+       }
+      ],
+      "after": 63,
+      "source": {
+       "document": "XPO 2025 10-K",
+       "page": 93,
+       "section": "Note 7. Leases",
+       "quote": "Finance Leases Operating Leases 2026 $ 62 $ 204 2027 59 188 2028 46 145 2029 36 105 2030 28 78 Thereafter 63 220"
+      }
      }
     }
    ],
