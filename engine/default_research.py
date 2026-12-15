@@ -24,7 +24,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from .default_history import DATA, REASONS, UA
+from .default_history import DATA, REASONS
+from . import keys
 
 SAVED = Path(os.environ.get("CREDIT_DEFAULT_RESEARCH", DATA / "default_research.json"))
 OFFLINE = os.environ.get("CREDIT_OFFLINE_RESEARCH") == "1"      # tests: use saved results only
@@ -70,7 +71,7 @@ def _get(url: str) -> bytes:
     last = None
     for attempt in range(3):
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": UA})
+            req = urllib.request.Request(url, headers=keys.agent(url))   # SEC: SEC_USER_AGENT
             with urllib.request.urlopen(req, timeout=60) as r:
                 data = r.read()
             time.sleep(0.12)                 # SEC allows 10 requests a second

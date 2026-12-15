@@ -17,7 +17,6 @@ from typing import Optional
 from . import keys
 
 CACHE = Path(__file__).resolve().parent.parent / "data" / "market_cache.json"
-UA = "CreditWizard research script admin@example.com"
 QUOTE = "https://www.alphavantage.co/query?function=GLOBAL_QUOTE&symbol={t}&apikey={k}"
 FACTS = "https://data.sec.gov/api/xbrl/companyconcept/CIK{cik}/dei/EntityCommonStockSharesOutstanding.json"
 TICKERS = "https://www.sec.gov/files/company_tickers.json"
@@ -67,7 +66,7 @@ class MarketValue:
 
 
 def _get(url: str, timeout: float):
-    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    req = urllib.request.Request(url, headers=keys.agent(url))       # the email goes to SEC only
     return json.loads(urllib.request.urlopen(req, timeout=timeout).read())
 
 

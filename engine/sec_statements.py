@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Optional
 
 from . import statements as T
-from .sec_facts import AGENT
+from .sec_facts import agent
 
 CACHE = Path(__file__).resolve().parent.parent / "data" / "sec_statements"
 SUBMISSIONS = "https://data.sec.gov/submissions/CIK{cik:010d}.json"
@@ -65,7 +65,7 @@ def _get(url: str, path: Path, fetch: bool, max_age_days: Optional[int] = None) 
     if not fetch:
         return None
     try:
-        req = urllib.request.Request(url, headers=AGENT)
+        req = urllib.request.Request(url, headers=agent())
         with urllib.request.urlopen(req, timeout=30) as r:
             text = r.read().decode("utf-8", "ignore")
         time.sleep(0.15)                                   # SEC asks for no more than 10 requests a second

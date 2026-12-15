@@ -19,8 +19,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from . import keys
+
 URL = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json"
-AGENT = {"User-Agent": "CreditWizard research script admin@example.com"}
+def agent() -> dict:
+    """SEC asks automated tools for a name and email: the SEC_USER_AGENT setting (engine.keys.agent)."""
+    return keys.agent("https://www.sec.gov/")
 CACHE = Path(__file__).resolve().parent.parent / "data" / "sec_facts"
 FORMS = ("10-K", "10-K/A", "10-KT", "10-Q", "10-Q/A", "20-F", "40-F")
 
@@ -159,7 +163,7 @@ def load(cik, fetch: bool = True, cache: Path = CACHE, timeout: float = 30.0, ke
     stale = saved is None or saved.get("fetched", "") < today or saved.get("keep") != want
     if fetch and stale:
         try:
-            req = urllib.request.Request(URL.format(cik=int(cik)), headers=AGENT)
+            req = urllib.request.Request(URL.format(cik=int(cik)), headers=agent())
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 raw = json.loads(r.read().decode("utf-8"))
             saved = {"fetched": today, "raw": _trim(raw, keep), "keep": want}
@@ -195,7 +199,7 @@ def companies(fetch: bool = True, cache: Path = TICKER_CACHE, timeout: float = 2
     week_old = (dt.date.today() - dt.timedelta(days=7)).isoformat()
     if fetch and (saved is None or saved.get("fetched", "") < week_old):
         try:
-            req = urllib.request.Request(TICKERS, headers=AGENT)
+            req = urllib.request.Request(TICKERS, headers=agent())
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 raw = json.loads(r.read().decode("utf-8"))
             saved = {"fetched": dt.date.today().isoformat(),

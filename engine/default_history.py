@@ -20,13 +20,14 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import keys
+
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "defaults"
 SIC_CACHE = DATA / "company_sic.json"
 START_YEAR = 2010
 HIST_RECOVERY_PCT = 40.0   # average recovery on senior unsecured bonds, also used for expected loss at issue
 SMALL_SAMPLE = 10           # below this many defaults, the % come with a warning
-UA = "CreditWizard research script admin@example.com"     # SEC asks automated clients to identify themselves
 
 # Why companies default: the same list the transportation research used (defaults/scripts/build_dataset.py).
 REASONS = ["Too much debt / LBO", "Revenue collapse or industry decline", "Commodity price swing",
@@ -100,7 +101,7 @@ def _norm(name: str) -> str:
 
 
 def _get_json(url: str):
-    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    req = urllib.request.Request(url, headers=keys.agent(url))   # SEC: the SEC_USER_AGENT setting
     with urllib.request.urlopen(req, timeout=10) as r:
         return json.loads(r.read())
 

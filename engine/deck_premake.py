@@ -194,7 +194,7 @@ def sic_of(cik, fetch: bool = True) -> Optional[str]:
         return None
     import urllib.request
     try:
-        req = urllib.request.Request(f"https://data.sec.gov/submissions/CIK{int(cik):010d}.json", headers=sf.AGENT)
+        req = urllib.request.Request(f"https://data.sec.gov/submissions/CIK{int(cik):010d}.json", headers=sf.agent())
         with urllib.request.urlopen(req, timeout=20) as r:
             sic = json.loads(r.read().decode("utf-8")).get("sic") or None
     except Exception:                                        # noqa: BLE001
@@ -224,7 +224,7 @@ def revenues(year: int, fetch: bool = True, cache: Path = FRAMES_CACHE) -> dict:
         week_old = (dt.date.today() - dt.timedelta(days=7)).isoformat()
         if fetch and (saved is None or saved.get("fetched", "") < week_old):
             try:
-                req = urllib.request.Request(FRAMES.format(tag=tag, year=year), headers=sf.AGENT)
+                req = urllib.request.Request(FRAMES.format(tag=tag, year=year), headers=sf.agent())
                 with urllib.request.urlopen(req, timeout=30) as r:
                     raw = json.loads(r.read().decode("utf-8"))
                 saved = {"fetched": dt.date.today().isoformat(),
