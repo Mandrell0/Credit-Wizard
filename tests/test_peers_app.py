@@ -37,6 +37,8 @@ def test_competitors_are_compared_over_the_last_12_months(monkeypatch, tmp_path)
     assert row_cells(t, "Period")[:2] == ["LTM to 2026-09-30", "LTM to 2026-09-30"]
     assert row_cells(t, "Net debt / Adj. EBITDA") == ["1.8x", "1.8x", "1st of 2"]
     assert row_cells(t, "FCCR")[0] == "5.2x"
+    assert ">XPO</th>" in t and ">PEER</th>" in t and "XPO, Inc. (XPO)" not in t   # short headings fit
+    assert any(str(c.value).startswith("XPO: XPO, Inc.;") for c in at.caption)           # full names below
     assert row_cells(t, "Operating ratio, whole company")[0] == "90.1%"   # trucking's extra ratio
     text = all_text(at)
     assert "Closest competitors" in text

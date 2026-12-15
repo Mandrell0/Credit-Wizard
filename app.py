@@ -4718,8 +4718,9 @@ def forget_kpi_reply(doc, tag: str) -> None:
     ss.pop(f"kpi_paste_{tag}", None)
 
 
-def competitor_kpis(companies: list, heads: list, industry) -> None:
-    """The industry's operating KPIs for each company, read by the user's AI and checked against the filings."""
+def competitor_kpis(companies: list, heads: list, industry, short: list = None) -> None:
+    """The industry's operating KPIs for each company, read by the user's AI and checked against the filings.
+    short: the tickers for the table's column headings (full names stay in the AI's files)."""
     kpis = peers_engine.operating_kpis(industry)
     st.markdown(md(KPI_STEPS))
     st.caption("KPIs looked for: " + "; ".join(label for _, label, _ in kpis) + ".")
@@ -4768,6 +4769,7 @@ def competitor_kpis(companies: list, heads: list, industry) -> None:
                 c2.code(fix, language=None, wrap_lines=True)
     if readings:
         cols, rows = peers_engine.kpi_table(heads, readings, kpis)
+        cols = [dict(zip(heads, short or heads)).get(c, c) for c in cols]
         table(cols, [R(label, cells) for label, cells in rows], first="Operating KPI (latest period)")
         st.caption("n/d: not reported in the pages read, not read yet, or the AI's number could not be found in "
                    "its quote. Each number is for the period in brackets, in the company's own units.")
@@ -4786,6 +4788,12 @@ def competitor_suggestions(cik: int, ticker: str) -> list:
     revs = deck_premake.revenues(deck_premake.frame_year(b.years[-1]))
     return deck_premake.peer_candidates(cik, rev, sec_company_list(), revs, most=8,
                                         sic=peers_engine.peer_sic(deck_premake.sic_of(cik)))
+
+
+def peer_name(name: str) -> str:
+    """A company's name as SEC lists it, with ALL-CAPS names put in normal capitals ('LANDSTAR SYSTEM, INC.'
+    becomes 'Landstar System, Inc.')."""
+    return name.title() if name.isupper() else name
 
 
 def show_competitors(terms) -> None:
@@ -4845,7 +4853,11 @@ def show_competitors(terms) -> None:
     lines = [R(label, cells + [C(rank)]) for label, cells, rank in out]
     if any(r.strip() for r in ratings):
         lines.insert(1, R("Ratings (Moody's / S&P), typed in", [r.strip() or "n.a." for r in ratings] + [""]))
-    table(heads + [f"Where {figs[0].ticker or 'it'} ranks"], lines, first="")
+    short = [f.ticker or f.company for f in figs]            # tickers as headings, so the table fits its box
+    table(short + [f"Where {figs[0].ticker or 'it'} ranks"], lines, first="")
+    names = "; ".join(f"{t}: {peer_name(f.company)}" for t, f in zip(short, figs) if t != f.company)
+    if names:
+        st.caption(names if names.endswith(".") else names + ".")
     for f in figs:
         for n in f.notes:
             st.caption(f"{f.company}: {n}")
@@ -4855,7 +4867,7 @@ def show_competitors(terms) -> None:
              else []) + [peers_engine.NOTES[0]])
     companies = [(ticker, name, cik)] + [c for c in chosen if any(b.ticker == c[0] for b in builds)]
     with st.expander(f"Industry KPIs ({industry or 'general'}): read by your AI from each company's latest filings"):
-        competitor_kpis(companies, heads, industry)
+        competitor_kpis(companies, heads, industry, short)
 
 
 SP_RECOVERY, HIST_RECOVERY, SP_PUBLISHED = "sp", "historical", "sp_published"
@@ -6741,9 +6753,10 @@ def deck_writing_box(fmt: str, reqs: list, company: str, bond: str, secs: list, 
     coverage_box(docs)
     st.caption(WRITE_HELP)
     call = st.radio("The team's call, for the bond's story", ("Not made yet",) + deck_writer.CALLS, horizontal=True,
-                    key="deck_call", help="The AI writes one paragraph on what really drives this credit. With a "
-                    "call, it writes it as the case for that call and says what would change it. The AI never makes "
-                    "the call itself.")
+                    key="deck_call", help="The AI writes bullets with the main arguments for Buy, for Hold and for "
+                    "Sell, whatever the call. With a call, that side is shown first and only its case (and what would "
+                    "change it) goes in the speaker notes; with none, all three go in. The AI never makes the call "
+                    "itself.")
     call = "" if call == "Not made yet" else call
     sig = (fmt, tuple(r.section.title for r in reqs), call)
     with st.spinner("Listing the boxes to write: about 5 seconds..."):
@@ -6808,7 +6821,7 @@ def deck_writing_box(fmt: str, reqs: list, company: str, bond: str, secs: list, 
         st.caption(f"So far: {filled} boxes written and checked, {left} left empty, from {len(out)} of {len(ps)} "
                    "parts. Press the button below whenever you like; parts not pasted stay [to write].")
     texts, extra = deck_writer.combine(out)
-    return texts, extra, story_box(*deck_writer.story_of(out), call), deck_writer.sources_of(out)
+    return texts, extra, story_box(deck_writer.story_of(out), call), deck_writer.sources_of(out)
 
 
 def coverage_box(docs: list) -> None:
@@ -6824,19 +6837,48 @@ def coverage_box(docs: list) -> None:
                           "from SEC EDGAR) before building."))
 
 
-def story_box(story: str, problem: str, call: str) -> str:
-    """The bond's story (from part 1 of the AI's replies), shown and editable. It goes in the speaker notes of the
-    executive summary and the key event slides."""
+def story_lines(text: str) -> list:
+    """The bullets typed in a story box: one per line, with any leading dash or dot taken off."""
+    return [x for x in (" ".join(ln.split()).lstrip("-•* ").strip() for ln in (text or "").splitlines()) if x]
+
+
+def story_box(story, call: str) -> str:
+    """The bond's story (from part 1 of the AI's replies): what drives the credit and the main arguments for Buy, Hold
+    and Sell, as bullets the team can edit. Returns the text for the speaker notes of the executive summary and the
+    key event slides (with a call, only that side's case)."""
     if not story:
         return ""
+    tag = zlib.crc32(repr((story.driver, story.cases, story.would_change, story.paragraph)).encode())
     with st.container(border=True):
-        st.markdown("**The story**" + (f" (the case for {call})" if call else "")
-                    + ": what really drives this credit, in one paragraph. Edit it here; it goes in the speaker notes "
-                    "of the executive summary and the key event slides.")
-        if problem:
-            st.warning(md(f"Check its figures before using it: {problem}."))
-        return st.text_area("The story", value=story, key=f"deck_story_{zlib.crc32(story.encode())}", height=180,
-                            label_visibility="collapsed").strip()
+        if story.paragraph and not (story.driver or story.cases):       # a part 1 written before the bullets
+            st.markdown("**The story**: what really drives this credit, in one paragraph (this reply was written "
+                        "before the bullets for Buy, Hold and Sell: paste part 1 again from a new file to get them). "
+                        "Edit it here; it goes in the speaker notes of the executive summary and the key event slides.")
+            if story.problems:
+                st.warning(md("Check its figures before using it: " + "; ".join(story.problems) + "."))
+            return st.text_area("The story", value=story.paragraph, key=f"deck_story_{tag}", height=180,
+                                label_visibility="collapsed").strip()
+        st.markdown("**The story**: the main arguments for each position, written by your AI from the documents. "
+                    "Edit any bullet (one per line). "
+                    + (f"Only the case for {call} and what would change it go in the speaker notes"
+                       if call else "All three cases go in the speaker notes")
+                    + " of the executive summary and the key event slides.")
+        if story.problems:
+            st.warning(md("Check these before using them (their figures are not in the quotes given or the Credit "
+                          "Wizard results):\n\n" + "\n".join(f"- {x}" for x in story.problems)))
+        driver = st.text_input("What drives this credit", value=story.driver, key=f"deck_story_driver_{tag}")
+        order = ([call] if call in deck_writer.CALLS else []) + [c for c in deck_writer.CALLS if c != call]
+        cases = {}
+        for c, col in zip(order, st.columns(len(order))):
+            got = story.cases.get(c, [])
+            cases[c] = story_lines(col.text_area(
+                f"The case for {c}" + (" (the team's call)" if c == call else ""),
+                value="\n".join(f"- {b}" for b in got), key=f"deck_story_{c.lower()}_{tag}", height=260,
+                placeholder="The AI gave no bullets for this side."))
+        change = story_lines(st.text_area("What would change the call",
+                                          value="\n".join(f"- {b}" for b in story.would_change),
+                                          key=f"deck_story_change_{tag}", height=90))
+    return deck_writer.story_notes(driver.strip(), cases, change, call)
 
 
 def deck_facts(terms: dict, cap: dict, ytw: float | None) -> dict:

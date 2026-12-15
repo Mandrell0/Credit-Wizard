@@ -194,3 +194,11 @@ def test_the_story_goes_in_the_notes():
     notes = [s.notes_slide.notes_text_frame.text for s in prs.slides if s.has_notes_slide
              and s.notes_slide.notes_text_frame is not None]
     assert sum("The story: XPO bought it." in n for n in notes) >= 3
+
+
+def test_story_bullets_go_in_the_notes_as_they_are():
+    story = "What drives this credit: debt.\n\nThe case for Buy:\n- Debt is falling."
+    b = deck_full.build("1", _requests(), PAL, "Acme Corp", "Notes", "December 2026", FACTS, story=story)
+    notes = [s.notes_slide.notes_text_frame.text for s in Presentation(io.BytesIO(b.data)).slides
+             if s.has_notes_slide]
+    assert sum(story in n for n in notes) >= 3 and not any("The story: What drives" in n for n in notes)

@@ -904,7 +904,7 @@ def build(fmt: str, requests: list, palette: dict, company: str, bond: str, when
     """The full deck in Format 1 or 2. requests: the Credit Wizard slides ticked (slides.SlideRequest; the title
     slide is always made). facts: the bond's terms for the key terms table. texts: {slot id: text, or for a chart
     {"categories": [...], "series": {name: [values]}}}, and "cw:" + a Credit Wizard slide's title: its headline
-    (step 4). extra: {slide key: [what to check]} (step 4). story: the bond's story paragraph, put in the speaker
+    (step 4). extra: {slide key: [what to check]} (step 4). story: the bond's story (bullets or a paragraph), put in the speaker
     notes of the executive summary and the key event slides. call: the team's call (Buy, Hold or Sell), on the cover and
     in the executive summary's recommendation box (the fair value stays the team's). sources: {slide key:
     [(document, page)]} behind the AI's boxes (deck_writer.sources_of): a source line at the foot of the slide and
@@ -961,7 +961,8 @@ def build(fmt: str, requests: list, palette: dict, company: str, bond: str, when
             verify.extend((title, what) for what in extra.get(spec.key, []))
             if spec.key == "exec_summary":
                 _fill_terms(s, facts, verify, title)
-            notes = ["The story: " + story] if story and spec.key in STORY_SLIDES else []
+            notes = ([story if "\n" in story else "The story: " + story]        # bullets carry their own labels
+                     if story and spec.key in STORY_SLIDES else [])
             if sources.get(spec.key):
                 _source_line(fmt, s, sources[spec.key])
                 notes.append("Where the facts on this slide come from:\n" + "\n".join(

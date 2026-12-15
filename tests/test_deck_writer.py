@@ -276,3 +276,41 @@ def test_periods_are_not_figures():
     assert vals("2021-27 target 600 bps") == [600]
     assert vals("2026P-31P 74%") == [74]
     assert vals("up 12-19% a year") == [12, 19]
+
+
+def test_the_story_is_bullets_for_each_position(built, docs, secs):
+    q = {"document": "XPO 2026 Q3 10Q.pdf", "page": 24, "quote": "Total debt 3,207 3,124 3,407 3,313"}
+    reply = {"part": 1, "slides": [], "storyline": {
+        "driver": "Debt paid down from $3,313mm to $3,207mm while LTL margins widen.",
+        "cases": {"buy": ["Total debt fell to $3,207mm from $3,313mm.", "- Margins are widening."],
+                  "Hold": "Debt of $3,207mm is still high for a trucker.",
+                  "SELL": ["Debt was $9,999mm at its peak.", "", "Freight is still in a slump."]},
+        "would_change": ["A debt-funded buyback."], "sources": [q]}}
+    w = _check(reply, built, docs, secs)
+    assert w.cases == {"Buy": ["Total debt fell to $3,207mm from $3,313mm.", "Margins are widening."],
+                       "Hold": ["Debt of $3,207mm is still high for a trucker."],
+                       "Sell": ["Debt was $9,999mm at its peak.", "Freight is still in a slump."]}
+    assert w.would_change == ["A debt-funded buyback."]
+    assert len(w.story_problems) == 1 and w.story_problems[0].startswith("Sell, bullet 1: 9999")  # not in the quote
+    s = DW.story_of([w])
+    assert s and s.driver.startswith("Debt paid down") and s.problems == w.story_problems
+    both = DW.story_notes(s.driver, s.cases, s.would_change)
+    assert "The case for Buy:\n- Total debt fell" in both and "The case for Sell:" in both
+    sell = DW.story_notes(s.driver, s.cases, s.would_change, call="Sell")
+    assert "The case for Sell (the team's call):" in sell and "Buy" not in sell
+    assert sell.startswith("What drives this credit: Debt paid down") and sell.endswith("- A debt-funded buyback.")
+
+
+def test_a_story_paragraph_from_an_older_reply_still_works(built, docs, secs):
+    q = {"document": "XPO 2026 Q3 10Q.pdf", "page": 24, "quote": "Total debt 3,207 3,124 3,407 3,313"}
+    w = _check({"part": 1, "slides": [], "storyline": {"story": "Debt fell to $3,207mm.", "sources": [q]}}, built, docs, secs)
+    s = DW.story_of([w])
+    assert s.paragraph == "Debt fell to $3,207mm." and not s.cases and not s.problems
+    assert DW.story_notes("", {}, [], "Buy", s.paragraph) == "Debt fell to $3,207mm."
+    assert not DW.story_of([])
+
+
+def test_the_file_asks_for_all_three_cases(built, docs, secs):
+    for call in ("", "Sell"):
+        f = DW.writing_file("1", built[0].slots, "XPO, Inc.", "Bond", docs, secs, FACTS, call=call)
+        assert '"cases": {"Buy"' in f and '"would_change"' in f and "Never say which side you would pick" in f

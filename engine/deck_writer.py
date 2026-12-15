@@ -30,7 +30,8 @@ from typing import Optional
 from . import deck_catalog as C
 from . import documents as D
 
-PROMPT_VERSION = 2                   # 2: the credit lens, slide briefs, storyline, calcs, liquidity and debt pages
+PROMPT_VERSION = 3                   # 3: the story as bullets for Buy, Hold and Sell (2: the credit lens, slide
+                                     # briefs, storyline, calcs, liquidity and debt pages)
 CW_DOC = "Credit Wizard"
 PART_UNITS = 70                      # about how much one reply can hold (a box of text ~1, a table cell ~0.35)
 SHORT_LABEL_WORDS = 8                # a box or table row this short, with no number, needs no quote
@@ -338,15 +339,23 @@ it, and what does a bondholder get back if it cannot? A slide that would read th
 - Use the same figure for the same thing on every slide (one LTM EBITDA, one leverage number, one liquidity figure).
 
 THE STORY FIRST. In part 1, before the slides, add a "storyline" to your JSON (see the format below):
-- "story": ONE paragraph (120 to 180 words) that says what really drives this credit. Most bonds have one or two
+- "driver": ONE sentence (at most 40 words) naming what really drives this credit. Most bonds have one or two
   things that move the price and the call: an event (a competitor's bankruptcy and the assets bought from it, an
   acquisition, a spin-off, a refinancing, a buyout, a rating change), a cycle (freight, commodity prices, rates) or a
-  turn in the balance sheet (deleveraging toward investment grade, debt-funded buybacks). Name it, say what it did to
-  EBITDA, free cash flow, leverage and the bond's price, and say what a bondholder is betting on from here and what
-  would break the case. {call_rule} Quantify it, and give its "sources" and "calcs" like any box.
+  turn in the balance sheet (deleveraging toward investment grade, debt-funded buybacks). Name it and what it did to
+  EBITDA, free cash flow or leverage.
+- "cases": the main arguments for each position on the bond, as bullets: "Buy": 4 to 6, "Hold": 4 to 6, "Sell": 4
+  to 6. Each bullet is one argument (at most 35 words): a fact with its number, and what it means for getting paid
+  back or for the bond's price. Make them different arguments, not one point reworded: leverage and where it is
+  heading, free cash flow, liquidity against the maturities, covenants and where the bond ranks, recovery, the
+  event or cycle above, and whether the bond's yield pays enough for the risk. Argue each side honestly and in
+  equal depth, as its best advocate would. {call_rule}
+- "would_change": 2 or 3 bullets on the facts that would move the call one way or the other.
+  Every bullet's figures need "sources" and "calcs" like any box: one list for the whole storyline.
 - "key_event", the four "thesis" reasons in one line each and the three "top_risks".
-Every later part follows the story, so the deck tells it: the executive summary, the thesis, the risks and above all
-the key event slides (they are the story slides) must agree with it and with each other.
+Every later part follows the storyline, so the deck tells it: the executive summary, the thesis, the risks and above
+all the key event slides (they are the story slides) must agree with the driver, use the same figures as the bullets
+and agree with each other.
 
 How to write:
 - Each box shows an EXAMPLE from another company's deck. It shows the kind of content, the depth, the tone and about
@@ -400,7 +409,10 @@ Before you send each part, check it:
 Reply to ONE part at a time, with ONE JSON object and nothing else:
 {{
   "part": 1,
-  "storyline": {{"story": "one paragraph", "sources": [{{"document": "...", "page": 12, "quote": "..."}}],
+  "storyline": {{"driver": "one sentence",
+                 "cases": {{"Buy": ["...", "..."], "Hold": ["...", "..."], "Sell": ["...", "..."]}},
+                 "would_change": ["...", "..."],
+                 "sources": [{{"document": "...", "page": 12, "quote": "..."}}],
                  "calcs": [], "key_event": "...", "thesis": ["...", "...", "...", "..."],
                  "top_risks": ["...", "...", "..."]}},
   "headlines": [{{"slide": "the Credit Wizard slide's title, exactly as listed", "text": "...",
@@ -462,7 +474,7 @@ BRIEFS = {
     "market": "The markets that drive revenue: their size, growth and what moves them, and the company's exposure.",
     "macro": "The macro drivers (rates, GDP, consumer, commodity prices, tariffs) and how each moves the company's "
              "revenue, costs and interest bill. Floating-rate debt is part of this.",
-    "key_event": "The story slide: the event in the storyline, told as the story paragraph tells it. What happened, "
+    "key_event": "The story slide: the event in the storyline, told as the driver and the bullets tell it. What happened, "
                  "why, and what it did to revenue, EBITDA, free cash flow, leverage and the bond's ranking and price. "
                  "End on what it means for the bond from here.",
     "key_event_financing": "Sources and uses; the new debt, its rate, maturity and where it ranks against this bond; "
@@ -512,20 +524,14 @@ HEADLINE = "cw:"                          # texts key of a Credit Wizard slide's
 HEADLINE_KEY = "cw_headlines"              # where a left-out headline goes on the To verify list
 CHART_TITLE_LIMIT = 90
 HEADLINE_LIMIT = {"1": 100, "2": 60}     # Format 1: the bar under the title; Format 2: the title itself
-CALL_RULES = {
-    "": "The team has not made its call yet: write the story as what a buyer of this bond is betting on, without "
-        "making the call.",
-}
 CALLS = ("Buy", "Hold", "Sell")
+CASE_MOST = 8                             # bullets kept for each position
 
 
-def call_rule(call: str) -> str:
-    """The sentence of the instructions on the team's call (the AI never makes the call itself)."""
-    if call not in CALLS:
-        return CALL_RULES[""]
-    return (f"The team's call is {call}: write the story as the case for {call} (\"if we say {call}, this is the "
-            f"story\") and end on what would change the call. If the facts argue against {call}, write the story "
-            "honestly anyway and say so in \"to_verify\" on the executive summary.")
+def call_rule(call: str = "") -> str:
+    """The sentence of the instructions on the team's call. The AI argues all three positions whatever the call (the
+    team's call only picks which side leads in the app and in the speaker notes), and never makes the call itself."""
+    return "Never say which side you would pick: that is the team's call."
 
 
 def headline_listing(fmt: str, titles: list) -> str:
@@ -564,7 +570,8 @@ def cw_results(secs: list, facts: dict) -> str:
 
 def writing_file(fmt: str, slots: list, company: str, bond: str, docs: list, secs: list, facts: dict,
                  call: str = "", headlines: tuple = (), events: str = "") -> str:
-    """The whole file for the AI chat. call: the team's Buy / Hold / Sell, if made (the story argues it).
+    """The whole file for the AI chat. call: the team's Buy / Hold / Sell, if made (the AI argues all three
+    either way).
     headlines: the titles of the Credit Wizard slides in the deck (the AI writes a headline for each)."""
     ps = parts(slots)
     mine = ai_slots(slots)
@@ -600,7 +607,8 @@ def first_message(n_parts: int) -> str:
     return ("Please follow the instructions at the top of the attached file. You are writing a credit pitch: every "
             "slide is about whether this bond gets paid back. Take your time: accuracy matters more than speed. Read "
             "the Credit Wizard results and the documents first. Reply with part 1 of "
-            f"{n_parts} only, as one JSON object, with the storyline (the story paragraph first) and the headlines "
+            f"{n_parts} only, as one JSON object, with the storyline (what drives the credit and the bullets for Buy, "
+            "Hold and Sell first) and the headlines "
             "in it.")
 
 
@@ -730,8 +738,12 @@ class Writing:
     left_out: list = field(default_factory=list)       # (slide key, what the AI wrote, why it was left out)
     verify: dict = field(default_factory=dict)         # {slide key: [the AI's notes]}
     problems: list = field(default_factory=list)
-    story: str = ""                                    # the story paragraph (part 1)
+    story: str = ""                                    # the story paragraph (part 1, replies before version 3)
     story_problem: str = ""                            # why its numbers or quotes did not check out, if they did not
+    driver: str = ""                                   # what drives this credit, in one sentence (part 1)
+    cases: dict = field(default_factory=dict)          # {"Buy" / "Hold" / "Sell": [bullets]} (part 1)
+    would_change: list = field(default_factory=list)   # what would move the call (part 1)
+    story_problems: list = field(default_factory=list)  # each bullet whose figures did not check out, and why
     sources: dict = field(default_factory=dict)        # {slide key: [(document, page or None)]} behind what it wrote
 
     @property
@@ -835,10 +847,8 @@ def read_part(reply: str, slots: list, docs: list, allowed: tuple) -> Writing:
     by_name = {d.name: d for d in docs}
     unknown = 0
     line = data.get("storyline")
-    if isinstance(line, dict) and str(line.get("story") or "").strip():
-        w.story = " ".join(str(line["story"]).split())
-        w.story_problem = _judge(w.story, line.get("sources"), by_name, allowed, short_ok=False,
-                                 calcs=line.get("calcs"))
+    if isinstance(line, dict):
+        _read_story(w, line, by_name, allowed)
     for h in data.get("headlines") or []:
         if not isinstance(h, dict):
             continue
@@ -998,12 +1008,84 @@ def _float(v) -> Optional[float]:
         return None
 
 
-def story_of(writings: list) -> tuple:
-    """(the story paragraph, why its figures did not check out or '') from the checked parts (part 1 has it)."""
+def _bullets(v) -> list:
+    """A list of bullets from the AI's JSON: strings (or {"text": ...}), cleaned of spacing and leading dashes."""
+    if isinstance(v, str):
+        v = [v]
+    out = []
+    for b in v if isinstance(v, list) else []:
+        t = b.get("text") if isinstance(b, dict) else b
+        t = " ".join(str(t or "").split()).lstrip("-•* ").strip()
+        if t:
+            out.append(t)
+    return out
+
+
+def _read_story(w: Writing, line: dict, by_name: dict, allowed: tuple) -> None:
+    """The storyline of part 1: what drives the credit, the bullets for each position and what would change the call,
+    each checked against the storyline's sources and calcs. A bullet that does not check out is kept (the team edits
+    it) and listed in story_problems. Replies written before version 3 carry one paragraph ("story") instead."""
+    srcs, calcs = line.get("sources"), line.get("calcs")
+
+    def judge(where: str, text: str) -> None:
+        why = _judge(text, srcs, by_name, allowed, short_ok=False, calcs=calcs)
+        if why:
+            w.story_problems.append(f"{where}: {why}")
+    w.driver = " ".join(str(line.get("driver") or "").split())
+    if w.driver:
+        judge("What drives this credit", w.driver)
+    raw = line.get("cases") if isinstance(line.get("cases"), dict) else {}
+    named = {str(k).strip().lower(): v for k, v in raw.items()}
+    for call in CALLS:
+        got = _bullets(named.get(call.lower()))[:CASE_MOST]
+        if got:
+            w.cases[call] = got
+            for i, b in enumerate(got, 1):
+                judge(f"{call}, bullet {i}", b)
+    w.would_change = _bullets(line.get("would_change"))[:CASE_MOST]
+    for i, b in enumerate(w.would_change, 1):
+        judge(f"What would change the call, bullet {i}", b)
+    if str(line.get("story") or "").strip():
+        w.story = " ".join(str(line["story"]).split())
+        w.story_problem = _judge(w.story, srcs, by_name, allowed, short_ok=False, calcs=calcs)
+
+
+@dataclass
+class Story:
+    """The bond's story from part 1: bullets for each position (or, from replies before version 3, one paragraph)."""
+    driver: str = ""
+    cases: dict = field(default_factory=dict)          # {"Buy" / "Hold" / "Sell": [bullets]}
+    would_change: list = field(default_factory=list)
+    paragraph: str = ""
+    problems: list = field(default_factory=list)       # what did not check out, bullet by bullet
+
+    def __bool__(self) -> bool:
+        return bool(self.driver or self.cases or self.would_change or self.paragraph)
+
+
+def story_of(writings: list) -> Story:
+    """The bond's story from the checked parts (part 1 has it); empty when no part carries one."""
     for w in writings:
+        if w.driver or w.cases or w.would_change:
+            return Story(w.driver, dict(w.cases), list(w.would_change), "", list(w.story_problems))
         if w.story:
-            return w.story, w.story_problem
-    return "", ""
+            return Story(paragraph=w.story, problems=[w.story_problem] if w.story_problem else [])
+    return Story()
+
+
+def story_notes(driver: str, cases: dict, would_change: list, call: str = "", paragraph: str = "") -> str:
+    """The story as it goes in the speaker notes. With the team's call, only the case for that call (and what would
+    change it); with none, the case for each position."""
+    if paragraph and not (driver or cases or would_change):
+        return paragraph
+    out = [f"What drives this credit: {driver}"] if driver else []
+    for c in ([call] if call in CALLS and cases.get(call) else [c for c in CALLS if cases.get(c)]):
+        mine = " (the team's call)" if c == call else ""
+        out.append(f"The case for {c}{mine}:\n"
+                   + "\n".join(f"- {b}" for b in cases[c]))
+    if would_change:
+        out.append("What would change the call:\n" + "\n".join(f"- {b}" for b in would_change))
+    return "\n\n".join(out)
 
 
 def combine(writings: list) -> tuple:

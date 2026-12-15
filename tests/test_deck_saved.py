@@ -43,3 +43,25 @@ def test_a_reply_that_fails_its_check_is_not_kept(monkeypatch, tmp_path):
     _deck(at).set_value("not the AI's reply")
     at.run()
     assert not list(tmp_path.glob("deck_*.json"))
+
+
+def test_the_story_shows_as_bullets_for_each_position(monkeypatch, tmp_path):
+    monkeypatch.setenv("CREDIT_SEGMENT_CACHE", str(tmp_path))
+    q = {"document": "XPO 2025 10-K.pdf", "page": 7, "quote": "building more than 30% excess door capacity"}
+    reply = json.loads(PART1)
+    reply["storyline"] = {"driver": "More than 30% spare door capacity.", "sources": [q],
+                          "cases": {"Buy": ["More than 30% spare door capacity.", "Room to grow."],
+                                    "Hold": ["Growth is already priced."], "Sell": ["Freight is weak."]},
+                          "would_change": ["A debt-funded deal."]}
+    at = run_app()
+    _deck(at).set_value(json.dumps(reply))
+    at.radio(key="deck_call").set_value("Sell")
+    at.run()
+    assert not at.exception, at.exception
+    boxes = {t.label: t.value for t in at.text_area if (t.key or "").startswith("deck_story_")}
+    assert boxes["The case for Buy"] == "- More than 30% spare door capacity.\n- Room to grow."
+    assert boxes["The case for Sell (the team's call)"] == "- Freight is weak."
+    assert list(boxes)[:1] == ["The case for Sell (the team's call)"]          # the team's call comes first
+    assert boxes["What would change the call"] == "- A debt-funded deal."
+    assert at.text_input(key=next(t.key for t in at.text_input if t.key.startswith("deck_story_driver_"))).value \
+        == "More than 30% spare door capacity."
