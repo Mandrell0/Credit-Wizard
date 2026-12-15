@@ -541,7 +541,12 @@ def recovery(result, sp: dict) -> list:
                    f"{worst.recovery_pct:.1f}% (grade '{worst.grade}').")
     pub = (sp or {}).get("published") or {}
     g = pub.get("unsecured_recovery_grade")
-    if g not in (None, "", "n.a."):
+    stale = getattr(today, "stale", None)
+    if stale:                     # one bullet: the warning and why S&P's old grade is no check on the estimate
+        p = pub.get("unsecured_recovery_pct")
+        out.append(stale + (f" Its grade '{g}'" + (f" ({p:.0f}%)" if p is not None else "")
+                            + " is no check on today's estimate." if g not in (None, "", "n.a.") else ""))
+    elif g not in (None, "", "n.a."):
         p = pub.get("unsecured_recovery_pct")
         out.append(f"S&P publishes grade '{g}'" + (f" ({p:.0f}%)" if p is not None else "")
                    + (", in line with our estimate." if g == today.grade else

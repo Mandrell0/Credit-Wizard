@@ -309,3 +309,32 @@ def test_treasury_curve_reads_between_terms():
     assert r.treasury_yield(dt.date(2026, 12, 9), 7) is None
     from engine.rates import grade_of
     assert [grade_of(x) for x in ("BB-", "BBB+", "B", "CCC+", "")] == ["BB", "BBB", "B", "CCC", None]
+
+
+def test_old_sp_report_is_flagged_not_passed_off_as_current(cap, sp):
+    """XPO's S&P assumptions are from Dec 2023 and the debt table from Sep 2026. The recovery must say the report is
+    old, and the commentary must not call S&P's 2023 grade 'in line' with today's estimate (S&P has since raised
+    the unsecured notes to BB, one notch under the issuer)."""
+    import copy
+    import datetime as dt
+    from types import SimpleNamespace
+    from engine import commentary
+    from engine.recovery import stale_note
+    r = run_recovery(cap, sp, "today")
+    assert r.stale and "Dec 5, 2023" in r.stale and "2.8 years" in r.stale
+    assert r.explanation.assumptions[0] == r.stale
+    assert any(s.startswith("CHECK: S&P's recovery report is from") for s in r.explanation.steps)
+    lines = commentary.recovery(SimpleNamespace(scenarios=[SimpleNamespace(recovery=[r])]), sp)
+    text = " ".join(lines)
+    assert "in line with our estimate" not in text
+    assert "Its grade '6' (0%) is no check on today's estimate." in text
+    assert lines[-1] == "The grade notches the issue rating to BB-."      # still fits in the bullet limit
+
+    fresh = copy.deepcopy(sp)
+    fresh["source"]["date"] = "2026-08-20"                               # within a year of the 10-Q
+    assert run_recovery(cap, fresh, "today").stale is None
+    assert "in line with our estimate" in " ".join(commentary.recovery(
+        SimpleNamespace(scenarios=[SimpleNamespace(recovery=[run_recovery(cap, fresh, "today")])]), fresh))
+    est = copy.deepcopy(sp)
+    est["source"]["date"] = "today"                                      # the app's own estimate: never stale
+    assert stale_note(est, dt.date(2026, 9, 30)) is None
