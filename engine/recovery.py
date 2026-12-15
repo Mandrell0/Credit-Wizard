@@ -12,6 +12,7 @@ Steps (BUILD_PLAN section 9):
 
 from __future__ import annotations
 
+import datetime as dt
 from dataclasses import dataclass
 from typing import Optional
 
@@ -30,6 +31,38 @@ SP_SCALE = [
     ("5", 10.0, -1),
     ("6", 0.0, -2),
 ]
+
+STALE_AFTER_DAYS = 365      # S&P reviews a rated issuer about once a year: an older report has likely moved
+
+
+def report_date(sp: dict) -> Optional[dt.date]:
+    """The date of the S&P report the assumptions came from, or None when it is not a real date (an estimate)."""
+    try:
+        return dt.date.fromisoformat(str((sp.get("source") or {}).get("date", ""))[:10])
+    except ValueError:
+        return None
+
+
+def stale_note(sp: dict, as_of: Optional[dt.date]) -> Optional[str]:
+    """A warning when S&P's report is more than a year older than the debt table it is run against, else None.
+    S&P set its EBITDA at default, multiple and asset values for the business and debt of that day, so mixing an
+    old report with today's debt can give a recovery S&P itself no longer holds."""
+    when = report_date(sp)
+    if when is None or as_of is None or (as_of - when).days <= STALE_AFTER_DAYS:
+        return None
+    years = (as_of - when).days / 365.25
+    day = lambda d: f"{d:%b} {d.day}, {d.year}"
+    a = sp.get("assumptions") or {}
+    if (sp.get("source") or {}).get("refreshed"):
+        return (f"S&P's recovery report is from {day(when)}, {years:.1f} years before the debt table "
+                f"({day(as_of)}), so the app redid EBITDA at default ({money(a.get('ebitda_at_emergence', 0))}) and "
+                f"priority claims ({money(a.get('priority_claims', 0))}) for today's debt the way S&P's criteria "
+                f"do, keeping S&P's {a.get('ebitda_multiple', 0):.1f}x multiple and "
+                f"{money(a.get('discrete_asset_value', 0))} asset value. Enter S&P's latest report when you have it.")
+    return (f"S&P's recovery report is from {day(when)}, {years:.1f} years before the debt table "
+            f"({day(as_of)}). Its EBITDA at default, multiple and asset values were set for the business "
+            "then, so this recovery may be out of date: enter S&P's latest report.")
+
 
 RATING_LADDER = ["CCC-", "CCC", "CCC+", "B-", "B", "B+", "BB-", "BB", "BB+",
                  "BBB-", "BBB", "BBB+", "A-", "A", "A+", "AA-", "AA", "AA+", "AAA"]
@@ -79,6 +112,7 @@ class RecoveryResult:
     notches: int
     issue_rating: Optional[str]
     explanation: Explanation
+    stale: Optional[str] = None     # set when S&P's report is much older than the debt table
 
 
 def _is_lease(i) -> bool:
@@ -146,6 +180,9 @@ def run_recovery(cap: CapitalStructure, sp: dict, case: str = "today", extra_sec
             f"({pub['unsecured_recovery_pct']}%), net EV {money(pub['net_enterprise_value'])}, first-lien claims "
             f"{money(pub['first_lien_claims'])}. Secured debt is now about {money(cap.secured_debt)} (10-Q); "
             f"this estimate points to about '{grade}'.")
+    stale = stale_note(sp, getattr(cap, "as_of", None))
+    if stale:
+        steps.append("CHECK: " + stale)
     exp = Explanation(
         title=f"Recovery estimate ({case})",
         inputs={"EBITDA at default": money(ebitda), "Multiple": f"{mult:.1f}x",
@@ -166,7 +203,9 @@ def run_recovery(cap: CapitalStructure, sp: dict, case: str = "today", extra_sec
         sources=[Source(sp["source"]["document"], None, sp["source"]["criteria"], sp["source"]["url"])],
         is_estimate=True,
     )
-    return RecoveryResult(case, net_ev, secured, unsecured, left, recovery, grade, notches, issue_rating, exp)
+    if stale:
+        exp.assumptions.insert(0, stale)
+    return RecoveryResult(case, net_ev, secured, unsecured, left, recovery, grade, notches, issue_rating, exp, stale)
 
 
 # ------------------------------------------------- expected loss and yield

@@ -139,7 +139,7 @@ def test_two_compact_covenant_slides(terms, result):
                    list(points.values())[:-1])                      # only what is looser or worse, and the ratios
     assert "Other terms" not in points and "Mergers" not in points
     snl = points["Secured net leverage ratio"]                      # the ratio covenants, with their headroom
-    assert snl.startswith("≤ 3.00x (banks); LTM 0.92x; tightest")
+    assert snl.startswith("≤ 3.00x (banks); LTM 0.95x; tightest")
     assert any(n.startswith("Fixed charge coverage") and p.startswith("≥ 2.00x (bond)") for n, _, p in rows)
     assert all(len(p) <= 75 for n, _, p in rows)
     assert 3 <= len(bullets) <= 6 and all("looser than typical" in b for b in bullets[:4])
@@ -149,7 +149,7 @@ def test_two_compact_covenant_slides(terms, result):
     assert first[0] == "Your FCCR" and first[1][0][0] == "CREDIT"
     assert first[1][3] == ("4.88x (2026P)", flags.GREEN) and first[1][4] == ("2.45x (2028P)", flags.GREEN)
     snl = dict(trows)["Secured net leverage ratio"]
-    assert snl[0][0] == "Banks" and snl[1][0] == "≤ 3.00x" and snl[2][0] == "0.92x"
+    assert snl[0][0] == "Banks" and snl[1][0] == "≤ 3.00x" and snl[2][0] == "0.95x"
     assert any(c[0].startswith("allowed") for _, cells in trows for c in cells)       # allowances say so
     assert tbullets[0].startswith("Your FCCR:") and len(tbullets) <= 4
     assert not any(b.endswith("…") for b in tbullets)

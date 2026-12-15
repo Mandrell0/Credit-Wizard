@@ -41,12 +41,33 @@ class PeriodData:
     floating_debt: Optional[float]
     revolver_drawn: float
     notes: list = field(default_factory=list)
+    principal_gap: float = 0.0   # unamortized discounts and issuance costs added back: debt at principal
+
+
+PRINCIPAL_GAP_MAX = 0.05          # a larger gap is not discounts and costs: the model counts different debt
+
+
+def principal_gap(model: TeamModel, cap: CapitalStructure) -> float:
+    """Principal on the 10-Q debt table minus the model's debt (balance sheet carrying value) for the same date
+    (LTM). The gap is unamortized discounts and issuance costs: indentures and credit agreements count debt at
+    principal, so the app adds it back in every period. 0 when there is no LTM, the gap is negative, or it is more
+    than 5% of the debt (then it is not a discount: the model and the 10-Q count different debt)."""
+    if not any(p.key == "LTM" for p in model.periods) or not cap.instruments:
+        return 0.0
+    book = model.total_debt("LTM")
+    if not book:
+        return 0.0
+    gap = cap.total_debt - book
+    return gap if 0 < gap <= PRINCIPAL_GAP_MAX * cap.total_debt else 0.0
 
 
 def build_period_data(model: TeamModel, comparisons: dict, cap: CapitalStructure) -> dict:
     out = {}
+    gap = principal_gap(model, cap)
     for p in model.periods:
         total = model.total_debt(p.key)
+        if total is not None:
+            total += gap
         revolver = model.value("revolver", p.key) or 0.0
         term_debt = (total - revolver) if total is not None else None
         secured = None if term_debt is None else term_debt * cap.secured_share + revolver
@@ -56,7 +77,7 @@ def build_period_data(model: TeamModel, comparisons: dict, cap: CapitalStructure
             ebitda=ebitda_by_basis(model, comparisons, p.key),
             interest=model.value("interest", p.key), capex=model.value("capex", p.key),
             cash=model.value("cash", p.key), total_debt=total, secured_debt=secured,
-            floating_debt=floating, revolver_drawn=revolver,
+            floating_debt=floating, revolver_drawn=revolver, principal_gap=gap,
         )
     return out
 
@@ -150,6 +171,8 @@ def ratio_value(family: str, pdata: PeriodData, ebitda: Optional[float], cash_ca
             ("" if v is not None else "interest is zero or missing")
     debt = pdata.secured_debt if family == "secured_leverage" else pdata.total_debt
     name = "secured debt" if family == "secured_leverage" else "total debt"
+    if pdata.principal_gap:
+        name += " at principal"
     if family == "gross_leverage":            # debt with no cash taken off
         if ebitda is None or ebitda <= 0 or debt is None:
             return None, f"{name} / EBITDA", "EBITDA is zero or negative, so leverage is not meaningful"

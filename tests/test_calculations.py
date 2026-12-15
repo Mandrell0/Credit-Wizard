@@ -86,7 +86,8 @@ def test_permissions_show_available_not_red_green(result):
     perms = result.scenarios[0].permissions["LTM"]
     rp = next(m for m in perms if m.label.startswith("Unlimited restricted"))
     assert rp.color == flags.AVAILABLE
-    assert rp.value == pytest.approx((3124000 - 260000) / 1428250)
+    # debt at principal (10-Q $3,207mm), not the $3,124mm carrying value: indentures count principal
+    assert rp.value == pytest.approx((3207000 - 260000) / 1428250)
 
 
 def test_cushion_formulas(terms):
@@ -119,12 +120,13 @@ def test_rate_shock_floating_and_all_debt(result, terms, cap):
     s = result.scenarios[0]
     pd = calc.build_period_data(s.model, s.ebitda, cap)["LTM"]
     row = rate_shock(pd, terms, cap, "base", 100, FLOATING)
-    floating = (3124000) * cap.floating_share
+    floating = 3207000 * cap.floating_share            # = the 10-Q's $785mm of floating term loans
+    assert floating == pytest.approx(785000)
     assert row.extra_interest == pytest.approx(floating * 0.01)
     assert row.credit_fccr_after.value == pytest.approx((1428250 - 475000) / (208000 + floating * 0.01))
     row_all = rate_shock(pd, terms, cap, "base", 50, ALL_DEBT)
-    assert row_all.extra_interest == pytest.approx(3124000 * 0.005)
-    assert row_all.indenture_fccr_after.value == pytest.approx(1428250 / (208000 + 3124000 * 0.005))
+    assert row_all.extra_interest == pytest.approx(3207000 * 0.005)
+    assert row_all.indenture_fccr_after.value == pytest.approx(1428250 / (208000 + 3207000 * 0.005))
 
 
 # ------------------------------------------------------ liquidity / maturities
@@ -174,3 +176,20 @@ def test_cash_netting_cap_and_gross_leverage():
     assert v == pytest.approx(2.5) and "capped at" in text          # only $500 of the $900 cash counts
     assert calc.ratio_value("total_leverage", p, 1000.0)[0] == pytest.approx(2.1)
     assert calc.ratio_value("gross_leverage", p, 1000.0)[0] == pytest.approx(3.0)   # no cash taken off
+
+
+def test_debt_counts_at_principal_not_carrying_value(base, cap):
+    """The model's balance sheet shows debt net of discounts and issuance costs ($3,124mm at 9/30/26); the 10-Q
+    debt table and the indentures count principal ($3,207mm). Leverage uses principal in every period."""
+    from engine.ebitda import build_comparison
+    gap = calc.principal_gap(base, cap)
+    assert gap == pytest.approx(3207000 - 3124000)
+    pdata = calc.build_period_data(base, {p.key: build_comparison(base, p.key) for p in base.periods}, cap)
+    assert pdata["LTM"].total_debt == pytest.approx(cap.total_debt)
+    assert pdata["2025A"].total_debt == pytest.approx(3313000 + gap)
+    v, formula, _ = calc.ratio_value("net_leverage", pdata["LTM"], 1428250)
+    assert v == pytest.approx((3207000 - 260000) / 1428250) and "total debt at principal $3,207mm" in formula
+    import copy
+    far = copy.deepcopy(cap)
+    far.instruments[0].principal += 1000000        # a $1bn gap is not discounts: the model counts other debt
+    assert calc.principal_gap(base, far) == 0.0

@@ -133,11 +133,12 @@ def test_recovery_switch_changes_the_expected_loss():
         return float(m.group(1))
 
     assert at.radio(key="el_recovery").value == "sp"                  # S&P method by default
-    assert loss_card() == pytest.approx(1.50, abs=0.01)                # 1.5% x 99.7% loss
+    # the sample's S&P report is from 2023, so the app redoes it for today's debt: 24.3% recovery
+    assert loss_card() == pytest.approx(1.14, abs=0.01)                # 1.5% x 75.7% loss
     at.radio(key="el_recovery").set_value("historical").run()
     assert loss_card() == pytest.approx(0.90, abs=0.01)                # 1.5% x 60% loss
     # S&P's own published recovery for our bond (the sample has grade '6' and 0%)
-    assert at.radio(key="el_recovery").options == ["S&P method (0.3%)", "S&P published (0%)", "Historical average (40%)"]
+    assert at.radio(key="el_recovery").options == ["S&P method (24.3%)", "S&P published (0%)", "Historical average (40%)"]
     at.radio(key="el_recovery").set_value("sp_published").run()
     assert loss_card() == pytest.approx(1.50, abs=0.01)                # 1.5% x 100% loss
     grade = next(b for b in at.selectbox if str(b.key).startswith("sp_grade_"))

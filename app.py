@@ -3071,8 +3071,23 @@ def debt_inputs(base: dict, draw: str = "") -> tuple:
                                                   "Issuers (approach)", "date": "today"}
         except Exception:                          # noqa: BLE001  (a debt table still being filled in)
             est = None
+    refreshed = None
+    if est is None:                                # an S&P report more than a year older than the debt table
+        try:
+            refreshed = rec_est.refresh_old_report(r, capital_structure_from_dict(c), models[0] if models else None)
+        except Exception:                          # noqa: BLE001  (a debt table still being filled in)
+            refreshed = None
     a = r["assumptions"]
     v = ss.bundle_version
+    if refreshed is not None:
+        ui.info(md(f"**S&P's report is from {r['source'].get('date', '')}, more than a year before the 10-Q**, so the "
+                   "app redid EBITDA at default and priority claims for today's debt, the way S&P's criteria do. "
+                   "S&P's multiple, asset value and other figures are kept. Enter S&P's latest report when you have "
+                   "it."))
+        ui.markdown(md("\n".join(f"- **{lab}:** {refreshed.how[k]}" for k, lab in (
+            ("ebitda_at_emergence", "EBITDA at default"), ("priority_claims", "Priority claims")))))
+        ui.caption(md("EBITDA at default = " + " + ".join(f"{n} {money(x)}" for n, x in refreshed.parts)
+                      + f" = **{money(sum(x for _, x in refreshed.parts))}**."))
     if est is not None:
         ui.info(md("**No S&P recovery report entered, so the app worked out each starting number itself**, the way "
                    "S&P's recovery criteria do. Change any box below; S&P's own numbers are better when you have "
@@ -3133,6 +3148,7 @@ def R(label: str, cells: list, formula: str = "", hover: str = "", cls: str = ""
 
 
 # Every table drawn is also recorded here (with its section title and sheet) for the Excel download.
+DECK_CHARTS: dict = {}       # the app's own charts for the full deck (deck_full.APP_CHARTS)
 EXPORT = {"sheet": "Results", "title": "", "tables": [], "cards": [], "notes": {}, "charts": {}}
 GRAPH_SLOTS = {}        # section title -> the empty space under its visible table, where its graph goes
 HIDDEN = {"on": False}  # True while the other scenarios are drawn (hidden, only for the downloads)
@@ -7005,7 +7021,7 @@ def show_slides_tab(tables: list, notes: dict, charts: dict, company: str, bond:
                     facts = deck_facts(terms or {}, cap or {}, ss.get("our_ytw"))
                     built = deck_full.build(fmt, cw_reqs, palette, company, bond, when, facts, texts=texts,
                                             progress=progress, extra=extra, story=story,
-                                            call=deck_call(), sources=sources)
+                                            call=deck_call(), sources=sources, charts=DECK_CHARTS)
                     ss.slides_bytes, report, verify = built.data, built.report, built.verify
                 elif fmt:
                     ss.slides_bytes = deck_cw.build(fmt, requests, palette, company, bond, when, progress, report)
@@ -7218,6 +7234,7 @@ with tab_home:      # Home: the bond, the documents, what's missing, downloads, 
         bond_ytw=(our_ytw / 100) if our_ytw is not None else None)
     try:
         result = analyze(models, terms, cap, edited_recovery, opts)
+        DECK_CHARTS[deck_full.DOWNSIDE_CHART] = deck_full.downside_chart(result)
     except (ModelFormatError, ValueError, KeyError) as e:
         st.error(md(f"Could not run the analysis: {e}"))
         stop_results()

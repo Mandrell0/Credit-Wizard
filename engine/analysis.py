@@ -238,6 +238,13 @@ def analyze(models_or_paths: list, terms: CovenantTerms, cap: CapitalStructure, 
                 f"{m.scenario_name} model: Output tab: debt table totals {money(m.output_debt_total)} "
                 f"('{m.output_debt_title}'); the {cap.as_of:%m/%d/%Y} 10-Q shows {money(cap.total_debt)}, "
                 "which the app uses.")
+        gap = calc.principal_gap(m, cap)
+        if gap:
+            data_notes.append(
+                f"{m.scenario_name} model: debt is {money(cap.total_debt - gap)} at carrying value (net of "
+                f"unamortized discounts and issuance costs); the {cap.as_of:%m/%d/%Y} 10-Q principal is "
+                f"{money(cap.total_debt)}. Leverage and the covenant tests add back the {money(gap)} in every "
+                "period, because indentures count debt at principal.")
 
     def _notes():
         base = scenarios[0]
