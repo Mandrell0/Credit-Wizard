@@ -50,8 +50,16 @@ def test_the_useful_pages_of_each_document(docs):
     assert pages[20] == "Risk Factors" and pages[43] == "Management's Discussion and Analysis"
     assert 60 not in pages                                       # the financial statements are not needed
     picked = [d.name for d in DW.pick_documents(docs)]
-    assert TENK in picked and "XPO 2023 10-K.pdf" not in picked  # only the newest 10-K
-    assert len(picked) == 4
+    assert picked[0] == TENK and picked[-1] == "XPO 2023 10-K.pdf"   # the newest 10-K first, older ones last
+    assert len(picked) == 5
+
+
+def test_an_older_10k_gives_its_event_pages(docs):
+    """The key event (Yellow, Dec 2023) is told in the 2023 10-K: its deal and financing pages go to the AI."""
+    old = next(d for d in docs if d.name == "XPO 2023 10-K.pdf")
+    pages = DW.event_pages(old)
+    assert {11, 54, 85, 109}.issubset(pages) and len(pages) <= DW.PAGE_CAPS["events"]
+    assert 135 not in pages                                       # the exhibit list names every old deal
 
 
 def test_parts_cover_every_box_once_in_order(built):
@@ -206,3 +214,11 @@ def test_calcs_are_redone(built, docs, secs):
     assert "gives 3.2, not 9%" in why["Total debt of $3,207mm is down 9% from $3,313mm."]     # a wrong sum
     assert "260 in the calc" in why["Total debt of $3,207mm is 12.3x the 260 of cash."]       # a number with no source
     assert "cannot be worked out" in why["Debt fell by about $106mm."]                        # only numbers and + - * /
+
+
+def test_periods_are_not_figures():
+    vals = lambda t: [n[0] if isinstance(n, tuple) else n for n in DW.numbers_in(t)]
+    assert vals("LTM Q3'26 2.01x") == [2.01]
+    assert vals("2021-27 target 600 bps") == [600]
+    assert vals("2026P-31P 74%") == [74]
+    assert vals("up 12-19% a year") == [12, 19]

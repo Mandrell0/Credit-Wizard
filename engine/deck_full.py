@@ -48,7 +48,8 @@ TOPIC = {
           "hedging": "Hedging Summary", "hedging_adjustment": "Hedging Adjustment", "ratios": "Ratio Analysis"},
 }
 
-# charts drawn with shapes: (shape ids, the box that takes their place)
+# charts drawn with shapes: (shape ids, the box that takes their place). A "Chart to fill" box becomes a chart the
+# AI fills ({slide key}.region{n}.chart; its example names the series to give); a box it leaves empty is pasted
 REGIONS = {
     ("1", 4): [(range(200, 231), "Chart to fill: revenue and growth by year"),
                (range(300, 332), "Chart to fill: adjusted EBITDA and margin by year"),
@@ -61,6 +62,31 @@ REGIONS = {
     ("2", 9): [(range(22, 61), "Chart to fill: what the key event delivered")],
     ("2", 16): [(range(11, 80), "Chart to fill: guidance vs. actual by year")],
     ("2", 31): [(range(11, 52), "Chart to fill: debt maturities by year")],
+}
+CHART_TO_FILL = "Chart to fill: "
+
+# what each chart box shows: the series to give (what the AI reads as the chart's example)
+REGION_SERIES = {
+    "revenue and growth by year": "Revenue ($mm) | Growth YoY (%); one category per year",
+    "adjusted EBITDA and margin by year": "Adj. EBITDA ($mm) | Margin (%); one category per year",
+    "revenue and EBITDA margin by segment": "Revenue ($mm) | Adj. EBITDA margin (%); one category per segment",
+    "adjusted EBITDA bridge": "EBITDA bridge ($mm); the first category is the start, then each driver (+ or -), "
+                              "the last is the end",
+    "adjusted EBITDA margin by year and segment": "one series per segment and the total, each a margin (%); one "
+                                                 "category per year",
+    "net debt / EBITDA by year": "Net debt / EBITDA (x) | Adj. EBITDA / interest (x); one category per year",
+    "what the key event delivered": "the numbers the key event changed (for example production, synergies or debt "
+                                    "repaid), one series per measure",
+    "guidance vs. actual by year": "Guidance | Actual; one category per year",
+    "debt maturities by year": "Maturities ($mm); one category per year",
+}
+
+# the story slides' pictures: a chart the AI can draw in their place (the example: what the picture showed)
+PICTURE_CHARTS = {
+    ("1", "key_event"): "Spend ($mm), one category per buyer, the company first (the template: the largest buyers "
+                        "at the event's asset auction); or any measure the event moved, by year",
+    ("1", "key_event_financing"): "Net debt / EBITDA (x) | Adj. EBITDA / interest (x); one category per year, before "
+                                  "and after the event (a P or E after the year marks a projection)",
 }
 
 # what each slide's pictures are
@@ -335,13 +361,307 @@ def _drop_chart_notes(s, boxes: list) -> None:
                 sh._element.getparent().remove(sh._element)
 
 
+# ------------------------------------------------------------------------------------------------ the call
+
+REC_BOX = re.compile(r"\s*(?:Recommendation:\s*)?(BUY|HOLD|SELL)\b", re.I)
+
+
+def rec_text(example: str, call: str) -> str:
+    """The recommendation box with the team's call: Format 1's "BUY   Fair value ..." keeps its layout, with the fair
+    value left for the team; Format 2's "Recommendation: Buy" takes the call."""
+    m = REC_BOX.match(example)
+    word = m.group(1)
+    said = call.upper() if word.isupper() else call.capitalize()
+    rest = example[m.end(1):]
+    if re.search(r"fair value", rest, re.I):
+        rest = "   Fair value: " + PLACEHOLDER
+    return example[:m.start(1)] + said + rest
+
+
+def _cover_call(slide, call: str) -> None:
+    for sh in slide.shapes:
+        if not sh.has_text_frame:
+            continue
+        for para in sh.text_frame.paragraphs:
+            if para.runs and "".join(r.text for r in para.runs).startswith("Recommendation: [fill in]"):
+                para.runs[0].text = f"Recommendation: {call.capitalize()}"
+                for r in para.runs[1:]:
+                    r.text = ""
+
+
+# ------------------------------------------------------------------------------------------------ new charts
+# A chart the AI gives for a box drawn with shapes, or for a story slide's picture: drawn in the deck's colours, in
+# the look of the format's own charts (bars with their values inside, no gridlines or value axis, a ratio or margin
+# as a line above the bars, a projection shaded, the company's own bar highlighted against grey peers).
+
+CHART_COLOURS = {"1": ("861F41", "E5751F", "7F7F7F", "F4B183"), "2": ("7B2841", "D97D3A", "7F7F7F", "C9A3AE")}
+SHADE = {"1": "E3B8C5", "2": "DDBFC7"}             # a projection's bar
+GREY, INK, AXIS = "C8C8C8", "404040", "BFBFBF"
+CHART_FONT = "Georgia"
+RATE = re.compile(r"%|margin|growth|yoy|\bOR\b|operating ratio|yield", re.I)
+TIMES = re.compile(r"\(x\)|/\s*(adj\.?\s*)?ebitda|/\s*interest|leverage|coverage|multiple", re.I)
+LINE_KIND = re.compile(RATE.pattern + r"|coverage|/\s*interest", re.I)    # drawn as a line beside bars
+PROJECTED = re.compile(r"\d{2}\s*[PE]$|\b(?:proj|est|guid)", re.I)
+
+
+def _chart_given(given) -> bool:
+    return isinstance(given, dict) and bool(given.get("categories")) and bool(given.get("series"))
+
+
+def _number_format(name: str, values: list) -> str:
+    if RATE.search(name):
+        return '0.0"%"'
+    if TIMES.search(name):                                 # a ratio prints as the source gives it: 3.00x, 2.01x
+        two = any(v is not None and abs(round(v * 100) - round(v * 10) * 10) > 0 for v in values)
+        return '0.00"x"' if two else '0.0"x"'
+    big = max([abs(v) for v in values if v is not None] or [0]) >= 100
+    money = "$" in name
+    return ('"$"' if money else "") + ("#,##0" if big else "#,##0.0")
+
+
+def _labels(series, fmt_code: str, colour: str, pos, bold: bool = True, size: float = 10) -> None:
+    from pptx.util import Pt
+    dl = series.data_labels if hasattr(series, "data_labels") else None
+    if dl is None:
+        return
+    dl.show_value = True
+    dl.number_format = fmt_code
+    dl.number_format_is_linked = False
+    dl.position = pos
+    dl.font.size = Pt(size)
+    dl.font.bold = bold
+    dl.font.name = CHART_FONT
+    dl.font.color.rgb = W.RGBColor.from_string(colour)
+
+
+def _axes_look(chart, show_values: bool = False) -> None:
+    from pptx.util import Pt
+    from pptx.enum.chart import XL_TICK_MARK
+    from pptx.chart.axis import ValueAxis
+    ca = chart.category_axis
+    va = ValueAxis(chart._chartSpace.findall(f".//{W.C_NS}valAx")[0])     # the bars' axis, not a line's own
+    ca.tick_labels.font.size = Pt(10)
+    ca.tick_labels.font.name = CHART_FONT
+    ca.tick_labels.font.color.rgb = W.RGBColor.from_string(INK)
+    ca.format.line.color.rgb = W.RGBColor.from_string(AXIS)
+    ca.major_tick_mark = XL_TICK_MARK.NONE
+    ca.has_major_gridlines = False
+    va.has_major_gridlines = False
+    va.has_minor_gridlines = False
+    va.visible = show_values
+    va.major_tick_mark = XL_TICK_MARK.NONE
+
+
+def _legend(chart, n: int, height: float = 3.0) -> None:
+    from pptx.util import Pt
+    from pptx.enum.chart import XL_LEGEND_POSITION
+    chart.has_legend = n > 1
+    if n > 1:
+        chart.legend.position = XL_LEGEND_POSITION.TOP
+        chart.legend.include_in_layout = False
+        _plot_room(chart, min(0.3, max(0.12, 0.32 / height)))   # the plot starts under the legend
+        chart.legend.font.size = Pt(10)
+        chart.legend.font.name = CHART_FONT
+        chart.legend.font.color.rgb = W.RGBColor.from_string(INK)
+
+
+def _plot_room(chart, top: float) -> None:
+    """Fix the plot area's place (a share of the chart from the top), so the legend never sits on the plot."""
+    from lxml import etree
+    ns = W.C_NS
+    plot = chart._chartSpace.find(f"{ns}chart/{ns}plotArea")
+    old = plot.find(ns + "layout")
+    if old is not None:
+        plot.remove(old)
+    lay = etree.fromstring(
+        f'<c:layout xmlns:c="{ns[1:-1]}"><c:manualLayout><c:layoutTarget val="inner"/><c:xMode val="edge"/>'
+        f'<c:yMode val="edge"/><c:x val="0.03"/><c:y val="{top:g}"/><c:w val="0.94"/><c:h val="{0.86 - top:g}"/>'
+        f'</c:manualLayout></c:layout>')
+    plot.insert(0, lay)
+
+
+def _fill(fmt_obj, colour: str) -> None:
+    fmt_obj.fill.solid()
+    fmt_obj.fill.fore_color.rgb = W.RGBColor.from_string(colour)
+    fmt_obj.line.fill.background()
+
+
+def new_chart(fmt: str, slide, box: tuple, data: dict, what: str = ""):
+    """Draw the chart the AI gave in a box (x, y, w, h in inches): bars, bars with a line, a bridge, or horizontal bars
+    for named categories (the first, the company, highlighted)."""
+    from pptx.chart.data import CategoryChartData
+    from pptx.enum.chart import XL_CHART_TYPE, XL_LABEL_POSITION
+    from pptx.util import Inches, Pt
+    x, y, w, h = box
+    cats = [str(c) for c in data["categories"]]
+    series = [(str(k), [None if v is None else float(v) for v in vals]) for k, vals in dict(data["series"]).items()]
+    colours = CHART_COLOURS.get(fmt, CHART_COLOURS["1"])
+    yearly = any(re.search(r"\d", c) for c in cats)
+    bridge = "bridge" in (what + " " + " ".join(n for n, _ in series)).lower() and len(series) == 1 and len(cats) >= 3
+    rates = [i for i, (n, _) in enumerate(series) if LINE_KIND.search(n)]
+    combo = len(series) == 2 and len(rates) == 1 and not bridge
+    cd = CategoryChartData()
+    cd.categories = cats
+    if bridge:
+        name, vals = series[0]
+        vals = [v or 0.0 for v in vals]
+        base, up, down, total, level = [], [], [], [], 0.0
+        for i, v in enumerate(vals):
+            if i == 0 or i == len(vals) - 1:
+                base.append(None); up.append(None); down.append(None); total.append(v); level = v
+            else:
+                lo = level + min(v, 0.0)
+                base.append(lo); up.append(v if v >= 0 else None); down.append(-v if v < 0 else None)
+                total.append(None); level += v
+        for n, vv in (("base", base), ("Increase", up), ("Decrease", down), (name, total)):
+            cd.add_series(n, vv)
+        kind = XL_CHART_TYPE.COLUMN_STACKED
+    else:
+        for n, vv in series:
+            cd.add_series(n, vv)
+        kind = XL_CHART_TYPE.COLUMN_CLUSTERED if yearly or combo else XL_CHART_TYPE.BAR_CLUSTERED
+    if combo:
+        yearly = True                                       # bars with a line read across, whatever the categories
+    gf = slide.shapes.add_chart(kind, Inches(x), Inches(y), Inches(w), Inches(h), cd)
+    gf.name = "Chart"
+    ch = gf.chart
+    ch.font.name = CHART_FONT
+    ch.font.size = Pt(10)
+    title = str(data.get("title") or "").strip()
+    ch.has_title = bool(title)
+    if title:
+        ch.chart_title.text_frame.text = title
+        r = ch.chart_title.text_frame.paragraphs[0].runs[0]
+        r.font.size, r.font.bold, r.font.name = Pt(12), True, CHART_FONT
+        r.font.color.rgb = W.RGBColor.from_string(colours[0])
+    plot = ch.plots[0]
+    plot.gap_width = 60 if yearly else 45
+    if bridge:
+        plot.overlap = 100
+        s_base, s_up, s_down, s_tot = plot.series
+        s_base.format.fill.background()
+        s_base.format.line.fill.background()
+        code = _number_format(series[0][0], vals)
+        for sr, col in ((s_up, colours[1]), (s_down, colours[2]), (s_tot, colours[0])):
+            _fill(sr.format, col)
+            _labels(sr, ('"-"' + code) if sr is s_down else code, "FFFFFF" if sr is s_tot else INK,
+                    XL_LABEL_POSITION.INSIDE_END if sr is s_tot else XL_LABEL_POSITION.INSIDE_BASE)
+        _axes_look(ch)
+        ch.has_legend = False
+        return gf
+    if combo:
+        _to_combo(ch, rates[0])
+    bars = [p for p in ch.plots][0]
+    for k, sr in enumerate(bars.series):
+        name = sr.name
+        vals = dict(series)[name]
+        col = colours[k % len(colours)]
+        _fill(sr.format, col)
+        if not yearly and len(bars.series) == 1:            # peers in grey, the first (the company) highlighted
+            for i in range(1, len(cats)):
+                _fill(sr.points[i].format, GREY)
+        if yearly and len(bars.series) == 1:
+            for i, c in enumerate(cats):
+                if PROJECTED.search(c):
+                    _fill(sr.points[i].format, SHADE.get(fmt, SHADE["1"]) if k == 0 else GREY)
+        inside = yearly and len(bars.series) == 1
+        _labels(sr, _number_format(name, vals), "FFFFFF" if inside else INK,
+                XL_LABEL_POSITION.INSIDE_END if inside else XL_LABEL_POSITION.OUTSIDE_END, size=10 if inside else 9)
+    if not yearly:
+        ch.category_axis.reverse_order = True               # the first category on top
+    if combo:
+        line = ch.plots[1]
+        sr = line.series[0]
+        sr.smooth = False
+        sr.format.line.color.rgb = W.RGBColor.from_string(INK)
+        sr.format.line.width = Pt(2.25)
+        sr.marker.style = 8                                  # circle
+        sr.marker.size = 7
+        _fill(sr.marker.format, INK)
+        _labels(sr, _number_format(sr.name, dict(series)[sr.name]), INK, XL_LABEL_POSITION.ABOVE, size=10)
+        _stack_line_above(ch, [v for v in dict(series)[bars.series[0].name] if v is not None],
+                          [v for v in dict(series)[sr.name] if v is not None])
+    elif yearly:                                            # room above the tallest bar for its value
+        tops = [v for _, vals in series for v in vals if v is not None]
+        if tops and max(tops) > 0:
+            ax = ch._chartSpace.findall(f".//{W.C_NS}valAx")[0]
+            _scale(ax, min(0.0, min(tops)), max(tops) * (1.12 if len(series) == 1 else 1.3))
+    _axes_look(ch)
+    _legend(ch, len(series), h)
+    return gf
+
+
+def _to_combo(chart, idx: int) -> None:
+    """Move series idx of a bar chart to a line on its own (hidden) axis: bars with a line, as in the format's charts."""
+    from lxml import etree
+    ns = W.C_NS
+    plot = chart._chartSpace.find(f"{ns}chart/{ns}plotArea")
+    bar = plot.find(f"{ns}barChart")
+    ser = bar.findall(f"{ns}ser")[idx]
+    bar.remove(ser)
+    for tag in ("invertIfNegative", "shape"):
+        for el in ser.findall(ns + tag):
+            ser.remove(el)
+    line = etree.SubElement(plot, ns + "lineChart")
+    plot.remove(line)
+    bar.addnext(line)
+    etree.SubElement(line, ns + "grouping").set("val", "standard")
+    etree.SubElement(line, ns + "varyColors").set("val", "0")
+    line.append(ser)
+    etree.SubElement(ser, ns + "smooth").set("val", "0")
+    etree.SubElement(line, ns + "marker").set("val", "1")
+    etree.SubElement(line, ns + "axId").set("val", "50050")
+    etree.SubElement(line, ns + "axId").set("val", "50051")
+    last_ax = [el for el in plot if el.tag.endswith(("catAx", "valAx", "dateAx"))][-1]
+    cat = etree.fromstring(
+        f'<c:catAx xmlns:c="{ns[1:-1]}"><c:axId val="50050"/><c:scaling><c:orientation val="minMax"/></c:scaling>'
+        f'<c:delete val="1"/><c:axPos val="b"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/>'
+        f'<c:tickLblPos val="none"/><c:crossAx val="50051"/><c:crosses val="autoZero"/></c:catAx>')
+    val = etree.fromstring(
+        f'<c:valAx xmlns:c="{ns[1:-1]}"><c:axId val="50051"/><c:scaling><c:orientation val="minMax"/></c:scaling>'
+        f'<c:delete val="0"/><c:axPos val="r"/><c:numFmt formatCode="General" sourceLinked="0"/>'
+        f'<c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="none"/>'
+        f'<c:spPr><a:ln xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:noFill/></a:ln></c:spPr>'
+        f'<c:crossAx val="50050"/><c:crosses val="max"/><c:crossBetween val="between"/></c:valAx>')
+    last_ax.addnext(cat)
+    cat.addnext(val)
+
+
+def _scale(ax, lo: float, hi: float) -> None:
+    ns = W.C_NS
+    from lxml import etree
+    sc = ax.find(ns + "scaling")
+    if sc.find(ns + "orientation") is None:
+        sc.insert(0, etree.Element(ns + "orientation", val="minMax"))
+    for t in ("max", "min"):
+        for el in sc.findall(ns + t):
+            sc.remove(el)
+    etree.SubElement(sc, ns + "max").set("val", f"{hi:g}")
+    etree.SubElement(sc, ns + "min").set("val", f"{lo:g}")
+
+
+def _stack_line_above(chart, bars: list, line: list) -> None:
+    """Scale the axes so the bars use the lower part of the chart and the line runs above them."""
+    ns = W.C_NS
+    axes = chart._chartSpace.findall(f".//{ns}valAx")
+    scale = _scale
+    if bars and len(axes) >= 2:
+        top = max(bars)
+        scale(axes[0], min(0.0, min(bars)), top * 2.0 if top > 0 else 1.0)
+    if line and len(axes) >= 2:
+        lo, hi = min(line), max(line)
+        span = max(hi - lo, abs(hi) * 0.15, 1e-6)
+        scale(axes[1], lo - span * 2.6, hi + span * 1.2)      # room for the labels and the legend above
+
+
 def _blank_slide(fmt: str, spec: C.SlideSpec, s, texts: dict, slots: list, verify: list, title: str,
-                 company: str) -> None:
+                 company: str, call: str = "") -> None:
     """Turn a copy of the format's slide into its slots, paste boxes and emptied tables."""
     owner = "user" if spec.fill in (C.USER,) else "ai"
     roles = F.slide_roles(s, fixes={k[2]: v for k, v in F.ROLE_FIXES.items() if k[:2] == (fmt, spec.no)})
     by_id = {sh.shape_id: sh for sh in s.shapes}
     gone = set()
+    region = 0
     for ids, label in REGIONS.get((fmt, spec.no), []):
         shapes = [by_id[i] for i in ids if i in by_id]
         if not shapes:
@@ -350,6 +670,14 @@ def _blank_slide(fmt: str, spec: C.SlideSpec, s, texts: dict, slots: list, verif
         for sh in shapes:
             sh._element.getparent().remove(sh._element)
             gone.add(sh.shape_id)
+        if label.startswith(CHART_TO_FILL):
+            region += 1
+            what = label[len(CHART_TO_FILL):]
+            sid_ = f"{spec.key}.region{region}.chart"
+            slots.append(Slot(sid_, spec.key, "chart", REGION_SERIES.get(what, what), owner))
+            if _chart_given(texts.get(sid_)):
+                new_chart(fmt, s, (x, y, w, h), texts[sid_], what)
+                continue
         W.paste_box(s, x, y, w, h, label)
         verify.append((title, label + "."))
     pasted = 0
@@ -374,6 +702,8 @@ def _blank_slide(fmt: str, spec: C.SlideSpec, s, texts: dict, slots: list, verif
             sid_ = f"{spec.key}.{sid}"
             slots.append(Slot(sid_, spec.key, "text", example, owner, look=_marked(sh)))
             given = texts.get(sid_)
+            if given is None and call and spec.key == "exec_summary" and REC_BOX.match(example):
+                given = rec_text(example, call)
             if given is not None:
                 _write(sh, given, False)
             elif owner == "user":
@@ -410,6 +740,12 @@ def _blank_slide(fmt: str, spec: C.SlideSpec, s, texts: dict, slots: list, verif
                 continue
             sh._element.getparent().remove(sh._element)
             x, y, w, h = _clear_of(s, (x, y, w, h))
+            if (fmt, spec.key) in PICTURE_CHARTS:                 # a story slide: a chart can take the picture's place
+                sid_ = f"{spec.key}.pic{sid}.chart"
+                slots.append(Slot(sid_, spec.key, "chart", PICTURE_CHARTS[(fmt, spec.key)], owner))
+                if _chart_given(texts.get(sid_)):
+                    new_chart(fmt, s, (x, y, w, h), texts[sid_], "")
+                    continue
             W.paste_box(s, x, y, w, h, PASTE.get(spec.key, "Paste the picture here"))
             pasted += 1
     _drop_chart_notes(s, emptied)
@@ -515,12 +851,38 @@ def short_name(company: str) -> str:
     return t.strip() or company
 
 
+HEADLINE, HEADLINE_KEY = "cw:", "cw_headlines"          # as in deck_writer (texts key; To verify key)
+STORY_SLIDES = ("exec_summary", "key_event", "key_event_financing")
+
+
+
+_NOTES_BODY = (
+    '<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+    'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+    '<p:nvSpPr><p:cNvPr id="%d" name="Notes Placeholder"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr>'
+    '<p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/>'
+    '<p:txBody><a:bodyPr/><a:lstStyle/><a:p/></p:txBody></p:sp>')
+
+
+def _set_notes(slide, text: str):
+    """Write the speaker notes. Copied template slides can have a notes page with no notes box: add one."""
+    from lxml import etree
+    notes = slide.notes_slide
+    if notes.notes_text_frame is None:
+        tree = notes.shapes._spTree
+        ids = [int(x) for x in tree.xpath(".//p:cNvPr/@id")] or [1]
+        tree.append(etree.fromstring(_NOTES_BODY % (max(ids) + 1)))
+    notes.notes_text_frame.text = text
+
 def build(fmt: str, requests: list, palette: dict, company: str, bond: str, when: str, facts: dict,
           texts: Optional[dict] = None, progress: Optional[Callable[[int, int], None]] = None,
-          extra: Optional[dict] = None) -> Built:
+          extra: Optional[dict] = None, story: str = "", call: str = "") -> Built:
     """The full deck in Format 1 or 2. requests: the Credit Wizard slides ticked (slides.SlideRequest; the title
     slide is always made). facts: the bond's terms for the key terms table. texts: {slot id: text, or for a chart
-    {"categories": [...], "series": {name: [values]}}} (step 4). extra: {slide key: [what to check]} (step 4)."""
+    {"categories": [...], "series": {name: [values]}}}, and "cw:" + a Credit Wizard slide's title: its headline
+    (step 4). extra: {slide key: [what to check]} (step 4). story: the bond's story paragraph, put in the speaker
+    notes of the executive summary and the key event slides. call: the team's call (Buy, Hold or Sell), on the cover and
+    in the executive summary's recommendation box (the fair value stays the team's)."""
     texts, extra = texts or {}, extra or {}
     prs = F.load(fmt)
     if F.FORMATS[fmt].widen:
@@ -537,6 +899,9 @@ def build(fmt: str, requests: list, palette: dict, company: str, bond: str, when
 
     def cw(reqs: list, key: str, no: Optional[int] = None) -> None:
         for r in reqs:
+            head = texts.get(HEADLINE + r.section.title)
+            if isinstance(head, str) and head.strip():
+                r = dataclasses.replace(r, section=dataclasses.replace(r.section, headline=head.strip()))
             r = _retitle(fmt, key, r)
             n0 = len(m.slides)
             W._section(m, r.section, r.detail, r.commentary)
@@ -549,6 +914,8 @@ def build(fmt: str, requests: list, palette: dict, company: str, bond: str, when
             pass                                                 # its slides came with the slide it belongs to
         elif spec.fill == C.TITLE:
             W._title_slide(m, company, bond, when)
+            if call:
+                _cover_call(m.slides[-1], call)
             origins.append((spec.no, "title"))
         elif spec.fill == C.DIVIDER:
             cw(rest, "")                                         # Credit Wizard slides with no topic of their own
@@ -564,15 +931,18 @@ def build(fmt: str, requests: list, palette: dict, company: str, bond: str, when
             copies.add(s.part)
             origins.append((spec.no, "copy"))
             title = texts.get(f"{spec.key}.title") or topics.get(spec.key, spec.title)
-            _blank_slide(fmt, spec, s, texts, slots, verify, title, short_name(company))
+            _blank_slide(fmt, spec, s, texts, slots, verify, title, short_name(company), call)
             verify.extend((title, what) for what in extra.get(spec.key, []))
             if spec.key == "exec_summary":
                 _fill_terms(s, facts, verify, title)
+            if story and spec.key in STORY_SLIDES:
+                _set_notes(s, "The story: " + story)
         cw(here["after"], spec.key)
         if progress:
             progress(i + 1, len(specs) + 1)
     if not any(sp.fill == C.DIVIDER for sp in specs):
         cw(rest, "")
+    verify.extend(("Credit Wizard slide headlines", what) for what in extra.get(HEADLINE_KEY, []))
     if verify:
         cw([old.SlideRequest(_verify_section(verify), old.FULL, False)], "")
     for s in m.src:

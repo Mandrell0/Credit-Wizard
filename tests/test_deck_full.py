@@ -137,3 +137,60 @@ def test_side_by_side_fixes_format_2():
                                               for sh in s.shapes))
     title = next(sh for sh in risks.shapes if sh.has_text_frame and sh.text_frame.text.startswith("Key Credit Risks"))
     assert title.text_frame.text == "Key Credit Risks\n[to write]"                # the subtitle line stays
+
+
+def _charts(prs):
+    return [sh for s in prs.slides for sh in s.shapes if sh.has_chart]
+
+
+def test_chart_boxes_become_charts_when_the_ai_gives_data():
+    """A box drawn with shapes ("Chart to fill") and a story slide's picture take a chart the AI gives; left
+    empty, they stay paste boxes."""
+    reqs = _requests()
+    b0 = deck_full.build("1", reqs, PAL, "Acme Corp", "Notes", "December 2026", FACTS)
+    ids = [s.id for s in b0.slots if s.kind == "chart"]
+    assert "business.region1.chart" in ids and "margin_drivers.region1.chart" in ids
+    assert any(i.startswith("key_event_financing.pic") for i in ids)
+    pic = next(i for i in ids if i.startswith("key_event_financing.pic"))
+    texts = {
+        "business.region1.chart": {"categories": ["2024", "2025", "LTM"], "series": {"Revenue ($mm)": [8072, 8157, 8834]}},
+        "business.region2.chart": {"categories": ["2025", "LTM"],
+                                   "series": {"Adj. EBITDA ($mm)": [1272, 1498], "Margin (%)": [15.6, 17.0]}},
+        "margin_drivers.region1.chart": {"categories": ["Q3'25", "LTL", "Europe", "Q3'26"],
+                                         "series": {"Adj. EBITDA bridge ($mm)": [342, 81, 10, 433]}},
+        pic: {"categories": ["2023A", "2024A", "2026P"], "title": "Leverage fell",
+              "series": {"Total net leverage (x)": [3.0, 2.66, 1.7], "Interest coverage (x)": [5.93, 5.3, 7.5]}},
+    }
+    b = deck_full.build("1", reqs, PAL, "Acme Corp", "Notes", "December 2026", FACTS, texts=texts)
+    prs = Presentation(io.BytesIO(b.data))
+    before = len(_charts(Presentation(io.BytesIO(b0.data))))
+    assert len(_charts(prs)) == before + 4
+    kinds = {}
+    for sh in _charts(prs):
+        tags = {el.tag.rsplit("}", 1)[1] for el in sh.chart._chartSpace.iter() if el.tag.endswith("Chart")}
+        kinds[tuple(sorted(s.name for p in sh.chart.plots for s in p.series))] = tags
+    assert {"barChart", "lineChart"} <= kinds[("Adj. EBITDA ($mm)", "Margin (%)")]      # bars with a line
+    assert {"barChart", "lineChart"} <= kinds[("Interest coverage (x)", "Total net leverage (x)")]
+    assert "Increase" in next(k for k in kinds if "base" in k)                           # a bridge
+    left = [v for v in b.verify if "Chart to fill: revenue and growth" in v[1]]
+    assert not left                                                                       # drawn, not to verify
+    assert any("Chart to fill" in v[1] for v in b0.verify)
+
+
+def test_the_call_fills_the_cover_and_the_recommendation():
+    reqs = _requests()
+    for fmt in ("1", "2"):
+        b = deck_full.build(fmt, reqs, PAL, "Acme Corp", "Notes", "December 2026", FACTS, call="Buy")
+        words = _words(Presentation(io.BytesIO(b.data)))
+        assert "Recommendation: Buy" in words or "BUY" in words
+    assert deck_full.rec_text("BUY   Fair value 101.77 vs 101.10 today", "Hold") == \
+        "HOLD   Fair value: " + deck_full.PLACEHOLDER
+    assert deck_full.rec_text("Recommendation: Buy", "Sell") == "Recommendation: Sell"
+
+
+def test_the_story_goes_in_the_notes():
+    b = deck_full.build("1", _requests(), PAL, "Acme Corp", "Notes", "December 2026", FACTS, story="XPO bought it.")
+    prs = Presentation(io.BytesIO(b.data))
+    notes = [s.notes_slide.notes_text_frame.text for s in prs.slides if s.has_notes_slide
+             and s.notes_slide.notes_text_frame is not None]
+    assert sum("The story: XPO bought it." in n for n in notes) >= 3

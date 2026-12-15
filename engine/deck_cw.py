@@ -572,6 +572,11 @@ def _bullet_list(m: Made, slide, items: list, x: float, y: float, w: float, h: f
 
 # ------------------------------------------------------------------------------------------------ one section
 
+def _headline_title(m: Made, sec: old.Section) -> str:
+    """The slide's title: its headline where the format has no bar under the title for it (Format 2)."""
+    return sec.headline if sec.headline and not m.kit.kicker else sec.title
+
+
 def _section(m: Made, sec: old.Section, detail: str, with_commentary: bool) -> None:
     blocks = old.blocks_for(sec, detail)
     lines = list(sec.commentary) if with_commentary else []
@@ -598,10 +603,10 @@ def _section(m: Made, sec: old.Section, detail: str, with_commentary: bool) -> N
     state = {"slide": None, "y": 0.0, "n": 0}
 
     def new_slide(cont: bool = False):
-        title = sec.title + (" (continued)" if cont else "")
+        title = _headline_title(m, sec) + (" (continued)" if cont else "")
         s = _frame(m, title)
         state["slide"], state["n"] = s, state["n"] + 1
-        state["y"] = _kicker(m, s, sec.subtitle if m.kit.kicker else "")
+        state["y"] = _kicker(m, s, (sec.headline or sec.subtitle) if m.kit.kicker else "")
         return s
 
     new_slide()
@@ -658,8 +663,8 @@ def _section(m: Made, sec: old.Section, detail: str, with_commentary: bool) -> N
             _side(m, first, lines, side_x, top, side_w, BOTTOM)
             return
         if BOTTOM - y < _below_need(m, lines, 9.5) + 0.1:       # no room: a slide of its own, in larger type
-            s = _frame(m, sec.title + ": commentary")
-            yy = _kicker(m, s, sec.subtitle if m.kit.kicker else "")
+            s = _frame(m, _headline_title(m, sec) + ": commentary")
+            yy = _kicker(m, s, (sec.headline or sec.subtitle) if m.kit.kicker else "")
             _below(m, s, lines, yy, BOTTOM)
             return
         _below(m, slide, lines, y + 0.1, BOTTOM)

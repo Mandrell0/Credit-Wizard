@@ -501,6 +501,7 @@ class Section:
     commentary: list = field(default_factory=list)     # bullets written from the numbers (engine/commentary.py)
     row_commentary: list = field(default_factory=list)  # one bullet per table row (shown beside those rows)
     chart: Optional[dict] = None                         # {"categories", "series"}: lines picked on screen
+    headline: str = ""   # the point the slide makes (full presentation, AI-written): Format 1 shows it under the title
 
 
 # The covenants go on two compact slides ("Covenants: key findings", "Covenant tests and headroom"). These more

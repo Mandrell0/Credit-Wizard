@@ -35,7 +35,7 @@ CW_DOC = "Credit Wizard"
 PART_UNITS = 70                      # about how much one reply can hold (a box of text ~1, a table cell ~0.35)
 SHORT_LABEL_WORDS = 8                # a box or table row this short, with no number, needs no quote
 PAGE_CAPS = {"business": 16, "risks": 10, "mdna": 12, "q_mdna": 10, "whole": 30,
-             "liquidity": 5, "debt_note": 3, "debt_risks": 4}
+             "liquidity": 5, "debt_note": 3, "debt_risks": 4, "events": 10}
 LIQUIDITY = re.compile(r"liquidity and capital resources", re.I)
 DEBT_NOTE = re.compile(r"(?im)^\s*(?:note\s+)?\d{1,2}\s*[.:\u2014\u2013-]\s*(?:long-term\s+)?"
                        r"(?:debt|borrowings|indebtedness|financing arrangements)\b[^\n]{0,40}$")
@@ -43,7 +43,9 @@ DEBT_RISK = re.compile(r"\b(?:our (?:substantial |significant )?indebtedness|our
                        r"credit agreements?|indentures?|refinanc\w*)\b", re.I)
 
 ITEM = re.compile(r"^\s*item\s+(\d{1,2}[a-c]?)\s*[.:]", re.I | re.M)
-EXEMPT_TOKENS = re.compile(r"\b(?:10-K|10-Q|8-K|S&P 500|Q[1-4]|[1-4]Q|FY|H[12]|1H|2H)\b", re.I)
+EXEMPT_TOKENS = re.compile(r"\b(?:10-K|10-Q|8-K|S&P 500|(?:Q[1-4]|[1-4]Q|FY|H[12]|1H|2H|9M|LTM)\s?['\u2019]?\d{2}(?!\d)"
+                           r"|(?:19|20)\d{2}[PEA]?\s?[-\u2013]\s?\d{2}[PEA]?(?!\d)|Q[1-4]|[1-4]Q|FY|H[12]|1H|2H|9M)\b", re.I)
+# periods are not figures: Q3'26, FY25, 9M26, 2021-27, 2026-31P
 NUMBER = re.compile(r"(?<![\w.])-?\$?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:\s?(%|x|bps|mm|bn|million|billion|k|m|b)\b|%)?",
                     re.I)                                  # "1,234" is one number; "2025, ..." is a year and a comma
 
@@ -135,12 +137,37 @@ def doc_pages(doc) -> dict:
     return dict(sorted(out.items()))
 
 
+# Pages of an older 10-K that tell the story of an event: a deal, a spin-off, a competitor's failure and how it was paid
+# for. (Weight, pattern): a competitor's bankruptcy and the financing of a deal count more than a passing "acquired".
+EVENT_WORDS = [(re.compile(r"\b(?:acquired|acquisitions?|spin-?offs?|divest\w*|mergers?|purchase price)\b", re.I), 1),
+               (re.compile(r"\b(?:bankruptcy|ceased operations|exit of a (?:major )?competitor)\b", re.I), 3),
+               (re.compile(r"\b(?:bridge (?:facility|loan|credit)|to finance the|used net proceeds)\b", re.I), 2)]
+
+
+def _year(d) -> str:
+    return (d.date or "") + max(re.findall(r"20\d\d", d.name) or [""])
+
+
 def pick_documents(docs: list) -> list:
-    """The documents to give the AI: the newest 10-K (older ones add little but length), and every other one."""
-    tenks = [d for d in docs if d.doc_type == "10k"]
-    year = lambda d: (d.date or "") + max(re.findall(r"20\d\d", d.name) or [""])     # noqa: E731
-    keep = [max(tenks, key=year)] if tenks else []
-    return keep + [d for d in docs if d.doc_type != "10k"]
+    """The documents to give the AI: the newest 10-K, every other one, then the older 10-Ks (only their pages on
+    deals and events are given: see event_pages)."""
+    tenks = sorted([d for d in docs if d.doc_type == "10k"], key=_year, reverse=True)
+    return tenks[:1] + [d for d in docs if d.doc_type != "10k"] + tenks[1:]
+
+
+def event_pages(doc) -> dict:
+    """{page: what it is} for an older 10-K: the pages that best tell its events (a deal, a spin-off, a competitor's
+    exit) and how they were paid for. The key event often happened years ago, so the newest 10-K barely names it."""
+    scored = []
+    for p in doc.pages:
+        t = p.text or ""
+        if t.count("incorporated herein by reference") >= 2:          # the exhibit list names every old deal
+            continue
+        n = sum(len(rx.findall(t)) * w for rx, w in EVENT_WORDS)
+        if n >= 3:
+            scored.append((-n, p.number))
+    return {n: "Earlier 10-K: deals, events and their financing" for n in sorted(x[1] for x in
+                                                                               sorted(scored)[:PAGE_CAPS["events"]])}
 
 
 # ------------------------------------------------------------------------------------------------ the slots
@@ -261,9 +288,16 @@ it, and what does a bondholder get back if it cannot? A slide that would read th
   secured debt ahead of us), say so plainly and say what offsets it, if anything.
 - Use the same figure for the same thing on every slide (one LTM EBITDA, one leverage number, one liquidity figure).
 
-THE STORY FIRST. In part 1, before the slides, add a "storyline" to your JSON (see the format below): the key event,
-the four thesis reasons in one line each, and the three biggest risks. Every later part follows it, so the deck tells
-one story: the executive summary, the thesis, the risks and the key event slides must agree with each other.
+THE STORY FIRST. In part 1, before the slides, add a "storyline" to your JSON (see the format below):
+- "story": ONE paragraph (120 to 180 words) that says what really drives this credit. Most bonds have one or two
+  things that move the price and the call: an event (a competitor's bankruptcy and the assets bought from it, an
+  acquisition, a spin-off, a refinancing, a buyout, a rating change), a cycle (freight, commodity prices, rates) or a
+  turn in the balance sheet (deleveraging toward investment grade, debt-funded buybacks). Name it, say what it did to
+  EBITDA, free cash flow, leverage and the bond's price, and say what a bondholder is betting on from here and what
+  would break the case. {call_rule} Quantify it, and give its "sources" and "calcs" like any box.
+- "key_event", the four "thesis" reasons in one line each and the three "top_risks".
+Every later part follows the story, so the deck tells it: the executive summary, the thesis, the risks and above all
+the key event slides (they are the story slides) must agree with it and with each other.
 
 How to write:
 - Each box shows an EXAMPLE from another company's deck. It shows the kind of content, the depth, the tone and about
@@ -317,7 +351,11 @@ Before you send each part, check it:
 Reply to ONE part at a time, with ONE JSON object and nothing else:
 {{
   "part": 1,
-  "storyline": {{"key_event": "...", "thesis": ["...", "...", "...", "..."], "top_risks": ["...", "...", "..."]}},
+  "storyline": {{"story": "one paragraph", "sources": [{{"document": "...", "page": 12, "quote": "..."}}],
+                 "calcs": [], "key_event": "...", "thesis": ["...", "...", "...", "..."],
+                 "top_risks": ["...", "...", "..."]}},
+  "headlines": [{{"slide": "the Credit Wizard slide's title, exactly as listed", "text": "...",
+                 "sources": [{{"document": "Credit Wizard", "page": null, "quote": "..."}}], "calcs": []}}],
   "slides": [
     {{"slide": "the slide's key",
      "texts": [{{"id": "the box id", "text": "...", "sources": [{{"document": "...", "page": 12, "quote": "..."}}],
@@ -325,12 +363,21 @@ Reply to ONE part at a time, with ONE JSON object and nothing else:
      "tables": [{{"id": "the table id", "rows": [{{"r": 1, "cells": {{"c0": "...", "c1": "..."}},
                                                "sources": [{{"document": "...", "page": 12, "quote": "..."}}],
                                                "calcs": []}}]}}],
-     "charts": [{{"id": "the chart id", "categories": ["2023", "2024", "2025"],
-                 "series": [{{"name": "Revenue ($mm)", "values": [7744, 8072, 8157]}}], "sources": [...]}}],
+     "charts": [{{"id": "the chart id", "title": "only for a chart that replaces a picture",
+                 "categories": ["2023", "2024", "2025"],
+                 "series": [{{"name": "Revenue ($mm)", "values": [7744, 8072, 8157]}}], "sources": [...], "calcs": []}}],
      "to_verify": ["anything the team should check or add on this slide"]}}
   ]
 }}
-"storyline" goes in part 1 only. Titles and short labels need no sources ("sources": [] or leave it out); leave
+CHARTS. Fill every chart on the list that the documents or the results can fill: an empty chart box is the first
+thing that makes a deck look unfinished. Give the series its example names, with the unit in the name ("($mm)",
+"(%)", "(x)"): the unit sets how the values print. How each is drawn: a money series with a margin, growth or ratio
+series draws as bars with a line above them; "Net debt / EBITDA (x)" with "EBITDA / interest (x)" draws leverage as
+bars and coverage as a line; a bridge takes the start, each driver as a + or - change, then the end; categories that
+are names (buyers, peers) draw as bars across, the first one highlighted, so put the company first; a year ending in
+P or E is a projection and is shaded. Every value needs its source or a calc, as for text. A chart that takes a
+picture's place gets a "title" saying what it shows (a takeaway, as for a slide title).
+"storyline" and "headlines" go in part 1 only. Titles and short labels need no sources ("sources": [] or leave it out); leave
 "calcs" out when there are none. Use the box ids exactly as listed.
 """
 
@@ -366,8 +413,9 @@ BRIEFS = {
     "market": "The markets that drive revenue: their size, growth and what moves them, and the company's exposure.",
     "macro": "The macro drivers (rates, GDP, consumer, commodity prices, tariffs) and how each moves the company's "
              "revenue, costs and interest bill. Floating-rate debt is part of this.",
-    "key_event": "The event that most changes this credit: what happened, why, and what it did to revenue, EBITDA, "
-                 "leverage and the bond's ranking. End on whether it made the credit stronger or weaker.",
+    "key_event": "The story slide: the event in the storyline, told as the story paragraph tells it. What happened, "
+                 "why, and what it did to revenue, EBITDA, free cash flow, leverage and the bond's ranking and price. "
+                 "End on what it means for the bond from here.",
     "key_event_financing": "Sources and uses; the new debt, its rate, maturity and where it ranks against this bond; "
                            "leverage before and after; rating actions; how fast leverage came back down.",
     "capital_structure": "Every debt instrument from the Credit Wizard debt list (amount, rate, maturity), secured "
@@ -411,6 +459,41 @@ BRIEFS = {
 }
 
 
+HEADLINE = "cw:"                          # texts key of a Credit Wizard slide's headline: "cw:" + its title
+HEADLINE_KEY = "cw_headlines"              # where a left-out headline goes on the To verify list
+CHART_TITLE_LIMIT = 90
+HEADLINE_LIMIT = {"1": 100, "2": 60}     # Format 1: the bar under the title; Format 2: the title itself
+CALL_RULES = {
+    "": "The team has not made its call yet: write the story as what a buyer of this bond is betting on, without "
+        "making the call.",
+}
+CALLS = ("Buy", "Hold", "Sell")
+
+
+def call_rule(call: str) -> str:
+    """The sentence of the instructions on the team's call (the AI never makes the call itself)."""
+    if call not in CALLS:
+        return CALL_RULES[""]
+    return (f"The team's call is {call}: write the story as the case for {call} (\"if we say {call}, this is the "
+            f"story\") and end on what would change the call. If the facts argue against {call}, write the story "
+            "honestly anyway and say so in \"to_verify\" on the executive summary.")
+
+
+def headline_listing(fmt: str, titles: list) -> str:
+    """The Credit Wizard slides that take a headline, for part 1."""
+    if not titles:
+        return ""
+    where = ("the bar under the title" if fmt == "1" else "the slide's title")
+    lines = [f"(4) HEADLINES FOR THE CREDIT WIZARD SLIDES (write them in part 1, in \"headlines\")",
+             f"Each Credit Wizard slide below shows a table or chart from the results above (the section with the same "
+             f"title). Write its headline, for {where}, up to {HEADLINE_LIMIT[fmt]} characters: the one credit point "
+             "the slide proves, with its number, judged against CREDIT's hurdles where they apply (\"FCCR Stays Above "
+             "1.50x Even in the Downside Case\"). Numbers come from the Credit Wizard results: cite \"Credit "
+             "Wizard\" with the table and row. Leave a slide out if its numbers make no clear point."]
+    lines += [f'- "{t}"' for t in dict.fromkeys(titles)]
+    return "\n".join(lines)
+
+
 def cw_results(secs: list, facts: dict) -> str:
     """The Credit Wizard results as plain text: each section's tables, row by row, and its commentary."""
     out = ["THE BOND'S TERMS: " + "; ".join(f"{k}: {v}" for k, v in facts.items())]
@@ -430,16 +513,20 @@ def cw_results(secs: list, facts: dict) -> str:
     return "\n".join(out)
 
 
-def writing_file(fmt: str, slots: list, company: str, bond: str, docs: list, secs: list, facts: dict) -> str:
-    """The whole file for the AI chat."""
+def writing_file(fmt: str, slots: list, company: str, bond: str, docs: list, secs: list, facts: dict,
+                 call: str = "", headlines: tuple = ()) -> str:
+    """The whole file for the AI chat. call: the team's Buy / Hold / Sell, if made (the story argues it).
+    headlines: the titles of the Credit Wizard slides in the deck (the AI writes a headline for each)."""
     ps = parts(slots)
     mine = ai_slots(slots)
-    body = [INSTRUCTIONS.format(company=company, bond=bond, n_parts=len(ps), s="s" if len(ps) != 1 else "")]
+    body = [INSTRUCTIONS.format(company=company, bond=bond, n_parts=len(ps), s="s" if len(ps) != 1 else "",
+                                call_rule=call_rule(call))]
     body.append("=" * 100 + "\n(1) THE CREDIT WIZARD RESULTS\n" + "=" * 100)
     body.append(cw_results(secs, facts))
     body.append("=" * 100 + "\n(2) THE COMPANY'S DOCUMENTS\n" + "=" * 100)
+    newest = pick_documents(docs)[:1]
     for d in pick_documents(docs):
-        pages = doc_pages(d)
+        pages = event_pages(d) if d.doc_type == "10k" and d not in newest else doc_pages(d)
         body.append(f'<document name="{d.name}" type="{d.type_label}" pages_included="{len(pages)} of '
                     f'{d.page_count}">')
         for n, what in pages.items():
@@ -451,6 +538,8 @@ def writing_file(fmt: str, slots: list, company: str, bond: str, docs: list, sec
         body.append(f"\n----- PART {i} of {len(ps)} -----")
         for k in keys:
             body.append(_slide_listing(fmt, k, [s for s in mine if s.slide == k]))
+    if headlines:
+        body.append("=" * 100 + "\n" + headline_listing(fmt, list(headlines)))
     return "\n\n".join(body) + "\n"
 
 
@@ -458,7 +547,8 @@ def first_message(n_parts: int) -> str:
     return ("Please follow the instructions at the top of the attached file. You are writing a credit pitch: every "
             "slide is about whether this bond gets paid back. Take your time: accuracy matters more than speed. Read "
             "the Credit Wizard results and the documents first. Reply with part 1 of "
-            f"{n_parts} only, as one JSON object, with the storyline in it.")
+            f"{n_parts} only, as one JSON object, with the storyline (the story paragraph first) and the headlines "
+            "in it.")
 
 
 def next_message(part: int, n_parts: int) -> str:
@@ -587,6 +677,8 @@ class Writing:
     left_out: list = field(default_factory=list)       # (slide key, what the AI wrote, why it was left out)
     verify: dict = field(default_factory=dict)         # {slide key: [the AI's notes]}
     problems: list = field(default_factory=list)
+    story: str = ""                                    # the story paragraph (part 1)
+    story_problem: str = ""                            # why its numbers or quotes did not check out, if they did not
 
     @property
     def filled(self) -> int:
@@ -688,6 +780,25 @@ def read_part(reply: str, slots: list, docs: list, allowed: tuple) -> Writing:
     mine = {s.id: s for s in ai_slots(slots)}
     by_name = {d.name: d for d in docs}
     unknown = 0
+    line = data.get("storyline")
+    if isinstance(line, dict) and str(line.get("story") or "").strip():
+        w.story = " ".join(str(line["story"]).split())
+        w.story_problem = _judge(w.story, line.get("sources"), by_name, allowed, short_ok=False,
+                                 calcs=line.get("calcs"))
+    for h in data.get("headlines") or []:
+        if not isinstance(h, dict):
+            continue
+        title, text = str(h.get("slide") or "").strip(), " ".join(str(h.get("text") or "").split())
+        if not title or not text:
+            continue
+        if len(text) > max(HEADLINE_LIMIT.values()) * 1.25:
+            w.left_out.append((HEADLINE_KEY, f"{title}: {text}", "too long for a headline"))
+            continue
+        why = _judge(text, h.get("sources"), by_name, allowed, short_ok=True, calcs=h.get("calcs"))
+        if why:
+            w.left_out.append((HEADLINE_KEY, f"{title}: {text}", why))
+        else:
+            w.texts[HEADLINE + title] = text
     for sl in data["slides"]:
         if not isinstance(sl, dict):
             continue
@@ -756,12 +867,14 @@ def read_part(reply: str, slots: list, docs: list, allowed: tuple) -> Writing:
                     series[str(sr.get("name") or f"Series {len(series) + 1}")] = vals + [None] * (len(cats) - len(vals))
             if not cats or not series:
                 continue
+            title = str(ch.get("title") or "").strip()[:CHART_TITLE_LIMIT]
             text = " ".join(f"{v:g}" for vals in series.values() for v in vals if v is not None)
-            why = _judge(text, ch.get("sources"), by_name, allowed, short_ok=False, calcs=ch.get("calcs"))
+            why = _judge((title + " " + text).strip(), ch.get("sources"), by_name, allowed, short_ok=False,
+                         calcs=ch.get("calcs"))
             if why:
                 w.left_out.append((key, f"chart: {', '.join(series)}", why))
             else:
-                w.texts[str(ch["id"])] = {"categories": cats, "series": series}
+                w.texts[str(ch["id"])] = {"categories": cats, "series": series, **({"title": title} if title else {})}
     if unknown:
         w.problems.append(f"{unknown} box{'es' if unknown != 1 else ''} not on the list (wrong id), left out.")
     return w
@@ -772,6 +885,14 @@ def _float(v) -> Optional[float]:
         return float(str(v).replace(",", "").replace("$", "").replace("%", ""))
     except ValueError:
         return None
+
+
+def story_of(writings: list) -> tuple:
+    """(the story paragraph, why its figures did not check out or '') from the checked parts (part 1 has it)."""
+    for w in writings:
+        if w.story:
+            return w.story, w.story_problem
+    return "", ""
 
 
 def combine(writings: list) -> tuple:

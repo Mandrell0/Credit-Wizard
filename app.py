@@ -6322,6 +6322,12 @@ def slide_wishes_box(secs: list, company: str, bond: str):
         return plan if plan.requests else None
 
 
+def deck_call() -> str:
+    """The team's call picked in step 5, or "" when none is made yet."""
+    c = st.session_state.get("deck_call") or ""
+    return "" if c == "Not made yet" else c
+
+
 def slide_documents() -> list:
     """The company's documents added in step 3 (uploads, or the XPO samples), as read by the app."""
     docs = []
@@ -6364,13 +6370,19 @@ def deck_writing_box(fmt: str, reqs: list, company: str, bond: str, secs: list, 
     if not docs:
         st.info("Add the company's 10-K (and guidance, if you have it) in step 3 first: the AI writes the slides from "
                 "them. Without it the boxes stay [to write].")
-        return {}, {}
+        return {}, {}, ""
     st.caption(WRITE_HELP)
-    sig = (fmt, tuple(r.section.title for r in reqs))
+    call = st.radio("The team's call, for the bond's story", ("Not made yet",) + deck_writer.CALLS, horizontal=True,
+                    key="deck_call", help="The AI writes one paragraph on what really drives this credit. With a "
+                    "call, it writes it as the case for that call and says what would change it. The AI never makes "
+                    "the call itself.")
+    call = "" if call == "Not made yet" else call
+    sig = (fmt, tuple(r.section.title for r in reqs), call)
     with st.spinner("Listing the boxes to write: about 5 seconds..."):
-        slots = deck_slots(fmt, sig, reqs)
+        slots = deck_slots(fmt, sig[:2], reqs)
     ps = deck_writer.parts(slots)
-    file_text = deck_writer.writing_file(fmt, slots, company, bond, docs, secs, facts)
+    file_text = deck_writer.writing_file(fmt, slots, company, bond, docs, secs, facts, call=call,
+                                         headlines=tuple(r.section.title for r in reqs))
     allowed = deck_writer.allowed_numbers(secs, facts)
     n_boxes = len(deck_writer.ai_slots(slots))
     used = ", ".join(d.name for d in deck_writer.pick_documents(docs))
@@ -6385,7 +6397,7 @@ def deck_writing_box(fmt: str, reqs: list, company: str, bond: str, secs: list, 
     out, filled, left = [], 0, 0
     for i in range(1, len(ps) + 1):
         reply = st.text_area(f"**Step {i + 2}.** Paste the AI's reply to part {i} of {len(ps)} here",
-                             key=f"deck_reply_{fmt}_{zlib.crc32(repr(sig).encode())}_{i}", height=100)
+                             key=f"deck_reply_{fmt}_{zlib.crc32(repr(sig[:2]).encode())}_{i}", height=100)
         if not (reply or "").strip():
             break
         w = check_deck_reply(reply, sig + (i,), slots, docs, allowed)
@@ -6416,7 +6428,23 @@ def deck_writing_box(fmt: str, reqs: list, company: str, bond: str, secs: list, 
     if out:
         st.caption(f"So far: {filled} boxes written and checked, {left} left empty, from {len(out)} of {len(ps)} "
                    "parts. Press the button below whenever you like; parts not pasted stay [to write].")
-    return deck_writer.combine(out)
+    texts, extra = deck_writer.combine(out)
+    return texts, extra, story_box(*deck_writer.story_of(out), call)
+
+
+def story_box(story: str, problem: str, call: str) -> str:
+    """The bond's story (from part 1 of the AI's replies), shown and editable. It goes in the speaker notes of the
+    executive summary and the key event slides."""
+    if not story:
+        return ""
+    with st.container(border=True):
+        st.markdown("**The story**" + (f" (the case for {call})" if call else "")
+                    + ": what really drives this credit, in one paragraph. Edit it here; it goes in the speaker notes "
+                    "of the executive summary and the key event slides.")
+        if problem:
+            st.warning(md(f"Check its figures before using it: {problem}."))
+        return st.text_area("The story", value=story, key=f"deck_story_{zlib.crc32(story.encode())}", height=180,
+                            label_visibility="collapsed").strip()
 
 
 def deck_facts(terms: dict, cap: dict, ytw: float | None) -> dict:
@@ -6519,11 +6547,11 @@ def show_slides_tab(tables: list, notes: dict, charts: dict, company: str, bond:
     else:
         st.caption(f"{len(requests)} slide{'s' if len(requests) != 1 else ''} ticked "
                    "(long sections may add a continuation slide).")
-    texts, extra = {}, {}
+    texts, extra, story = {}, {}, ""
     if full:
         cw_reqs = [r for r in requests if r.section is not None]          # the title slide is the format's own
         st.caption(f"The presentation keeps every slide of the format and adds these {len(cw_reqs)}.")
-        texts, extra = deck_writing_box(fmt, cw_reqs, company, bond, secs,
+        texts, extra, story = deck_writing_box(fmt, cw_reqs, company, bond, secs,
                                         deck_facts(terms or {}, cap or {}, ss.get("our_ytw")))
         texts = {**texts, **premade_texts}
     label_ = "6. Make the full presentation" if full else "6. Make the slides"
@@ -6542,7 +6570,8 @@ def show_slides_tab(tables: list, notes: dict, charts: dict, company: str, bond:
                 if full:
                     facts = deck_facts(terms or {}, cap or {}, ss.get("our_ytw"))
                     built = deck_full.build(fmt, cw_reqs, palette, company, bond, when, facts, texts=texts,
-                                            progress=progress, extra=extra)
+                                            progress=progress, extra=extra, story=story,
+                                            call=deck_call())
                     ss.slides_bytes, report, verify = built.data, built.report, built.verify
                 elif fmt:
                     ss.slides_bytes = deck_cw.build(fmt, requests, palette, company, bond, when, progress, report)
