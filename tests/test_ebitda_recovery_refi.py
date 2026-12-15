@@ -163,7 +163,7 @@ def test_tiered_notes(result):
     tiers = [n.tier for n in result.tiered_notes]
     assert tiers == sorted(tiers) and tiers[0] == 1
     tier1 = " ".join(n.text for n in result.tiered_notes if n.tier == 1)
-    assert "2.01x vs. the 3.50x" in tier1 and "$1,615mm" in tier1 and "$140mm" in tier1
+    assert "2.06x vs. the 3.50x" in tier1 and "$1,615mm" in tier1 and "$140mm" in tier1
     assert all(n.bold == (n.tier == 1) for n in result.tiered_notes)
     assert all(n.sources for n in result.tiered_notes)
 

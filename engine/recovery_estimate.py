@@ -119,3 +119,25 @@ def has_sp_assumptions(recovery: dict) -> bool:
     a = recovery.get("assumptions") or {}
     date = (recovery.get("source") or {}).get("date", "not entered")
     return bool(a.get("ebitda_at_emergence")) and date not in ("", "not entered")
+
+
+REFRESHED = ("ebitda_at_emergence", "priority_claims")
+
+
+def refresh_old_report(sp: dict, cap, model=None) -> Optional[Estimate]:
+    """When S&P's report is more than a year older than the 10-Q debt table, redo the two figures that follow the
+    debt: EBITDA at default (S&P sets it where EBITDA only just covers the fixed charges, so it moves with the debt)
+    and priority claims (finance leases on today's debt table). S&P's multiple, discrete asset value, admin costs and
+    revolver draw stay as S&P set them: they describe the business and the market, not the debt. Changes sp in
+    place and returns the estimate behind the new figures, or None when the report is recent (or not S&P's)."""
+    from .recovery import stale_note
+    if not has_sp_assumptions(sp) or not stale_note(sp, getattr(cap, "as_of", None)):
+        return None
+    est = estimate(cap, model)
+    old = {k: sp["assumptions"].get(k) for k in REFRESHED}
+    for k in REFRESHED:
+        sp["assumptions"][k] = est.assumptions[k]
+    sp["source"]["refreshed"] = cap.as_of.isoformat()
+    est.how = {k: est.how[k] + f" S&P's {sp['source'].get('date', '')[:4]} figure was {_money(old[k] or 0)}."
+               for k in REFRESHED}
+    return est

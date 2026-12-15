@@ -52,6 +52,13 @@ def stale_note(sp: dict, as_of: Optional[dt.date]) -> Optional[str]:
         return None
     years = (as_of - when).days / 365.25
     day = lambda d: f"{d:%b} {d.day}, {d.year}"
+    a = sp.get("assumptions") or {}
+    if (sp.get("source") or {}).get("refreshed"):
+        return (f"S&P's recovery report is from {day(when)}, {years:.1f} years before the debt table "
+                f"({day(as_of)}), so the app redid EBITDA at default ({money(a.get('ebitda_at_emergence', 0))}) and "
+                f"priority claims ({money(a.get('priority_claims', 0))}) for today's debt the way S&P's criteria "
+                f"do, keeping S&P's {a.get('ebitda_multiple', 0):.1f}x multiple and "
+                f"{money(a.get('discrete_asset_value', 0))} asset value. Enter S&P's latest report when you have it.")
     return (f"S&P's recovery report is from {day(when)}, {years:.1f} years before the debt table "
             f"({day(as_of)}). Its EBITDA at default, multiple and asset values were set for the business "
             "then, so this recovery may be out of date: enter S&P's latest report.")

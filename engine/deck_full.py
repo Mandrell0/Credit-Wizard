@@ -404,6 +404,32 @@ LINE_KIND = re.compile(RATE.pattern + r"|coverage|/\s*interest", re.I)    # draw
 PROJECTED = re.compile(r"\d{2}\s*[PE]$|\b(?:proj|est|guid)", re.I)
 
 
+DOWNSIDE_CHART = "Adj. EBITDA, base vs. downside ($mm)"
+APP_CHARTS = {"downside": DOWNSIDE_CHART}       # slide key -> the app's own chart for the format's chart there
+
+
+def downside_chart(result) -> Optional[dict]:
+    """The team's Adj. EBITDA, base case against downside case, in $mm, from the last actual year through the
+    projections: for the format's downside slide when the AI gave no chart. None without both cases."""
+    from .ebitda import CREDIT
+    sc = getattr(result, "scenarios", None) or []
+    base = next((x for x in sc if x.kind == "base"), None)
+    down = next((x for x in sc if x.kind == "downside"), None)
+    if base is None or down is None:
+        return None
+    keys = [k for k in base.pdata if k != "LTM" and k in down.pdata]
+    actual = [k for k in keys if k.endswith("A")]
+    keys = actual[-1:] + [k for k in keys if k.endswith("P")]
+
+    def mm(x, k):
+        v = x.pdata[k].ebitda.get(CREDIT)
+        return None if v is None else round(v / 1000.0)
+    if len(keys) < 2:
+        return None
+    return {"categories": [k[:4] for k in keys], "series": {base.name: [mm(base, k) for k in keys],
+                                           down.name: [mm(down, k) for k in keys]}}
+
+
 def _chart_given(given) -> bool:
     return isinstance(given, dict) and bool(given.get("categories")) and bool(given.get("series"))
 
@@ -655,7 +681,7 @@ def _stack_line_above(chart, bars: list, line: list) -> None:
 
 
 def _blank_slide(fmt: str, spec: C.SlideSpec, s, texts: dict, slots: list, verify: list, title: str,
-                 company: str, call: str = "") -> None:
+                 company: str, call: str = "", charts: Optional[dict] = None) -> None:
     """Turn a copy of the format's slide into its slots, paste boxes and emptied tables."""
     owner = "user" if spec.fill in (C.USER,) else "ai"
     roles = F.slide_roles(s, fixes={k[2]: v for k, v in F.ROLE_FIXES.items() if k[:2] == (fmt, spec.no)})
@@ -725,6 +751,8 @@ def _blank_slide(fmt: str, spec: C.SlideSpec, s, texts: dict, slots: list, verif
             old_series = F.read_chart(sh)["series"]
             slots.append(Slot(sid_, spec.key, "chart", " | ".join(old_series), owner))
             given = texts.get(sid_)
+            if not _chart_given(given):                   # the AI gave none: the app's own numbers, where it has them
+                given = (charts or {}).get(APP_CHARTS.get(spec.key, ""))
             if isinstance(given, dict) and given.get("categories") and given.get("series"):
                 F.write_chart(sh, list(given["categories"]), dict(given["series"]))
                 W.clean_chart(sh.chart, len(given["series"]))
@@ -900,7 +928,7 @@ def _source_line(fmt: str, slide, items: list) -> None:
 def build(fmt: str, requests: list, palette: dict, company: str, bond: str, when: str, facts: dict,
           texts: Optional[dict] = None, progress: Optional[Callable[[int, int], None]] = None,
           extra: Optional[dict] = None, story: str = "", call: str = "",
-          sources: Optional[dict] = None) -> Built:
+          sources: Optional[dict] = None, charts: Optional[dict] = None) -> Built:
     """The full deck in Format 1 or 2. requests: the Credit Wizard slides ticked (slides.SlideRequest; the title
     slide is always made). facts: the bond's terms for the key terms table. texts: {slot id: text, or for a chart
     {"categories": [...], "series": {name: [values]}}}, and "cw:" + a Credit Wizard slide's title: its headline
@@ -908,7 +936,8 @@ def build(fmt: str, requests: list, palette: dict, company: str, bond: str, when
     notes of the executive summary and the key event slides. call: the team's call (Buy, Hold or Sell), on the cover and
     in the executive summary's recommendation box (the fair value stays the team's). sources: {slide key:
     [(document, page)]} behind the AI's boxes (deck_writer.sources_of): a source line at the foot of the slide and
-    every page in its speaker notes."""
+    every page in its speaker notes. charts: the app's own charts by name (DOWNSIDE_CHART), for a format chart the
+    AI left empty."""
     texts, extra, sources = texts or {}, extra or {}, sources or {}
     prs = F.load(fmt)
     if F.FORMATS[fmt].widen:
@@ -957,7 +986,7 @@ def build(fmt: str, requests: list, palette: dict, company: str, bond: str, when
             copies.add(s.part)
             origins.append((spec.no, "copy"))
             title = texts.get(f"{spec.key}.title") or topics.get(spec.key, spec.title)
-            _blank_slide(fmt, spec, s, texts, slots, verify, title, short_name(company), call)
+            _blank_slide(fmt, spec, s, texts, slots, verify, title, short_name(company), call, charts)
             verify.extend((title, what) for what in extra.get(spec.key, []))
             if spec.key == "exec_summary":
                 _fill_terms(s, facts, verify, title)

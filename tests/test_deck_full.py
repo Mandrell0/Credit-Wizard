@@ -194,3 +194,22 @@ def test_the_story_goes_in_the_notes():
     notes = [s.notes_slide.notes_text_frame.text for s in prs.slides if s.has_notes_slide
              and s.notes_slide.notes_text_frame is not None]
     assert sum("The story: XPO bought it." in n for n in notes) >= 3
+
+
+def test_downside_slide_chart_takes_the_models_ebitda(result):
+    """Format 1's 'What is a Downside?' chart was left as an empty Series1 when the AI gave no numbers. It now
+    takes the team's Adj. EBITDA, base case against downside case, from the models."""
+    chart = deck_full.downside_chart(result)
+    assert chart["categories"] == ["2025", "2026", "2027", "2028", "2029", "2030", "2031"]
+    assert chart["series"]["Downside case"] == [1234, 1576, 1261, 926, 931, 1238, 1460]
+    assert chart["series"]["Base case"][3] == 1868
+    b = deck_full.build("1", _requests(), PAL, "Acme Corp", "7.125% Senior Notes due 2031", "December 2026", FACTS,
+                        charts={deck_full.DOWNSIDE_CHART: chart})
+    prs = Presentation(io.BytesIO(b.data))
+    s = next(s for s in prs.slides if any(sh.has_text_frame and sh.text_frame.text == "What is a Downside?"
+                                          for sh in s.shapes))
+    ch = next(sh for sh in s.shapes if getattr(sh, "has_chart", False) and sh.has_chart).chart
+    got = {sr.name: list(sr.values) for p in ch.plots for sr in p.series}
+    assert got == {"Base case": [1234, 1576, 1726, 1868, 2055, 2252, 2465],
+                   "Downside case": [1234, 1576, 1261, 926, 931, 1238, 1460]}
+    assert deck_full.downside_chart(type("R", (), {"scenarios": result.scenarios[:1]})()) is None
