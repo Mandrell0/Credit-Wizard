@@ -1,10 +1,9 @@
 """The company's own filings (10-Ks, 10-Qs and 8-Ks) straight from SEC EDGAR, so nobody has to download PDFs.
 
 Free, no key. SEC asks every automated client to say who it is in a User-Agent header ("App name and an email") and
-to stay under 10 requests a second; without the header it answers 403. The app's header is the Streamlit secret
-SEC_USER_AGENT (Manage app, Settings, Secrets), never written in the code.
+to stay under 10 requests a second; without the header it answers 403. The app's header is the SEC_USER_AGENT
+setting (Streamlit secrets or .env, read by engine.keys.agent and sent to sec.gov only), never written in the code.
 
-    set_agent(text)                         -> use this User-Agent for every SEC request the app makes
     filings(cik, forms, since)              -> [Filing]   newest first, older pages of the list read when needed
     core(filings)                           -> the filings a pitch needs: the latest 10-K, the one from two years
                                                earlier (together five years) and the latest 10-Q after it
@@ -26,7 +25,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from . import documents as D
-from . import sec_facts
+from . import keys
 
 CACHE = Path(__file__).resolve().parent.parent / "data" / "sec_filings"
 SUBMISSIONS = "https://data.sec.gov/submissions/CIK{cik:010d}.json"
@@ -79,29 +78,14 @@ class Filing:
 
 
 # ----------------------------------------------------------------------------------------------- the User-Agent
-def set_agent(text: str) -> bool:
-    """Use this User-Agent for every SEC request the app makes. True when it looks like what SEC asks for (a name
-    and an email); otherwise the generic one stays."""
-    text = " ".join(str(text or "").split())
-    if not re.search(r"\S+@\S+\.\w+", text):
-        return False
-    sec_facts.AGENT["User-Agent"] = text
-    for mod in ("market", "default_history"):
-        try:
-            m = __import__(f"{__package__}.{mod}", fromlist=["UA"])
-            m.UA = text
-        except Exception:                                  # noqa: BLE001  (a module that will not load is not ours)
-            pass
-    return True
-
-
 def agent_is_set() -> bool:
-    return "example.com" not in sec_facts.AGENT.get("User-Agent", "")
+    """True when the SEC_USER_AGENT setting is there (SEC may refuse the generic agent)."""
+    return bool(keys.secret(keys.SEC_USER_AGENT))
 
 
 # ----------------------------------------------------------------------------------------------- fetching
 def _download(url: str) -> bytes:
-    req = urllib.request.Request(url, headers={**sec_facts.AGENT, "Accept-Encoding": "identity"})
+    req = urllib.request.Request(url, headers={**keys.agent(url), "Accept-Encoding": "identity"})
     try:
         with urllib.request.urlopen(req, timeout=40) as r:
             data = r.read()

@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from engine import sec_facts, sec_filings as S
+from engine import sec_filings as S
 
 CIK = 1166003
 
@@ -131,16 +131,28 @@ def test_a_refusal_is_explained(tmp_path):
         S.filings(CIK, cache=tmp_path, download=refuse)
 
 
-def test_the_user_agent_comes_from_the_secret_and_needs_an_email(monkeypatch):
-    from engine import default_history, market
-    monkeypatch.setitem(sec_facts.AGENT, "User-Agent", sec_facts.AGENT["User-Agent"])
-    monkeypatch.setattr(market, "UA", market.UA)
-    monkeypatch.setattr(default_history, "UA", default_history.UA)
-    assert not S.set_agent("Credit Wizard")                         # no email: SEC would refuse it
-    assert not S.agent_is_set()
-    assert S.set_agent("Credit Wizard Jane Doe jane@school.edu")
-    assert sec_facts.AGENT["User-Agent"] == "Credit Wizard Jane Doe jane@school.edu" and S.agent_is_set()
-    assert market.UA == default_history.UA == "Credit Wizard Jane Doe jane@school.edu"
+def test_requests_carry_the_sec_user_agent_setting(monkeypatch):
+    from engine import keys
+    seen = {}
+
+    class Reply:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return b"{}"
+
+    def fake_open(req, timeout=0):
+        seen["agent"] = req.get_header("User-agent")
+        return Reply()
+    monkeypatch.setenv(keys.SEC_USER_AGENT, "Credit Wizard Jane Doe jane@school.edu")
+    monkeypatch.setattr(S.urllib.request, "urlopen", fake_open)
+    monkeypatch.setattr(S, "PAUSE", 0)
+    S._download("https://data.sec.gov/submissions/CIK0001166003.json")
+    assert seen["agent"] == "Credit Wizard Jane Doe jane@school.edu" and S.agent_is_set()
 
 
 # ------------------------------------------------------------------ the five-year look back

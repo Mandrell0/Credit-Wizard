@@ -231,7 +231,6 @@ LOGO = ROOT / "assets" / "wizard.png"
 ICON = ROOT / "assets" / "wizard_icon.png"
 st.set_page_config(page_title="Credit Wizard", page_icon=str(ICON) if ICON.exists() else None, layout="wide")
 ss = st.session_state
-sec_filings.set_agent(keys.secret("SEC_USER_AGENT"))   # SEC wants an app name and an email; kept in the secrets
 
 CSS = """
 <style>
