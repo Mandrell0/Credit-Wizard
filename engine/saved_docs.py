@@ -154,6 +154,18 @@ class GitHubStore:
             self.branch = self._call("GET", "")["default_branch"]
         return self.branch
 
+    def check(self) -> str:
+        """Raises SaveError if the token cannot read AND write the repository; returns a warning ("" if none).
+        The write test makes a tiny loose file that no folder points to (GitHub clears those away), so nothing in
+        the repository changes."""
+        info = self._call("GET", "")
+        self._call("GET", f"git/trees/{self._branch()}")
+        self._call("POST", "git/blobs", {"content": "Q3JlZGl0IFdpemFyZCBjaGVjaw==", "encoding": "base64"})
+        if not info.get("private", True):
+            return (f"The repository {self.repo} is PUBLIC, so anyone can see the saved documents: on GitHub, "
+                    "make it private (Settings, Danger Zone, Change visibility).")
+        return ""
+
     def listing(self) -> dict:
         tree = self._call("GET", f"git/trees/{self._branch()}?recursive=1").get("tree", [])
         out = {}

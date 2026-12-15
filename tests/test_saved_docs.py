@@ -155,3 +155,24 @@ def test_a_storage_failure_never_stops_the_app(monkeypatch):
     at.run()
     assert not at.exception, at.exception
     assert any("could not open the repository" in str(w.value) for w in at.warning)
+
+
+def test_the_connection_check_reads_writes_and_warns_about_a_public_repository(monkeypatch):
+    import pytest
+    from engine import saved_docs as sd
+    calls = []
+
+    def fake(self, method, path, body=None, raw=False):
+        calls.append((method, path))
+        if method == "POST":
+            if self.repo == "owner/readonly":
+                raise sd.SaveError("GitHub accepts the token but won't let it do this")
+            return {"sha": "abc"}
+        return {"private": self.repo != "owner/public", "tree": []}
+    monkeypatch.setattr(sd.GitHubStore, "_call", fake)
+    assert sd.GitHubStore("owner/repo", "t", branch="main").check() == ""
+    assert ("POST", "git/blobs") in calls                   # the write test: a loose file, no commit
+    assert not any(m == "PATCH" for m, _ in calls)          # no branch is moved
+    assert "PUBLIC" in sd.GitHubStore("owner/public", "t", branch="main").check()
+    with pytest.raises(sd.SaveError, match="won't let it"):
+        sd.GitHubStore("owner/readonly", "t", branch="main").check()
