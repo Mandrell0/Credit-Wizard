@@ -1,14 +1,18 @@
 """The AI writing for the full presentation (Milestone 11 step 4), by the free copy-and-paste route.
 
-The app makes one file for the user's AI chat: the instructions, the Credit Wizard results, the useful pages of the
-company's documents (10-K: Business, Risk Factors, MD&A; 10-Q: MD&A; earnings call and investor presentation in
-full) and the list of every box to write, slide by slide, split into parts so each reply fits. The user sends the
-file, then pastes the AI's reply to each part back into the app.
+The app makes one file for the user's AI chat: the instructions (written as a credit pitch: every slide is about
+whether the bond gets paid back, judged against CREDIT's hurdles), the Credit Wizard results, the useful pages of the
+company's documents (10-K: Business, Risk Factors with the debt risks, MD&A with Liquidity and Capital Resources, the
+debt note; 10-Q: MD&A with Liquidity and Capital Resources, the debt note; earnings call and investor presentation in
+full) and the list of every box to write, slide by slide, each with what a strong slide does (BRIEFS), split into
+parts so each reply fits. Part 1 starts with a storyline the later parts keep to. The user sends the file, then
+pastes the AI's reply to each part back into the app.
 
 Every reply is checked before anything goes on a slide:
 - each quote must be on its page (or another page of the same document, which is then used);
 - each number written must be in the box's quotes, in the Credit Wizard results or in the bond's terms (rounding
-  and millions / billions are allowed: $4,832 million may be written $4.8bn);
+  and millions / billions are allowed: $4,832 million may be written $4.8bn), or be the result of one of the box's
+  "calcs" (a formula of those numbers, worked out again here: a wrong sum leaves the box out);
 - a box with a fact in it (a number, or more than a short label) needs at least one quote that was found.
 A box that fails is left empty and goes on the "To verify" list with the AI's words and the reason, so the team can
 check it and paste it in themselves. Titles and short labels need no quote.
@@ -16,7 +20,9 @@ check it and paste it in themselves. Titles and short labels need no quote.
 
 from __future__ import annotations
 
+import ast
 import json
+import operator
 import re
 from dataclasses import dataclass, field
 from typing import Optional
@@ -24,11 +30,17 @@ from typing import Optional
 from . import deck_catalog as C
 from . import documents as D
 
-PROMPT_VERSION = 1
+PROMPT_VERSION = 2                   # 2: the credit lens, slide briefs, storyline, calcs, liquidity and debt pages
 CW_DOC = "Credit Wizard"
 PART_UNITS = 70                      # about how much one reply can hold (a box of text ~1, a table cell ~0.35)
 SHORT_LABEL_WORDS = 8                # a box or table row this short, with no number, needs no quote
-PAGE_CAPS = {"business": 16, "risks": 8, "mdna": 10, "q_mdna": 8, "whole": 30}
+PAGE_CAPS = {"business": 16, "risks": 10, "mdna": 12, "q_mdna": 10, "whole": 30,
+             "liquidity": 5, "debt_note": 3, "debt_risks": 4}
+LIQUIDITY = re.compile(r"liquidity and capital resources", re.I)
+DEBT_NOTE = re.compile(r"(?im)^\s*(?:note\s+)?\d{1,2}\s*[.:\u2014\u2013-]\s*(?:long-term\s+)?"
+                       r"(?:debt|borrowings|indebtedness|financing arrangements)\b[^\n]{0,40}$")
+DEBT_RISK = re.compile(r"\b(?:our (?:substantial |significant )?indebtedness|our debt|our leverage|"
+                       r"credit agreements?|indentures?|refinanc\w*)\b", re.I)
 
 ITEM = re.compile(r"^\s*item\s+(\d{1,2}[a-c]?)\s*[.:]", re.I | re.M)
 EXEMPT_TOKENS = re.compile(r"\b(?:10-K|10-Q|8-K|S&P 500|Q[1-4]|[1-4]Q|FY|H[12]|1H|2H)\b", re.I)
@@ -65,6 +77,29 @@ def _run(doc, start: Optional[int], stop: Optional[int], cap: int) -> list:
     return [n for n in range(start, end + 1) if doc.page(n) and not doc.page(n).empty]
 
 
+def _first(doc, start: Optional[int], stop: Optional[int], pattern) -> Optional[int]:
+    """The first page from start (up to stop, not included) whose text matches."""
+    if not start:
+        return None
+    for n in range(start, (stop or doc.page_count + 1)):
+        pg = doc.page(n)
+        if pg and not pg.empty and pattern.search(pg.text):
+            return n
+    return None
+
+
+def _credit_pages(doc, out: dict, it: dict, mdna: str, statements: str, stop_mdna, stop_statements) -> None:
+    """The pages a credit pitch cannot do without, even past the caps: the liquidity and capital resources part of
+    MD&A (it comes after the results of operations, so a page cap cuts it off) and the debt note of the financial
+    statements (every facility, its rate, maturity and covenants)."""
+    liq = _first(doc, it.get(mdna), stop_mdna, LIQUIDITY)
+    for n in _run(doc, liq, stop_mdna, PAGE_CAPS["liquidity"]):
+        out[n] = "Management's Discussion and Analysis: Liquidity and Capital Resources"
+    note = _first(doc, it.get(statements), stop_statements, DEBT_NOTE)
+    for n in _run(doc, note, stop_statements, PAGE_CAPS["debt_note"]):
+        out.setdefault(n, "Notes to the financial statements: Debt")
+
+
 def doc_pages(doc) -> dict:
     """{page number: what it is}: the pages of a document worth giving the AI for the slides."""
     out = {}
@@ -73,17 +108,27 @@ def doc_pages(doc) -> dict:
         nxt = lambda *keys: min((it[k] for k in keys if k in it), default=None)   # noqa: E731
         for n in _run(doc, it.get("1"), nxt("1a", "1b", "2"), PAGE_CAPS["business"]):
             out[n] = "Business"
-        for n in _run(doc, it.get("1a"), nxt("1b", "1c", "2"), PAGE_CAPS["risks"]):
+        risks_end = nxt("1b", "1c", "2")
+        for n in _run(doc, it.get("1a"), risks_end, PAGE_CAPS["risks"]):
             out[n] = "Risk Factors"
+        if it.get("1a"):                                # the risks of the debt itself sit late in Item 1A
+            extra = [n for n in range(it["1a"], risks_end or doc.page_count + 1) if n not in out and doc.page(n)
+                     and not doc.page(n).empty and len(DEBT_RISK.findall(doc.page(n).text)) >= 2]
+            for n in extra[:PAGE_CAPS["debt_risks"]]:
+                out[n] = "Risk Factors (debt and refinancing)"
         for n in _run(doc, it.get("7"), nxt("7a", "8"), PAGE_CAPS["mdna"]):
             out[n] = "Management's Discussion and Analysis"
-        if not out:                                    # no headings found: the first pages
+        if out:
+            _credit_pages(doc, out, it, "7", "8", nxt("7a", "8"), nxt("9", "9a"))
+        else:                                          # no headings found: the first pages
             out = {n: "" for n in _run(doc, 1, None, PAGE_CAPS["whole"])}
     elif doc.doc_type == "10q":
         it = _item_pages(doc)
         for n in _run(doc, it.get("2"), it.get("3") or it.get("4"), PAGE_CAPS["q_mdna"]):
             out[n] = "Management's Discussion and Analysis"
-        if not out:
+        if out:
+            _credit_pages(doc, out, it, "2", "1", it.get("3") or it.get("4"), it.get("2"))
+        else:
             out = {n: "" for n in _run(doc, 1, None, PAGE_CAPS["q_mdna"])}
     else:
         out = {n: "" for n in _run(doc, 1, None, PAGE_CAPS["whole"])}
@@ -155,6 +200,8 @@ def _slide_listing(fmt: str, key: str, slots: list) -> str:
     spec = next(sp for sp in C.CATALOG[fmt] if sp.key == key)
     lines = [f'SLIDE "{key}": in the example deck "{spec.title}"' + (f". What it is for: {spec.note}" if spec.note
                                                                     else "")]
+    if key in BRIEFS:
+        lines.append(f"  What a strong slide does: {BRIEFS[key]}")
     tables = {}
     for s in slots:
         if s.kind == "cell":
@@ -187,59 +234,181 @@ def _slide_listing(fmt: str, key: str, slots: list) -> str:
 
 INSTRUCTIONS = """INSTRUCTIONS FOR THE AI
 
-You are writing the slides of a credit pitch for CREDIT, Virginia Tech's student-managed high yield bond fund. The
-bond: {bond} of {company}. Below are (1) the Credit Wizard results (the fund's own analysis of this bond), (2) pages
-from the company's documents, each marked <page number="N"> inside <document name="...">, and (3) every box of every
-slide to write, in {n_parts} part{s}.
+You are a senior high yield credit analyst writing the slides of a bond pitch for CREDIT, Virginia Tech's
+student-managed fund in 144A corporate bonds rated B to BBB. The bond: {bond} of {company}. Below are (1) the Credit
+Wizard results (the fund's own model and covenant analysis of this bond), (2) pages from the company's documents, each
+marked <page number="N"> inside <document name="...">, and (3) every box of every slide to write, in {n_parts}
+part{s}.
 
 TAKE YOUR TIME. Accuracy matters far more than speed. Read the pages carefully, think about what matters most for a
 bond investor in this company, and check every fact and number against the page before you write it. Take as long
 as you need.
 
+THE QUESTION EVERY SLIDE ANSWERS: will this company pay the coupon and the principal of this bond, what could stop
+it, and what does a bondholder get back if it cannot? A slide that would read the same for a stock pitch is not done.
+- Tie the business to cash flow: a fact earns its place when it says something about EBITDA, free cash flow,
+  leverage, coverage, liquidity, the next maturities, where this bond ranks or what it recovers.
+- Use the Credit Wizard results for the credit numbers (leverage, FCCR and interest coverage, covenant limits and
+  headroom, liquidity, maturities, the base and downside cases, recovery, expected loss) so the deck matches the
+  model. Cite them as "Credit Wizard". Use the company's documents for the business and its history.
+- CREDIT's hurdles, to judge the numbers against: FCCR above 1.50x in the base case and above 1.25x in the downside
+  case; covenants are usually set with about 25% headroom; senior unsecured bonds recover about 40% in a default.
+  Say whether the bond clears each hurdle and by how much.
+- Be specific and quantified. "Strong market position" says nothing; "the #3 producer, with 15% of the market" does.
+  Every bullet carries at least one number or a named fact. Prefer the latest period (LTM or the newest quarter),
+  and say which period a number is for.
+- Name the risk honestly. If a fact hurts the credit (rising leverage, debt-funded buybacks, a covenant that is loose,
+  secured debt ahead of us), say so plainly and say what offsets it, if anything.
+- Use the same figure for the same thing on every slide (one LTM EBITDA, one leverage number, one liquidity figure).
+
+THE STORY FIRST. In part 1, before the slides, add a "storyline" to your JSON (see the format below): the key event,
+the four thesis reasons in one line each, and the three biggest risks. Every later part follows it, so the deck tells
+one story: the executive summary, the thesis, the risks and the key event slides must agree with each other.
+
 How to write:
-- Each box shows an EXAMPLE from another company's deck. It shows the kind of content, the tone and about how much
-  text fits ("up to N characters": never more). Never copy the example's facts, numbers or company names. Write
+- Each box shows an EXAMPLE from another company's deck. It shows the kind of content, the depth, the tone and about
+  how much text fits ("up to N characters": never more). Match the example's density: if the example has four bullets
+  with numbers, write four bullets with numbers. Never copy the example's facts, numbers or company names. Write
   about {company} only.
-- Titles are short headlines that make a point, like the examples ("Pricing and Productivity Lift Margins").
+- Titles and the bar under the title (the kicker) are headlines that make a credit point, with a number where you
+  can ("Liquidity of $1.2bn Covers the 2028 Maturity Twice"), not a topic ("Liquidity").
 - Bold is shown as "**words**". Where the example has a bold lead-in or a bold first line, write yours the same way;
   where it has none, do not add any. Start a new line with "\\n" where the example has separate lines or bullets.
 - In an example, a line starting "[1] ", "[2] "... has a different look from the others (a sub-heading, a calculation
   line). Start your line with the same marker to give it that look; lines without a marker take the normal look
   (the first line takes the look of the example's first line).
+- Tables: fill every row you can support, in the example's order and style. Keep (fixed) cells as they are unless
+  they name the other company. Leave rows out that you cannot fill rather than guess.
 - The key event: pick the event that matters most for this bond (an acquisition, merger, spin-off, a competitor's
-  failure, a refinancing, a buyout), or something that may happen and would change the view of the bond. Name it
-  in the slide titles.
+  failure, a refinancing, a buyout, a rating change), or something that may happen and would change the view of the
+  bond. Name it in the slide titles. Show what it did to leverage and to where this bond ranks.
 - If a slide's topic does not fit {company} (e.g. commodity hedging for a company with no commodity exposure),
-  write that slide about the nearest topic that does matter for this company, give it a fitting title, and say so
-  in "to_verify".
-- Do not make the buy / sell / hold call: the team makes it. State the facts and what they mean for bondholders.
+  write that slide about the nearest topic that does matter for this company (for hedging: interest rate exposure
+  on floating-rate debt, fuel or currency), give it a fitting title, and say so in "to_verify".
+- Do not make the buy / sell / hold call: the team makes it. Leave out the box that holds the recommendation or the
+  fair value (e.g. "Recommendation: Buy") and put "Recommendation and fair value: the team's call" in "to_verify".
+  Everywhere else, state the facts and what they mean for bondholders.
 - Leave a box out when the pages do not support it, and say what is missing in "to_verify". Never guess or invent.
-  Leave table rows out that you cannot fill.
+  Market data you do not have (bond price, spread, share price, peers' numbers, ratings history not in the pages)
+  is for the team: leave it out and list it in "to_verify".
 
 Sources (the rule for every fact):
 - Every box or table row with a fact in it needs "sources": the document's name exactly as given, the page number
-  and a quote copied WORD FOR WORD from that page, containing the numbers it supports.
+  and a quote copied WORD FOR WORD from that page, containing the numbers it supports. Keep quotes short (one
+  sentence or one table line) but exact: same words, same numbers, same punctuation.
 - Numbers must come from the quotes or from the Credit Wizard results. You may round and change units ($4,832
-  million may be written $4.8bn) but do not work out new numbers (no sums, growth rates or ratios of your own):
-  use the ones printed. For a Credit Wizard number give the source {{"document": "Credit Wizard", "page": null,
-  "quote": "the table and row it comes from"}}.
-- The app checks every quote and every number. Boxes that fail are left empty for the team to check.
+  million may be written $4.8bn). For a Credit Wizard number give the source {{"document": "Credit Wizard", "page":
+  null, "quote": "the table and row it comes from"}}.
+- You may work out a new number (a growth rate, a margin, a change in basis points, a share of a total, a sum, a
+  ratio such as debt / EBITDA or cumulative leverage) ONLY by showing the sum in "calcs": {{"result": "2.3x",
+  "formula": "3292 / 1428"}}. The formula uses plain numbers (no $, % or commas) and + - * / ( ) only; every number
+  in it must be in the box's quotes or in the Credit Wizard results (and that source must be listed), or be the
+  result of an earlier calc in the same box. Constants such as 1, 100 or 1000 are fine. The app does the sum again;
+  a result that does not match, after rounding to the decimals you wrote, is left out.
+- The app checks every quote, every number and every calc. Boxes that fail are left empty for the team to check.
+
+Before you send each part, check it:
+1. Every number in every box is in its quotes, in the Credit Wizard results, or in a calc.
+2. Every quote is copied word for word from the page you name.
+3. No box is longer than its "up to N characters".
+4. Every box id and table id is exactly as listed, and only boxes of this part are in the reply.
+5. Nothing from the example deck's company is left in your text.
 
 Reply to ONE part at a time, with ONE JSON object and nothing else:
 {{
   "part": 1,
+  "storyline": {{"key_event": "...", "thesis": ["...", "...", "...", "..."], "top_risks": ["...", "...", "..."]}},
   "slides": [
     {{"slide": "the slide's key",
-     "texts": [{{"id": "the box id", "text": "...", "sources": [{{"document": "...", "page": 12, "quote": "..."}}]}}],
+     "texts": [{{"id": "the box id", "text": "...", "sources": [{{"document": "...", "page": 12, "quote": "..."}}],
+                "calcs": [{{"result": "...", "formula": "..."}}]}}],
      "tables": [{{"id": "the table id", "rows": [{{"r": 1, "cells": {{"c0": "...", "c1": "..."}},
-                                               "sources": [{{"document": "...", "page": 12, "quote": "..."}}]}}]}}],
+                                               "sources": [{{"document": "...", "page": 12, "quote": "..."}}],
+                                               "calcs": []}}]}}],
      "charts": [{{"id": "the chart id", "categories": ["2023", "2024", "2025"],
                  "series": [{{"name": "Revenue ($mm)", "values": [7744, 8072, 8157]}}], "sources": [...]}}],
      "to_verify": ["anything the team should check or add on this slide"]}}
   ]
 }}
-Titles and short labels need no sources ("sources": [] or leave it out). Use the box ids exactly as listed.
+"storyline" goes in part 1 only. Titles and short labels need no sources ("sources": [] or leave it out); leave
+"calcs" out when there are none. Use the box ids exactly as listed.
 """
+
+# What a strong slide does, by slide key (both formats). Shown with each slide in the file for the AI, after the
+# catalog's note. Written for a credit pitch: every slide is about getting paid back on the bond.
+BRIEFS = {
+    "exec_summary": "The case for the bond on one slide: leverage now and where the model takes it, FCCR in the base "
+                    "and downside cases against CREDIT's 1.50x / 1.25x hurdles, liquidity against the next large "
+                    "maturity, where the bond ranks and what it recovers. Then why the bond trades where it does. "
+                    "Leave the recommendation and fair value box out (the team's call).",
+    "thesis": "Four reasons a bondholder gets paid back and is paid enough for the risk. Each headline is a claim; "
+              "its body proves it with two or three numbers. Cover the business (scale, position, pricing power), "
+              "cash flow and coverage that survive the downside case, the balance sheet path (deleveraging, "
+              "liquidity, maturities) and the bond's protection (ranking, covenants, recovery). Relative value and "
+              "spreads only if the pages give them; otherwise leave them to the team in to_verify.",
+    "business": "What the company does and how it makes money: segments with their share of revenue and EBITDA, "
+                "scale, customers and concentration, revenue and EBITDA by year. End on why the business is (or is "
+                "not) a stable source of cash for lenders.",
+    "margin_drivers": "What moves the EBITDA margin: price, volume, mix, cost. Which part is structural and which is "
+                      "the cycle. Use the company's own numbers for the bridge.",
+    "risks": "The four or five things that could stop the company paying this bond, most serious first, each specific "
+             "to the company. Each mitigant is a fact, not a hope. Each stress test is a number from the Credit "
+             "Wizard downside case (EBITDA fall, lowest FCCR, peak leverage, covenant headroom). Include shareholder "
+             "payouts or M&A funded with debt, and refinancing of the next large maturity, where they apply.",
+    "industry_structure": "Market size, the main competitors and their shares, barriers to entry, and the company's "
+                          "rank. What lets it hold price in a downturn.",
+    "industry_cycle": "How volumes and prices moved in the last downturn, with the company's own numbers, and what "
+                      "that means for EBITDA and coverage in a recession.",
+    "industry": "Industry structure, competitors, barriers and the cycle, and the company's position: what lets it "
+                "keep its margins and cash flow through a downturn.",
+    "market_factors": "The tailwinds and risks right now, each with its effect on the company's revenue, margins or "
+                      "cash flow.",
+    "market": "The markets that drive revenue: their size, growth and what moves them, and the company's exposure.",
+    "macro": "The macro drivers (rates, GDP, consumer, commodity prices, tariffs) and how each moves the company's "
+             "revenue, costs and interest bill. Floating-rate debt is part of this.",
+    "key_event": "The event that most changes this credit: what happened, why, and what it did to revenue, EBITDA, "
+                 "leverage and the bond's ranking. End on whether it made the credit stronger or weaker.",
+    "key_event_financing": "Sources and uses; the new debt, its rate, maturity and where it ranks against this bond; "
+                           "leverage before and after; rating actions; how fast leverage came back down.",
+    "capital_structure": "Every debt instrument from the Credit Wizard debt list (amount, rate, maturity), secured "
+                         "debt first, then this bond in bold with the debt that ranks with it; totals, cash and net "
+                         "debt; leverage through each class (calcs: cumulative debt / the Credit Wizard EBITDA). The "
+                         "headline says how many turns of debt rank ahead of this bond, the liquidity and the next "
+                         "maturity.",
+    "management": "The CEO, CFO and other leaders: role, time in the job, background that matters for running this "
+                  "business. Who owns the company and whether management is aligned with creditors.",
+    "management_execution": "Capital allocation (buybacks, dividends, M&A against debt paydown) with amounts; the "
+                            "stated leverage target or rating goal; how management treats creditors; guidance "
+                            "against what was delivered (the Credit Wizard guidance section).",
+    "management_quality": "Capital allocation, M&A record, pay, ownership and debt paydown, each with its evidence and "
+                          "what it means for creditors.",
+    "segments": "What drives each segment's revenue (volume and price) and margin, from the Revenue build, and which "
+                "segment carries the credit.",
+    "operations": "Each segment's volume, price, revenue and share, from the Revenue build, and what drives them.",
+    "output_base": "The tiles take the Credit Wizard base case numbers with their labels. The commentary says what "
+                   "drives EBITDA and free cash flow in the model and how FCCR and leverage compare with CREDIT's "
+                   "hurdles.",
+    "output_downside": "The tiles take the Credit Wizard downside numbers. The commentary says how far EBITDA falls, "
+                       "the lowest FCCR and the highest leverage, against the 1.25x downside hurdle and the "
+                       "covenants.",
+    "downside": "What the downside assumes (how far EBITDA falls and when) and why that is a fair stress against the "
+                "company's own last downturn; base against downside EBITDA.",
+    "expected_loss": "Expected loss = default probability x loss given default, with the recovery from the Credit "
+                     "Wizard results; the Altman Z-score and its zone; whether the yield pays for the loss.",
+    "guidance": "Guidance against what was delivered, year by year: does management hit its numbers?",
+    "history": "Dated milestones: founding, acquisitions, spin-offs, listings, debt deals, rating changes.",
+    "footprint": "Where the company operates and how concentrated it is.",
+    "price_outlook": "The price behind each segment's revenue: history and the projection in the Revenue build, and "
+                     "why.",
+    "segment_revenue": "Volume, price and revenue by year for the segment, from the Revenue build, and the reasons.",
+    "segment_revenue_2": "As the first segment slide, for the next segment.",
+    "segment_revenue_3": "As the first segment slide, for the next segment.",
+    "hedging": "The company's main market exposure (commodity, fuel, currency, floating-rate debt) and how much of it "
+               "is hedged, at what price, for how long.",
+    "ratios": "Leverage, coverage and debt to equity by year and what moved them.",
+    "appendix_snapshot": "Leverage, coverage and free cash flow by year, and where the cash went (capex, buybacks, "
+                         "dividends, M&A, debt paydown).",
+}
 
 
 def cw_results(secs: list, facts: dict) -> str:
@@ -286,12 +455,16 @@ def writing_file(fmt: str, slots: list, company: str, bond: str, docs: list, sec
 
 
 def first_message(n_parts: int) -> str:
-    return ("Please follow the instructions at the top of the attached file. Take your time: accuracy matters more "
-            f"than speed. Reply with part 1 of {n_parts} only, as one JSON object.")
+    return ("Please follow the instructions at the top of the attached file. You are writing a credit pitch: every "
+            "slide is about whether this bond gets paid back. Take your time: accuracy matters more than speed. Read "
+            "the Credit Wizard results and the documents first. Reply with part 1 of "
+            f"{n_parts} only, as one JSON object, with the storyline in it.")
 
 
 def next_message(part: int, n_parts: int) -> str:
-    return f"Thank you. Now part {part} of {n_parts}, with the same care, as one JSON object only."
+    return (f"Thank you. Now part {part} of {n_parts}, with the same care, as one JSON object only. Keep to the "
+            "storyline from part 1 and use the same figures as the earlier parts. Check every number, quote and calc "
+            "before you send it.")
 
 
 # ------------------------------------------------------------------------------------------------ checking
@@ -420,12 +593,72 @@ class Writing:
         return len(self.texts)
 
 
-def _judge(text: str, sources, docs: dict, allowed: tuple, short_ok: bool) -> str:
+CONSTANTS = {1.0, 2.0, 4.0, 12.0, 100.0, 1000.0, 10000.0, 1e6}     # allowed in a calc with no source
+_OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv}
+SCALES = (1, 1e-3, 1e3, 1e-6, 1e6, 100, 0.01)
+
+
+def _eval(node) -> float:
+    """A formula's value: numbers, + - * / and brackets only (anything else raises ValueError)."""
+    if isinstance(node, ast.Expression):
+        return _eval(node.body)
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+        return float(node.value)
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+        v = _eval(node.operand)
+        return -v if isinstance(node.op, ast.USub) else v
+    if isinstance(node, ast.BinOp) and type(node.op) in _OPS:
+        return _OPS[type(node.op)](_eval(node.left), _eval(node.right))
+    raise ValueError("only numbers, + - * / and brackets")
+
+
+def _check_calcs(calcs, nums: set) -> tuple:
+    """(the results of the calcs that check out, problems). Each calc: {"result": "2.3x", "formula": "3292 / 1428"}.
+    Every number in the formula must be in nums (the box's quotes and allowed numbers) or an earlier result, and the
+    formula must give the result as written (after rounding to its decimals, in any of the usual units)."""
+    ok, problems = set(), []
+    for c in calcs if isinstance(calcs, list) else []:
+        if not isinstance(c, dict):
+            continue
+        formula = re.sub(r"(?<=\d),(?=\d{3}\b)", "", str(c.get("formula") or "")).replace("$", "")
+        formula = formula.replace("\u00d7", "*").replace("\u2212", "-").replace("%", "")
+        result = str(c.get("result") or "")
+        stated = numbers_in(result) or [n for n in [_num(result)] if n]
+        if not formula.strip() or not stated:
+            continue
+        try:
+            value = _eval(ast.parse(formula, mode="eval"))
+        except (SyntaxError, ValueError, ZeroDivisionError, TypeError):
+            problems.append(f"the calc '{formula[:40]}' cannot be worked out")
+            continue
+        known = nums | ok
+        missing = [m.group(0) for m in re.finditer(r"\d+(?:\.\d+)?", formula)
+                   if float(m.group(0)) not in CONSTANTS
+                   and not supported(float(m.group(0)), len(m.group(0).split(".")[1]) if "." in m.group(0) else 0,
+                                     known)]
+        if missing:
+            problems.append(f"{', '.join(missing[:3])} in the calc '{formula[:40]}' not in its quotes")
+            continue
+        v, dec = stated[0]
+        tol = 0.5 * 10 ** -dec + 1e-9
+        if not any(abs(abs(value) * sc - v) <= tol for sc in SCALES):
+            problems.append(f"the calc '{formula[:40]}' gives {value:.4g}, not {result}")
+            continue
+        ok.add(v)
+    return ok, problems
+
+
+def _judge(text: str, sources, docs: dict, allowed: tuple, short_ok: bool, calcs=None) -> str:
     """'' when the box can go on the slide, else why not. allowed: (Credit Wizard numbers, which count only when
-    the box names Credit Wizard as a source; the bond's terms, which always count)."""
+    the box names Credit Wizard as a source; the bond's terms, which always count). calcs: the AI's own sums, each
+    redone here; a result that checks out counts as supported."""
     nums, found, problems = _check_sources(sources, docs)
     cw, terms = allowed
     pool_ = nums | terms | (cw if _cw_only(sources) else set())
+    worked, calc_problems = _check_calcs(calcs, pool_)
+    pool_ |= worked
+    if calc_problems:                                  # a sum the AI got wrong: the box is not to be trusted
+        return calc_problems[0]
     stated = numbers_in(text)
     bad = [v for v, dec in stated if not supported(v, dec, pool_)]
     if bad:
@@ -476,7 +709,8 @@ def read_part(reply: str, slots: list, docs: list, allowed: tuple) -> Writing:
                 w.left_out.append((s.slide, text, f"too long for its box ({len(text)} characters, room for "
                                                   f"{_limit(s)})"))
                 continue
-            why = _judge(text, t.get("sources"), by_name, allowed, short_ok=s.kind == "title")
+            why = _judge(text, t.get("sources"), by_name, allowed, short_ok=s.kind == "title",
+                         calcs=t.get("calcs"))
             if why:
                 w.left_out.append((s.slide, text, why))
             else:
@@ -505,7 +739,7 @@ def read_part(reply: str, slots: list, docs: list, allowed: tuple) -> Writing:
                 text = " | ".join(cells.values())
                 long_cell = any(len(v.split()) > SHORT_LABEL_WORDS for v in cells.values())
                 why = _judge(text, row.get("sources"), by_name, allowed, short_ok=not long_cell
-                             and not numbers_in(text))
+                             and not numbers_in(text), calcs=row.get("calcs"))
                 if why:
                     w.left_out.append((key or mine[next(iter(cells))].slide, f"row {r}: {text}", why))
                 else:
@@ -523,7 +757,7 @@ def read_part(reply: str, slots: list, docs: list, allowed: tuple) -> Writing:
             if not cats or not series:
                 continue
             text = " ".join(f"{v:g}" for vals in series.values() for v in vals if v is not None)
-            why = _judge(text, ch.get("sources"), by_name, allowed, short_ok=False)
+            why = _judge(text, ch.get("sources"), by_name, allowed, short_ok=False, calcs=ch.get("calcs"))
             if why:
                 w.left_out.append((key, f"chart: {', '.join(series)}", why))
             else:

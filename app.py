@@ -6350,9 +6350,9 @@ def check_deck_reply(reply: str, key: tuple, _slots: list, _docs: list, _allowed
         return e
 
 
-WRITE_HELP = ("Your AI writes every [to write] box of the presentation from the company's documents (the useful "
-              "pages of the 10-K and of the guidance) and the Credit Wizard results, with a page and a quote for "
-              "each fact. The file is long and the AI answers in parts so each reply fits: allow a few minutes a "
+WRITE_HELP = ("Your AI writes every [to write] box of the presentation as a credit analyst, from the company's "
+              "documents (the useful pages of the 10-K and of the guidance, with the liquidity section and the debt "
+              "note) and the Credit Wizard results, with a page and a quote for each fact and every sum shown. The file is long and the AI answers in parts so each reply fits: allow a few minutes a "
               "part. Use one chat for all the parts.")
 
 

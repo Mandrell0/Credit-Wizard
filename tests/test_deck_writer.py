@@ -165,3 +165,44 @@ def test_lines_keep_the_looks_of_the_example(built, docs, secs):
     heading = lambda p: str(p.runs[0].font.color.rgb) if p.runs[0].font.color and p.runs[0].font.color.type else ""  # noqa: E731
     assert [p.text for p in paras] == ["The credit story", "Leverage: falling.", "What to watch", "Recovery: near zero."]
     assert heading(paras[0]) == heading(paras[2]) != heading(paras[1])  # both sub-headings look alike, not like a bullet
+
+
+def test_the_credit_pages_get_past_the_caps(docs):
+    q = next(d for d in docs if d.doc_type == "10q")
+    pages = DW.doc_pages(q)
+    assert pages[39].endswith("Liquidity and Capital Resources")           # after the MD&A cap: still given
+    assert pages[24] == "Notes to the financial statements: Debt"          # every facility, rate and maturity
+    tenk = next(d for d in docs if d.name == TENK)
+    pages = DW.doc_pages(tenk)
+    assert pages[47].endswith("Liquidity and Capital Resources") and pages[96].endswith("Debt")
+    assert 60 not in pages and 115 not in pages                            # the rest of the statements stay out
+
+
+def test_the_file_asks_for_a_credit_pitch(built, docs, secs):
+    f = DW.writing_file("1", built[0].slots, "XPO, Inc.", "Bond", docs, secs, FACTS)
+    assert "will this company pay the coupon and the principal" in f and '"storyline"' in f
+    assert "1.50x in the base case" in f and '"calcs"' in f
+    assert "What a strong slide does: " + DW.BRIEFS["risks"] in f
+    assert "storyline" in DW.first_message(5) and "storyline" in DW.next_message(2, 5)
+
+
+def test_calcs_are_redone(built, docs, secs):
+    cw = {"document": "Credit Wizard", "page": None, "quote": "Your FCCR"}
+    q = {"document": "XPO 2026 Q3 10Q.pdf", "page": 24, "quote": "Total debt 3,207 3,124 3,407 3,313"}
+    reply = {"part": 1, "slides": [{"slide": "thesis", "texts": [
+        {"id": "thesis.43", "text": "Downside FCCR of 2.45x clears the 1.25x hurdle by 1.20x.", "sources": [cw],
+         "calcs": [{"result": "1.20x", "formula": "2.45 - 1.25"}]},
+        {"id": "thesis.47", "text": "Total debt of $3,207mm is down 3% from $3,313mm.", "sources": [q],
+         "calcs": [{"result": "3%", "formula": "(3313 - 3207) / 3313 * 100"}]},
+        {"id": "thesis.51", "text": "Total debt of $3,207mm is down 9% from $3,313mm.", "sources": [q],
+         "calcs": [{"result": "9%", "formula": "(3313 - 3207) / 3313 * 100"}]},
+        {"id": "thesis.55", "text": "Total debt of $3,207mm is 12.3x the 260 of cash.", "sources": [q],
+         "calcs": [{"result": "12.3x", "formula": "3207 / 260"}]},
+        {"id": "thesis.42", "text": "Debt fell by about $106mm.", "sources": [q],
+         "calcs": [{"result": "$106mm", "formula": "__import__('os')"}]}]}]}
+    w = _check(reply, built, docs, secs)
+    assert {"thesis.43", "thesis.47"} <= set(w.texts)
+    why = {t: r for _, t, r in w.left_out}
+    assert "gives 3.2, not 9%" in why["Total debt of $3,207mm is down 9% from $3,313mm."]     # a wrong sum
+    assert "260 in the calc" in why["Total debt of $3,207mm is 12.3x the 260 of cash."]       # a number with no source
+    assert "cannot be worked out" in why["Debt fell by about $106mm."]                        # only numbers and + - * /

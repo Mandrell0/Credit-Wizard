@@ -177,3 +177,21 @@ directions in steps."
   drawn as a shape under the text greyed; "FTL" added to Format 1's old words.
 - Left as they are (small): grids drawn as separate shapes (Format 2 Management Quality) show "[ ]" in their
   headings until the AI copies them; period headings such as "LTM (Post-Merger)" stay as written.
+
+### Prompt version 2 (2026-12-15): fuller, sharper decks
+- The instructions are written for a credit pitch: every slide answers whether the bond gets paid back, credit
+  numbers come from the Credit Wizard results (so the deck matches the model), and are judged against CREDIT's
+  hurdles (FCCR 1.50x base / 1.25x downside, ~25% covenant cushion, ~40% unsecured recovery). Titles and kickers are
+  headlines with a number; density matches the example; honest about what hurts the credit.
+- What a strong slide does (deck_writer.BRIEFS): a credit brief for every slide the AI writes, in both formats.
+- Storyline: part 1 opens with the key event, the four thesis reasons and the top risks; later parts keep to it.
+- Calcs: the AI may work out growth rates, margins, bp changes, sums and ratios (e.g. cumulative leverage on the
+  Capital Structure slide) only by showing the formula; the app redoes it. A wrong sum, a number in the formula with
+  no source, or anything but numbers and + - * / leaves the box out (To verify, with the reason).
+- Pages: the Liquidity and Capital Resources part of MD&A (up to 5 pages) and the debt note (up to 3) are always
+  given, even past the MD&A cap (the XPO 10-Q's liquidity section on p.39 used to be cut off); the 10-K's debt and
+  refinancing risk factors are added. Risk Factors cap 8 -> 10, MD&A 10 -> 12, 10-Q MD&A 8 -> 10. File for XPO:
+  about 376,000 characters (Format 1), 387,000 (Format 2).
+- The recommendation and fair value box is left out by the AI and listed in To verify (the team's call).
+- Checked: a sample reply (thesis, capital structure with cumulative leverage from calcs) passed the checks and was
+  drawn through LibreOffice. Not yet run in a separate claude.ai chat end to end.
