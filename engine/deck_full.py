@@ -874,16 +874,42 @@ def _set_notes(slide, text: str):
         tree.append(etree.fromstring(_NOTES_BODY % (max(ids) + 1)))
     notes.notes_text_frame.text = text
 
+SOURCE_BOX = {"1": (1.05, 6.63, 10.05, 0.26), "2": (3.30, 6.79, 8.20, 0.26)}   # above the rule / beside the logo
+
+
+def _source_line(fmt: str, slide, items: list) -> None:
+    """A small grey source line at the foot of the slide, like a bank's pitch: the documents and pages behind it."""
+    from . import deck_writer as DW
+    from pptx.util import Inches, Pt
+    from pptx.dml.color import RGBColor
+    line = DW.source_line(items)
+    if not line:
+        return
+    x, y, w, h = SOURCE_BOX[fmt]
+    box = slide.shapes.add_textbox(Inches(x), Inches(y), Inches(w), Inches(h))
+    box.name = "Sources"
+    tf = box.text_frame
+    tf.word_wrap = True
+    tf.margin_left = tf.margin_right = tf.margin_top = tf.margin_bottom = 0
+    r = tf.paragraphs[0].add_run()
+    r.text = line
+    r.font.size, r.font.name, r.font.italic = Pt(7), CHART_FONT, True
+    r.font.color.rgb = RGBColor.from_string("7F7F7F")
+
+
 def build(fmt: str, requests: list, palette: dict, company: str, bond: str, when: str, facts: dict,
           texts: Optional[dict] = None, progress: Optional[Callable[[int, int], None]] = None,
-          extra: Optional[dict] = None, story: str = "", call: str = "") -> Built:
+          extra: Optional[dict] = None, story: str = "", call: str = "",
+          sources: Optional[dict] = None) -> Built:
     """The full deck in Format 1 or 2. requests: the Credit Wizard slides ticked (slides.SlideRequest; the title
     slide is always made). facts: the bond's terms for the key terms table. texts: {slot id: text, or for a chart
     {"categories": [...], "series": {name: [values]}}}, and "cw:" + a Credit Wizard slide's title: its headline
     (step 4). extra: {slide key: [what to check]} (step 4). story: the bond's story paragraph, put in the speaker
     notes of the executive summary and the key event slides. call: the team's call (Buy, Hold or Sell), on the cover and
-    in the executive summary's recommendation box (the fair value stays the team's)."""
-    texts, extra = texts or {}, extra or {}
+    in the executive summary's recommendation box (the fair value stays the team's). sources: {slide key:
+    [(document, page)]} behind the AI's boxes (deck_writer.sources_of): a source line at the foot of the slide and
+    every page in its speaker notes."""
+    texts, extra, sources = texts or {}, extra or {}, sources or {}
     prs = F.load(fmt)
     if F.FORMATS[fmt].widen:
         F.widen(prs)
@@ -935,8 +961,13 @@ def build(fmt: str, requests: list, palette: dict, company: str, bond: str, when
             verify.extend((title, what) for what in extra.get(spec.key, []))
             if spec.key == "exec_summary":
                 _fill_terms(s, facts, verify, title)
-            if story and spec.key in STORY_SLIDES:
-                _set_notes(s, "The story: " + story)
+            notes = ["The story: " + story] if story and spec.key in STORY_SLIDES else []
+            if sources.get(spec.key):
+                _source_line(fmt, s, sources[spec.key])
+                notes.append("Where the facts on this slide come from:\n" + "\n".join(
+                    f"- {d}" + (f", page {p}" if p else "") for d, p in sources[spec.key]))
+            if notes:
+                _set_notes(s, "\n\n".join(notes))
         cw(here["after"], spec.key)
         if progress:
             progress(i + 1, len(specs) + 1)

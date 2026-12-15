@@ -47,7 +47,9 @@ def test_the_useful_pages_of_each_document(docs):
     pages = DW.doc_pages(tenk)
     assert 5 in pages and pages[5] == "Business"                 # Item 1 starts on p.5
     assert 4 not in pages                                        # the table of contents
-    assert pages[20] == "Risk Factors" and pages[43] == "Management's Discussion and Analysis"
+    assert pages[20] == "Risk Factors" and pages[43].startswith("Management's Discussion and Analysis")
+    outlook = [n for n, w in pages.items() if w.endswith("outlook")]
+    assert outlook and len(outlook) <= DW.PAGE_CAPS["outlook"]   # the MD&A pages on what comes next
     assert 60 not in pages                                       # the financial statements are not needed
     picked = [d.name for d in DW.pick_documents(docs)]
     assert picked[0] == TENK and picked[-1] == "XPO 2023 10-K.pdf"   # the newest 10-K first, older ones last
@@ -127,6 +129,58 @@ def test_only_checked_boxes_go_on_the_slides(built, docs, secs):
     checks = " ".join(what for _, what in b.verify)
     assert "The AI says: The documents give no peer spread." in checks
     assert "Left empty (18 not in its quotes" in checks
+    # every accepted fact keeps where it came from (the page its quote is really on: the AI said p.9, it is p.6):
+    # a source line on the slide, the pages in its notes
+    assert w.sources == {"thesis": [("Credit Wizard", None), (TENK, 6)], "risks": [(TENK, 8)]}
+    b = deck_full.build("1", built[1], PAL, "XPO, Inc.", "Bond", "December 2026", FACTS, texts=texts,
+                        sources=DW.sources_of([w]))
+    prs = Presentation(io.BytesIO(b.data))
+    lines = [(s, sh) for s in prs.slides for sh in s.shapes if sh.name == "Sources"]
+    assert {sh.text_frame.text for _, sh in lines} == {"Sources: Credit Wizard; XPO 2025 10-K, p. 6.",
+                                                       "Sources: XPO 2025 10-K, p. 8."}
+    s, _ = lines[0]
+    assert "Where the facts on this slide come from" in s.notes_slide.notes_text_frame.text
+    assert not [x for x in b.report if "Sources" in x]                   # it sits above the footer
+
+
+def test_the_source_line():
+    items = [("XPO 10-K FY2025 (SEC EDGAR)", 45), ("XPO 10-K FY2025 (SEC EDGAR)", 12), ("Credit Wizard", None),
+             ("XPO 8-K 2024-01-15 (SEC EDGAR)", 3)]
+    assert DW.source_line(items) == ("Sources: XPO 10-K FY2025, pp. 12, 45; Credit Wizard; XPO 8-K 2024-01-15, "
+                                     "p. 3.")
+    many = [(f"Document number {i} with a long name.pdf", i) for i in range(1, 9)]
+    assert DW.source_line(many).endswith("(pages in the notes).") and "p. " not in DW.source_line(many)
+    assert DW.source_line([]) == ""
+
+
+def test_coverage_lists_what_was_found(docs):
+    rows = {what: (ok, where) for what, ok, where in DW.coverage(docs)}
+    assert all(ok for ok, _ in rows.values())
+    assert rows["Debt footnote"] == (True, "pages 96-97")
+    assert rows["Liquidity and capital resources"] == (True, "pages 47, 48, 50")      # p.49 is its outlook page
+    assert rows["Management's outlook in the MD&A"][0]
+
+
+def test_coverage_flags_what_is_missing(docs):
+    only = [d for d in docs if d.name == TENK]
+    rows = {what: (ok, where) for what, ok, where in DW.coverage(only)}
+    assert rows["Latest 10-K"][0] and not rows["Latest 10-Q"][0]
+    assert not rows["Older 10-K (five years of history)"][0]
+    assert not rows["Earnings call or investor presentation"][0]
+    assert rows["Deal history (8-Ks, the five-year look back or an older 10-K)"] == (
+        False, "run the five-year look back and pull its 8-Ks")
+    assert DW.coverage(only, lookback_done=True)[-1][1]
+    none = {what: ok for what, ok, _ in DW.coverage([d for d in docs if d.doc_type != "10k"])}
+    assert not none["Latest 10-K"] and "Debt footnote" not in none
+
+
+def test_the_10k_outlook_feeds_the_guidance_check(docs):
+    from engine import guidance as G
+    tenk = next(d for d in docs if d.name == TENK)
+    pages = G.relevant_pages(tenk)
+    mdna = D.mdna_pages(tenk)
+    assert pages and set(pages) <= set(mdna) and 20 not in pages      # the MD&A only, never the risk factors
+    assert all(w.endswith("outlook") for w in pages.values())
 
 
 def test_charts_from_the_reply(built, docs, secs):

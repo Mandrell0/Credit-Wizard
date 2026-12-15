@@ -35,8 +35,11 @@ CW_DOC = "Credit Wizard"
 PART_UNITS = 70                      # about how much one reply can hold (a box of text ~1, a table cell ~0.35)
 SHORT_LABEL_WORDS = 8                # a box or table row this short, with no number, needs no quote
 PAGE_CAPS = {"business": 16, "risks": 10, "mdna": 12, "q_mdna": 10, "whole": 30,
-             "liquidity": 5, "debt_note": 3, "debt_risks": 4, "events": 10}
+             "liquidity": 5, "debt_note": 3, "debt_risks": 4, "events": 10, "outlook": 4,
+             "eightk": 8}
 LIQUIDITY = re.compile(r"liquidity and capital resources", re.I)
+OUTLOOK = re.compile(r"\b(?:outlook|we expect|we anticipate|we plan|we intend|we believe|going forward|in 20\d\d,? we|"
+                     r"guidance|target(?:s|ed)?|expected to)\b", re.I)
 DEBT_NOTE = re.compile(r"(?im)^\s*(?:note\s+)?\d{1,2}\s*[.:\u2014\u2013-]\s*(?:long-term\s+)?"
                        r"(?:debt|borrowings|indebtedness|financing arrangements)\b[^\n]{0,40}$")
 DEBT_RISK = re.compile(r"\b(?:our (?:substantial |significant )?indebtedness|our debt|our leverage|"
@@ -62,14 +65,7 @@ class ReplyError(Exception):
 
 def _item_pages(doc) -> dict:
     """{item number ("1", "1a", "7"...): the page its section starts on}, skipping the table of contents."""
-    first = {}
-    for p in doc.pages:
-        found = [m.group(1).lower() for m in ITEM.finditer(p.text)]
-        if len(set(found)) >= 5:                       # the table of contents
-            continue
-        for it in found:
-            first.setdefault(it, p.number)
-    return first
+    return D.item_pages(doc)
 
 
 def _run(doc, start: Optional[int], stop: Optional[int], cap: int) -> list:
@@ -102,6 +98,54 @@ def _credit_pages(doc, out: dict, it: dict, mdna: str, statements: str, stop_mdn
         out.setdefault(n, "Notes to the financial statements: Debt")
 
 
+def coverage(docs: list, lookback_done: bool = False) -> list:
+    """What the documents cover before the deck is built: [(what, found, where or what is missing)]. A pitch built
+    without one of these leaves boxes the AI cannot fill from a source."""
+    tenks = sorted([d for d in docs if d.doc_type == "10k"], key=_year, reverse=True)
+    newest = tenks[0] if tenks else None
+    out = [("Latest 10-K", bool(newest), newest.name if newest else "add it (or pull it from SEC EDGAR)")]
+    if newest:
+        it = D.item_pages(newest)
+        pages = doc_pages(newest)
+        def where(label):                                                     # noqa: E306
+            ns = [n for n, w in pages.items() if w.startswith(label)]
+            if not ns:
+                return ""
+            run = ns == list(range(ns[0], ns[-1] + 1))
+            return (f"page {ns[0]}" if len(ns) == 1 else f"pages {ns[0]}-{ns[-1]}" if run else
+                    "pages " + ", ".join(map(str, ns)))
+        for label, key in (("Business (Item 1)", "1"), ("Risk factors (Item 1A)", "1a"), ("MD&A (Item 7)", "7")):
+            out.append((label, key in it, f"page {it[key]}" if key in it else "not found in the 10-K"))
+        for label, find in (("Liquidity and capital resources",
+                             "Management's Discussion and Analysis: Liquidity"),
+                            ("Debt footnote", "Notes to the financial statements: Debt"),
+                            ("Management's outlook in the MD&A", "Management's Discussion and Analysis: outlook")):
+            w = where(find)
+            out.append((label, bool(w), w or "not found in the 10-K"))
+    older = tenks[1:]
+    out.append(("Older 10-K (five years of history)", bool(older),
+                older[0].name if older else "add the 10-K from two years earlier"))
+    qs = sorted([d for d in docs if d.doc_type == "10q"], key=_year, reverse=True)
+    fresh = bool(qs) and (not newest or (qs[0].date or "") > (newest.date or ""))
+    out.append(("Latest 10-Q", fresh, qs[0].name if fresh else
+                ("the 10-Q is older than the 10-K" if qs else "add the latest 10-Q")))
+    calls = [d for d in docs if d.doc_type in ("earnings", "presentation")]
+    out.append(("Earnings call or investor presentation", bool(calls),
+                calls[0].name if calls else "add the latest call (the same one as in Improve and analyze the model)"))
+    eights = [d for d in docs if d.doc_type == "8k"]
+    deals = bool(eights) or lookback_done or any(event_pages(d) for d in older)
+    out.append(("Deal history (8-Ks, the five-year look back or an older 10-K)", deals,
+                f"{len(eights)} 8-K{'s' if len(eights) != 1 else ''}" if eights else
+                ("from the older 10-K" if deals else "run the five-year look back and pull its 8-Ks")))
+    return out
+
+
+def outlook_pages(doc) -> list:
+    """The MD&A pages where management talks most about what comes next (the outlook), best first."""
+    hits = [(len(OUTLOOK.findall(doc.page(n).text)), n) for n in D.mdna_pages(doc)]
+    return [n for k, n in sorted(hits, key=lambda x: (-x[0], x[1])) if k >= 2]
+
+
 def doc_pages(doc) -> dict:
     """{page number: what it is}: the pages of a document worth giving the AI for the slides."""
     out = {}
@@ -122,6 +166,9 @@ def doc_pages(doc) -> dict:
             out[n] = "Management's Discussion and Analysis"
         if out:
             _credit_pages(doc, out, it, "7", "8", nxt("7a", "8"), nxt("9", "9a"))
+            for n in outlook_pages(doc)[:PAGE_CAPS["outlook"]]:
+                if out.get(n, "Management's Discussion and Analysis") == "Management's Discussion and Analysis":
+                    out[n] = "Management's Discussion and Analysis: outlook"
         else:                                          # no headings found: the first pages
             out = {n: "" for n in _run(doc, 1, None, PAGE_CAPS["whole"])}
     elif doc.doc_type == "10q":
@@ -132,6 +179,8 @@ def doc_pages(doc) -> dict:
             _credit_pages(doc, out, it, "2", "1", it.get("3") or it.get("4"), it.get("2"))
         else:
             out = {n: "" for n in _run(doc, 1, None, PAGE_CAPS["q_mdna"])}
+    elif doc.doc_type == "8k":                        # the 8-K and its press release: the deal, the debt, the terms
+        out = {n: "8-K and its press release" for n in _run(doc, 1, None, PAGE_CAPS["eightk"])}
     else:
         out = {n: "" for n in _run(doc, 1, None, PAGE_CAPS["whole"])}
     return dict(sorted(out.items()))
@@ -514,7 +563,7 @@ def cw_results(secs: list, facts: dict) -> str:
 
 
 def writing_file(fmt: str, slots: list, company: str, bond: str, docs: list, secs: list, facts: dict,
-                 call: str = "", headlines: tuple = ()) -> str:
+                 call: str = "", headlines: tuple = (), events: str = "") -> str:
     """The whole file for the AI chat. call: the team's Buy / Hold / Sell, if made (the story argues it).
     headlines: the titles of the Credit Wizard slides in the deck (the AI writes a headline for each)."""
     ps = parts(slots)
@@ -523,6 +572,10 @@ def writing_file(fmt: str, slots: list, company: str, bond: str, docs: list, sec
                                 call_rule=call_rule(call))]
     body.append("=" * 100 + "\n(1) THE CREDIT WIZARD RESULTS\n" + "=" * 100)
     body.append(cw_results(secs, facts))
+    if events.strip():
+        body.append("=" * 100 + "\n(1b) WHAT HAPPENED IN THE LAST FIVE YEARS (a web search's list: leads to look for in "
+                    "the documents, not facts. Quote a filing for anything you use; leave out what no document "
+                    "shows)\n" + "=" * 100 + "\n" + events.strip())
     body.append("=" * 100 + "\n(2) THE COMPANY'S DOCUMENTS\n" + "=" * 100)
     newest = pick_documents(docs)[:1]
     for d in pick_documents(docs):
@@ -679,6 +732,7 @@ class Writing:
     problems: list = field(default_factory=list)
     story: str = ""                                    # the story paragraph (part 1)
     story_problem: str = ""                            # why its numbers or quotes did not check out, if they did not
+    sources: dict = field(default_factory=dict)        # {slide key: [(document, page or None)]} behind what it wrote
 
     @property
     def filled(self) -> int:
@@ -826,6 +880,7 @@ def read_part(reply: str, slots: list, docs: list, allowed: tuple) -> Writing:
                 w.left_out.append((s.slide, text, why))
             else:
                 w.texts[sid] = text
+                _keep_sources(w, s.slide, t.get("sources"), by_name)
         for tb in sl.get("tables") or []:
             if not isinstance(tb, dict):
                 continue
@@ -855,6 +910,7 @@ def read_part(reply: str, slots: list, docs: list, allowed: tuple) -> Writing:
                     w.left_out.append((key or mine[next(iter(cells))].slide, f"row {r}: {text}", why))
                 else:
                     w.texts.update(cells)
+                    _keep_sources(w, mine[next(iter(cells))].slide, row.get("sources"), by_name)
         for ch in sl.get("charts") or []:
             if not isinstance(ch, dict) or str(ch.get("id") or "") not in mine:
                 unknown += 1 if isinstance(ch, dict) else 0
@@ -875,9 +931,64 @@ def read_part(reply: str, slots: list, docs: list, allowed: tuple) -> Writing:
                 w.left_out.append((key, f"chart: {', '.join(series)}", why))
             else:
                 w.texts[str(ch["id"])] = {"categories": cats, "series": series, **({"title": title} if title else {})}
+                _keep_sources(w, mine[str(ch["id"])].slide, ch.get("sources"), by_name)
     if unknown:
         w.problems.append(f"{unknown} box{'es' if unknown != 1 else ''} not on the list (wrong id), left out.")
     return w
+
+
+def _keep_sources(w: Writing, slide: str, sources, docs: dict) -> None:
+    """Note where an accepted box's facts come from (the page its quote is really on), for the slide's source line."""
+    have = w.sources.setdefault(slide, [])
+    for src in sources if isinstance(sources, list) else []:
+        if not isinstance(src, dict):
+            continue
+        name = str(src.get("document") or "").strip()
+        if name.lower() == CW_DOC.lower():
+            item = (CW_DOC, None)
+        else:
+            d = _doc(name, docs)
+            if d is None:
+                continue
+            try:
+                page = int(src.get("page"))
+            except (TypeError, ValueError):
+                page = None
+            res, on = D.check_citation(str(src.get("quote") or ""), page, d)
+            if res not in (D.FOUND, D.OTHER_PAGE):
+                continue
+            item = (d.name, on[0] if res == D.OTHER_PAGE and on else page)
+        if item not in have:
+            have.append(item)
+
+
+def sources_of(writings: list) -> dict:
+    """{slide key: [(document, page)]} from every checked part."""
+    out = {}
+    for w in writings:
+        for k, items in (getattr(w, "sources", None) or {}).items():
+            have = out.setdefault(k, [])
+            have.extend(x for x in items if x not in have)
+    return out
+
+
+def source_line(items: list, limit: int = 170) -> str:
+    """'Sources: XPO 10-K FY2025, pp. 45, 52; Credit Wizard.' Pages grouped by document, in the order first cited.
+    Too long for a slide: the documents only (the pages are in the notes)."""
+    by, order = {}, []
+    for name, page in items:
+        if name not in by:
+            by[name], order = [], order + [name]
+        if page and page not in by[name]:
+            by[name].append(page)
+    short = lambda n: re.sub(r"\s*\((?:SEC EDGAR|pasted)\)|\.pdf$", "", n, flags=re.I)     # noqa: E731
+    def one(n):                                                                         # noqa: E306
+        ps = sorted(by[n])
+        return short(n) + (f", p. {ps[0]}" if len(ps) == 1 else f", pp. {', '.join(map(str, ps))}" if ps else "")
+    line = "Sources: " + "; ".join(one(n) for n in order) + "."
+    if len(line) > limit:
+        line = "Sources: " + "; ".join(short(n) for n in order) + " (pages in the notes)."
+    return line if order else ""
 
 
 def _float(v) -> Optional[float]:

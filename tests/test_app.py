@@ -700,7 +700,66 @@ def test_full_presentation_takes_the_ais_writing():
     prs = Presentation(io.BytesIO(at.session_state["slides_bytes"]))
     words = " ".join(sh.text_frame.text for s in prs.slides for sh in s.shapes if sh.has_text_frame)
     assert "Why the 2031 Notes Work" in words and "Room to grow:" in words and "18 billion" not in words
+    assert "Sources: XPO 2025 10-K, p. 7." in words                     # where the fact came from, on the slide
+    assert "What the documents cover" in " ".join(str(m.value) for m in at.markdown)
     assert any("Left empty (18 not in its quotes" in what for _, what in at.session_state["slides_verify"])
+
+
+def test_slides_tab_pulls_the_filings_from_sec_edgar(monkeypatch, tmp_path):
+    """Made-up SEC answers (no network): the 10-Ks and the 10-Q come in by ticker, the look back's reply picks the
+    8-Ks, they are pulled, and the slide writer gets all of them."""
+    import json
+    from engine import sec_facts, sec_filings
+    from test_sec_filings import CIK, FakeSec
+    fake = FakeSec()
+    monkeypatch.setattr(sec_filings, "_download", fake)
+    monkeypatch.setattr(sec_filings, "CACHE", tmp_path)
+    monkeypatch.setattr(sec_facts, "companies", lambda *a, **k: [("XPO", "XPO, Inc.", CIK)])
+    at = run_app()
+    at.radio(key="slide_what").set_value("The full presentation")
+    at.run()
+    at.text_input(key="slide_edgar_q").set_value("XPO")
+    at.run()
+    next(b for b in at.button if b.key == "slide_edgar_go").click()
+    at.run()
+    assert not at.exception, at.exception
+    got = at.session_state["slide_edgar"]
+    assert [d.name for d in got["tenks"]] == ["XPO 10-K FY2025 (SEC EDGAR)", "XPO 10-K FY2023 (SEC EDGAR)"]
+    assert [d.name for d in got["guides"]] == ["XPO 10-Q 2026-09-30 (SEC EDGAR)"]
+    assert any("Copy this into your AI of choice with web search on" in str(m.value) for m in at.markdown)
+    at.text_area(key="slide_lb_reply").set_value(json.dumps({
+        "events": [{"date": "2024-01-15", "kind": "acquisition", "what": "Bought Yellow terminals for $870 million.",
+                    "source": "https://example.com/yellow", "eight_k": "0001166003-24-000005"}],
+        "read_8ks": [{"accession": "0001166003-24-000005", "why": "the deal"}]}))
+    at.run()
+    assert not at.exception, at.exception
+    next(b for b in at.button if b.key == "slide_lb_go").click()
+    at.run()
+    assert not at.exception, at.exception
+    assert [d.name for d in at.session_state["slide_edgar"]["eightks"]] == ["XPO 8-K 2024-01-15 (SEC EDGAR)"]
+    text = " ".join(str(m.value) for m in at.markdown)
+    assert "What the documents cover" in text and "✓ **Deal history" in text
+    assert "✓ **Latest 10-Q:** XPO 10-Q 2026-09-30 (SEC EDGAR)" in text
+    assert "✗ **Earnings call or investor presentation" in text          # flagged: not on SEC EDGAR as a filing
+    assert "XPO 8-K 2024-01-15 (SEC EDGAR)" in text                       # the slide writer's file uses it
+
+
+def test_model_review_pulls_the_10ks_from_sec_edgar(monkeypatch, tmp_path):
+    """The model side takes the same pull: the 10-Ks go to the 10-K comparison, and the newest 10-K's MD&A joins the
+    guidance documents for the forward-looking checks (the earnings call stays where it is)."""
+    from engine import sec_facts, sec_filings
+    from test_sec_filings import CIK, FakeSec
+    monkeypatch.setattr(sec_filings, "_download", FakeSec())
+    monkeypatch.setattr(sec_filings, "CACHE", tmp_path)
+    monkeypatch.setattr(sec_facts, "companies", lambda *a, **k: [("XPO", "XPO, Inc.", CIK)])
+    at = run_app()
+    at.radio(key="function").set_value("Analyze and improve the model").run()
+    at.text_input(key="mr_edgar_q").set_value("XPO").run()
+    next(b for b in at.button if b.key == "mr_edgar_go").click()
+    at.run()
+    assert not at.exception, at.exception
+    assert len(at.session_state["mr_edgar"]["tenks"]) == 2
+    assert at.checkbox(key="seg_sample").disabled                        # the pulled 10-Ks stand in for the sample
 
 
 def test_slides_tab_adds_the_revenue_and_cost_build_slides():

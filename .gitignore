@@ -30,4 +30,5 @@ data/sec_sic.json
 
 # cached SEC statement pages (public, re-fetched when missing)
 data/sec_statements/
+data/sec_filings/
 sample_models/

@@ -510,3 +510,103 @@ def check_citations(bundle: dict, docs: list, saved: Optional[dict] = None) -> l
         out.append(CitationCheck(key, s.get("page"), s.get("section", ""), s.get("quote", ""), result, pages,
                                  doc.name if doc else info[key].get("file", "")))
     return out
+
+
+# ------------------------------------------------------------ SEC filings as web pages (EDGAR)
+
+EDGAR = "edgar"            # Document.reader for a filing read from SEC EDGAR's HTML
+_PAGE_BREAK = re.compile(r"<(?:hr|div|p)\b[^>]*(?:page-break-(?:before|after)\s*:\s*always|"
+                         r"(?<!-)break-(?:before|after)\s*:\s*page)[^>]*>", re.I)
+_DROP = re.compile(r"<(script|style|head|ix:header)\b.*?</\1\s*>", re.I | re.S)
+_ROW_END = re.compile(r"</tr\s*>", re.I)
+_CELL_END = re.compile(r"</t[dh]\s*>", re.I)
+_LINE_END = re.compile(r"<br\s*/?>|</(?:p|div|li|h[1-6]|table|center)\s*>", re.I)
+
+
+def _html_text(fragment: str) -> str:
+    """The words of an HTML fragment, one line per paragraph or table row, the cells of a row on one line."""
+    t = _DROP.sub(" ", fragment)
+    t = _ROW_END.sub("\n", t)
+    t = _CELL_END.sub("  ", t)
+    t = _LINE_END.sub("\n", t)
+    t = re.sub(r"<[^>]+>", "", t)
+    t = _html_unescape(t).replace("\xa0", " ").replace("​", "")
+    lines = []
+    for line in t.split("\n"):
+        line = re.sub(r"[ \t]+", " ", line).strip()
+        line = re.sub(r"\$ (?=\d)", "$", line)                       # "$ 1,234" (a table cell) -> "$1,234"
+        line = re.sub(r"\( (?=\d)|(?<=\d) \)", lambda m: m.group().strip(), line)
+        if line:
+            lines.append(line)
+    return "\n".join(lines)
+
+
+def _html_unescape(t: str) -> str:
+    import html
+    return html.unescape(t)
+
+
+def read_html(data: bytes, name: str, doc_type: Optional[str] = None, date: Optional[str] = None) -> Document:
+    """A filing from SEC EDGAR (its HTML, as filed). It is split where the filing starts a new printed page, so
+    page numbers count the filing's own pages; a filing with no page breaks is split into parts of about 3,000
+    characters, like a pasted text."""
+    html_ = data.decode("utf-8", "ignore")
+    body = re.split(r"<body\b[^>]*>", html_, maxsplit=1, flags=re.I)[-1]
+    chunks = [_html_text(c) for c in _PAGE_BREAK.split(body)]
+    raw = [c for c in chunks if c.strip()]
+    if len(raw) < 3:                                   # no printed pages marked: parts stand in for pages
+        raw = split_parts("\n\n".join(raw))
+    if not raw:
+        raise DocumentError("the filing has no text.")
+    text, removed = clean_pages(raw)
+    pages = [Page(i + 1, t, r) for i, (t, r) in enumerate(zip(text, raw))]
+    head = " ".join(p.text for p in pages[:3])
+    kind = doc_type or guess_type(head, name)
+    return Document(name, fingerprint(data), kind, date or guess_date(head, kind), pages, EDGAR, removed,
+                    type_guessed=doc_type is None, date_guessed=date is None)
+
+
+def join(docs: list, name: str) -> Document:
+    """One document from several (an 8-K and its press release): their pages one after another."""
+    pages, n = [], 0
+    for d in docs:
+        for p in d.pages:
+            n += 1
+            pages.append(Page(n, p.text, p.raw))
+    fp = fingerprint("|".join(d.fingerprint for d in docs).encode("utf-8"))
+    first = docs[0]
+    return Document(name, fp, first.doc_type, first.date, pages, first.reader, [], first.type_guessed,
+                    first.date_guessed)
+
+
+# ------------------------------------------------------------ the sections of a 10-K or 10-Q
+
+ITEM = re.compile(r"^\s*item\s+(\d{1,2}[a-c]?)\s*[.:]", re.I | re.M)
+
+
+def item_pages(doc) -> dict:
+    """{item number ("1", "1a", "7"...): the page its section starts on}, skipping the table of contents."""
+    first = {}
+    for p in doc.pages:
+        found = [m.group(1).lower() for m in ITEM.finditer(p.text)]
+        if len(set(found)) >= 5:                       # the table of contents
+            continue
+        for it in found:
+            first.setdefault(it, p.number)
+    return first
+
+
+def mdna_pages(doc) -> list:
+    """The pages of Management's Discussion and Analysis (10-K Item 7, 10-Q Part I Item 2); [] when not found."""
+    it = item_pages(doc)
+    if doc.doc_type == "10k":
+        start, stop = it.get("7"), min((it[k] for k in ("7a", "8") if k in it and it[k] > it.get("7", 0)),
+                                       default=None)
+    elif doc.doc_type == "10q":
+        start, stop = it.get("2"), min((it[k] for k in ("3", "4") if k in it and it[k] > it.get("2", 0)),
+                                       default=None)
+    else:
+        return []
+    if not start:
+        return []
+    return [n for n in range(start, (stop or doc.page_count + 1)) if doc.page(n) and not doc.page(n).empty]

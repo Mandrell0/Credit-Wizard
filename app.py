@@ -104,6 +104,8 @@ from engine import rate_outlook
 from engine import debt_stack
 from engine import model_values
 from engine import keys
+from engine import sec_filings
+from engine import lookback
 from engine import wrds_files as wf
 from engine import recovery_estimate as rec_est
 from engine import sec_facts
@@ -229,6 +231,7 @@ LOGO = ROOT / "assets" / "wizard.png"
 ICON = ROOT / "assets" / "wizard_icon.png"
 st.set_page_config(page_title="Credit Wizard", page_icon=str(ICON) if ICON.exists() else None, layout="wide")
 ss = st.session_state
+sec_filings.set_agent(keys.secret("SEC_USER_AGENT"))   # SEC wants an app name and an email; kept in the secrets
 
 CSS = """
 <style>
@@ -960,7 +963,7 @@ def tenk_readings(ups: list, sample: bool) -> tuple:
     readings, pending, docs = [], [], []
     if ups:
         with st.spinner("Reading the 10-Ks..."):
-            docs = [read_tenk(u.getvalue(), u.name) for u in ups]
+            docs = [read_any(u) for u in ups]
         for d in docs:
             saved = segs.load_reading(SEG_CACHE, d.fingerprint)
             if saved and saved.get("prompt_version") == segs.PROMPT_VERSION:
@@ -1025,6 +1028,126 @@ def paste_box(prefix: str, where) -> list:
             c1.markdown(md(f"✓ **{d.name}** ({PASTE_TYPES.get(d.doc_type, d.doc_type)}, {d.page_count} parts)"))
             c2.button("Remove", key=f"{prefix}_prm_{d.fingerprint[:10]}", on_click=remove_pasted, args=(prefix, i))
     return list(have)
+
+
+# ----------------------------------------------------------------------------------------------- SEC EDGAR
+EDGAR_HELP = ("Public filers only (every CREDIT bond is a 144A of an SEC filer). The app takes the latest 10-K, the "
+              "10-K from two years earlier (together five years of numbers) and the latest 10-Q straight from SEC "
+              "EDGAR, with their page numbers, so nothing has to be downloaded.")
+
+
+def edgar_state(prefix: str) -> dict:
+    return ss.setdefault(f"{prefix}_edgar", {})
+
+
+def edgar_pull(prefix: str, pick: tuple) -> None:
+    """The core filings of the company picked, read from SEC EDGAR into the app."""
+    ticker, name, cik = pick
+    since = sec_filings.years_back(5)
+    try:
+        fs = sec_filings.filings(cik, since=since)
+        docs = [sec_filings.fetch_document(cik, f, ticker or name) for f in sec_filings.core(fs)]
+    except (sec_filings.SecError, docs_engine.DocumentError) as e:
+        ss[f"{prefix}_edgar"] = {"error": str(e)}
+        return
+    if not docs:
+        ss[f"{prefix}_edgar"] = {"error": f"SEC lists no 10-K for {name} in the last five years."}
+        return
+    ss[f"{prefix}_edgar"] = {"cik": int(cik), "ticker": ticker, "name": name, "since": since,
+                             "tenks": [d for d in docs if d.doc_type == "10k"],
+                             "guides": [d for d in docs if d.doc_type == "10q"], "eightks": [],
+                             "eight_list": [f for f in fs if f.form.startswith("8-K")]}
+
+
+def edgar_box(prefix: str, where) -> dict:
+    """Pull from SEC EDGAR, and the five-year look back. Returns what was pulled: {"tenks", "guides" (the 10-Q),
+    "eightks", "lookback"}."""
+    got = edgar_state(prefix)
+    with where.container(border=True):
+        st.markdown("**Or pull them from SEC EDGAR** (no download needed)")
+        st.caption(EDGAR_HELP)
+        if not sec_filings.agent_is_set():
+            st.caption("SEC asks every app to give a name and an email: add SEC_USER_AGENT to the app's secrets "
+                       "(Manage app, Settings, Secrets), e.g. SEC_USER_AGENT = \"Credit Wizard Your Name "
+                       "you@school.edu\". Without it SEC may refuse.")
+        q = st.text_input("Ticker or company name", key=f"{prefix}_edgar_q", placeholder="e.g. XPO")
+        if q.strip():
+            hits = sec_facts.find(q, sec_company_list())
+            if not hits:
+                st.caption("No SEC filer by that ticker or name.")
+            else:
+                pick = st.selectbox("Company", hits, format_func=lambda r: f"{r[0]}: {r[1]}",
+                                    key=f"{prefix}_edgar_pick")
+                if st.button("Pull the 10-Ks and the latest 10-Q", key=f"{prefix}_edgar_go"):
+                    with st.spinner("Reading the filings from SEC EDGAR: about 20 seconds the first time..."):
+                        edgar_pull(prefix, pick)
+                    got = edgar_state(prefix)
+        if got.get("error"):
+            st.error(got["error"])
+        for d in got.get("tenks", []) + got.get("guides", []) + got.get("eightks", []):
+            st.markdown(md(f"✓ **{d.name}** ({d.page_count} pages)"))
+        if got.get("cik"):
+            lookback_box(prefix, got)
+    return got
+
+
+def lookback_box(prefix: str, got: dict) -> None:
+    """The five-year look back: the AI lists deals, refinancings, rating changes and plans with a source each, and
+    picks the 8-Ks that hold the evidence; the app pulls them from SEC EDGAR."""
+    eight = got.get("eight_list") or []
+    with st.expander("Five-year look back: deals, refinancings, rating changes and plans", expanded=False):
+        st.caption("A fast pass in your AI chat with web search on: it lists what happened since "
+                   f"{got['since']}, each with a source, and picks the 8-Ks that prove it. The app then pulls those "
+                   "8-Ks from SEC and gives them to the slide writer like any other filing. The AI's list is a lead, "
+                   "not a fact: the slides quote the filings.")
+        st.markdown("**Step 1.** Copy this into your AI of choice with web search on (Claude preferred):")
+        st.code(lookback.build_prompt(got["name"], got["ticker"], got["since"], eight), language=None,
+                wrap_lines=True, height=160)
+        reply = st.text_area("**Step 2.** Paste the AI's reply here", key=f"{prefix}_lb_reply", height=100)
+        lb = None
+        if (reply or "").strip():
+            try:
+                lb = lookback.read_reply(reply, eight, got["since"])
+            except lookback.ReplyError as e:
+                st.error(str(e))
+        got["lookback"] = lb
+        if lb is not None:
+            if lb.events:
+                st.dataframe(pd.DataFrame([{"Date": e.date, "What": e.what, "Kind": e.kind, "Source": e.source,
+                                            "Check": e.problem or "ok"} for e in lb.events]),
+                             hide_index=True, width="stretch")
+            for p_ in lb.problems:
+                st.caption(p_)
+        by_acc = {f.accession: f for f in eight}
+        default = [a for a, _ in lb.picks] if lb and lb.picks else \
+            [f.accession for f in sec_filings.credit_8ks(eight)[:6]]
+        chosen = st.multiselect("**Step 3.** The 8-Ks to pull (the AI's picks, or the deal and new-debt 8-Ks "
+                                "until it answers)", list(by_acc), default=[a for a in default if a in by_acc],
+                                format_func=lambda a: by_acc[a].label(), max_selections=lookback.MAX_PICKS,
+                                key=f"{prefix}_lb_pick_{zlib.crc32((reply or '').encode())}")
+        if chosen and st.button(f"Pull the {len(chosen)} 8-K{'s' if len(chosen) != 1 else ''}",
+                                key=f"{prefix}_lb_go"):
+            out = []
+            with st.spinner("Reading the 8-Ks from SEC EDGAR..."):
+                for a in chosen:
+                    try:
+                        out.append(sec_filings.fetch_document(got["cik"], by_acc[a], got["ticker"] or got["name"]))
+                    except (sec_filings.SecError, docs_engine.DocumentError) as e:
+                        st.error(f"{by_acc[a].label()}: {e}")
+            got["eightks"] = out
+            st.rerun()
+
+
+def with_outlook(guides: list, tenks: list, sample: bool = False) -> list:
+    """The newest 10-K joins the guidance documents, so the forward-looking checks also read management's outlook in
+    its MD&A (only the MD&A pages are read; earnings calls stay where they are)."""
+    if not tenks or (sample and not guides):
+        return guides
+    docs = [read_any(u) for u in tenks]
+    newest = max(docs, key=lambda d: d.date or "")
+    if any(getattr(g, "fingerprint", None) == newest.fingerprint for g in guides):
+        return guides
+    return list(guides) + [newest]
 
 
 def guidance_readings(ups: list, sample: bool) -> tuple:
@@ -2518,7 +2641,10 @@ def show_modeling_function() -> None:
         st.header("2. The company's 10-Ks")
         tenks = st.file_uploader("Upload the 10-Ks (.pdf)", type=["pdf"], accept_multiple_files=True,
                                  key="seg_upload")
-        if not tenks:
+        pulled = edgar_box("mr", st)
+        if not tenks and pulled.get("tenks"):
+            tenks = pulled["tenks"]
+        elif not tenks:
             tenks = saved("tenks")
             using_saved(tenks)
         st.checkbox("Use the XPO sample 10-Ks (2025 and 2023)", key="seg_sample", disabled=bool(tenks),
@@ -2530,9 +2656,10 @@ def show_modeling_function() -> None:
         if not guides:
             guides = saved("guidance")
             using_saved(guides)
-        guides = (guides or []) + paste_box("gd", st)
+        guides = (guides or []) + paste_box("gd", st) + (pulled.get("guides") or [])
         st.checkbox("Use the XPO sample (Q3 2026 call, presentation and 10-Q)", key="gd_sample",
                     disabled=bool(guides), help="Readings of XPO's Q3 2026 documents, already checked.")
+        guides = with_outlook(guides, tenks or [], bool(ss.get("gd_sample")))
         st.caption("The most recent ones: guidance changes every quarter.")
         saved_companies_box()
     if up is not None:
@@ -6237,6 +6364,9 @@ def slide_build_sections() -> list:
         guides = c2.file_uploader("Management's guidance (.pdf, optional): earnings call, investor presentation, 10-Q",
                                   type=["pdf"], accept_multiple_files=True, key="slide_gd_upload")
         guides = (guides or []) + paste_box("slide_gd", c2)
+        pulled = edgar_box("slide", st)
+        tenks = tenks or pulled.get("tenks") or []
+        guides = guides + (pulled.get("guides") or [])
         sample = gd_sample = False
         if sample_ok:
             sample = c1.checkbox("Use the XPO sample 10-Ks (2025 and 2023)", key="slide_seg_sample",
@@ -6248,7 +6378,7 @@ def slide_build_sections() -> list:
         readings, pending, _ = tenk_readings(tenks or [], sample)
         if pending:
             show_tenk_paste(pending)
-        lists, g_pending, _ = guidance_readings(guides or [], gd_sample)
+        lists, g_pending, _ = guidance_readings(with_outlook(guides or [], tenks, gd_sample), gd_sample)
         if g_pending:
             show_guide_paste(g_pending)
         if not readings:
@@ -6331,15 +6461,17 @@ def deck_call() -> str:
 def slide_documents() -> list:
     """The company's documents added in step 3 (uploads, or the XPO samples), as read by the app."""
     docs = []
+    pulled = edgar_state("slide")
     for key, sample_key, samples in (("slide_seg_upload", "slide_seg_sample", sample_tenks),
                                      ("slide_gd_upload", "slide_gd_sample", sample_guidance)):
-        ups = (ss.get(key) or saved("tenks" if key == "slide_seg_upload" else "guidance")) + (
-            ss.get("slide_gd_pasted") or [] if key == "slide_gd_upload" else [])
+        sec = pulled.get("tenks" if key == "slide_seg_upload" else "guides") or []
+        ups = (ss.get(key) or sec or saved("tenks" if key == "slide_seg_upload" else "guidance")) + (
+            (ss.get("slide_gd_pasted") or []) + (sec if ss.get(key) else []) if key == "slide_gd_upload" else [])
         if ups:
             docs += [read_any(u) for u in ups]
         elif ss.get(sample_key) and ss.get("use_samples"):
             docs += [d for d, _ in samples()]
-    return docs
+    return docs + list(pulled.get("eightks") or [])
 
 
 @st.cache_data(show_spinner=False, max_entries=4)
@@ -6370,7 +6502,8 @@ def deck_writing_box(fmt: str, reqs: list, company: str, bond: str, secs: list, 
     if not docs:
         st.info("Add the company's 10-K (and guidance, if you have it) in step 3 first: the AI writes the slides from "
                 "them. Without it the boxes stay [to write].")
-        return {}, {}, ""
+        return {}, {}, "", {}
+    coverage_box(docs)
     st.caption(WRITE_HELP)
     call = st.radio("The team's call, for the bond's story", ("Not made yet",) + deck_writer.CALLS, horizontal=True,
                     key="deck_call", help="The AI writes one paragraph on what really drives this credit. With a "
@@ -6381,8 +6514,10 @@ def deck_writing_box(fmt: str, reqs: list, company: str, bond: str, secs: list, 
     with st.spinner("Listing the boxes to write: about 5 seconds..."):
         slots = deck_slots(fmt, sig[:2], reqs)
     ps = deck_writer.parts(slots)
+    lb = edgar_state("slide").get("lookback")
     file_text = deck_writer.writing_file(fmt, slots, company, bond, docs, secs, facts, call=call,
-                                         headlines=tuple(r.section.title for r in reqs))
+                                         headlines=tuple(r.section.title for r in reqs),
+                                         events=lookback.for_the_writer(lb) if lb else "")
     allowed = deck_writer.allowed_numbers(secs, facts)
     n_boxes = len(deck_writer.ai_slots(slots))
     used = ", ".join(d.name for d in deck_writer.pick_documents(docs))
@@ -6429,7 +6564,20 @@ def deck_writing_box(fmt: str, reqs: list, company: str, bond: str, secs: list, 
         st.caption(f"So far: {filled} boxes written and checked, {left} left empty, from {len(out)} of {len(ps)} "
                    "parts. Press the button below whenever you like; parts not pasted stay [to write].")
     texts, extra = deck_writer.combine(out)
-    return texts, extra, story_box(*deck_writer.story_of(out), call)
+    return texts, extra, story_box(*deck_writer.story_of(out), call), deck_writer.sources_of(out)
+
+
+def coverage_box(docs: list) -> None:
+    """What the documents cover, before anything is built: each part a credit pitch needs, found or missing."""
+    rows = deck_writer.coverage(docs, lookback_done=bool(edgar_state("slide").get("lookback")))
+    missing = [r for r in rows if not r[1]]
+    with st.container(border=True):
+        st.markdown(f"**What the documents cover** ({len(rows) - len(missing)} of {len(rows)} found)")
+        st.markdown("\n".join(f"- {'✓' if ok else '✗'} **{what}:** {md(where)}" for what, ok, where in rows))
+        if missing:
+            st.warning(md("Missing: " + ", ".join(r[0] for r in missing) + ". The AI cannot write boxes that need "
+                          "them from a source, so those stay [to write]. Add the documents in step 3 (or pull them "
+                          "from SEC EDGAR) before building."))
 
 
 def story_box(story: str, problem: str, call: str) -> str:
@@ -6547,11 +6695,11 @@ def show_slides_tab(tables: list, notes: dict, charts: dict, company: str, bond:
     else:
         st.caption(f"{len(requests)} slide{'s' if len(requests) != 1 else ''} ticked "
                    "(long sections may add a continuation slide).")
-    texts, extra, story = {}, {}, ""
+    texts, extra, story, sources = {}, {}, "", {}
     if full:
         cw_reqs = [r for r in requests if r.section is not None]          # the title slide is the format's own
         st.caption(f"The presentation keeps every slide of the format and adds these {len(cw_reqs)}.")
-        texts, extra, story = deck_writing_box(fmt, cw_reqs, company, bond, secs,
+        texts, extra, story, sources = deck_writing_box(fmt, cw_reqs, company, bond, secs,
                                         deck_facts(terms or {}, cap or {}, ss.get("our_ytw")))
         texts = {**texts, **premade_texts}
     label_ = "6. Make the full presentation" if full else "6. Make the slides"
@@ -6571,7 +6719,7 @@ def show_slides_tab(tables: list, notes: dict, charts: dict, company: str, bond:
                     facts = deck_facts(terms or {}, cap or {}, ss.get("our_ytw"))
                     built = deck_full.build(fmt, cw_reqs, palette, company, bond, when, facts, texts=texts,
                                             progress=progress, extra=extra, story=story,
-                                            call=deck_call())
+                                            call=deck_call(), sources=sources)
                     ss.slides_bytes, report, verify = built.data, built.report, built.verify
                 elif fmt:
                     ss.slides_bytes = deck_cw.build(fmt, requests, palette, company, bond, when, progress, report)

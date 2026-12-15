@@ -120,9 +120,10 @@ def relevant_pages(doc) -> dict:
     """{page number: why}: the pages with the most forward-looking sentences that carry an amount (a list of
     amounts under a heading such as "the company expects:" counts too)."""
     scored = []
+    mdna = set(D.mdna_pages(doc)) if doc.doc_type == "10k" else None
     for p in doc.pages:
-        if p.empty:
-            continue
+        if p.empty or (mdna is not None and p.number not in mdna):
+            continue                              # a 10-K: only its MD&A (the outlook), not the risk factors
         sents = _sentences(p.text)
         amounts = [s for s in sents if AMOUNTS.search(s) and re.search(r"\d", s)]
         n = 2 * sum(1 for s in amounts if GUIDE_WORDS.search(s))
@@ -134,7 +135,8 @@ def relevant_pages(doc) -> dict:
         if n:
             scored.append((n, p.number))
     keep = sorted(n for _, n in sorted(scored, reverse=True)[:MAX_PAGES])
-    return {n: "management talks about the future" for n in keep}
+    why = "the 10-K's MD&A: management's outlook" if mdna is not None else "management talks about the future"
+    return {n: why for n in keep}
 
 
 def reading_file(doc) -> str:
