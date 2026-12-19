@@ -645,6 +645,31 @@ def test_slides_tab_makes_a_deck():
     assert any(b.label == "Download the slides (.pptx)" for b in at.get("download_button"))
 
 
+def test_slide_list_has_headings_and_a_downside_tick_per_slide():
+    import io
+    import re
+    from pptx import Presentation
+    at = run_app()
+    heads = [re.sub("<[^>]+>", "", str(m.value)) for m in at.markdown if "class='sl-head'" in str(m.value)]
+    assert heads[:4] == ["Home", "EBITDA and covenants", "Cash flow, debt capacity and liquidity",
+                         "Loss, recovery and value"]
+    subs = [re.sub("<[^>]+>", "", str(m.value)) for m in at.markdown if "class='sl-sub'" in str(m.value)]
+    assert {"EBITDA", "Covenants", "Default risk", "Recovery and value"} <= set(subs)
+    names = [c.label for c in at.checkbox if (c.key or "").startswith("sl_inc_")]
+    assert "Free cash flow" in names and not any("Downside case" in x for x in names)   # one row per slide
+    fcf_key = next(c.key for c in at.checkbox if c.label == "Free cash flow")[len("sl_inc_"):].split("_")[0]
+    fcf = next(c.key for c in at.checkbox if (c.key or "").startswith(f"sl_dn_{fcf_key}_"))
+    count = lambda: int(re.search(r"(\d+) slides? ticked", " ".join(str(c.value) for c in at.caption)).group(1))
+    before = count()
+    at.checkbox(key=fcf).check().run()
+    assert not at.exception, at.exception
+    assert count() == before + 1
+    next(b for b in at.button if b.key == "make_slides").click().run()
+    prs = Presentation(io.BytesIO(at.session_state["slides_bytes"]))
+    subtitles = [sh.text_frame.text for s in prs.slides for sh in s.shapes if sh.has_text_frame]
+    assert any("Downside" in t for t in subtitles)
+
+
 def test_slides_tab_makes_the_full_presentation():
     import io
     from pptx import Presentation

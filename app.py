@@ -3708,7 +3708,7 @@ def R(label: str, cells: list, formula: str = "", hover: str = "", cls: str = ""
 
 # Every table drawn is also recorded here (with its section title and sheet) for the Excel download.
 DECK_CHARTS: dict = {}       # the app's own charts for the full deck (deck_full.APP_CHARTS)
-EXPORT = {"sheet": "Results", "title": "", "tables": [], "cards": [], "notes": {}, "charts": {}}
+EXPORT = {"sheet": "Results", "title": "", "tab": "", "tables": [], "cards": [], "notes": {}, "charts": {}}
 GRAPH_SLOTS = {}        # section title -> the empty space under its visible table, where its graph goes
 HIDDEN = {"on": False}  # True while the other scenarios are drawn (hidden, only for the downloads)
 
@@ -3731,7 +3731,8 @@ def record(columns: list, rows: list, first: str, **slide) -> None:
     """slide: how the table goes on a slide (slide=False leaves it off; slide_drop=[columns];
     formulas=True writes each row's formula under its name; rows_per_slide=n)."""
     EXPORT["tables"].append({
-        "sheet": EXPORT["sheet"], "title": EXPORT["title"], "first": first, "columns": [str(c) for c in columns],
+        "sheet": EXPORT["sheet"], "title": EXPORT["title"], "tab": EXPORT["tab"], "first": first,
+        "columns": [str(c) for c in columns],
         "rows": [{"label": r["label"], "formula": r["formula"], "cls": r["cls"],
                   "cells": [{k: _cell(c)[k] for k in ("text", "color", "under")} for c in r["cells"]]}
                  for r in rows], **slide})
@@ -7832,6 +7833,128 @@ def show_verify(items: list) -> None:
         st.dataframe(pd.DataFrame(items, columns=["Slide", "What to do"]), hide_index=True, width="stretch")
 
 
+# ------------------------------------------------------------------- step 4: the slide list, by heading
+SLIDE_HEADING_ORDER = ("Home", "EBITDA and covenants", "Cash flow, debt capacity and liquidity",
+                       "Loss, recovery and value", "Defaults", "Revenue and cost builds",
+                       "Financial statements and peers", "Other results")
+SLIDE_PICK_CSS = """<style>
+.sl-head{font-weight:700;color:#861F41;font-size:1.02rem;border-bottom:2px solid #E8D9C4;margin:.9rem 0 .25rem;
+ padding-bottom:.1rem}
+.sl-sub{font-weight:600;color:#5B5048;font-size:.92rem;margin:.35rem 0 .05rem 1.4rem}
+.sl-cols{font-size:.78rem;color:#7A6F66;font-weight:600}
+[class*="st-key-slrow1_"] [data-testid="stColumn"]:first-child{padding-left:1.4rem}
+[class*="st-key-slrow"] [data-testid="stHorizontalBlock"]{gap:.5rem}
+</style>"""
+
+
+def _slide_place(sec) -> tuple:
+    """(heading, subheading) for a slide section in the step 4 list."""
+    sheet = sec.key.split(" | ", 1)[0]
+    tab = next((t.get("tab") for t in sec.tables if isinstance(t, dict) and t.get("tab")), "")
+    if sheet.startswith("Revenue build"):
+        return "Revenue and cost builds", "Revenue build"
+    if sheet.startswith("Cost build"):
+        return "Revenue and cost builds", "Cost build"
+    if sheet == deck_premake.SHEET:
+        return "Financial statements and peers", ""
+    title = sec.name
+    if tab == "EBITDA and covenants" or sheet in ("EBITDA", "Covenant terms", "All scenarios"):
+        if sheet == "EBITDA":
+            return "EBITDA and covenants", "EBITDA"
+        if title.startswith("What the bond lets"):
+            return "EBITDA and covenants", "What the bond lets the company do"
+        return "EBITDA and covenants", "Covenants"
+    if tab == "Loss, recovery and value":
+        if title.startswith(("Altman", "Equity cushion", "Expected loss", "Credit default")):
+            return tab, "Default risk"
+        if title.startswith(("Recovery", "Fair price", "Closest competitors")):
+            return tab, "Recovery and value"
+        return tab, ""
+    if tab:
+        return tab, ""
+    if sheet == "Terms and sources":
+        return "Home", ""
+    return "Other results", ""
+
+
+def slide_rows(secs: list) -> list:
+    """The step 4 list: [(heading, [(subheading, [(main section, [downside versions])])])]. A Downside version
+    of a slide (another scenario's sheet, or a build's downside) rides on its Base row as a tick."""
+    skip = deck.FIXED_SHEETS + ("All scenarios", deck_premake.SHEET, "Default history")
+    scen = [x.key.split(" | ", 1)[0] for x in secs]
+    scen = [sh for sh in dict.fromkeys(scen) if sh not in skip and not sh.startswith(("Revenue build", "Cost build"))]
+    first = scen[0] if scen else ""
+    keys = {x.key for x in secs}
+    mains, downs = [], {}
+    for x in secs:
+        sheet, rest = x.key.split(" | ", 1) if " | " in x.key else (x.key, "")
+        base = None
+        if sheet.endswith(" (downside)"):
+            base = sheet[:-len(" (downside)")] + " | " + rest
+        elif first and sheet in scen and sheet != first:
+            base = f"{first} | {rest}"
+        if base in keys:
+            downs.setdefault(base, []).append(x)
+        else:
+            mains.append(x)
+    groups: dict = {}
+    for x in mains:
+        h, sub = _slide_place(x)
+        groups.setdefault(h, {}).setdefault(sub, []).append((x, downs.get(x.key, [])))
+    order = list(SLIDE_HEADING_ORDER) + [h for h in groups if h not in SLIDE_HEADING_ORDER]
+    return [(h, list(groups[h].items())) for h in order if h in groups]
+
+
+def _slide_row(n: int, level: int, name: str, key: str, default: bool, down: list, has_comm: bool) -> tuple:
+    """One row of the list: Include | Downside too | Detail | Commentary. Returns (include, downside, detail, notes)."""
+    with st.container(key=f"slrow{level}_{n}"):
+        c = st.columns([5.4, 1.15, 1.7, 1.25], vertical_alignment="center")
+        # the starting tick is part of the key: a graph switched on (which ticks its slide) shows at once
+        inc = c[0].checkbox(name, value=default, key=f"sl_inc_{key}_{int(default)}")
+        dn = False
+        if down:
+            d0 = any(d.default for d in down)
+            dn = c[1].checkbox("Downside", value=d0, key=f"sl_dn_{key}_{int(d0)}",
+                               help=f"Also make the Downside version of '{name}', right after it.")
+        det = c[2].selectbox("Detail", deck.DETAILS, key=f"sl_det_{key}", label_visibility="collapsed",
+                             help=DETAIL_HELP)
+        com = c[3].checkbox("Notes", value=has_comm, key=f"sl_com_{key}", help=COMMENTARY_HELP)
+    return inc, dn, det, com
+
+
+def slide_picker(secs: list, company: str) -> list:
+    """Step 4: every Credit Wizard slide under its tab's heading, subsections indented; a Downside tick on each
+    slide that has a Downside version. Returns the slide requests in list order."""
+    st.markdown(SLIDE_PICK_CSS, unsafe_allow_html=True)
+    hd = st.columns([5.4, 1.15, 1.7, 1.25])
+    for col, t in zip(hd, ("Slide (tick to include)", "Downside too", "Detail", "Commentary")):
+        col.markdown(f"<div class='sl-cols'>{t}</div>", unsafe_allow_html=True)
+    requests, n = [], 0
+    inc, _, det, com = _slide_row(n, 0, deck.TITLE_SLIDE + f": {company}", "title", True, [], False)
+    if inc:
+        requests.append(deck.SlideRequest(None, det or deck.FULL, com))
+    for heading, subs in slide_rows(secs):
+        st.markdown(f"<div class='sl-head'>{esc(heading)}</div>", unsafe_allow_html=True)
+        for sub, items in subs:
+            level = 0
+            if sub:
+                st.markdown(f"<div class='sl-sub'>{esc(sub)}</div>", unsafe_allow_html=True)
+                level = 1
+            for sec, down in items:
+                n += 1
+                k = f"{zlib.crc32(sec.key.encode()):08x}"
+                name = re.sub(r"\s*\((Base case|base case|Base)\)$", "", sec.name) if down else sec.name
+                inc, dn, det, com = _slide_row(n, level, name, k, sec.default, down,
+                                               bool(sec.commentary or sec.row_commentary))
+                if inc:
+                    requests.append(deck.SlideRequest(sec, det or deck.FULL, com))
+                if dn:
+                    requests += [deck.SlideRequest(d, det or deck.FULL, com) for d in down]
+    st.caption("Tick a slide to include it. \"Downside too\" adds the same slide for the Downside case right "
+               "after it. " + DETAIL_HELP)
+    return requests
+
+
 def show_slides_tab(tables: list, notes: dict, charts: dict, company: str, bond: str,
                     terms: dict | None = None, cap: dict | None = None) -> None:
     st.subheader("Make slides from the results")
@@ -7861,33 +7984,7 @@ def show_slides_tab(tables: list, notes: dict, charts: dict, company: str, bond:
 
     secs = deck.sections(tables, notes, charts) + slide_build_sections() + premade
     st.markdown("**4. The Credit Wizard slides**" + (" to put in the presentation" if full else ""))
-    rows = [{"Include": True, "Detail": deck.FULL, "Commentary": False,
-             "Slide": deck.TITLE_SLIDE + f": {company}"}]
-    rows += [{"Include": s.default, "Detail": deck.FULL, "Commentary": bool(s.commentary or s.row_commentary),
-              "Slide": s.name}
-             for s in secs]
-    sig = zlib.crc32("|".join(r["Slide"] for r in rows).encode())
-    picked = st.data_editor(
-        pd.DataFrame(rows), key=f"slide_pick_{sig}", hide_index=True, width="stretch",
-        disabled=["Slide"], column_order=["Slide", "Include", "Detail", "Commentary"],
-        column_config={
-            "Include": st.column_config.CheckboxColumn("Include", help="Tick to make this a slide."),
-            "Commentary": st.column_config.CheckboxColumn(
-                "Commentary", help="Add 4-5 bullets on what the numbers mean, written from the results in the "
-                                   "style of the pitch guide. Unticked by default where there is nothing to "
-                                   "say (e.g. the title slide)."),
-            "Slide": st.column_config.TextColumn("Slide", width="large", pinned=True,
-                                                 help="One section of the Results tab, or of the Revenue and Cost "
-                                                      "builds. Scenario tables show the scenario in brackets."),
-            "Detail": st.column_config.SelectboxColumn("Detail", options=deck.DETAILS, required=True,
-                                                       help=DETAIL_HELP)})
-    st.caption(DETAIL_HELP)
-    st.caption(COMMENTARY_HELP)
-    chosen = [i for i, r in picked.iterrows() if r["Include"]]
-    requests = []
-    for i in chosen:
-        detail = picked.loc[i, "Detail"] or deck.FULL
-        requests.append(deck.SlideRequest(None if i == 0 else secs[i - 1], detail, bool(picked.loc[i, "Commentary"])))
+    requests = slide_picker(secs, company)
     plan = slide_wishes_box(secs, company, bond)
     if plan is not None:
         requests = plan.requests
@@ -8097,6 +8194,7 @@ with tab_home:      # Home: the bond, the documents, what's missing, downloads, 
         st.info(md(f"{len(review_open)} item{'s' if len(review_open) != 1 else ''} to review: see Review further "
                    "down this tab. "
                    "The results below use the documents' values until you decide."))
+    EXPORT["tab"] = "Home"
     show_terms_and_sources()
     if ss.get("company_problems"):
         for p in ss.company_problems:
@@ -8151,6 +8249,7 @@ with tab_home:
     run_section("The alerts", lambda: show_alerts(alert_slot, *build_alerts(result, terms, cap)), box=False)
 
 with tab_cov:
+    EXPORT["tab"] = "EBITDA and covenants"
     EXPORT["sheet"] = "EBITDA"
     run_section("EBITDA: issuer vs. yours", show_ebitda, result)
     run_section("Analysts' forecasts", show_consensus, models, terms)
@@ -8158,10 +8257,12 @@ with tab_cov:
     flush_cards()
 
 with tab_cash:
+    EXPORT["tab"] = "Cash flow, debt capacity and liquidity"
     show_scenario_tables(terms, choice, result, ["payout", "capacity", "liquidity"],
                          after={"liquidity": debt_box})
 
 with tab_value:
+    EXPORT["tab"] = "Loss, recovery and value"
     EXPORT["sheet"] = "Company-wide"
     run_section("Refinancing the next large maturity", show_refinancing, result)
     run_section("Altman Z-score", show_zscore, result, edited_recovery)
@@ -8176,6 +8277,7 @@ with tab_value:
     flush_cards()
 
 with tab_defaults:
+    EXPORT["tab"] = "Defaults"
     EXPORT["sheet"] = "Default history"
     run_section("Why US companies in your industry defaulted", show_default_history, terms, edited_recovery,
                 result)
