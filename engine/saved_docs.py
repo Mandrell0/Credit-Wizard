@@ -23,8 +23,11 @@ from pathlib import Path
 from typing import Optional
 
 KINDS = {"bond_models": "Models (bond function)", "bond_documents": "Indenture, credit agreements and 10-Q",
-         "model": "Model (model function)", "tenks": "10-Ks", "guidance": "Guidance documents"}
+         "model": "Model (model function)", "tenks": "10-Ks", "guidance": "Guidance documents",
+         "sec_documents": "Pulled from SEC (pulled again when loaded)"}
 READINGS = "readings"
+SEC_KIND = "sec_documents"         # holds one small file: the company's SEC number and which filings were pulled
+SEC_FILE = "sec_pull.json"
 ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 
 
@@ -222,10 +225,22 @@ def store(local_folder: Path):
     return LocalStore(local_folder)
 
 
-def readings_for(data_list: list, folders: list) -> list:
-    """(file name, bytes) of every saved reading of these documents (named after each document's fingerprint)."""
+def _made_from(data: bytes) -> list:
+    """The documents an AI reading of the bond function was made from: it is named by its own id, and lists them
+    inside ({"fingerprints": {"indenture": "a48c..."}})."""
+    try:
+        got = json.loads(data.decode("utf-8")).get("fingerprints")
+    except (ValueError, UnicodeDecodeError, AttributeError):
+        return []
+    return [str(v) for v in got.values()] if isinstance(got, dict) else []
+
+
+def readings_for(data_list: list, folders: list, fingerprints: tuple = ()) -> list:
+    """(file name, bytes) of every saved reading of these documents: named after the document's fingerprint, or (the
+    bond function's readings) listing only these documents inside. fingerprints: documents that are not kept as
+    files (those pulled from SEC), by their fingerprint."""
     from .documents import fingerprint
-    fps = {fingerprint(d)[:16] for d in data_list}
+    fps = {fingerprint(d)[:16] for d in data_list} | {f[:16] for f in fingerprints if f}
     out = []
     for folder in folders:
         folder = Path(folder)
@@ -234,4 +249,12 @@ def readings_for(data_list: list, folders: list) -> list:
         for f in folder.glob("*.json"):
             if any(fp in f.name for fp in fps):
                 out.append((f.name, f.read_bytes()))
+                continue
+            try:
+                data = f.read_bytes()
+            except OSError:
+                continue
+            made = _made_from(data) if b'"fingerprints"' in data else []
+            if made and all(m[:16] in fps for m in made):
+                out.append((f.name, data))
     return out

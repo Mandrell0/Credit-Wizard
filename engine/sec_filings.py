@@ -9,6 +9,11 @@ setting (Streamlit secrets or .env, read by engine.keys.agent and sent to sec.go
                                                earlier (together five years) and the latest 10-Q after it
     fetch_document(cik, filing, company)    -> documents.Document, read from the filing's HTML (8-Ks: with their
                                                press release exhibits)
+    debt_documents(cik)                     -> DebtList: the latest 10-K's exhibit index (Item 15), every
+                                               indenture and credit agreement it links to, and the latest 10-Q
+    fetch_exhibit(exhibit, company)         -> documents.Document of one linked exhibit
+    guidance_documents(cik, fs, company)    -> the latest earnings release and investor presentation (8-K item
+                                               2.02, exhibit 99.x; the presentation may be a same-day item 7.01 8-K)
 
 Every page read is saved on disk: a filing never changes, so it is downloaded once.
 """
@@ -20,7 +25,7 @@ import re
 import time
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -222,3 +227,355 @@ def fetch_document(cik, f: Filing, company: str = "", cache: Optional[Path] = No
         doc.date = f.filed
     doc.type_guessed = doc.date_guessed = False
     return doc
+
+
+# ----------------------------------------------------------------------------------------------- debt documents
+# A 10-K's exhibit index (Item 15) lists every agreement still in force, each linked to where it was filed: the
+# indentures as exhibits 4.x and the credit agreements and their amendments as exhibits 10.x. The app reads that
+# table, so the bond function can pull the documents straight from SEC instead of having them uploaded.
+
+_MONTH = r"(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},\s+\d{4}"
+_NUMBER = re.compile(r"^(\d{1,3}(?:\.\d{1,3}){0,2})\s*\(?[a-z]?\)?\s*([*+#†‡^]*)\s*$", re.I)
+_ARCHIVE_LINK = re.compile(r"/Archives/edgar/data/(\d+)/([\d-]{18,20})/([^#?\s]+)", re.I)
+INDENTURE = re.compile(r"\bindenture\b", re.I)
+CREDIT = re.compile(r"credit agreement|loan agreement|credit facility|loan facility|term loan|revolving credit|"
+                    r"note purchase agreement|receivables (?:purchase|financing|securitization)|"
+                    r"securitization facility", re.I)
+PAY = re.compile(r"incentive|compensation|award|employment|offer letter|severance|stock (?:option|purchase) plan|"
+                 r"advisor agreement|retention|deferred comp|bonus", re.I)
+PARTS_NOTE = "numbered parts, not printed pages"
+
+
+@dataclass
+class Exhibit:
+    """One row of a 10-K's exhibit index, and where SEC keeps the document it links to."""
+    number: str                   # "4.7", "10.37"
+    description: str              # SEC's description, as the 10-K prints it
+    cik: int = 0                  # where the linked file is kept (the filer of the exhibit)
+    acc: str = ""                 # its filing's accession number, no dashes
+    file: str = ""                # its file name in that filing
+    filed: str = ""               # when that filing was filed (ISO), "" if the 10-K does not say
+    kind: str = "other"           # indenture | credit | other
+    source: str = ""              # which filing's exhibit index listed it (e.g. "10-K FY2025")
+
+    @property
+    def linked(self) -> bool:
+        return bool(self.cik and self.acc and self.file)
+
+    @property
+    def debt(self) -> bool:
+        """Indentures (supplemental ones too), credit agreements and their amendments: ticked to start with."""
+        return self.kind in ("indenture", "credit")
+
+    @property
+    def url(self) -> str:
+        return ARCHIVE.format(cik=self.cik, acc=self.acc, name=self.file) if self.linked else ""
+
+    def short(self, n: int = 90) -> str:
+        """The description without the incorporation note and the list of parties."""
+        d = re.split(r"\s*\((?:incorporated|filed)\b", self.description, maxsplit=1, flags=re.I)[0]
+        d = re.split(r",?\s+(?:by and )?(?:among|between)\b", d, maxsplit=1, flags=re.I)[0].strip(" ,.;")
+        return d if len(d) <= n else d[:n].rsplit(" ", 1)[0].rstrip(" ,;(") + "..."
+
+    def dated(self) -> Optional[str]:
+        """The agreement's own date from its description ("dated as of May 24, 2023")."""
+        m = re.search(r"dated(?: as of)?\s+(" + _MONTH + ")", self.description, re.I)
+        return _iso(m.group(1)) if m else None
+
+    def label(self) -> str:
+        when = f" (filed {self.filed})" if self.filed else ""
+        return f"Ex. {self.number}: {self.short()}{when}"
+
+
+@dataclass
+class DebtList:
+    """What the bond function's SEC box offers: the debt documents in the latest 10-K's exhibit index (and the 10-Qs
+    filed since, which list new agreements and amendments) and the latest 10-Q."""
+    tenk: Optional[Filing]
+    tenq: Optional[Filing]
+    exhibits: list = field(default_factory=list)
+
+
+def _iso(s: str) -> Optional[str]:
+    try:
+        return dt.datetime.strptime(re.sub(r"\s+", " ", s.strip()), "%B %d, %Y").date().isoformat()
+    except ValueError:
+        return None
+
+
+def _cell_text(fragment: str) -> str:
+    import html as _html
+    t = re.sub(r"<[^>]+>", " ", fragment)
+    return re.sub(r"\s+", " ", _html.unescape(t).replace("\xa0", " ").replace("\u200b", "")).strip()
+
+
+def _kind(number: str, description: str, marks: str) -> str:
+    if "+" in marks or PAY.search(description):
+        return "other"                            # management contracts and pay plans (SEC marks them +)
+    if INDENTURE.search(description):
+        return "indenture"
+    if CREDIT.search(description):
+        return "credit"
+    return "other"
+
+
+def exhibit_index(html_bytes: bytes, cik: int, acc: str, filed: str = "", source: str = "",
+                  series: tuple = ("4", "10")) -> list:
+    """The exhibits 4.x and 10.x of a 10-K's (or 10-Q's) exhibit index, in the order printed, with the file each one
+    links to. An exhibit filed with this filing links by file name alone: it is in the same filing."""
+    text = html_bytes.decode("utf-8", "ignore")
+    out, seen = [], set()
+    for row in re.findall(r"(?is)<tr\b.*?</tr\s*>", text):
+        cells = [_cell_text(c) for c in re.findall(r"(?is)<t[dh]\b.*?</t[dh]\s*>", row)]
+        cells = [c for c in cells if c]
+        if len(cells) < 2:
+            continue
+        m = _NUMBER.match(cells[0])
+        if not m or m.group(1).split(".")[0] not in series:
+            continue
+        number, marks = m.group(1), m.group(2) or ""
+        description = " ".join(cells[1:]).strip()
+        description = re.sub(r"\s+([.,;)])", r"\1", description)
+        if len(description) < 12 or not re.search(r"[A-Za-z]{4}", description):
+            continue
+        ex = Exhibit(number, description, kind=_kind(number, description, marks), source=source)
+        for href in re.findall(r"(?is)<a\b[^>]*href\s*=\s*[\"']([^\"']+)[\"']", row):
+            href = href.strip()
+            lk = _ARCHIVE_LINK.search(href)
+            if lk:
+                ex.cik, ex.acc, ex.file = int(lk.group(1)), lk.group(2).replace("-", ""), lk.group(3)
+                break
+            if not href.startswith(("#", "http", "mailto")) and re.search(r"\.(?:htm|html|txt)$", href.split("#")[0],
+                                                                       re.I):
+                ex.cik, ex.acc, ex.file = int(cik), acc, href.split("#")[0].split("/")[-1]
+                break
+        f = re.search(r"filed (?:with the (?:SEC|Securities and Exchange Commission) )?on\s+(" + _MONTH + ")",
+                      description, re.I)
+        ex.filed = (_iso(f.group(1)) if f else None) or (filed if ex.acc == acc or not ex.linked else "")
+        key = (ex.number, ex.acc, ex.file) if ex.linked else (ex.number, ex.description)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(ex)
+    return out
+
+
+def _main(cik: int, f: Filing, cache: Path, download) -> bytes:
+    return _get(ARCHIVE.format(cik=cik, acc=f.acc, name=f.primary), cache / str(cik) / f.acc / f.primary, None,
+                download)
+
+
+def debt_documents(cik, cache: Optional[Path] = None, download: Optional[Callable[[str], bytes]] = None,
+                   fs: Optional[list] = None) -> DebtList:
+    """The latest 10-K's indentures and credit agreements (with every other 4.x and non-pay 10.x exhibit, not
+    ticked), the ones the 10-Qs filed since then add, and the latest 10-Q."""
+    cik, cache = int(cik), cache or CACHE
+    fs = fs if fs is not None else filings(cik, ("10-K", "10-KT", "10-Q"), cache=cache, download=download)
+    tenk = next((f for f in fs if f.form in ("10-K", "10-KT")), None)
+    later = [f for f in fs if f.form == "10-Q" and (tenk is None or f.filed > tenk.filed)]
+    tenq = later[0] if later else next((f for f in fs if f.form == "10-Q"), None)
+    out = DebtList(tenk, tenq)
+    if tenk is None:
+        return out
+    year = (tenk.period or tenk.filed)[:4]
+    out.exhibits = exhibit_index(_main(cik, tenk, cache, download), cik, tenk.acc, tenk.filed, f"10-K FY{year}")
+    have = {(e.acc, e.file) for e in out.exhibits if e.linked}
+    for q in reversed(later):                     # oldest first, so the list reads in the order things happened
+        try:
+            rows = exhibit_index(_main(cik, q, cache, download), cik, q.acc, q.filed, f"10-Q {q.period or q.filed}")
+        except SecError:
+            continue
+        for e in rows:
+            if e.kind != "other" and e.linked and (e.acc, e.file) not in have:
+                have.add((e.acc, e.file))
+                out.exhibits.append(e)
+    return out
+
+
+def _doc_type(ex: Exhibit, head: str) -> str:
+    """indenture, revolver or term_loan: the description says first, then the document's own title."""
+    if ex.kind == "indenture":
+        return "indenture"
+    d = ex.description
+    if re.search(r"revolv|asset[- ]based|\bABL\b", d, re.I):
+        return "revolver"
+    if re.search(r"term loan", d, re.I):
+        return "term_loan"
+    guess = D.guess_type(head)
+    if ex.kind == "credit":
+        return guess if guess in ("revolver", "term_loan") else "term_loan"
+    return guess
+
+
+def _index_target(ex: Exhibit, cache: Path, download) -> str:
+    """Older 10-Ks sometimes link to the filing's index page: the exhibit's own file is found in that filing."""
+    try:
+        idx = json.loads(_get(INDEX.format(cik=ex.cik, acc=ex.acc), cache / str(ex.cik) / ex.acc / "index.json",
+                              None, download))
+    except (SecError, ValueError):
+        return ""
+    names = [x.get("name", "") for x in (idx.get("directory", {}).get("item") or [])]
+    major, _, minor = ex.number.partition(".")
+    pat = re.compile(rf"ex(?:hibit)?[-_ ]?v?{major}(?:[-_.w]?0?{minor})?(?!\d)" if minor else
+                     rf"ex(?:hibit)?[-_ ]?v?{major}(?!\d)", re.I)
+    hits = [n for n in names if pat.search(n) and n.lower().endswith((".htm", ".html", ".txt"))]
+    return sorted(hits, key=len)[0] if hits else ""
+
+
+def fetch_exhibit(ex: Exhibit, company: str = "", cache: Optional[Path] = None,
+                  download: Optional[Callable[[str], bytes]] = None) -> D.Document:
+    """The linked exhibit as a document the app can read and quote. HTML exhibits keep their printed page numbers;
+    an old plain-text exhibit (.txt) is split into numbered parts, and its name says so."""
+    if not ex.linked:
+        raise SecError(f"Exhibit {ex.number} has no link in the exhibit index: download it from SEC instead.")
+    cache = cache or CACHE
+    file = ex.file
+    if re.search(r"-index\.html?$", file, re.I):
+        file = _index_target(ex, cache, download)
+        if not file:
+            raise SecError(f"Exhibit {ex.number} links to its filing's index page, and the app could not find the "
+                           "exhibit's own file there.")
+    data = _get(ARCHIVE.format(cik=ex.cik, acc=ex.acc, name=file), cache / str(ex.cik) / ex.acc / file, None,
+                download)
+    who = company.strip() or "Company"
+    name = f"{who} Ex. {ex.number} {ex.short(70)} (SEC EDGAR)"
+    date = ex.dated() or ex.filed or None
+    if file.lower().endswith(".txt"):
+        text = data.decode("utf-8", "ignore")
+        text = re.sub(r"(?is)<(?:SEC-HEADER|IMS-HEADER)>.*?</(?:SEC-HEADER|IMS-HEADER)>", " ", text)
+        text = re.sub(r"(?i)</?(?:DOCUMENT|TYPE|SEQUENCE|FILENAME|DESCRIPTION|TEXT|PAGE)>[^\n]*", "\n", text)
+        name = name.replace("(SEC EDGAR)", f"(SEC EDGAR, {PARTS_NOTE})")
+        doc = D.from_text(text, name, "other")
+        doc.reader = D.EDGAR
+        head = " ".join(p.text for p in doc.pages[:2])
+    else:
+        doc = D.read_html(data, name, None, date)
+        head = " ".join(p.text for p in doc.pages[:3])
+        if doc.page_count and all(p.number for p in doc.pages) and _parts_only(data):
+            doc.name = name.replace("(SEC EDGAR)", f"(SEC EDGAR, {PARTS_NOTE})")
+    doc.doc_type = _doc_type(ex, head)
+    doc.date = date or doc.date
+    doc.type_guessed = ex.kind == "credit" and not re.search(r"revolv|term loan|asset[- ]based|\bABL\b",
+                                                             ex.description, re.I)
+    doc.date_guessed = date is None
+    return doc
+
+
+def _parts_only(data: bytes) -> bool:
+    """True when an HTML filing marks no printed pages, so documents.read_html split it into parts instead."""
+    body = re.split(r"<body\b[^>]*>", data.decode("utf-8", "ignore"), maxsplit=1, flags=re.I)[-1]
+    return len([c for c in D._PAGE_BREAK.split(body) if D._html_text(c).strip()]) < 3
+
+
+# ----------------------------------------------------------------------------------------------- what was pulled
+# A saved company keeps only these references (not the files): picking it pulls the same files again, from the
+# copies saved on disk when they are there, else from SEC.
+
+def ref_exhibit(ex: Exhibit) -> dict:
+    return {"what": "exhibit", **asdict(ex)}
+
+
+def ref_filing(f: Filing, cik: int) -> dict:
+    return {"what": "filing", "cik": int(cik), **asdict(f)}
+
+
+def from_ref(ref: dict):
+    """An Exhibit or (cik, Filing) back from its saved reference."""
+    r = {k: v for k, v in ref.items() if k != "what"}
+    if ref.get("what") == "filing":
+        cik = int(r.pop("cik", 0))
+        keep = {k: r.get(k, "") for k in Filing.__dataclass_fields__}
+        return cik, Filing(**keep)
+    keep = {k: r[k] for k in Exhibit.__dataclass_fields__ if k in r}
+    keep["cik"] = int(keep.get("cik") or 0)
+    return Exhibit(**keep)
+
+
+def fetch_ref(ref: dict, company: str = "", cache: Optional[Path] = None,
+              download: Optional[Callable[[str], bytes]] = None) -> D.Document:
+    got = from_ref(ref)
+    if isinstance(got, Exhibit):
+        return fetch_exhibit(got, company, cache, download)
+    cik, f = got
+    return fetch_document(cik, f, company, cache, download)
+
+
+def pull_record(cik, ticker: str, name: str, refs: list) -> bytes:
+    """The file a saved company keeps for its SEC documents: who the company is and which files were pulled."""
+    return json.dumps({"version": 1, "cik": int(cik), "ticker": ticker, "name": name, "documents": refs},
+                      indent=1).encode("utf-8")
+
+
+def read_record(data: bytes) -> dict:
+    try:
+        rec = json.loads(data.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return {}
+    return rec if isinstance(rec, dict) and isinstance(rec.get("documents"), list) else {}
+
+
+# ----------------------------------------------------------------------------------------------- guidance
+_RELEASE_FIRST = lambda n: (not re.search(r"99[-_.]?0?1(?!\d)", n, re.I), n)      # noqa: E731  (99.1: the release)
+
+
+def guidance_filings(fs: list) -> tuple:
+    """(the latest results 8-K (item 2.02), the 8-K with the presentation if filed apart from it the same day or the
+    day after (item 7.01), or None for either)."""
+    results = next((f for f in fs if f.form.startswith("8-K") and "2.02" in f.items), None)
+    if results is None:
+        return None, None
+    day = dt.date.fromisoformat(results.filed)
+    near = {day.isoformat(), (day + dt.timedelta(days=1)).isoformat()}
+    deck = next((f for f in fs if f.form.startswith("8-K") and f.acc != results.acc and "7.01" in f.items
+                 and "2.02" not in f.items and f.filed in near), None)
+    return results, deck
+
+
+def _exhibit_doc(cik: int, f: Filing, name: str, kind: str, cache: Path, download) -> D.Document:
+    data = _get(ARCHIVE.format(cik=cik, acc=f.acc, name=name), cache / str(cik) / f.acc / name, None, download)
+    return D.read_html(data, name, kind, f.filed)
+
+
+def guidance_documents(cik, fs: list, company: str = "", cache: Optional[Path] = None,
+                       download: Optional[Callable[[str], bytes]] = None) -> tuple:
+    """([documents], [notes]): the latest earnings release (exhibit 99.1 of the 8-K under item 2.02, the same rule
+    the peers' KPI reading uses) and the investor presentation when one is filed (another exhibit 99 of that 8-K, or
+    of an item 7.01 8-K filed with it). Earnings call transcripts are not filed with SEC."""
+    cik, cache = int(cik), cache or CACHE
+    results, deck = guidance_filings(fs)
+    docs, notes = [], []
+    if results is None:
+        return docs, ["SEC lists no results 8-K (item 2.02) for the company, so no earnings release was pulled."]
+    who = company.strip() or "Company"
+    names = sorted(_exhibits_all(cik, results, cache, download), key=_RELEASE_FIRST)
+    wanted = [(results, n, "earnings" if i == 0 else "presentation") for i, n in enumerate(names[:2])]
+    if deck is not None:
+        wanted += [(deck, n, "presentation") for n in sorted(_exhibits_all(cik, deck, cache, download),
+                                                            key=_RELEASE_FIRST)[:1]]
+    for f, n, kind in wanted:
+        label = "earnings release" if kind == "earnings" else "investor presentation"
+        try:
+            doc = _exhibit_doc(cik, f, n, kind, cache, download)
+        except (SecError, D.DocumentError) as e:
+            notes.append(f"The {label} filed {f.filed} could not be read ({e}).")
+            continue
+        doc.name = f"{who} {label} {f.filed} (SEC EDGAR)"
+        doc.type_guessed = doc.date_guessed = False
+        warn = D.picture_only(doc)
+        if warn and len(doc.empty_pages) == doc.page_count:
+            notes.append(f"The {label} filed {f.filed} is pictures only (slides saved as images): left out. Paste "
+                         "its text instead if you need it.")
+            continue
+        docs.append(doc)
+    return docs, notes
+
+
+def _exhibits_all(cik: int, f: Filing, cache: Path, download) -> list:
+    """Every exhibit 99.x web page of an 8-K."""
+    try:
+        idx = json.loads(_get(INDEX.format(cik=cik, acc=f.acc), cache / str(cik) / f.acc / "index.json", None,
+                              download))
+    except (SecError, ValueError):
+        return []
+    names = [x.get("name", "") for x in (idx.get("directory", {}).get("item") or [])]
+    return sorted(n for n in names if EXHIBIT.search(n) and n.lower().endswith((".htm", ".html")))

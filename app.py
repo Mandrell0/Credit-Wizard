@@ -1032,8 +1032,9 @@ def paste_box(prefix: str, where) -> list:
 
 # ----------------------------------------------------------------------------------------------- SEC EDGAR
 EDGAR_HELP = ("Public filers only (every CREDIT bond is a 144A of an SEC filer). The app takes the latest 10-K, the "
-              "10-K from two years earlier (together five years of numbers) and the latest 10-Q straight from SEC "
-              "EDGAR, with their page numbers, so nothing has to be downloaded.")
+              "10-K from two years earlier (together five years of numbers), the latest 10-Q, and the latest "
+              "earnings release and investor presentation (when the company files it) straight from SEC EDGAR, "
+              "with their page numbers, so nothing has to be downloaded.")
 
 
 def edgar_state(prefix: str) -> dict:
@@ -1053,9 +1054,15 @@ def edgar_pull(prefix: str, pick: tuple) -> None:
     if not docs:
         ss[f"{prefix}_edgar"] = {"error": f"SEC lists no 10-K for {name} in the last five years."}
         return
+    try:            # the latest earnings release and investor presentation (8-K exhibits 99.x) join the 10-Q
+        extra, notes = sec_filings.guidance_documents(cik, fs, ticker or name)
+    except (sec_filings.SecError, docs_engine.DocumentError, ValueError) as e:
+        extra, notes = [], [f"The earnings release could not be pulled ({e})."]
     ss[f"{prefix}_edgar"] = {"cik": int(cik), "ticker": ticker, "name": name, "since": since,
                              "tenks": [d for d in docs if d.doc_type == "10k"],
-                             "guides": [d for d in docs if d.doc_type == "10q"], "eightks": [],
+                             "guides": [d for d in docs if d.doc_type == "10q"] + extra, "eightks": [],
+                             "guide_notes": notes + ["Earnings call transcripts are not filed with SEC: upload or "
+                                                     "paste them."],
                              "eight_list": [f for f in fs if f.form.startswith("8-K")]}
 
 
@@ -1078,7 +1085,7 @@ def edgar_box(prefix: str, where) -> dict:
             else:
                 pick = st.selectbox("Company", hits, format_func=lambda r: f"{r[0]}: {r[1]}",
                                     key=f"{prefix}_edgar_pick")
-                if st.button("Pull the 10-Ks and the latest 10-Q", key=f"{prefix}_edgar_go"):
+                if st.button("Pull the 10-Ks, the latest 10-Q and earnings release", key=f"{prefix}_edgar_go"):
                     with st.spinner("Reading the filings from SEC EDGAR: about 20 seconds the first time..."):
                         edgar_pull(prefix, pick)
                     got = edgar_state(prefix)
@@ -1086,6 +1093,8 @@ def edgar_box(prefix: str, where) -> dict:
             st.error(got["error"])
         for d in got.get("tenks", []) + got.get("guides", []) + got.get("eightks", []):
             st.markdown(md(f"✓ **{d.name}** ({d.page_count} pages)"))
+        for n in got.get("guide_notes", []):
+            st.caption(md(n))
         if got.get("cik"):
             lookback_box(prefix, got)
     return got
@@ -1136,6 +1145,139 @@ def lookback_box(prefix: str, got: dict) -> None:
                         st.error(f"{by_acc[a].label()}: {e}")
             got["eightks"] = out
             st.rerun()
+
+
+# ---------------------------------------------------------------- the bond function's documents from SEC
+SEC_DEBT_HELP = ("The app reads the exhibit index of the company's latest 10-K (Item 15: every agreement still in "
+                 "force, linked to where it was filed), and of the 10-Qs filed since, and lists each indenture and "
+                 "credit agreement with its amendments. Tick the ones to read; they go through the same AI-chat "
+                 "reading as uploaded files, with their printed page numbers.")
+
+
+def sec_debt_state() -> dict:
+    return ss.setdefault("bd_sec", {})
+
+
+def sec_debt_find(pick: tuple) -> None:
+    """The latest 10-K's (and later 10-Qs') debt exhibits and the latest 10-Q of the company picked."""
+    ticker, name, cik = pick
+    try:
+        found = sec_filings.debt_documents(cik)
+    except (sec_filings.SecError, ValueError) as e:
+        ss["bd_sec"] = {"error": str(e)}
+        return
+    if found.tenk is None:
+        ss["bd_sec"] = {"error": f"SEC lists no 10-K for {name}, so there is no exhibit index to read."}
+        return
+    ss["bd_sec"] = {"cik": int(cik), "ticker": ticker, "name": name, "list": found, "docs": [], "refs": []}
+
+
+def _tick_key(ex) -> str:
+    return f"bd_sec_tick_{zlib.crc32(f'{ex.source}|{ex.number}|{ex.acc}|{ex.file}'.encode())}"
+
+
+def sec_debt_pull(refs: list, got: dict) -> None:
+    """Read each referenced filing or exhibit (saved on disk after the first time) into a document."""
+    docs, notes, kept = [], [], []
+    who = got.get("ticker") or got.get("name") or ""
+    for ref in refs:
+        try:
+            docs.append(sec_filings.fetch_ref(ref, who))
+            kept.append(ref)
+        except (sec_filings.SecError, docs_engine.DocumentError, ValueError) as e:
+            notes.append(f"Ex. {ref.get('number', ref.get('form', '?'))}: {e}")
+    got.update(docs=docs, refs=kept, notes=notes)
+
+
+def restore_saved_sec(got: dict) -> dict:
+    """A saved company keeps which SEC documents were pulled (not the files): picking it pulls them again (from the
+    copies on disk when there) and its readings come back with it. Picking another company drops them."""
+    c = ss.get("saved_company")
+    c = None if not c or c == NONE_SAVED else c
+    if got.get("from_saved") and got["from_saved"] != c:
+        got = ss["bd_sec"] = {}
+    if not c or got.get("from_saved") == c or got.get("docs"):
+        return got
+    files = [f for f in saved(saved_docs.SEC_KIND) if f.name == saved_docs.SEC_FILE]
+    rec = sec_filings.read_record(files[0].data) if files else {}
+    if not rec:
+        return got
+    got = ss["bd_sec"] = {"cik": rec.get("cik"), "ticker": rec.get("ticker", ""), "name": rec.get("name", ""),
+                          "from_saved": c}
+    with st.spinner("Pulling the saved company's documents from SEC (from the copies on disk when there)..."):
+        sec_debt_pull(rec["documents"], got)
+    return got
+
+
+def sec_debt_box() -> None:
+    """Bond function, sidebar 2: the indentures, credit agreements and latest 10-Q straight from SEC EDGAR."""
+    got = restore_saved_sec(sec_debt_state())
+    with st.container(border=True):
+        st.markdown("**Or get them from SEC** (no download needed)")
+        st.caption(SEC_DEBT_HELP)
+        if not sec_filings.agent_is_set():
+            st.caption("SEC asks every app to give a name and an email: add SEC_USER_AGENT to the app's secrets, "
+                       "e.g. SEC_USER_AGENT = \"Credit Wizard Your Name you@school.edu\". Without it SEC may refuse.")
+        q = st.text_input("Ticker or company name", key="bd_sec_q", placeholder="e.g. XPO")
+        if q.strip():
+            hits = sec_facts.find(q, sec_company_list())
+            if not hits:
+                st.caption("No SEC filer by that ticker or name.")
+            else:
+                pick = st.selectbox("Company", hits, format_func=lambda r: f"{r[0]}: {r[1]}", key="bd_sec_pick")
+                if st.button("Find the indentures and credit agreements", key="bd_sec_find"):
+                    with st.spinner("Reading the 10-K's exhibit index from SEC EDGAR..."):
+                        sec_debt_find(pick)
+                    got = sec_debt_state()
+        if got.get("error"):
+            st.error(got["error"])
+        found = got.get("list")
+        if found:
+            st.caption(md(f"From the exhibit index of the {found.tenk.label()}. Indentures, credit agreements and "
+                          "their amendments are ticked."))
+            refs = []
+            if found.tenq is not None and st.checkbox(f"Latest 10-Q: {found.tenq.label()}", value=True,
+                                                      key=f"bd_sec_tick_q_{found.tenq.acc}"):
+                refs.append(sec_filings.ref_filing(found.tenq, got["cik"]))
+            debt = [e for e in found.exhibits if e.debt]
+            other = [e for e in found.exhibits if not e.debt]
+            if not debt:
+                st.caption("No indenture or credit agreement is listed in the exhibit index.")
+            show_other = bool(other) and st.toggle(f"Also list the other {len(other)} exhibits 4.x and 10.x",
+                                                   key="bd_sec_other")
+            for e in debt + (other if show_other else []):
+                where = "" if e.source.startswith("10-K") else f" [{e.source}]"
+                label = e.label() + where + ("" if e.linked else " (no link: download it from SEC)")
+                if st.checkbox(md(label), value=e.debt and e.linked, key=_tick_key(e), disabled=not e.linked,
+                               help=e.description):
+                    refs.append(sec_filings.ref_exhibit(e))
+            if st.button(f"Pull the {len(refs)} ticked document{'s' if len(refs) != 1 else ''}", key="bd_sec_go",
+                         disabled=not refs, type="primary"):
+                with st.spinner("Reading the documents from SEC EDGAR (big agreements take a few seconds each "
+                                "the first time)..."):
+                    sec_debt_pull(refs, got)
+                got.pop("from_saved", None)
+        for d in got.get("docs", []):
+            unit = "parts" if sec_filings.PARTS_NOTE in d.name else "pages"
+            st.markdown(md(f"✓ **{d.name}** ({d.type_label}, {d.page_count} {unit})"))
+        if got.get("from_saved") and got.get("docs"):
+            st.caption(md(f"Pulled again for the saved company {got['from_saved']}."))
+        for n in got.get("notes", []):
+            st.warning(md(n))
+
+
+def saved_sec_summary() -> str:
+    """What the picked saved company pulled from SEC, in a few words."""
+    files = [f for f in saved(saved_docs.SEC_KIND) if f.name == saved_docs.SEC_FILE]
+    rec = sec_filings.read_record(files[0].data) if files else {}
+    n = len(rec.get("documents", []))
+    return f"{n} document{'s' if n != 1 else ''} of {rec.get('ticker') or rec.get('name') or 'the company'}" if rec \
+        else "none"
+
+
+def sec_debt_documents() -> list:
+    """The documents pulled from SEC in the bond function's sidebar (they join the uploaded ones)."""
+    return list(sec_debt_state().get("docs") or [])
 
 
 def with_outlook(guides: list, tenks: list, sample: bool = False) -> list:
@@ -2222,11 +2364,22 @@ def using_saved(files: list) -> None:
         st.caption(md("Using the saved " + ", ".join(f.name for f in files) + "."))
 
 
-def _reading_files(datas: list) -> list:
-    """The app's readings of these documents, named so they go back to the right folder."""
-    out = [(f"extract__{n}", d) for n, d in saved_docs.readings_for(datas, [EXTRACT_CACHE])]
-    out += [(f"seg__{n}", d) for n, d in saved_docs.readings_for(datas, [SEG_CACHE])]
+def _reading_files(datas: list, fps: tuple = ()) -> list:
+    """The app's readings of these documents (files' bytes, or fingerprints of documents pulled from SEC), named so
+    they go back to the right folder."""
+    out = [(f"extract__{n}", d) for n, d in saved_docs.readings_for(datas, [EXTRACT_CACHE], fps)]
+    out += [(f"seg__{n}", d) for n, d in saved_docs.readings_for(datas, [SEG_CACHE], fps)]
     return out
+
+
+def _sec_pull_item() -> tuple:
+    """(saved-company item for the documents pulled from SEC or None, their fingerprints): only the company's SEC
+    number and which files were pulled are saved, not the files."""
+    got = sec_debt_state()
+    if not got.get("refs") or not got.get("cik"):
+        return None, ()
+    rec = sec_filings.pull_record(got["cik"], got.get("ticker", ""), got.get("name", ""), got["refs"])
+    return (saved_docs.SEC_KIND, saved_docs.SEC_FILE, rec), tuple(d.fingerprint for d in got.get("docs", []))
 
 
 def _restore_readings(company: str, kinds: dict) -> None:
@@ -2247,8 +2400,10 @@ def _restore_readings(company: str, kinds: dict) -> None:
 def _sync_readings(company: str, kinds: dict) -> None:
     """Readings made since the company was saved (e.g. its 10-Ks read through the AI chat) are saved with it."""
     datas = [f.data for k in saved_docs.KINDS for f in saved(k) if k in kinds]
+    got = sec_debt_state()
+    fps = tuple(d.fingerprint for d in got.get("docs", [])) if got.get("from_saved") == company else ()
     have = set(kinds.get(saved_docs.READINGS, []))
-    new = [(saved_docs.READINGS, n, d) for n, d in _reading_files(datas) if n not in have]
+    new = [(saved_docs.READINGS, n, d) for n, d in _reading_files(datas, fps) if n not in have]
     if not new:
         return
     try:
@@ -2271,11 +2426,16 @@ def save_uploads() -> None:
             if (kind, f.name) not in seen:
                 seen.add((kind, f.name))
                 items.append((kind, f.name, f.getvalue()))
-    if not items:
-        ss["save_msg"] = ("error", "Upload the company's documents in the boxes below first, then save them.")
+    sec_item, fps = _sec_pull_item()
+    if not items and sec_item is None:
+        ss["save_msg"] = ("error", "Upload the company's documents in the boxes below (or pull them from SEC) "
+                                   "first, then save them.")
         return
-    n = len(items)
-    items += [(saved_docs.READINGS, name, d) for name, d in _reading_files([d for _, _, d in items])]
+    n = len(items) + len(sec_debt_state().get("refs") or []) * (sec_item is not None)
+    datas = [d for _, _, d in items]
+    if sec_item is not None:
+        items.append(sec_item)
+    items += [(saved_docs.READINGS, name, d) for name, d in _reading_files(datas, fps)]
     try:
         with st.spinner("Saving..."):
             saved_store().save(company, items)
@@ -2284,6 +2444,8 @@ def save_uploads() -> None:
         return
     ss["saved_version"] = ss.get("saved_version", 0) + 1
     ss["saved_company"] = company
+    if sec_item is not None:
+        sec_debt_state()["from_saved"] = company
     ss["save_msg"] = ("success", f"Saved {n} document{'s' if n != 1 else ''} for {company} "
                                  f"{saved_store().where}.")
 
@@ -2317,7 +2479,8 @@ def saved_companies_box() -> None:
     c = ss.get("saved_company")
     if c and c != NONE_SAVED:
         kinds = listing.get(c, {})
-        st.caption(md("  \n".join(f"**{label}:** {', '.join(kinds[k])}" for k, label in saved_docs.KINDS.items()
+        shown = lambda k: (saved_sec_summary() if k == saved_docs.SEC_KIND else ", ".join(kinds[k]))  # noqa: E731
+        st.caption(md("  \n".join(f"**{label}:** {shown(k)}" for k, label in saved_docs.KINDS.items()
                                     if kinds.get(k))))
         if not ss.get("save_as"):
             ss["save_as"] = c
@@ -5156,7 +5319,7 @@ def load_documents() -> tuple:
         found, folder_problem = folder_files(ss.doc_folder)
         names = {n for n, _ in files}
         files += [(n, d) for n, d in found if n not in names]
-    if not files and ss.get("use_sample_docs", False):
+    if not files and ss.get("use_sample_docs", False) and not sec_debt_documents():
         files = [f for pre in fixture_prefixes() for f in sample_documents(load_fixture_bundle(pre)["terms"])]
         seed_sample_readings()
     docs, problems = [], [folder_problem] if folder_problem else []
@@ -5167,6 +5330,8 @@ def load_documents() -> tuple:
                     docs.append(read_document(name, data))
                 except docs_engine.DocumentError as e:
                     problems.append(f"Could not read {name}: {e}")
+    have = {d.fingerprint for d in docs}
+    docs += [d for d in sec_debt_documents() if d.fingerprint not in have]      # pulled from SEC in the sidebar
     return docs, problems
 
 
@@ -5227,8 +5392,10 @@ def sidebar_documents() -> list:
         st.text_input("Or read every PDF in a folder on this computer", key="doc_folder",
                       placeholder="Paste the folder's path from File Explorer",
                       help="Every .pdf file in that folder is read. Leave empty to skip.")
+    sec_debt_box()
     st.checkbox("Read the sample documents behind the saved terms", key="use_sample_docs", value=False,
-                disabled=bool(ss.get("doc_uploads") or ss.get("doc_folder") or saved("bond_documents")),
+                disabled=bool(ss.get("doc_uploads") or ss.get("doc_folder") or saved("bond_documents")
+                              or sec_debt_documents()),
                 help="The XPO PDFs in the project folder. Ignored when you upload files or read a folder.")
     docs, problems = load_documents()
     for p in problems:
