@@ -1,6 +1,7 @@
 """The AI's replies for the full presentation are kept with the documents, so a new visit (or an app restart with a
 saved company) does not need the AI again."""
 import json
+from pathlib import Path
 
 from test_app import run_app
 
@@ -65,3 +66,37 @@ def test_the_story_shows_as_bullets_for_each_position(monkeypatch, tmp_path):
     assert boxes["What would change the call"] == "- A debt-funded deal."
     assert at.text_input(key=next(t.key for t in at.text_input if t.key.startswith("deck_story_driver_"))).value \
         == "More than 30% spare door capacity."
+
+
+def test_the_credit_story_tab_shows_the_story_and_the_slides_follow_it(monkeypatch, tmp_path):
+    monkeypatch.setenv("CREDIT_SEGMENT_CACHE", str(tmp_path))
+    fx = Path(__file__).resolve().parent.parent / "fixtures" / "credit_story"
+    at = run_app()
+    _deck(at)                                               # the XPO sample 10-Ks and guidance, for the story too
+    labels = [t.label for t in at.tabs]
+    assert labels.index("Credit story") == labels.index("Slides and downloads") - 1
+    at.text_area(key="story_reply_1").set_value((fx / "xpo_part1.json").read_text(encoding="utf-8"))
+    at.run()
+    assert not at.exception, at.exception
+    assert any("Part 1: 20 bullets read, all checked" in str(w.value) for w in at.success)   # 7.125%: the bond's terms
+    at.text_area(key="story_reply_2").set_value((fx / "xpo_part2.json").read_text(encoding="utf-8"))
+    at.radio(key="deck_call").set_value("Buy")
+    at.run()
+    assert not at.exception, at.exception
+    page = " ".join(str(m.value) for m in at.markdown)
+    assert "Yellow&#x27;s terminals bought scarce capacity" in page or "Yellow's terminals bought scarce" in page
+    assert "cs-tag cs-events'>Acquisitions" in page and "Drawbacks of BUY" in page
+    assert "Freight recession" in page and "cs-pill cs-High" in page and "For bondholders" in page
+    assert [t.label for t in at.tabs if t.label.startswith(("BUY", "HOLD", "SELL"))] == [
+        "BUY (the team's call)", "HOLD", "SELL"]
+    assert [m.label for m in at.metric] == ["Net leverage", "Liquidity", "LTL adjusted operating ratio"]
+    assert len(list(tmp_path.glob("story_*.json"))) == 1     # kept, so it comes back with a saved company
+    assert any("slides follow the credit story" in str(m.value) for m in at.markdown)
+    assert not [t for t in at.text_area if (t.key or "").startswith("deck_story_")]   # the old box is gone
+    at.toggle(key="cs_edit").set_value(True).run()
+    box = next(t for t in at.text_area if (t.key or "").startswith("cs_ed_Buy_"))
+    assert box.value.startswith("## Yellow's terminals bought scarce capacity before freight recovered | ")
+    box.set_value("## Our own headline\n- [Leverage] Net leverage is 1.9x.\nDrawbacks:\n- Buybacks.").run()
+    assert not at.exception, at.exception
+    page = " ".join(str(m.value) for m in at.markdown)
+    assert "Our own headline" in page and "Yellow&#x27;s terminals bought" not in page

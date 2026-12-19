@@ -288,7 +288,7 @@ def test_no_documents_tab_and_the_sidebar_steps():
     assert not at.exception, at.exception
     labels = [t.label for t in at.tabs]
     assert labels == ["Home", "EBITDA and covenants", "Cash flow, debt capacity and liquidity",
-                      "Loss, recovery and value", "Defaults", "Slides and downloads"]                # no separate debt tab
+                      "Loss, recovery and value", "Defaults", "Credit story", "Slides and downloads"]   # no debt tab
     assert any(e.label.startswith("Change the debt table") for e in at.expander)
     assert any(e.label.startswith("Change the recovery assumptions") for e in at.expander)
     heads = [h.value for h in at.sidebar.header]
@@ -918,7 +918,7 @@ def test_which_function_question_switches_between_the_bond_and_modeling_help():
     q = at.radio(key="function")
     assert q.label == "Which function do you want to use?" and q.value == "Interpret the results for the bond"
     assert list(q.options) == ["Analyze and improve the model", "Interpret the results for the bond"]   # model first
-    assert len(at.tabs) == 6                                            # the bond side, as before
+    assert len(at.tabs) == 7                                            # the bond side, as before
     q.set_value("Analyze and improve the model").run()
     assert not at.exception, at.exception
     assert [t.label for t in at.tabs] == ["Model Check and Consolidations", "Projections", "Revenue build",
@@ -937,7 +937,7 @@ def test_which_function_question_switches_between_the_bond_and_modeling_help():
     tables = " ".join(str(m.value) for m in at.markdown if "ct findings" in str(m.value))
     assert "Dividends % of Net Income" in tables and "#REF!" in tables
     at.radio(key="function").set_value("Interpret the results for the bond").run()
-    assert len(at.tabs) == 6
+    assert len(at.tabs) == 7
 
 
 def test_the_income_statement_and_balance_sheet_calls_use_the_xpo_sample():

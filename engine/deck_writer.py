@@ -569,7 +569,7 @@ def cw_results(secs: list, facts: dict) -> str:
 
 
 def writing_file(fmt: str, slots: list, company: str, bond: str, docs: list, secs: list, facts: dict,
-                 call: str = "", headlines: tuple = (), events: str = "") -> str:
+                 call: str = "", headlines: tuple = (), events: str = "", story: str = "") -> str:
     """The whole file for the AI chat. call: the team's Buy / Hold / Sell, if made (the AI argues all three
     either way).
     headlines: the titles of the Credit Wizard slides in the deck (the AI writes a headline for each)."""
@@ -579,6 +579,9 @@ def writing_file(fmt: str, slots: list, company: str, bond: str, docs: list, sec
                                 call_rule=call_rule(call))]
     body.append("=" * 100 + "\n(1) THE CREDIT WIZARD RESULTS\n" + "=" * 100)
     body.append(cw_results(secs, facts))
+    if story.strip():                      # the Credit story tab: the storyline and the slides keep to it
+        body.append("=" * 100 + "\n(1a) " + story.strip() + "\nYour storyline in part 1 restates this story "
+                    "(same driver, same risks, the same arguments for Buy, Hold and Sell, shortened).\n" + "=" * 100)
     if events.strip():
         body.append("=" * 100 + "\n(1b) WHAT HAPPENED IN THE LAST FIVE YEARS (a web search's list: leads to look for in "
                     "the documents, not facts. Quote a filing for anything you use; leave out what no document "

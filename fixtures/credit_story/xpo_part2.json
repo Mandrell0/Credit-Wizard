@@ -1,0 +1,30 @@
+{"part": 2,
+ "cases": {
+  "Hold": {"stories": [
+   {"title": "Good credit, but the Europe decision is still open",
+    "summary": "Wait to see where the money from a sale of Europe goes.",
+    "points": [
+     {"topic": "Asset sales", "text": "The board's authorization to divest Europe remains in effect, with no assurance on terms or timing.",
+      "sources": [{"document": "XPO 2026 Q3 10Q.pdf", "page": 32, "quote": "There can be no assurance that the divestiture will occur, or of the terms or timing of a transaction."}]},
+     {"topic": "Diversification", "text": "Europe is a large part of the company: **16%** of 2025 revenue came from France and 14% from the U.K.",
+      "sources": [{"document": "XPO 2025 10-K.pdf", "page": 11, "quote": "In 2025, we generated approximately 59% of revenue in North America, derived almost entirely from the U.S., 16% in France, 14% in the U.K. and 11% in the rest of Europe"}]}]}],
+   "drawbacks": [
+    {"text": "Holding gives up the gain if leverage keeps falling from **1.9x**.",
+     "sources": [{"document": "Q3 2026 XPO Earnings Transcript vF.pdf", "page": 6, "quote": "Our net leverage ratio improved to 1.9 times trailing 12 months adjusted EBITDA"}]}],
+   "would_change": [
+    {"text": "A sale of Europe with the money going to debt repayment."}]},
+  "Sell": {"stories": [
+   {"title": "Buybacks take the cash before bondholders",
+    "summary": "Shareholder returns are rising faster than debt is repaid.",
+    "points": [
+     {"topic": "Capital allocation", "text": "Buybacks rose to **$250 million** in nine months from $60 million a year earlier.",
+      "sources": [{"document": "XPO 2026 Q3 10Q.pdf", "page": 28, "quote": "In the first nine months of 2026, we repurchased 1.3 million shares of common stock with an aggregate value of $250 million"},
+                  {"document": "XPO 2026 Q3 10Q.pdf", "page": 28, "quote": "In the first nine months of 2025, we repurchased 471 thousand shares of common stock with an aggregate value of $60 million"}],
+      "calcs": []},
+     {"topic": "Cycle", "text": "LTL demand follows industrial activity, which depends on interest rates and tariffs.",
+      "sources": [{"document": "XPO 2025 10-K.pdf", "page": 43, "quote": "U.S. demand for LTL services may increase when interest rates decrease or tariff uncertainties subside, as both dynamics historically correlate to a rebound in industrial activity."}]}]}],
+   "drawbacks": [
+    {"text": "Leverage is falling and liquidity is about **$860 million**, so selling now may be early.",
+     "sources": [{"document": "Q3 2026 XPO Earnings Transcript vF.pdf", "page": 6, "quote": "our total liquidity at quarter-end was approximately $860 million"}]}],
+   "would_change": [
+    {"text": "Buybacks slowing while debt repayment speeds up."}]}}}
