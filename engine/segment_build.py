@@ -103,6 +103,9 @@ class Analysis:
     notes: list = field(default_factory=list)
     case: str = "base"                               # "base" or "downside"
     simple: bool = False
+    # deals from Projection building (engine/events.py): {segment: [(label, {year: revenue added (+) or removed (-)},
+    # EBITDA margin of that revenue or None for the segment's own)]}
+    deals: dict = field(default_factory=dict)
 
     @property
     def years(self) -> list:
@@ -458,6 +461,7 @@ def compute(a: Analysis, edits: dict = None) -> Analysis:
         if not single:
             s.rows.append(Row(f"{s.name} revenue", a.units, total, "total", source=_src(s.plan.get("rev")),
                               f=("sum", piece_rows)))
+        total = _deal_rows(a, s, total)
         s.revenue = total
         s.rows.append(Row("Growth", "%", {y: total[y] / total[y - 1] - 1 for y in total
                                           if y - 1 in total and total[y - 1]}, "growth", f=("growth", s.rows[-1])))
@@ -466,6 +470,30 @@ def compute(a: Analysis, edits: dict = None) -> Analysis:
             a.other[y] = sum(s.revenue.get(y, 0) for s in a.segments) * a.other_share / (1 - a.other_share)
     a.total = {y: sum(s.revenue.get(y, 0.0) for s in a.segments) + a.other.get(y, 0.0) for y in a.years}
     return a
+
+
+def _deal_rows(a: Analysis, s: Segment, total: dict) -> dict:
+    """A business bought or sold (Projection building): its revenue joins or leaves the segment from the year the deal
+    closes. The total before it is renamed '... before deals' so the segment's revenue line stays last."""
+    deals = a.deals.get(s.name) or []
+    s.deal_share = {}
+    if not deals:
+        return total
+    before = s.rows[-1]
+    before.name = f"{s.name} revenue before deals"
+    rows = [before]
+    out = dict(total)
+    for d in deals:
+        label, amounts = d[0], d[1]
+        share = len(d) > 3 and d[3]                # amounts are shares of the segment's revenue (a sale of part of it)
+        vals = {y: (total.get(y, 0.0) * amounts.get(y, 0.0) if share else amounts.get(y, 0.0)) for y in a.projected}
+        s.rows.append(Row(label, a.units, vals, "input", note="from Projection building", f=("input",)))
+        rows.append(s.rows[-1])
+        for y, v in vals.items():
+            out[y] = out.get(y, 0.0) + v
+    s.rows.append(Row(f"{s.name} revenue", a.units, out, "total", f=("sum", rows)))
+    s.deal_share = {y: out[y] / total[y] for y in a.projected if total.get(y)}
+    return out
 
 
 def _vxp_rows(a, s, pc, chained, by, single, how) -> tuple:

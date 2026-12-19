@@ -159,6 +159,7 @@ class Assumption:
     label: str
     values: list                      # one per projected year
     why: str
+    answered: bool = False            # set by Projection building (engine/questionnaire.py): the model uses it as given
 
 
 @dataclass

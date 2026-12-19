@@ -217,3 +217,77 @@ def test_fiscal_sofr_walks_from_today_to_the_feds_year_ends():
     got = ro.fiscal_sofr(s, o, ["2026-12-31", "2027-12-31", "2029-12-31"], today=dt.date(2026, 6, 30))
     assert got["2026-12-31"] == 0.04 and 0.03 < got["2027-12-31"] < 0.04 and got["2029-12-31"] == 0.03
     assert ro.band_for(1.5) == "BBB" and ro.band_for(3.0) == "BB" and ro.band_for(5.0) == "B"
+
+
+def test_projection_building_answers_reach_the_export_and_it_still_balances(tmp_path):
+    """Answers on the export's own lines, the balance sheet lines and a Weak case from the Downside answers."""
+    from engine import questionnaire as Q
+    b, a, c = _gather(True)
+    ys = [b.last_year + n for n in range(1, 6)]
+    mq = Q.model_questions(b, [], None)
+    ids = {q.id: q for q in mq}
+    bb = ids["model|base|buybacks"]
+    ans = {bb.id: {"pick": Q.OTHER, "values": {str(y): 0.6 for y in ys}, "text": "60% of net income"},
+           "model|down|capex": {"pick": "cut40"}, "model|down|buybacks": {"pick": "stop"},
+           "eco|down|start": {"pick": f"y{ys[1]}"}, "eco|down|length": {"pick": "n2"}}
+    Q.apply_model(b, mq, ans)
+    assert b.assumptions["buybacks"].values == [-0.6] * 5 and b.assumptions["buybacks"].answered
+    b.weak = {"rev": [0.0, -0.08, -0.04, 0.0, 0.0], "margin": [0.0, 0.03, 0.02, 0.0, 0.0],
+              **Q.weak_case(b, mq + Q.economy_questions(ys), ans)}
+    assert b.weak["capex"] == [1.0, 0.6, 0.6, 1.0, 1.0] and b.weak["buybacks"] == [1.0, 0.0, 0.0, 1.0, 1.0]
+    b.answers_explained = Q.explanations(mq, ans)
+    got = ss.annual(1166003, b.years, fetch=False, cache=PAGES)
+    f = mf.build(b, got, T.layout(got.statements, None), a, c, stack=ds.read(1166003, fetch=False, cache=PAGES))
+    fq = {q.id: q for q in Q.fitted_questions(f, ys)}
+    oca = next(q for q in fq.values() if q.text.startswith("Other current assets"))
+    lease = next(q for q in fq.values() if q.text.startswith("Operating lease assets"))
+    fans = {oca.id: {"pick": Q.OTHER, "values": {str(y): 0.05 for y in ys}}, lease.id: {"pick": "g+5%"}}
+    assert set(Q.apply_fitted(f, list(fq.values()), fans)) == {oca.targets[0][1], lease.targets[0][1]}
+    path = tmp_path / "answered.xlsx"
+    path.write_bytes(mf.workbook(f))
+    wb = openpyxl.load_workbook(path)
+    ws = wb["Financial model input"]
+    row = {}
+    for r in range(13, ws.max_row + 1):
+        if ws.cell(r, 3).value:
+            row.setdefault(ws.cell(r, 3).value, r)
+    assert "Other current assets % of revenue" in row and "Operating lease assets: growth" in row
+    assert ws[f"I{row['Other current assets % of revenue']}"].value == 0.05
+    assert ws[f"I{row['% of NI']}"].value.startswith("=")                    # Base / Weak switch
+    notes = " ".join(str(ws.cell(r, 3).comment.text) for r in row.values() if ws.cell(r, 3).comment)
+    assert "Projection building" in notes
+    expl = " ".join(str(v) for r in wb["Projection Explanations"].iter_rows(values_only=True) for v in r if v)
+    assert "PROJECTION BUILDING" in expl and "60% of net income" in expl
+    cols = ["I", "J", "K", "L", "M"]
+    bal = row["Balance check"]
+    vals = _excel(path, "Financial model input|" + ",".join(f"{x}{bal}" for x in cols))
+    assert all(abs(vals[f"{x}{bal}"]) < 1 for x in cols), vals
+
+
+def test_without_the_builds_total_revenue_and_the_other_lines_are_asked_too(tmp_path):
+    from engine import questionnaire as Q
+    b, a, c = _gather(False)
+    ys = [b.last_year + n for n in range(1, 6)]
+    mq = {q.id: q for q in Q.model_questions(b, [], None)}
+    assert {"model|base|rev_total", "model|down|rev_total"} <= set(mq)
+    ans = {"model|base|rev_total": {"pick": Q.OTHER, "values": {str(y): 0.03 for y in ys}, "text": "3% a year"},
+           "model|down|rev_total": {"pick": "fall20"},
+           "eco|down|start": {"pick": f"y{ys[1]}"}, "eco|down|length": {"pick": "n2"}}
+    Q.apply_model(b, list(mq.values()), ans)
+    assert b.segments[0][2] == [0.03] * 5 and b.segment_why.startswith("Projection building")
+    w = Q.weak_case(b, list(mq.values()) + Q.economy_questions(ys), ans)
+    assert w["rev"][0] == 0.0 and abs(w["rev"][2] + 0.23) < 1e-9 and w["rev"][1] < 0   # -20% at the trough, vs +3%
+    b.weak = w
+    got = ss.annual(1166003, b.years, fetch=False, cache=PAGES)
+    f = mf.build(b, got, T.layout(got.statements, None), None, None, stack=ds.read(1166003, fetch=False, cache=PAGES))
+    fq = Q.fitted_questions(f, ys)
+    oi = next(q for q in fq if q.text.startswith("Other income"))
+    Q.apply_fitted(f, fq, {oi.id: {"pick": Q.OTHER, "values": {str(y): 25.0 for y in ys}}})   # $25mm a year
+    path = tmp_path / "nobuild.xlsx"
+    path.write_bytes(mf.workbook(f))
+    ws = openpyxl.load_workbook(path)["Financial model input"]
+    row = next(r for r in range(13, ws.max_row + 1) if ws.cell(r, 3).value == "Other income")
+    assert ws[f"I{row}"].value == 25000.0 and ws[f"M{row}"].value == 25000.0
+    bal = next(r for r in range(13, ws.max_row + 1) if ws.cell(r, 3).value == "Balance check")
+    vals = _excel(path, "Financial model input|" + ",".join(f"{x}{bal}" for x in "IJKLM"))
+    assert all(abs(vals[f"{x}{bal}"]) < 1 for x in "IJKLM"), vals

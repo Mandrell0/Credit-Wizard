@@ -93,6 +93,9 @@ from engine import statements as stmts
 from engine import line_help
 from engine import segment_build as sbuild
 from engine import cost_build as cbuild
+from engine import questionnaire as quest
+from engine import stance
+from engine import events as events_engine
 from engine import build_excel
 from engine import rates as rates_engine
 from engine import fred
@@ -1343,8 +1346,9 @@ def _way_cell(way: str, recommended: bool, why: str) -> str:
 
 
 BUILD_TABS = ("Revenue build", "Cost build")
+PB_TAB = "Projection building"
 EXPORT_TAB = "Full model export"
-MODEL_TABS = ("Model Check and Consolidations", "Projections", *BUILD_TABS, EXPORT_TAB)
+MODEL_TABS = ("Model Check and Consolidations", "Projections", *BUILD_TABS, PB_TAB, EXPORT_TAB)
 
 
 def tab_links(html_: str) -> str:
@@ -1601,14 +1605,53 @@ SIMPLE_COST = ("Simple version: the big costs as in the detailed version; the li
 
 
 @st.cache_data(show_spinner=False)
-def segment_analysis(key: tuple, _history, _guides, simple: bool = False, case: str = "base"):
+def _segment_raw(key: tuple, _history, _guides, simple: bool = False, case: str = "base"):
     """key: the readings used. The app's starting projections (a fresh copy every time)."""
     a = sbuild.build(_history, _guides, simple=simple)
     return sbuild.downside(a) if case == "downside" else a
 
 
-@st.cache_data(show_spinner=False)
+def segment_analysis(key: tuple, _history, _guides, simple: bool = False, case: str = "base"):
+    """The Revenue build's starting projections: the app's own, with the Projection building answers on top (the
+    downside made from the answered base case)."""
+    pb = pb_context(key, _history, _guides)
+    if pb is None:
+        return _segment_raw(key, _history, _guides, simple, case)
+    qs, ans, eff = pb
+    a = _segment_raw(key, _history, _guides, simple, "base")
+    quest.apply_revenue(a, qs, ans)
+    if eff is not None:
+        events_engine.apply_builds(a, None, eff)
+    if case != "downside":
+        return a
+    d = sbuild.downside(a)
+    quest.downside_revenue(d, a, qs, ans)
+    return d
+
+
 def cost_analysis(key: tuple, _history, _guides, rsimple: bool = False, csimple: bool = False, case: str = "base"):
+    """The Cost build's starting projections, on the Revenue build of the same case (answers included)."""
+    pb = pb_context(key, _history, _guides)
+    if pb is None:
+        return _cost_raw(key, _history, _guides, rsimple, csimple, case)
+    qs, ans, eff = pb
+    a = segment_analysis(key, _history, _guides, rsimple, "base")
+    c = cbuild.build(_history, a, _guides, simple=csimple)
+    quest.apply_costs(c, qs, ans)
+    if eff is not None:
+        events_engine.apply_builds(a, c, eff)
+    cbuild.compute(c, a)
+    if case != "downside":
+        return c
+    da = segment_analysis(key, _history, _guides, rsimple, "downside")
+    dc = cbuild.downside(c, da)
+    quest.downside_costs(dc, c, qs, ans)
+    cbuild.compute(dc, da)
+    return dc
+
+
+@st.cache_data(show_spinner=False)
+def _cost_raw(key: tuple, _history, _guides, rsimple: bool = False, csimple: bool = False, case: str = "base"):
     """key: the readings used. The app's starting cost build, on the starting revenue build of the same case."""
     a = sbuild.build(_history, _guides, simple=rsimple)
     c = cbuild.build(_history, a, _guides, simple=csimple)
@@ -1871,6 +1914,341 @@ def industry_demand(company: str, a, down) -> None:
     st.markdown(md(text))
     st.caption(md("Revenue can fall more or less than its industry (pricing, market share, mix). Source: "
                   + "; ".join(x.source() for x in [s] + [ps for ps, _ in prices])))
+
+
+# ------------------------------------------------------------------------------------------- Projection building
+PB_INTRO = """**Projection building** asks about every number the app projects, so the projections are the team's own
+calls, researched and defended, not the history carried forward. Each projected line gets at least one question for
+the **Base case** (each segment's volume and price, down to weight per shipment or working days; every cost line;
+wage inflation and productivity; capex, D&A, dividends, buybacks, working capital, cash and debt; every line of the
+model export), and the lines a downturn moves get **Downside** questions too: how deep, how long, how fast the
+recovery, and what each line does in it. Deals and plans found in the documents (sales, acquisitions, cost programs,
+new capacity, buyback plans) get their own questions.
+
+Each question offers **management's guidance** when the documents give it, **ranges** around guidance and history,
+**the history** itself, **Let Credit Wizard decide** (the app's own rule: guidance first, then history) and
+**Other**, where you write your view in your own words ("buybacks $200mm a year above guidance", "price slows to
+inflation after 2027") and Credit Wizard turns it into numbers, with a realistic alternative when the number looks
+far out. Your answers set the starting numbers in the **Revenue build**, **Cost build** and **Full model export**
+tabs (its Weak case comes from your Downside answers), and every answer and its reason goes on the export's
+Projection Explanations tab. Changes you make by hand in the build tabs still win."""
+PB_BEFORE = """**Before you start**, research the company and its industry: the questions are hard on purpose, and an
+answer you can't defend is worse than letting Credit Wizard decide. Read at least the latest 10-K's MD&A and segment
+note, the last two earnings calls, the investor presentation and the 10-Qs since the 10-K; know what the industry's
+demand data says (the Revenue build tab's Industry demand check) and what peers are guiding."""
+
+
+def pb_slug(company: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", (company or "company").lower()).strip("_")[:40] or "company"
+
+
+def pb_answers(company: str) -> dict:
+    """This company's answers (kept in the session, and on disk so they come back)."""
+    store = ss.setdefault("pb_ans", {})
+    k = pb_slug(company)
+    if k not in store:
+        try:
+            store[k] = json.loads((SEG_CACHE / f"answers_{k}.json").read_text("utf-8"))
+        except (OSError, ValueError):
+            store[k] = {}
+    return store[k]
+
+
+def pb_save(company: str) -> None:
+    k = pb_slug(company)
+    data = json.dumps(pb_answers(company), indent=1, default=str)
+    try:
+        SEG_CACHE.mkdir(parents=True, exist_ok=True)
+        (SEG_CACHE / f"answers_{k}.json").write_text(data, encoding="utf-8")
+    except OSError:
+        pass
+    c = ss.get("saved_company")
+    if c and c != NONE_SAVED:                           # saved with the company, like its readings
+        try:
+            saved_store().save(c, [(saved_docs.READINGS, f"seg__answers_{k}.json", data.encode("utf-8"))])
+            ss["saved_version"] = ss.get("saved_version", 0) + 1
+        except Exception:                               # noqa: BLE001  (see saved_store)
+            pass
+
+
+def pb_core(key: tuple, h, guides: list, lists: list = None) -> tuple:
+    """(questions, events) for the Revenue and Cost builds and the deals in the documents, made from the app's own
+    builds (so "Let Credit Wizard decide" shows the app's numbers)."""
+    cache = ss.setdefault("pb_core", {})
+    got = cache.get(key)
+    if got and (lists is None or got[2]):
+        return got[0], got[1]
+    a = _segment_raw(key, h, guides, False, "base")
+    da = _segment_raw(key, h, guides, False, "downside")
+    c = _cost_raw(key, h, guides, False, False, "base")
+    dc = _cost_raw(key, h, guides, False, False, "downside")
+    evs = []
+    if lists:
+        evs = events_engine.attach_questions(events_engine.find([d for d, _ in lists], [x.name for x in a.segments]), a)
+    elif got:
+        evs = got[1]
+    qs = quest.questions(a, c, guides, da, dc, events=evs)
+    cache[key] = (qs, evs, lists is not None or bool(got and got[2]))
+    return qs, evs
+
+
+def pb_context(key: tuple, h, guides: list):
+    """(questions, answers, deal effects) when this company has answers that change something, else None (the
+    app's own projections, exactly as before)."""
+    ans = pb_answers(h.company)
+    if not any((v or {}).get("pick") not in (None, quest.DECIDE) for v in ans.values()):
+        return None
+    qs, evs = pb_core(key, h, guides)
+    eff = events_engine.effects(evs, ans, _segment_raw(key, h, guides, False, "base")) if evs else None
+    return qs, ans, eff
+
+
+def pb_for_model(b):
+    """(questions, answers, effects, context) for the company being exported, when Projection building has answers
+    for it."""
+    ctx = ss.get("pb_active")
+    if not ctx:
+        return None
+    key, h, guides = ctx
+    if not (ai.same_company(b.company, h.company) or (b.ticker and b.ticker.lower() in h.company.lower())):
+        return None
+    pb = pb_context(key, h, guides)
+    if pb is None:
+        return None
+    return pb[0], pb[1], pb[2], ctx
+
+
+def pb_into_model(b, qs, ans, eff, ctx) -> None:
+    """The answers onto the export: its own assumptions, the deals' cash, the Weak case and the explanations."""
+    key, h, guides = ctx
+    mq = quest.model_questions(b, guides, None)
+    quest.apply_model(b, mq, ans)
+    if eff is not None:
+        b.notes += events_engine.apply_model(b, eff, h.units)
+    try:
+        b.weak = pb_weak(key, h, guides, b, qs + mq, ans)
+    except Exception:                                   # noqa: BLE001  (the Weak case keeps the template's steps)
+        b.weak = quest.weak_case(b, mq, ans)
+    b.answers_explained = quest.explanations(qs + mq, ans)
+
+
+def pb_weak(key, h, guides, b, qs, ans) -> dict:
+    """The export's Weak case from the Downside answers: revenue growth and the EBITDA margin against the Base case,
+    year by year, and the capex and buyback cuts."""
+    ys = [b.last_year + n for n in range(1, 6)]
+    base_a = ss.get("export_rev_build") or segment_analysis(key, h, guides, False, "base")
+    da = segment_analysis(key, h, guides, False, "downside")
+    sbuild.compute(da, ss.get("rev_edits_downside_0", {}))
+
+    def g(d, y):
+        return d[y] / d[y - 1] - 1 if d.get(y - 1) and d.get(y) is not None else 0.0
+    out = {"rev": [g(da.total, y) - g(base_a.total, y) for y in ys]}
+    base_c = ss.get("export_cost_build")
+    if base_c is not None:
+        dc = cost_analysis(key, h, guides, False, False, "downside")
+        cbuild.compute(dc, da, ss.get("cost_edits_downside_00", {}))
+
+        def m(c, a, y):
+            e, r = c.total("Adjusted EBITDA").get(y), a.total.get(y)
+            return e / r if e is not None and r else 0.0
+        out["margin"] = [m(base_c, base_a, y) - m(dc, da, y) for y in ys]
+    out.update(quest.weak_case(b, qs, ans))          # the total revenue answer, when the export has no Revenue build
+    return out
+
+
+def pb_model_questions(h, guides: list) -> list:
+    """The Full model export's questions (cash, balance sheet, capital and every fitted line), once the company's
+    filings are read from SEC."""
+    got = ss.get("pb_model")
+    if not got or not ai.same_company(got[0], h.company):
+        rows = sec_company_list()
+        hits = sec_facts.find(h.company, rows) or sec_facts.find(re.sub(r",? (inc|corp|corporation|co|ltd|plc)\.?$",
+                                                                      "", h.company, flags=re.I), rows)
+        if not hits:
+            st.caption("The company isn't found on SEC by its name, so the model export's questions can't be added.")
+            return []
+        ticker, name, cik = hits[0]
+        st.markdown(md(f"**The model export's questions** (capex, D&A, dividends, buybacks, cash, debt and every "
+                       f"balance sheet line) need {esc(name)}'s filings from SEC."))
+        if not st.button(f"Add the model export's questions for {name}", key="pb_model_go"):
+            return []
+        with st.spinner(BUILD_SPINNER):
+            built = build_company_model(cik, ticker, answers=False, workbook=False)
+        if isinstance(built, str):
+            st.warning(built)
+            return []
+        b, _, fit, _ = built
+        ss["pb_model"] = got = (h.company, b, fit)
+    _, b, fit = got
+    return quest.model_questions(b, guides, fit)
+
+
+def _pb_sections(qs: list) -> list:
+    out = []
+    for case in (quest.BASE, quest.DOWN):
+        for q in qs:
+            if q.case == case and (case, q.section) not in out:
+                out.append((case, q.section))
+    return out
+
+
+def _pb_pick(company: str, qid: str) -> None:
+    ans = pb_answers(company)
+    pick = ss.get(f"pbr_{qid}")
+    cur = ans.setdefault(qid, {})
+    cur["pick"] = pick
+    if pick != quest.OTHER:
+        cur.pop("values", None)
+
+
+def _pb_use(company: str, qid: str, values: dict, text: str, how: str) -> None:
+    ans = pb_answers(company)
+    ans[qid] = {"pick": quest.OTHER, "text": text, "values": {str(y): v for y, v in values.items()}, "why": how}
+
+
+def _pb_go(step: int, n: int) -> None:
+    ss["pb_idx"] = max(0, min(n - 1, ss.get("pb_idx", 0) + step))
+
+
+def pb_question(q, company: str) -> None:
+    ans = pb_answers(company)
+    cur = ans.get(q.id) or {}
+    with st.container(border=True):
+        st.markdown(md(f"**{esc(q.text)}**"))
+        if q.history:
+            st.caption("In the 10-Ks: " + ", ".join(f"{y}: {quest.show(q.kind, v, q.unit)}"
+                                                   for y, v in sorted(q.history.items()) if v is not None))
+        st.caption(md(f"What to research: {q.research}"))
+        if q.note:
+            st.caption(q.note)
+        ids = [o.id for o in q.options] + [quest.OTHER]
+        labels = {o.id: o.label for o in q.options}
+        labels[quest.OTHER] = "Other: write your own view"
+        st.radio("Your answer", ids, index=ids.index(cur["pick"]) if cur.get("pick") in ids else None,
+                 format_func=lambda i: labels.get(i, i), key=f"pbr_{q.id}", label_visibility="collapsed",
+                 on_change=_pb_pick, args=(company, q.id))
+        pick = ss.get(f"pbr_{q.id}", cur.get("pick"))
+        o = q.option(pick) if pick else None
+        if o is not None and o.source:
+            st.caption(md(f"Source: {esc(o.source)}"))
+        if pick != quest.OTHER:
+            return
+        text = st.text_area("Your view, in your own words", value=cur.get("text", ""), key=f"pbt_{q.id}",
+                            placeholder="e.g. \"a little more than guidance\", \"4% a year, then 3% from 2028\", "
+                                        "\"$200mm more than last year\"", height=70)
+        if cur.get("values") and cur.get("text") == text:
+            st.success(md(f"Saved: {esc(quest.show_values(q, {int(y): v for y, v in cur['values'].items()}))}. "
+                          f"{esc(cur.get('why', ''))}"))
+        if not text.strip() or (cur.get("values") and cur.get("text") == text):
+            return
+        r = stance.read(text, q)
+        if not r.ok:
+            st.warning(r.how)
+            return
+        shown = quest.show_values(q, r.values) if q.kind != quest.CHOICE else r.how
+        st.info(md(f"**How Credit Wizard read this:** {esc(r.how)} → **{esc(shown)}**"))
+        for w in r.warnings:
+            st.warning(w)
+        c1, c2 = st.columns(2)
+        c1.button("Use this", key=f"pbu_{q.id}", type="primary", on_click=_pb_use,
+                  args=(company, q.id, r.values, text, r.how))
+        if r.suggestion:
+            c2.button(f"Use the realistic number ({quest.show_values(q, r.suggestion)})", key=f"pbs_{q.id}",
+                      on_click=_pb_use, args=(company, q.id, r.suggestion, text, r.how + " " + r.suggestion_how))
+
+
+@st.dialog("Projection building", width="large")
+def pb_dialog(company: str) -> None:
+    qs = ss.get("pb_dialog_qs") or []
+    secs = _pb_sections(qs)
+    if not secs:
+        st.write("No questions.")
+        return
+    i = min(ss.get("pb_idx", 0), len(secs) - 1)
+    case, sec = secs[i]
+    these = [q for q in qs if q.case == case and q.section == sec]
+    done = quest.answered(qs, pb_answers(company))
+    st.progress(done["answered"] / max(1, len(qs)),
+                text=f"{done['answered']} of {len(qs)} answered · part {i + 1} of {len(secs)}")
+    st.markdown(f"### {'Base case' if case == quest.BASE else 'Downside case'}: {sec}")
+    if i == 0 or secs[i - 1][0] != case:
+        st.caption("Base case: what you expect." if case == quest.BASE else
+                   "Downside case: a downturn before the bond matures. The economy questions set its shape; each "
+                   "line's questions set how hard it is hit.")
+    for q in these:
+        pb_question(q, company)
+    c1, c2, c3, c4 = st.columns(4)
+    c1.button("← Back", key="pb_back", disabled=i == 0, on_click=_pb_go, args=(-1, len(secs)))
+    c2.button("Next →", key="pb_next", disabled=i >= len(secs) - 1, on_click=_pb_go, args=(1, len(secs)),
+              type="primary")
+    if c3.button("Let Credit Wizard decide the rest of this part", key="pb_rest"):
+        ans = pb_answers(company)
+        for q in these:
+            if not (ans.get(q.id) or {}).get("pick"):
+                ans[q.id] = {"pick": quest.DECIDE}
+                ss[f"pbr_{q.id}"] = quest.DECIDE
+        st.rerun(scope="fragment")
+    if c4.button("Save and close", key="pb_close"):
+        pb_save(company)
+        st.rerun()
+
+
+def show_pb_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -> None:
+    st.subheader(PB_TAB)
+    st.markdown(md(PB_INTRO))
+    got = build_inputs(tenks, sample, guide_ups, gd_sample, "questionnaire")
+    if got is None:
+        return
+    h, guides, lists, key = got
+    ss["pb_active"] = (key, h, guides)
+    qs, evs = pb_core(key, h, guides, lists)
+    with st.container(border=True):
+        st.markdown(md(PB_BEFORE))
+        with st.expander("The full reading list"):
+            st.markdown(md("**The company**\n" + "\n".join(f"- {x}" for x in READ_COMPANY) +
+                           "\n\n**The industry**\n" + "\n".join(f"- {x}" for x in READ_INDUSTRY)))
+        if evs:
+            st.markdown("**Deals and plans found in the documents** (each gets its own questions):")
+            for e in evs:
+                st.markdown(md(f"- **{esc(e.title)}**: {esc(e.source())}"))
+        elif not lists:
+            st.caption("Upload management's guidance documents (earnings call, presentation, 10-Q) on the left to add "
+                       "management's guidance to the options and questions about deals and plans they mention.")
+    mq = pb_model_questions(h, guides)
+    allq = qs + mq
+    ss["pb_dialog_qs"] = allq
+    ans = pb_answers(h.company)
+    n = quest.counts(allq)
+    done = quest.answered(allq, ans)
+    st.markdown(md(f"#### {len(allq)} questions for {esc(h.company)}: {n[quest.BASE]} Base case, "
+                   f"{n[quest.DOWN]} Downside"))
+    st.dataframe(pd.DataFrame([{"Part": sec, "Base case": v[quest.BASE], "Downside": v[quest.DOWN]}
+                               for sec, v in n["sections"].items()]), hide_index=True, width="stretch")
+    st.progress(done["answered"] / max(1, len(allq)),
+                text=f"{done['answered']} answered ({done['decide']} left to Credit Wizard), {done['left']} to go")
+    c1, c2, c3 = st.columns(3)
+    if c1.button("Start the questions" if not done["answered"] else "Continue the questions", key="pb_open",
+                 type="primary"):
+        pb_dialog(h.company)
+    if c2.button("Let Credit Wizard decide everything left", key="pb_all", disabled=not done["left"]):
+        for q in allq:
+            if not (ans.get(q.id) or {}).get("pick"):
+                ans[q.id] = {"pick": quest.DECIDE}
+        pb_save(h.company)
+        st.rerun()
+    if c3.button("Clear every answer", key="pb_clear", disabled=not done["answered"]):
+        ans.clear()
+        for k in [k for k in ss.keys() if str(k).startswith(("pbr_", "pbt_"))]:
+            del ss[k]
+        pb_save(h.company)
+        st.rerun()
+    rows = quest.explanations(allq, ans)
+    if rows:
+        st.markdown("**Your answers** (they go on the export's Projection Explanations tab)")
+        st.dataframe(pd.DataFrame([{"Part": a, "Question": b_, "Answer": c_, "Reason": d_} for a, b_, c_, d_ in rows]),
+                     hide_index=True, width="stretch")
+        st.caption(tab_links("The Revenue build, Cost build and Full model export tabs now start from these answers."),
+                   unsafe_allow_html=True)
 
 
 def show_segment_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -> None:
@@ -2373,9 +2751,10 @@ BUILD_SPINNER = ("Getting the 10-K and 10-Q numbers, statements and debt from SE
                  "projections and market yields from FRED (the first time for a company this can take a minute)...")
 
 
-def build_company_model(cik, ticker: str):
+def build_company_model(cik, ticker: str, answers: bool = True, workbook: bool = True):
     """The company's model from its filings (and the Revenue and Cost builds, if made): (b, xlsx bytes, fitted
-    model or None, why it couldn't be fitted), or a message saying why nothing could be built."""
+    model or None, why it couldn't be fitted), or a message saying why nothing could be built. answers: the
+    Projection building answers for this company go in (False: the app's own numbers, for the questions)."""
     facts, msg = sec_facts.load(cik, fetch=True, keep=mbuild.KEEP_TAGS)
     if facts is None:
         return msg
@@ -2390,6 +2769,9 @@ def build_company_model(cik, ticker: str):
                           outlook=outlook)
     except ValueError as e:
         return str(e)
+    pb = pb_for_model(b) if answers else None
+    if pb is not None:
+        pb_into_model(b, *pb)
     fit, why_not, data = None, "", None
     try:
         got = secst.annual(cik, b.years)
@@ -2399,15 +2781,20 @@ def build_company_model(cik, ticker: str):
             except Exception:                             # noqa: BLE001  (the debt data can't be read)
                 stack = None
             fit = model_fit.build(b, got, stmts.layout(got.statements, None), a_, c_, stack=stack)
+            if pb is not None:
+                fqs = quest.fitted_questions(fit, [b.last_year + n for n in range(1, 6)])
+                quest.apply_fitted(fit, fqs, pb[1])
+                b.answers_explained = list(getattr(b, "answers_explained", None) or []) + \
+                    quest.explanations(fqs, pb[1])
             if not all(ok for ok, _ in fit.checks):
                 why_not = " ".join(t for ok, t in fit.checks if not ok)
                 fit = None
         else:
             why_not = "the 10-K statement pages could not be read."
-        data = model_fit.workbook(fit) if fit is not None else None
+        data = model_fit.workbook(fit) if fit is not None and workbook else None
     except Exception as e:                       # the fitted model failed: the template model instead
         fit, why_not = None, f"({type(e).__name__}: {e})"
-    if fit is None:
+    if fit is None and workbook:
         data = mbuild.workbook(b)
     return b, data, fit, why_not
 
@@ -2697,7 +3084,7 @@ def show_modeling_function() -> None:
     else:
         data, name = None, None
     with st.container(key="model_tabs"):
-        check_tab, proj_tab, rev_tab, cost_tab, export_tab = st.tabs(list(MODEL_TABS))
+        check_tab, proj_tab, rev_tab, cost_tab, pb_tab, export_tab = st.tabs(list(MODEL_TABS))
     with st.container(key="model_tab_script"):
         st.iframe(MODEL_TAB_SCRIPT, height=1)
     if data is None and not tenks and not ss.get("seg_sample"):
@@ -2711,9 +3098,15 @@ def show_modeling_function() -> None:
         for tab in (proj_tab, rev_tab, cost_tab):
             with tab:
                 st.info("Upload your model or the company's 10-Ks on the left first.")
+        with pb_tab:
+            st.markdown(md(PB_INTRO))
+            st.info("Upload the company's 10-Ks on the left (or tick the XPO sample) and read them in the first tab: "
+                    "the questions are made from them.")
         with export_tab:
             show_export_tab()
         return
+    with pb_tab:
+        show_pb_tab(tenks or [], bool(ss.get("seg_sample")), guides or [], bool(ss.get("gd_sample")))
     with rev_tab:
         show_segment_tab(tenks or [], bool(ss.get("seg_sample")), guides or [], bool(ss.get("gd_sample")))
     with cost_tab:

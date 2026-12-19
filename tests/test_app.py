@@ -921,13 +921,13 @@ def test_which_function_question_switches_between_the_bond_and_modeling_help():
     q.set_value("Analyze and improve the model").run()
     assert not at.exception, at.exception
     assert [t.label for t in at.tabs] == ["Model Check and Consolidations", "Projections", "Revenue build",
-                                          "Cost build", "Full model export"]       # none of the bond tabs
+                                          "Cost build", "Projection building", "Full model export"]   # no bond tabs
     text = " ".join(str(m.value) for m in at.markdown)
     assert "It never changes your model" in text and "No model yet?" in text
     at.checkbox(key="review_sample").check().run()                     # the XPO sample model is checked
     assert not at.exception, at.exception
     assert [t.label for t in at.tabs] == ["Model Check and Consolidations", "Projections", "Revenue build", "Cost build",
-                                          "Full model export"]
+                                          "Projection building", "Full model export"]
     assert [s.value for s in at.tabs[0].subheader] == [
         "Suggestions for XPO_CREDIT_Underwriting_Model Base.xlsx", "Against the 10-Ks",
         "Income statement and balance sheet: keep separate or combine"]
@@ -1275,7 +1275,7 @@ def test_full_model_export_builds_the_template_for_any_company(tmp_path, monkeyp
     at.session_state["function"] = "Analyze and improve the model"
     at.run()
     assert not at.exception, at.exception
-    tab = at.tabs[4]
+    tab = at.tabs[5]
     assert tab.label == "Full model export"
     tab.text_input(key="mx_query").set_value("XPO").run()
     assert at.selectbox(key="mx_pick").value[1] == "XPO, Inc."
@@ -1360,3 +1360,26 @@ def test_full_presentation_can_be_premade(monkeypatch):
     assert "Peer Comparison" in titles and any(t.endswith("| Income Statement") for t in titles)
     todo = " ".join(w for _, w in at.session_state["slides_verify"])
     assert "Paste the model's balance sheet" not in todo
+
+
+def test_projection_building_asks_about_every_line_and_its_answers_reach_the_builds():
+    at = run_app()
+    at.radio(key="function").set_value("Analyze and improve the model").run()
+    at.checkbox(key="seg_sample").check().run()
+    at.checkbox(key="gd_sample").check().run()
+    assert not at.exception, at.exception
+    pb = at.tabs[4]
+    assert pb.label == "Projection building" and [s.value for s in pb.subheader] == ["Projection building"]
+    html_ = " ".join(str(m.value) for m in pb.markdown)
+    assert "questions for XPO" in html_ and "Downside" in html_
+    assert "A sale or spin-off: European business" in html_            # a deal found in the 10-Q, p.32
+    assert "Let Credit Wizard decide" in html_ and "Other" in html_
+    assert "10,319" in " ".join(str(m.value) for m in at.tabs[2].markdown)    # the app's own projections first
+    at.session_state["pb_ans"] = {"xpo_inc": {"rev|base|North American LTL|Shipments per day": {
+        "pick": "other", "text": "grows 2% a year", "values": {str(y): 0.02 for y in range(2026, 2031)},
+        "why": "2026-2030: 2%."}}}
+    at.run()
+    assert not at.exception, at.exception
+    rev = " ".join(str(m.value) for m in at.tabs[2].markdown)
+    assert "10,319" not in rev and "10,345" in rev                      # total revenue 2030E from the answer
+    assert any("Your answers" in str(m.value) for m in at.tabs[4].markdown)

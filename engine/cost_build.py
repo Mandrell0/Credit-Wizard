@@ -80,6 +80,7 @@ class Costs:
     reported: dict = field(default_factory=dict)  # {item: the 10-K's company total line} for the actual years
     case: str = "base"
     simple: bool = False
+    extra: dict = field(default_factory=dict)     # {segment: [(label, {year: cost})]} e.g. restructuring savings (-)
 
     @property
     def years(self) -> list:
@@ -311,6 +312,7 @@ def compute(c: Costs, a, edits: dict = None) -> Costs:
                                          "(1 − productivity)", f=("salary", wage_row, prod_row, volume)))
             s.costs[ln.item] = vals
             cost_rows.append(s.rows[-1])
+        _deal_costs(c, a, s, rseg, cost_rows)
         k = s.plan.get("delev")
         if k in val:
             vals = {y: val[k][y] * s.revenue.get(y, 0.0) for y in c.projected}
@@ -366,6 +368,48 @@ def compute(c: Costs, a, edits: dict = None) -> Costs:
             s.rows.append(B.Row("Adjusted operating ratio", "%", s.operating_ratio, "calc",
                                 note="1 − (EBITDA − D&A) ÷ revenue", f=("or", ebitda_row, s.rows[-1], rev_row)))
     return c
+
+
+def _deal_costs(c: Costs, a, s: CostSegment, rseg, cost_rows: list) -> None:
+    """Deals and savings from Projection building (engine/events.py). A business bought or sold scales the lines that
+    don't already follow revenue (salaries, swings) by the segment's revenue after the deal ÷ before it; a margin
+    given for the business adds the difference from the segment's own margin; savings are a cost line of their own."""
+    share = getattr(rseg, "deal_share", None) or {} if rseg else {}
+    if share:
+        for ln, method in s.lines:
+            if method == "share":
+                continue
+            vals = s.costs.get(ln.item)
+            if not vals:
+                continue
+            for y in c.projected:
+                if y in vals:
+                    vals[y] = vals[y] * share.get(y, 1.0)
+            row = next((r for r in reversed(cost_rows) if r.values is vals), None)
+            if row is not None:
+                row.f = ("input",)
+                row.note = (row.note + "; " if row.note else "") + "× revenue after the deals ÷ before (Projection " \
+                                                                    "building)"
+    profit = s.plan.get("profit")
+    last = c.actual[-1]
+    rev_last = s.revenue.get(last)
+    m_seg = profit.values.get(last) / rev_last if profit and rev_last and profit.values.get(last) is not None else None
+    for d in (getattr(a, "deals", {}) or {}).get(s.name, []):
+        label, amounts, m = d[0], d[1], d[2]
+        if m is None or m_seg is None or (len(d) > 3 and d[3]):
+            continue
+        vals = {y: amounts.get(y, 0.0) * (m_seg - m) for y in c.projected}
+        name = f"Margin difference: {label}"
+        s.rows.append(B.Row(name, c.units, vals, "input", note=f"its revenue × ({last} segment margin "
+                                                                f"{m_seg * 100:.1f}% − its {m * 100:.1f}%)",
+                            f=("input",)))
+        s.costs[name] = vals
+        cost_rows.append(s.rows[-1])
+    for label, vals in c.extra.get(s.name, []):
+        vals = {y: vals.get(y, 0.0) for y in c.projected}
+        s.rows.append(B.Row(label, c.units, vals, "input", note="from Projection building", f=("input",)))
+        s.costs[label] = vals
+        cost_rows.append(s.rows[-1])
 
 
 # ------------------------------------------------------------------------------------------------ guidance

@@ -1301,8 +1301,12 @@ def _lay_out(sh: Sheet, f: Fitted, wb) -> dict:
                     (f"*{round(i.weight, 6)}" if abs(i.weight - 1) > 1e-9 else ""))
         elif i.way == "cash_interest":
             proj = (lambda c, p, n: f"=IFERROR({X('int_cash', c)},0)")
+        elif i.way == "history_avg" and getattr(i, "answered", False):     # Projection building: your amount
+            proj = (lambda c, p, n, i=i: round(i.value, 1))
         elif i.way == "history_avg":
             proj = (lambda c, p, n, i=i: f"=AVERAGE({f.cols[0]}{{r}}:{f.cols[-1]}{{r}})" if n == 0 else f"={p}{{r}}")
+        elif i.way == "grow_rate":                                          # Projection building: your growth
+            proj = (lambda c, p, n, i=i: f"={p}{{r}}*(1+{round(i.value, 5)})")
         elif i.way == "zero":
             proj = (lambda c, p, n: 0.0)
         else:
@@ -1781,6 +1785,12 @@ def _schedules(f: Fitted, sh: Sheet, X, M: dict) -> None:
                note="Changed from the template's 'D&A as a % of capex': the company's vehicles lose value every year "
                     "whether or not it buys new ones, so depreciation is a share of the fleet it owns at the start of "
                     "the year.")
+    elif getattr(A["dep_capex"], "answered", False):         # Projection building: your answer, year by year
+        dvals = [v if v is not None else ratio for v in A["dep_capex"].values]
+        f.inputs["dep"] = (dvals[0], A["dep_capex"].why)
+        sh.add("dep_pct", "D&A related to PP&E as a % of capex", fmt=PCT, blue_hist=False,
+               hist=lambda c, p: f"=IFERROR(-{X('dep', c)}/{X('capex', c)},0)",
+               proj=lambda c, p, n: round(dvals[n], 5))
     else:
         f.inputs["dep"] = (ratio, A["dep_capex"].why)
         sh.add("dep_pct", "D&A related to PP&E as a % of capex", fmt=PCT, blue_hist=False,
@@ -1790,16 +1800,28 @@ def _schedules(f: Fitted, sh: Sheet, X, M: dict) -> None:
     cx = _median([capex.get(c, 0.0) / rv[c] for c in f.cols[-3:] if rv.get(c) and capex.get(c)])
     if cx is None:
         cx = A["capex"].values[0] or 0.0
-    f.inputs["capex"] = (cx, f"held at the middle of {_span(f)}'s capex as a share of revenue, {_pct(cx)}" +
-                         (" (net of the money from selling used vehicles / equipment)" if f.net_capex else ""))
+    cxs = [cx] * 5
+    if getattr(A["capex"], "answered", False):               # Projection building: your answer, year by year
+        cxs = [v if v is not None else cx for v in A["capex"].values]
+        cx = cxs[0]
+        f.inputs["capex"] = (cx, A["capex"].why)
+    else:
+        f.inputs["capex"] = (cx, f"held at the middle of {_span(f)}'s capex as a share of revenue, {_pct(cx)}" +
+                             (" (net of the money from selling used vehicles / equipment)" if f.net_capex else ""))
+    f._capex_base = cxs
+    weak_cx = (getattr(b, "weak", None) or {}).get("capex")
     sh.add("capex_pct", "Capex as a % of revenue", fmt=PCT, blue_hist=False,
            hist=lambda c, p: f"=IFERROR({X('capex', c)}/{X('rev', c)},0)",
-           proj=lambda c, p, n: round(cx, 5))
+           proj=(lambda c, p, n: f"={X('a_capex', c)}") if weak_cx else (lambda c, p, n: round(cxs[n], 5)))
     sh.skip()
     # ---- total D&A
     sh.title("IMPUTING TOTAL DEPRECIATION & AMORTIZATION")
     rev = _rev(f)
     am_pct = _median([am_h[c] / rev[c] for c in f.cols[-3:] if rev.get(c)]) or 0.0
+    am_vals = [am_pct] * 5
+    if "other_da" in A and getattr(A["other_da"], "answered", False):    # Projection building
+        am_vals = [v if v is not None else am_pct for v in A["other_da"].values]
+        am_pct = am_vals[0]
     f.inputs["amort"] = am_pct
     if has_int:
         sh.add("amort", "Amortization of intangible assets", hist=am_h,
@@ -1807,7 +1829,7 @@ def _schedules(f: Fitted, sh: Sheet, X, M: dict) -> None:
                note="Changed from the template's 'D&A not related to PP&E': it is the amortization of the intangible "
                     "assets, and it stops when they are used up (it can't take them below zero).")
         sh.add("amort_pct", "as % of revenue", fmt=PCT, indent=1, blue_hist=False,
-               hist=lambda c, p: f"=IFERROR({X('amort', c)}/{X('rev', c)},0)", proj=lambda c, p, n: round(am_pct, 5))
+               hist=lambda c, p: f"=IFERROR({X('amort', c)}/{X('rev', c)},0)", proj=lambda c, p, n: round(am_vals[n], 5))
     else:
         sh.add("amort", "D&A not related to PP&E", hist={c: 0.0 for c in f.cols}, proj=lambda c, p, n: 0.0)
     sh.add("da_total", "Depreciation & Amortization - Total", bold=True, blue_hist=False,
@@ -1829,9 +1851,14 @@ def _schedules(f: Fitted, sh: Sheet, X, M: dict) -> None:
                hist=lambda c, p: f"={X('in_end', p)}" if p else None, proj=lambda c, p, n: f"={X('in_end', p)}")
         sh.add("in_am", "Less: Amortization", blue_hist=False, hist=lambda c, p: f"=-{X('amort', c)}",
                proj=lambda c, p, n: f"=-{X('amort', c)}")
+        deals = getattr(b, "deals", None) or {}
         sh.add("in_add", "Plus: Additions (acquisitions, purchased intangibles)", blue_hist=False,
                hist=lambda c, p: f"={X('in_end', c)}-{X('in_beg', c)}-{X('in_am', c)}" if p else None,
-               proj=lambda c, p, n: 0.0)
+               proj=lambda c, p, n: round(deals.get(b.last_year + 1 + n, 0.0), 0),
+               note=("Projection building: the deals you answered. A purchase adds its price here (paid in cash "
+                     "through 'Acquisitions and intangible assets'); a sale takes the money received out of goodwill "
+                     "and intangibles (a simplification: the business's book value leaves at the price)."
+                     if any(deals.values()) else ""))
         sh.add("in_end", "Intangible assets: end of period", bold=True, hist=ia,
                proj=lambda c, p, n: f"=SUM({c}{sh['in_beg']}:{c}{sh['in_add']})")
         sh.skip()
@@ -1859,9 +1886,11 @@ def _schedules(f: Fitted, sh: Sheet, X, M: dict) -> None:
     sh.title("SHARE REPURCHASES")
     sh.add("bb_total", "Total repurchases", hist={c: bb.get(c, 0.0) for c in f.cols},
            proj=lambda c, p, n: f"={X('bb_pct', c)}*{X('ni', c)}")
+    weak_bb = (getattr(b, "weak", None) or {}).get("buybacks")
     sh.add("bb_pct", "% of NI", fmt=PCT, blue_hist=False,
            hist=lambda c, p: f"=IFERROR({X('bb_total', c)}/{X('ni', c)},0)",
-           proj=lambda c, p, n: round(A["buybacks"].values[n], 4))
+           proj=(lambda c, p, n: f"={X('a_bb', c)}") if weak_bb else
+           (lambda c, p, n: round(A["buybacks"].values[n], 4)))
     sh.skip()
     # ---- deferred tax
     dts = [i for i in f.bs_items if i.tag == "dt"]
@@ -1969,10 +1998,14 @@ def _schedules(f: Fitted, sh: Sheet, X, M: dict) -> None:
            proj=lambda c, p, n: f"={X('ltd_end', c)}+{X('ltd_cur', c)}")
     rate = A["debt_rate"].values[0]
     used = bool(f.debt.get("used"))
+    rates = None
+    if getattr(A["debt_rate"], "answered", False):           # Projection building: your rate, year by year
+        rates = [v if v is not None else rate for v in A["debt_rate"].values]
+        used = False
     sh.add("ltd_rate", "Weighted average interest rate", fmt="0.00%", blue_hist=False,
            hist=lambda c, p: (f"=IFERROR({X('ltd_int', c)}/AVERAGE({X('debt_total', p)},{X('debt_total', c)}),0)"
                               if p else None),
-           proj=lambda c, p, n: (f"={c}{sh['dn_avg']}+$P${{r}}" if used else
+           proj=lambda c, p, n: (round(rates[n], 5) if rates else f"={c}{sh['dn_avg']}+$P${{r}}" if used else
                                  round(rate, 5) if n == 0 else f"={p}{{r}}+$P${{r}}"),
            extra=[("P{r}", 0.0, "0.00%", True)],
            note=("Changed from the template: each projected year's rate is the weighted rate of the company's own "
@@ -2028,19 +2061,28 @@ def _schedules(f: Fitted, sh: Sheet, X, M: dict) -> None:
     sh.add("active", "Active case:", label_only=True, extra=[("D{r}", "=$F$12", "General", False)])
     sh.years()
     blocks = _scenario_blocks(f, sh, X)
-    for key, label, _, _ in blocks:
+    for key, label, *_ in blocks:
         sh.add("a_" + key, label, fmt=PCT, indent=1, blue_hist=False,
                proj=lambda c, p, n, key=key: f"=INDEX({c}{sh['b_' + key]}:{c}{sh['w_' + key + '_c']},"
                                              f"MATCH($F$12,$C${sh['b_' + key]}:$C${sh['w_' + key + '_c']},0))")
     sh.skip()
     first = True
-    for key, label, base_fn, step in blocks:
+    for key, label, base_fn, step, *rest in blocks:
+        weak = rest[0] if rest else None
         sh.add(None, label, bold=True, indent=1, label_only=True)
         sh.add("b_" + key, CASES[0], fmt=PCT, indent=2, blue_hist=False,
                proj=lambda c, p, n, key=key: f"={X('base_' + key, c)}+$F${{r}}", extra=[("F{r}", step[0], PCT, True)])
         sh.add("base_" + key, CASES[1], fmt=PCT, indent=2, blue_hist=False, proj=base_fn)
-        sh.add("w_" + key + "_c", CASES[2], fmt=PCT, indent=2, blue_hist=False,
-               proj=lambda c, p, n, key=key: f"={X('base_' + key, c)}+$F${{r}}", extra=[("F{r}", step[1], PCT, True)])
+        if weak:                                      # the downside you answered in Projection building
+            sh.add("w_" + key + "_c", CASES[2], fmt=PCT, indent=2, blue_hist=False,
+                   proj=lambda c, p, n, key=key, weak=weak: f"={X('base_' + key, c)}+({round(weak[n], 5)})+$F${{r}}",
+                   extra=[("F{r}", 0.0, PCT, True)],
+                   note="Projection building: the Weak case is your Downside answers (the change from the Base case "
+                        "in each year); column F adds a change of your own.")
+        else:
+            sh.add("w_" + key + "_c", CASES[2], fmt=PCT, indent=2, blue_hist=False,
+                   proj=lambda c, p, n, key=key: f"={X('base_' + key, c)}+$F${{r}}",
+                   extra=[("F{r}", step[1], PCT, True)])
         if first:
             M["case_best"], M["case_weak"] = sh["b_" + key], sh["w_" + key + "_c"]
             first = False
@@ -2068,7 +2110,8 @@ def _scenario_blocks(f: Fitted, sh: Sheet, X) -> list:
 
         def rev_base(c, p, n):
             return f"='Segment analysis'!{seg_cols[n]}27"
-    out.append(("rev", "Revenue growth", rev_base, (REV_STEP, -REV_STEP)))
+    weak = getattr(f.b, "weak", None) or {}
+    out.append(("rev", "Revenue growth", rev_base, (REV_STEP, -REV_STEP), weak.get("rev")))
     shares = [i for i in f.is_items if i.kind in ("cogs", "cost") and i.way == "pct_revenue"]
     tot = sum(i.value for i in shares) or 1.0
     for i in shares:
@@ -2083,10 +2126,20 @@ def _scenario_blocks(f: Fitted, sh: Sheet, X) -> list:
         else:
             def base(c, p, n, i=i):
                 return round(i.value, 5)
-        out.append((i.key, f"{i.name} % of revenue", base, (-step, step)))
+        wm = weak.get("margin")
+        out.append((i.key, f"{i.name} % of revenue", base, (-step, step),
+                    [round(d * i.value / tot, 6) for d in wm] if wm else None))
     tax = next((i for i in f.is_items if i.kind == "tax"), None)
     rate = tax.value if tax else 0.25
     out.append(("tax", "Effective Tax", lambda c, p, n: round(rate, 5), (-TAX_STEP, TAX_STEP)))
+    if weak.get("capex"):
+        cxs = getattr(f, "_capex_base", None) or [f.inputs["capex"][0]] * 5
+        out.append(("capex", "Capex % of revenue", lambda c, p, n, cxs=cxs: round(cxs[n], 5), (0.0, 0.0),
+                    [b_ * (k - 1.0) for k, b_ in zip(weak["capex"], cxs)]))
+    if weak.get("buybacks"):
+        bbs = [v or 0.0 for v in f.b.assumptions["buybacks"].values]
+        out.append(("bb", "Repurchases % of net income", lambda c, p, n, bbs=bbs: round(bbs[n], 4), (0.0, 0.0),
+                    [b_ * (k - 1.0) for k, b_ in zip(weak["buybacks"], bbs)]))
     return out
 
 
@@ -2370,3 +2423,16 @@ def _explanations_tab(wb, f: Fitted, M: dict) -> None:
         text = (why or "")
         ws[f"D{r + 1}"] = (text[0].upper() + text[1:] + ".") if text else ""
         r += 3
+    answers = getattr(b, "answers_explained", None) or []
+    if answers:                                       # Projection building: every answer and its reason
+        ws[f"B{r}"] = "PROJECTION BUILDING: THE TEAM'S ANSWERS"
+        ws[f"B{r}"].font = Font(bold=True, underline="single")
+        r += 2
+        for section, question, answer, why in answers:
+            ws[f"B{r}"] = f"{section}: {question}"
+            ws[f"B{r}"].font = Font(bold=True)
+            ws[f"B{r + 1}"] = "Answer"
+            ws[f"D{r + 1}"] = answer or ""
+            ws[f"B{r + 2}"] = "Reason"
+            ws[f"D{r + 2}"] = why or ""
+            r += 4
