@@ -7673,11 +7673,38 @@ def show_story_tab(company: str, bond: str, terms: dict, cap: dict, read_docs: l
     parts, errors = [], []
     for i in range(1, cstory.N_PARTS + 1):
         rkey = f"story_reply_{i}"
-        if rkey not in ss and kept.get(str(i)):
+        if not (ss.get(rkey) or "").strip() and kept.get(str(i)):   # also after the hidden box dropped it
             ss[rkey] = kept[str(i)]
     got_any = any((ss.get(f"story_reply_{i}") or "").strip() for i in range(1, cstory.N_PARTS + 1))
-    with st.expander("Write the story with your AI" + (" (done: open to change it)" if got_any else ""),
-                     expanded=not got_any):
+    ckey = zlib.crc32(repr(sorted(allowed[0])[:50]).encode())
+    done = []                                # every part in and read: the steps are hidden, the story shown
+    for i in range(1, cstory.N_PARTS + 1):
+        r = (ss.get(f"story_reply_{i}") or "").strip()
+        got = check_story_reply(r, (i, ckey), docs, allowed) if r and docs else None
+        if got is None or isinstance(got, cstory.ReplyError):
+            done = []
+            break
+        done.append(got)
+    if done and kept_at:                      # kept before the box is hidden, so they come back on every visit
+        for i in range(1, cstory.N_PARTS + 1):
+            keep_deck_reply(kept_at, i, ss[f"story_reply_{i}"])
+    if done and not ss.get("story_redo"):
+        story = cstory.combine(done)
+        tag = zlib.crc32(repr([p.text for _, p in story.points()]).encode())
+        if st.toggle("Edit the wording", key="cs_edit", help="Change any headline or bullet. What you edit is what "
+                                                              "the slides use."):
+            story = edit_credit_story(story, tag)
+        ss["credit_story_obj"] = story
+        show_credit_story(story, call)
+        if st.button("Redo the story with your AI", key="story_redo_btn",
+                     help="Shows the steps again, to paste new replies (after a new 10-Q, for example)."):
+            ss["story_redo"] = True
+            st.rerun()
+        return
+    if done and st.button("Done: hide the steps", key="story_hide_btn"):
+        ss["story_redo"] = False
+        st.rerun()
+    with st.expander("Write the story with your AI", expanded=True):
         if not docs:
             st.info("Add the company's 10-K, 10-Qs and earnings call or presentation first: in the sidebar, or in "
                     "step 3 of the Slides and downloads tab. The AI writes the story from them and from the results.")
@@ -7697,7 +7724,7 @@ def show_story_tab(company: str, bond: str, terms: dict, cap: dict, read_docs: l
                                  key=f"story_reply_{i}", height=100, disabled=not docs)
             if not (reply or "").strip():
                 break
-            got = check_story_reply(reply, (i, zlib.crc32(repr(sorted(allowed[0])[:50]).encode())), docs, allowed)
+            got = check_story_reply(reply, (i, ckey), docs, allowed)
             if isinstance(got, cstory.ReplyError):
                 st.error(md("This reply could not be used: " + "; ".join(got.problems)))
                 st.markdown("Send this to the AI, then paste its new reply in the box above:")

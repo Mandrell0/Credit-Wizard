@@ -83,6 +83,7 @@ def test_the_credit_story_tab_shows_the_story_and_the_slides_follow_it(monkeypat
     at.radio(key="deck_call").set_value("Buy")
     at.run()
     assert not at.exception, at.exception
+    assert not [t for t in at.text_area if (t.key or "").startswith("story_reply_")]   # done: the steps are gone
     page = " ".join(str(m.value) for m in at.markdown)
     assert "Yellow&#x27;s terminals bought scarce capacity" in page or "Yellow's terminals bought scarce" in page
     assert "cs-tag cs-events'>Acquisitions" in page and "Drawbacks of BUY" in page
@@ -100,3 +101,7 @@ def test_the_credit_story_tab_shows_the_story_and_the_slides_follow_it(monkeypat
     assert not at.exception, at.exception
     page = " ".join(str(m.value) for m in at.markdown)
     assert "Our own headline" in page and "Yellow&#x27;s terminals bought" not in page
+    at.button(key="story_redo_btn").click().run()                       # the steps come back with the replies in
+    assert at.text_area(key="story_reply_2").value.startswith('{"part": 2')
+    at.button(key="story_hide_btn").click().run()
+    assert not [t for t in at.text_area if (t.key or "").startswith("story_reply_")]
