@@ -725,7 +725,8 @@ def test_slides_tab_pulls_the_filings_from_sec_edgar(monkeypatch, tmp_path):
     assert not at.exception, at.exception
     got = at.session_state["slide_edgar"]
     assert [d.name for d in got["tenks"]] == ["XPO 10-K FY2025 (SEC EDGAR)", "XPO 10-K FY2023 (SEC EDGAR)"]
-    assert [d.name for d in got["guides"]] == ["XPO 10-Q 2026-09-30 (SEC EDGAR)"]
+    assert [d.name for d in got["guides"]] == ["XPO 10-Q 2026-09-30 (SEC EDGAR)",
+                                               "XPO earnings release 2026-11-02 (SEC EDGAR)"]   # 8-K item 2.02, ex. 99.1
     assert any("Copy this into your AI of choice with web search on" in str(m.value) for m in at.markdown)
     at.text_area(key="slide_lb_reply").set_value(json.dumps({
         "events": [{"date": "2024-01-15", "kind": "acquisition", "what": "Bought Yellow terminals for $870 million.",
@@ -740,7 +741,7 @@ def test_slides_tab_pulls_the_filings_from_sec_edgar(monkeypatch, tmp_path):
     text = " ".join(str(m.value) for m in at.markdown)
     assert "What the documents cover" in text and "✓ **Deal history" in text
     assert "✓ **Latest 10-Q:** XPO 10-Q 2026-09-30 (SEC EDGAR)" in text
-    assert "✗ **Earnings call or investor presentation" in text          # flagged: not on SEC EDGAR as a filing
+    assert "✓ **Earnings call or investor presentation" in text          # the earnings release, from its 8-K
     assert "XPO 8-K 2024-01-15 (SEC EDGAR)" in text                       # the slide writer's file uses it
 
 
