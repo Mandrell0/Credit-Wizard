@@ -73,8 +73,14 @@ def test_the_credit_story_tab_shows_the_story_and_the_slides_follow_it(monkeypat
     fx = Path(__file__).resolve().parent.parent / "fixtures" / "credit_story"
     at = run_app()
     _deck(at)                                               # the XPO sample 10-Ks and guidance, for the story too
-    labels = [t.label for t in at.tabs]
-    assert labels.index("Credit story") == labels.index("Slides and downloads") - 1
+    labels = [t.label for t in at.tabs if not t.label.startswith(("BUY", "HOLD", "SELL"))]
+    assert labels.index("Credit Story") == labels.index("Slides and Downloads") - 1
+    # with the XPO samples the example story shows first, BUY, HOLD and SELL each in its tab
+    assert at.checkbox(key="story_example").value
+    assert [t.label for t in at.tabs if t.label.startswith(("BUY", "HOLD", "SELL"))] == ["BUY", "HOLD", "SELL"]
+    assert not [t for t in at.text_area if (t.key or "").startswith("story_reply_")]
+    at.checkbox(key="story_example").set_value(False).run()              # untick: write your own
+    assert not at.exception, at.exception
     at.text_area(key="story_reply_1").set_value((fx / "xpo_part1.json").read_text(encoding="utf-8"))
     at.run()
     assert not at.exception, at.exception

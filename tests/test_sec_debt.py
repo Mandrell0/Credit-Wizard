@@ -186,7 +186,7 @@ def test_bond_sidebar_pulls_ticked_documents_and_a_saved_company_pulls_them_agai
 
     from test_app import APP, AppTest
     fresh = AppTest.from_file(APP, default_timeout=90)                # someone opening the app later
-    fresh.session_state["function"] = "Interpret the results for the bond"
+    fresh.session_state["function"] = "Interpret the Results"
     fresh.session_state["saved_version"] = 1000                       # past the saved list's one-minute memory
     fresh.session_state["saved_company"] = "XPO SEC test"
     fresh.run()

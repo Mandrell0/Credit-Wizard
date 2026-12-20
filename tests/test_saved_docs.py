@@ -79,7 +79,7 @@ def test_a_saved_company_fills_the_upload_boxes_in_both_functions():
     import streamlit as st
     st.cache_data.clear()                         # the list of companies as earlier tests left it
     at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=240)
-    at.session_state["function"] = "Analyze and improve the model"
+    at.session_state["function"] = "Build and Improve the Model"
     at.run()
     assert not at.exception, at.exception
     assert "Test Co" in at.selectbox(key="saved_company").options
@@ -89,7 +89,7 @@ def test_a_saved_company_fills_the_upload_boxes_in_both_functions():
     assert f"Using the saved {SAMPLE_MODEL.name}" in captions                  # the model box is filled
     assert at.checkbox(key="review_sample").disabled                           # so the sample is not needed
     # switching function keeps the company, and its model fills the other function's model box
-    at.radio(key="function").set_value("Interpret the results for the bond").run()
+    at.radio(key="function").set_value("Interpret the Results").run()
     assert not at.exception, at.exception
     assert at.selectbox(key="saved_company").value == "Test Co"
     assert f"Using the saved {SAMPLE_MODEL.name}" in " ".join(str(c.value) for c in at.sidebar.caption)
@@ -151,7 +151,7 @@ def test_a_storage_failure_never_stops_the_app(monkeypatch):
     st.cache_data.clear()
     st.cache_resource.clear()
     at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=240)
-    at.session_state["function"] = "Analyze and improve the model"
+    at.session_state["function"] = "Build and Improve the Model"
     at.run()
     assert not at.exception, at.exception
     assert any("could not open the repository" in str(w.value) for w in at.warning)
