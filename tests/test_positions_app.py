@@ -37,7 +37,9 @@ def test_the_third_function_shows_and_starts_empty():
     assert not at.exception, at.exception
     assert POSITION in at.radio(key="function").options
     assert any("No holdings yet" in str(i.value) for i in at.info)
-    assert not at.tabs                                            # none of the bond function's tabs
+    assert [t.label for t in at.tabs] == ["Manage the Portfolio", "Where Can We Improve",       # the portfolio
+                                          "Schedule of Quarterly Releases",                        # tabs, none of
+                                          "Build Quarterly Portfolio Management Report"]           # the bond's
 
 
 def test_uploading_a_holdings_file_lists_it():

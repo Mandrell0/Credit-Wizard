@@ -491,7 +491,7 @@ if FUNCTION == MODEL_FUNCTION:
     show_modeling_function()
     st.stop()
 if FUNCTION == POSITION_FUNCTION:
-    show_positions()
+    show_portfolio_function()
     st.stop()
 st.divider()
 

@@ -1,0 +1,267 @@
+"""Quarterly pitch update: reading the team's pitch, picking the new quarter's filings, price, yield and call
+likelihood since the pitch, the AI file and the AI's reply. SEC is never called: the filings are made up."""
+import datetime as dt
+import io
+import json
+
+import pytest
+
+from engine import documents as D
+from engine import pitch_update as U
+from engine.sec_filings import Filing
+
+COUPON, MAT = 7.125, dt.date(2031, 6, 1)
+CALLS = "2026 103.563%; 2027 101.781%; 2028 100.000%"
+
+
+def _deck_bytes() -> bytes:
+    from pptx import Presentation
+    from pptx.util import Inches
+    prs = Presentation()
+    s = prs.slides.add_slide(prs.slide_layouts[1])
+    s.shapes.title.text = "Executive Summary"
+    s.placeholders[1].text = "BUY the 7.125% notes due 2031. Net leverage of 2.1x and falling"
+    s.notes_slide.notes_text_frame.text = "Pitched on October 15, 2026"
+    s2 = prs.slides.add_slide(prs.slide_layouts[5])
+    s2.shapes.title.text = "Risks"
+    t = s2.shapes.add_table(2, 2, Inches(1), Inches(2), Inches(6), Inches(1)).table
+    t.cell(0, 0).text, t.cell(0, 1).text = "Risk", "Mitigant"
+    t.cell(1, 0).text, t.cell(1, 1).text = "Freight recession", "Liquidity of $860mm"
+    buf = io.BytesIO()
+    prs.save(buf)
+    return buf.getvalue()
+
+
+def _doc(name, pages, kind="other", date=None):
+    return D.Document(name, name, kind, date, [D.Page(i + 1, t, t) for i, t in enumerate(pages)], "test")
+
+
+def _f(form, filed, period="", items="", acc=None):
+    return Filing(form, acc or (form + filed).replace("-", ""), period, filed, "main.htm", items)
+
+
+FILINGS = [_f("8-K", "2027-02-20", items="1.01,2.03,9.01"), _f("10-K", "2027-02-14", "2026-12-31"),
+           _f("8-K", "2027-02-05", items="2.02,9.01"), _f("8-K", "2026-11-30", items="5.07"),
+           _f("10-Q", "2026-10-30", "2026-09-30"), _f("8-K", "2026-10-29", items="2.02,9.01")]
+
+
+# ------------------------------------------------------------------ the pitch
+
+def test_the_deck_reads_one_page_per_slide_with_tables_and_notes():
+    doc = U.read_deck(_deck_bytes(), "XPO pitch.pptx")
+    assert doc.page_count == 2
+    assert "Net leverage of 2.1x and falling" in doc.page(1).text
+    assert "Speaker notes: Pitched on October 15, 2026" in doc.page(1).text
+    assert "Freight recession | Liquidity of $860mm" in doc.page(2).text
+    assert doc.date == "2026-10-15"
+    assert U.pitch_date_guess([doc]) == "2026-10-15"
+    with pytest.raises(D.DocumentError):
+        U.read_deck(b"not a pptx", "bad.pptx")
+
+
+# ------------------------------------------------------------------ which filing
+
+def test_a_fiscal_year_end_quarter_picks_the_10k():
+    f, why = U.quarter_filing(FILINGS, "2026-11-05")
+    assert f.form == "10-K" and "ends the fiscal year" in why
+    assert [x.form for x in U.quarter_options(FILINGS, "2026-11-05")] == ["10-K"]
+
+
+def test_a_mid_year_quarter_picks_the_10q():
+    f, why = U.quarter_filing(FILINGS[3:], "2026-10-01")
+    assert f.form == "10-Q" and "period ended 2026-09-30" in why
+
+
+def test_no_new_filing_since_the_pitch_says_so():
+    f, why = U.quarter_filing(FILINGS, "2027-03-01")
+    assert f.form == "10-K" and "No 10-Q or 10-K has been filed since the pitch" in why
+    assert U.quarter_filing([], "2027-03-01")[0] is None
+
+
+def test_the_earnings_release_is_the_one_for_that_quarter():
+    tenk = FILINGS[1]
+    assert U.results_8k(FILINGS, tenk).filed == "2027-02-05"
+    tenq = FILINGS[4]
+    assert U.results_8k(FILINGS, tenq).filed == "2026-10-29"
+    assert U.results_8k([tenk], tenk) is None
+
+
+def test_events_since_the_pitch_leave_out_the_release_and_put_credit_8ks_first():
+    rel = U.results_8k(FILINGS, FILINGS[1])
+    ev = U.events_since(FILINGS, "2026-11-05", rel)
+    assert [f.filed for f in ev] == ["2027-02-20", "2026-11-30"]
+    key = U.key_events(ev)
+    assert [f.filed for f in key] == ["2027-02-20"]          # the shareholder vote (5.07) is left out
+
+
+def test_filing_pages_keep_mdna_debt_and_risk_factors():
+    pages = ["Table of contents Item 1. Item 1A. Item 2. Item 3. Item 4. Item 5.",
+             "Item 1. Financial statements. Revenue 2,000",
+             "Note 7 Debt. Our senior notes and the credit agreement; the term loan is secured.",
+             "Item 1A. Risk factors. Our indebtedness could limit us.",
+             "Item 2. Management's discussion. Liquidity and capital resources.",
+             "Results of operations continued.",
+             "Item 3. Market risk."]
+    doc = _doc("10-Q", pages, "10q")
+    got = U.filing_pages(doc)
+    assert got == [3, 4, 5, 6]
+
+
+# ------------------------------------------------------------------ price, yield, call
+
+def test_price_and_yield_change_since_the_pitch():
+    m = U.market_change(COUPON, MAT, CALLS, dt.date(2026, 10, 15), 101.0, 98.0, today=dt.date(2027, 2, 20))
+    assert m.price_change == pytest.approx(-3.0)
+    assert m.ytw_change_bp > 50
+    assert m.now.ytm > m.pitch.ytm
+    text = " ".join(m.readings())
+    assert "fell 3.00 points" in text and "yield to worst rose" in text
+
+
+def test_no_price_now_asks_for_one():
+    m = U.market_change(COUPON, MAT, CALLS, dt.date(2026, 10, 15), 101.0, None, today=dt.date(2027, 2, 20))
+    assert m.now is None and m.price_change is None
+    assert "Enter today's price" in m.readings()[0]
+
+
+def test_call_likelihood_high_when_the_bond_trades_above_its_call_price():
+    m = U.market_change(COUPON, MAT, CALLS, dt.date(2026, 10, 15), 101.0, 104.5, today=dt.date(2027, 2, 20))
+    odds = U.call_odds(COUPON, MAT, m.calls, m.now, m.today)
+    assert odds.level == "High"
+    assert "callable now at 103.56" in odds.reasons[0]
+    assert odds.call_date == dt.date(2028, 6, 1) and odds.call_price == 100.0      # par: the best time to call
+
+
+def test_call_likelihood_low_when_refinancing_would_cost_more():
+    m = U.market_change(COUPON, MAT, CALLS, dt.date(2026, 10, 15), 101.0, 92.0, today=dt.date(2027, 2, 20))
+    odds = U.call_odds(COUPON, MAT, m.calls, m.now, m.today)
+    assert odds.level == "Low"
+    assert odds.saving_pts < 0
+    before = U.call_odds(COUPON, MAT, m.calls, U.market_change(COUPON, MAT, CALLS, dt.date(2026, 10, 15), 104.5,
+                                                               None).pitch, dt.date(2026, 10, 15))
+    assert "fell from High to Low" in U.call_reading(before, odds)
+
+
+def test_call_likelihood_medium_when_a_later_par_call_would_pay_off():
+    m = U.market_change(COUPON, MAT, CALLS, dt.date(2026, 10, 15), 101.0, None)
+    odds = U.call_odds(COUPON, MAT, m.calls, m.pitch, m.pitch_date)
+    assert odds.level == "Medium" and m.pitch.worst.startswith("call")
+
+
+def test_no_call_schedule_says_so():
+    odds = U.call_odds(COUPON, MAT, [], None)
+    assert odds.level == "No call" and "make-whole" in odds.reasons[0]
+
+
+# ------------------------------------------------------------------ the AI file and reply
+
+def _setup():
+    deck = U.read_deck(_deck_bytes(), "XPO pitch.pptx")
+    tenk = _doc("XPO 10-K FY2026 (SEC EDGAR)", ["Item 7. Management's discussion. Adjusted EBITDA was $1,610 "
+                                                 "million for the year, up 9%.", "Item 8. Statements"], "10k")
+    m = U.market_change(COUPON, MAT, CALLS, dt.date(2026, 10, 15), 101.0, 98.0, today=dt.date(2027, 2, 20))
+    before = U.call_odds(COUPON, MAT, m.calls, m.pitch, m.pitch_date)
+    after = U.call_odds(COUPON, MAT, m.calls, m.now, m.today)
+    return deck, tenk, m, before, after
+
+
+def test_the_reading_file_holds_the_pitch_the_filing_the_events_and_the_numbers():
+    deck, tenk, m, before, after = _setup()
+    nums = U.numbers_block("7.125% notes due 2031", m, before, after)
+    text = U.reading_file([deck], tenk, None, None, [FILINGS[0]], [], nums)
+    assert text.startswith("INSTRUCTIONS FOR THE AI")
+    assert '<document file="XPO pitch.pptx"' in text and '<page number="2">' in text
+    assert "Adjusted EBITDA was $1,610 million" in text
+    assert "No earnings call transcript was provided" in text
+    assert "8-K filed 2027-02-20: Material agreement, New debt" in text
+    assert "yield to worst" in text and "Call likelihood now" in text
+
+
+REPLY = {
+    "company": "XPO", "bond": "7.125% notes due 2031", "pitch_date": "October 15, 2026", "new_period": "FY2026",
+    "pitch_call": "Buy", "headline": "Still holds: EBITDA grew.", "thesis_changed": "no",
+    "thesis_points": [{"point": "Leverage falling", "status": "holds", "evidence": "EBITDA up 9%: good for us.",
+                       "sources": [{"file": "XPO pitch.pptx", "page": 1, "quote": "Net leverage of 2.1x and falling"},
+                                   {"file": "XPO 10-K FY2026 (SEC EDGAR)", "page": 1,
+                                    "quote": "Adjusted EBITDA was $1,610 million for the year"}]}],
+    "risks": [{"risk": "Freight recession", "status": "unchanged", "what_changed": "nothing", "credit_impact": "none",
+               "sources": [{"file": "XPO pitch.pptx", "page": 2, "quote": "Net leverage of 2.1x"}]}],
+    "events": [], "metrics": [{"name": "EBITDA", "at_pitch": "1,552", "now": "1,610", "reading": "better",
+                               "sources": [{"file": "web", "page": None, "quote": "x"}]}],
+    "confidence": {"direction": "unchanged", "why": ["Numbers in line"]},
+    "call_check": {"still_fits": True, "suggested": "Buy", "why": "Cheap and improving."},
+    "watch_next": ["Q1 tonnage"]}
+
+
+def test_the_reply_is_read_and_each_quote_checked_on_its_page():
+    deck, tenk, m, before, after = _setup()
+    u = U.read_reply("Here it is:\n```json\n" + json.dumps(REPLY) + "\n```", [deck, tenk])
+    checks = [s.check for s in u.sources]
+    assert checks == ["found", "found", "found on page 1", "web"]
+    assert u.checked == (3, 3)
+    assert u.problems == []
+    memo = U.memo(u, m, before, after, "XPO", "7.125% notes due 2031", "10-K FY2026")
+    assert "[HOLDS] Leverage falling" in memo and "fell 3.00 points" in memo and "3 of 3 quotes" in memo
+
+
+def test_a_bad_quote_or_missing_section_is_flagged():
+    deck, tenk, *_ = _setup()
+    bad = dict(REPLY, risks=[], thesis_changed="maybe")
+    bad["thesis_points"] = [dict(REPLY["thesis_points"][0], sources=[{"file": "XPO pitch.pptx", "page": 1,
+                                                                    "quote": "Leverage of 5.0x and rising"}])]
+    u = U.read_reply(json.dumps(bad), [deck, tenk])
+    assert any("risks" in p for p in u.problems)
+    assert any("thesis changed" in p for p in u.problems)
+    assert any("1 of 2 quotes could not be found" in p for p in u.problems)
+
+
+def test_wrong_pastes_get_plain_errors():
+    with pytest.raises(U.ReplyError, match="empty"):
+        U.read_reply("  ", [])
+    with pytest.raises(U.ReplyError, match="file the app made"):
+        U.read_reply(U.INSTRUCTIONS, [])
+    with pytest.raises(U.ReplyError, match="stops partway"):
+        U.read_reply('{"thesis_points": [{"point": "a"', [])
+
+
+# ------------------------------------------------------------------ the 2-page report
+
+def _update_report():
+    from engine import pitch_update_pdf as P
+    deck, tenk, m, before, after = _setup()
+    reply = dict(REPLY, analysts=["A. Analyst", "B. Analyst"], metrics=[
+        {"name": "Net leverage", "at_pitch": "2.1x", "now": "1.9x", "reading": "better", "sources": []},
+        {"name": "FCCR", "at_pitch": "2.4x", "now": "2.2x", "reading": "worse", "sources": []},
+        {"name": "Liquidity", "at_pitch": "$860mm", "now": "$900mm", "reading": "better", "sources": []}])
+    u = U.read_reply(json.dumps(reply), [deck, tenk])
+    return P, P.report(u, m, before, after, "Acme Freight", "7.125% notes due 2031", calls_text=CALLS,
+                       today=dt.date(2027, 2, 20))
+
+
+def test_the_report_has_the_facts_strip_and_sections_with_missing_info_marked():
+    P, (h, sections) = _update_report()
+    facts = dict(h.facts)
+    assert facts["Analysts"] == "A. Analyst, B. Analyst"
+    assert facts["Industry"] == P.MISSING and facts["CUSIP"] == P.MISSING and facts["Rating"] == P.MISSING
+    assert facts["Price then / now"] == "101.00 / 98.00"
+    assert facts["Pitch"] == "BUY on Oct 15, 2026"
+    assert h.report_name == "Quarterly Pitch Update" and h.date == "February 20, 2027"
+    titles = [s.title for s in sections]
+    assert titles[:5] == ["Bottom Line", "Price, Yield and Call Likelihood", "Thesis Check",
+                          "Key Numbers, Pitch Against Now", "Risks Grown or Mitigated"]
+    assert any("The thesis still holds." in p for p in sections[0].paragraphs)
+    assert any("Missing info" in p for p in sections[0].paragraphs)           # no thesis_summary in the reply
+    chart = sections[3].figure
+    assert chart.categories == ["Net leverage", "FCCR"] and chart.refs == [(1.5, "1.50x FCCR hurdle")]
+    assert sections[1].figure.fmt == "{:.2f}%"
+    assert P.number("$1,552mm") == 1552 and P.unit_of("2.1x") == "x" and P.unit_of("6.1%") == "%"
+
+
+def test_the_update_pdf_fits_two_pages():
+    P, (h, sections) = _update_report()
+    made = P.render(h, sections)
+    assert made.pdf.startswith(b"%PDF") and made.fits and made.pages <= 2
+    long = sections + [P.RP.Section(f"Extra {i}", ["A long paragraph about the credit. " * 40] * 4)
+                       for i in range(8)]
+    made = P.render(h, long)
+    assert made.pages <= 2                                     # the extra sections were shortened, then dropped

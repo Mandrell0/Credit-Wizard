@@ -1,0 +1,157 @@
+"""The portfolio function's engine: the holdings sheet, the schedule of quarterly releases and the portfolio's
+figures. SEC is never called: the filings are made up."""
+import datetime as dt
+import io
+import json
+
+import pytest
+
+from engine import portfolio as P
+from engine.sec_filings import Filing
+
+SHEET = (
+    "Company,Ticker,CUSIP,Bond,Coupon (%),Maturity,Par held ($),Purchase price,Purchase date,Price now,Rating,"
+    "Industry,Analyst,Call schedule,Confirmed earnings date\n"
+    "Example Co.,EXMP,123456AB7,6.500% Senior Notes due 2030,6.5,2030-06-15,250000,99.25,2026-10-15,,BB,Industrials,"
+    "First Last,,\n"
+    "Acme Freight,ACME,00000AAA1,7.125% notes due 2031,7.125,2031-06-01,400000,101,2026-10-15,98,BB+,Transport,"
+    "A. Analyst,2026 103.563%; 2027 101.781%; 2028 100%,2027-02-05\n"
+    "Beta Retail,BETA,11111BBB2,5.75% notes due 2029,,06/30/2029,300000,95,10/01/2026,,B,Retail,B. Analyst,,\n"
+    "Gamma Chem,GAMA,,8% notes due 2032,8,2032-03-15,,100,,,CCC+,Chemicals,,,\n")
+
+
+def test_the_sheet_reads_each_holding_and_lists_what_is_missing():
+    held, problems = P.read_sheet(SHEET.encode(), "holdings.csv")
+    assert [h.company for h in held] == ["Acme Freight", "Beta Retail", "Gamma Chem"]   # the example row is skipped
+    a, b, g = held
+    assert a.coupon == 7.125 and a.maturity == dt.date(2031, 6, 1) and a.par == 400000 and a.price == 98
+    assert a.confirmed == dt.date(2027, 2, 5) and a.calls.startswith("2026")
+    assert b.coupon == 5.75 and b.maturity == dt.date(2029, 6, 30) and b.purchase_date == dt.date(2026, 10, 1)
+    assert g.par is None
+    assert problems == ["Row 5 (Gamma Chem): no par held, so its value and yield can't be worked out."]
+
+
+def test_the_sheet_reads_an_excel_file_with_other_header_words():
+    import openpyxl
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["CREDIT holdings, Dec 2026"])
+    ws.append(["Issuer", "Symbol", "CUSIP", "Security", "Coupon", "Maturity", "Face amount", "Cost", "Sector"])
+    ws.append(["Acme Freight", "acme", "00000aaa1", "7.125% notes", 0.07125, dt.datetime(2031, 6, 1), 400000, 101,
+               "Transport"])
+    buf = io.BytesIO()
+    wb.save(buf)
+    held, problems = P.read_sheet(buf.getvalue(), "holdings.xlsx")
+    assert len(held) == 1 and problems == []
+    h = held[0]
+    assert (h.ticker, h.cusip, h.coupon, h.maturity, h.par, h.purchase_price, h.industry) == \
+        ("ACME", "00000AAA1", 7.125, dt.date(2031, 6, 1), 400000, 101, "Transport")
+
+
+def test_a_sheet_without_a_company_column_says_so():
+    assert P.read_sheet(b"Ticker,CUSIP\nACME,1\n", "x.csv") == \
+        ([], ["The sheet needs a Company column (download the template to see the columns)."])
+    assert P.read_sheet(P.template_csv(), "t.csv")[0] == []          # the template's example row is not a holding
+
+
+# ------------------------------------------------------------------ the schedule
+
+def _f(form, filed, period="", items=""):
+    return Filing(form, (form + filed).replace("-", "").replace("/", ""), period, filed, "m.htm", items)
+
+
+HISTORY = [_f("10-Q", "2026-10-30", "2026-09-30"), _f("8-K", "2026-10-29", items="2.02,9.01"),
+           _f("10-Q", "2026-07-31", "2026-06-30"), _f("8-K", "2026-07-30", items="2.02,9.01"),
+           _f("10-Q", "2026-05-01", "2026-03-31"), _f("8-K", "2026-04-30", items="2.02,9.01"),
+           _f("10-K", "2026-02-10", "2025-12-31"), _f("8-K", "2026-02-05", items="2.02,9.01"),
+           _f("10-Q", "2025-10-31", "2025-09-30"), _f("8-K", "2025-10-30", items="2.02,9.01")]
+INFO = P.Company(1, "Large accelerated filer", "1231")
+
+
+def test_the_next_release_is_the_10k_estimated_52_weeks_after_last_year():
+    r = P.next_release(HISTORY, INFO, "Acme", "ACME", today=dt.date(2026, 12, 20))
+    assert r.period_end == dt.date(2026, 12, 31) and r.form == "10-K"
+    assert r.earnings.status == "estimated" and r.earnings.day == dt.date(2027, 2, 4)   # 2026-02-05 + 364 days
+    assert r.earnings.day.weekday() == dt.date(2026, 2, 5).weekday()
+    assert r.filing.status == "estimated" and r.filing.day == dt.date(2027, 2, 9)
+    assert r.deadline == dt.date(2027, 3, 1)                       # 60 days after Dec 31, a Monday
+    assert r.notes == []
+
+
+def test_a_confirmed_date_wins_over_the_estimate_and_a_filed_one_over_both():
+    r = P.next_release(HISTORY, INFO, today=dt.date(2026, 12, 20), confirmed=dt.date(2027, 2, 6))
+    assert r.earnings.status == "confirmed" and r.earnings.day == dt.date(2027, 2, 6)
+    filed = [_f("8-K", "2027-02-03", items="2.02,9.01")] + HISTORY
+    r = P.next_release(filed, INFO, today=dt.date(2027, 2, 4), confirmed=dt.date(2027, 2, 6))
+    assert r.earnings.status == "filed" and r.earnings.day == dt.date(2027, 2, 3)
+
+
+def test_a_mid_year_quarter_is_a_10q_and_a_late_filing_is_flagged():
+    hist = [f for f in HISTORY if f.filed < "2026-07-01"]          # last on file: the March quarter
+    r = P.next_release(hist, P.Company(1, "", "1231"), today=dt.date(2026, 9, 1))
+    assert r.form == "10-Q" and r.period_end == dt.date(2026, 6, 30)
+    assert r.deadline == dt.date(2026, 8, 14)                       # 45 days: no category listed
+    assert any("Past SEC's 10-Q deadline" in n for n in r.notes)
+    assert any("no filer category" in n for n in r.notes)
+
+
+def test_the_calendar_marks_estimates():
+    r = P.next_release(HISTORY, INFO, "Acme", "ACME", today=dt.date(2026, 12, 20))
+    ics = P.calendar_ics([r], stamp=dt.datetime(2026, 12, 20, tzinfo=dt.timezone.utc)).decode()
+    assert ics.startswith("BEGIN:VCALENDAR") and ics.count("BEGIN:VEVENT") == 2
+    assert "SUMMARY:ACME earnings release and call (estimated)" in ics
+    assert "DTSTART;VALUE=DATE:20270204" in ics
+
+
+def test_no_filings_says_so():
+    r = P.next_release([], INFO, "Acme")
+    assert r.period_end is None and "SEC lists no 10-Q or 10-K" in r.notes[0]
+
+
+# ------------------------------------------------------------------ the figures
+
+TODAY = dt.date(2026, 12, 20)
+
+
+def _held():
+    held, _ = P.read_sheet(SHEET.encode(), "h.csv")
+    return held
+
+
+def test_each_bond_is_valued_with_its_yield_duration_and_weight():
+    v = P.value(_held(), {"11111BBB": 97.0}, TODAY)
+    a, b, g = v
+    assert a.price_source == "sheet" and a.price == 98
+    assert a.ytw == pytest.approx(a.ytm, abs=0.01) and a.ytm > 7.125            # below par: yields above coupon
+    assert a.market_value == pytest.approx(400000 * (98 + a.accrued) / 100)
+    assert a.gain == pytest.approx(400000 * (98 - 101) / 100)
+    assert b.price_source == "price file" and b.price == 97
+    assert g.market_value is None and g.weight is None
+    assert a.weight + b.weight == pytest.approx(1.0)
+    assert a.dv01 == pytest.approx(a.market_value * a.duration / 10000)
+
+
+def test_the_summary_adds_up_and_flags_concentration_and_the_mandate():
+    s = P.summary(P.value(_held(), {}, TODAY))
+    v = P.value(_held(), {}, TODAY)
+    assert s.market_value == pytest.approx(sum(x.market_value for x in v if x.market_value))
+    assert s.shock_up == pytest.approx(-s.dv01 * 100)
+    assert set(s.by_rating) == {"BB", "B"} and sum(s.by_rating.values()) == pytest.approx(1.0)
+    assert list(s.ladder) == [2029, 2031]
+    flags = " ".join(s.flags)
+    assert "Gamma Chem: 8% notes due 2032 is rated CCC+, outside the fund's B to BBB range" in flags
+    assert "Beta Retail: 5.75% notes due 2029 has no price now: valued at its purchase price" in flags
+    assert "Acme Freight is" in flags and "above the 15% guide" in flags      # two bonds: each is over 15%
+    assert s.missing == ["Gamma Chem: 8% notes due 2032: no par held, so it is left out of the totals"]
+
+
+def test_a_trade_on_paper_moves_the_portfolio():
+    held = _held()
+    buy = P.Position("Delta Energy", "DELT", bond="9% notes due 2030", coupon=9.0, maturity=dt.date(2030, 1, 15),
+                     par=300000, price=100.0, rating="B+", industry="Energy")
+    before, after = P.what_if(held, {1: 300000}, buy, {}, TODAY)         # sell all of Beta Retail
+    assert "Beta Retail" not in after.by_issuer and "Delta Energy" in after.by_issuer
+    assert after.ytw > before.ytw                                        # a 9% bond at par for a 5.75% one at 95
+    assert after.count == before.count
+    same, _ = P.what_if(held, {}, None, {}, TODAY)
+    assert same.market_value == pytest.approx(before.market_value)
