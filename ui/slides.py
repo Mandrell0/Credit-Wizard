@@ -265,7 +265,8 @@ def findings_box(secs: list, facts: dict, company: str, bond: str) -> None:
         text = findings_file.findings_file(company, bond, secs, facts, call=deck_call(),
                                            story=story_for_deck(),
                                            events=lookback.for_the_writer(lb) if lb else "",
-                                           lessons=ss.get("default_lessons") or ())
+                                           lessons=ss.get("default_lessons") or (),
+                                           call_check=ss.get("call_check") or ())
         ss["findings_text"] = text
         c1, c2 = st.columns([1, 2])
         c1.download_button("Download the findings (.txt)", data=text.encode("utf-8"), key="findings_dl",
@@ -803,6 +804,28 @@ def slide_picker(secs: list, company: str) -> list:
     return requests
 
 
+def deck_call_check(terms: dict, cap: dict) -> None:
+    """Milestone 19 C: does the made deck agree with the call? The score and any warnings, above the download
+    button (and in the findings file). It only warns: the call and the slides stay as they are."""
+    tag = zlib.crc32(ss.slides_bytes)
+    if ss.get("deck_bullets_for") != tag:
+        try:
+            ss["deck_bullets"] = call_check.bullets_of(ss.slides_bytes)
+        except Exception:                                # noqa: BLE001  (an unreadable deck: no check)
+            ss["deck_bullets"] = []
+        ss["deck_bullets_for"] = tag
+    facts = deck_facts(terms or {}, cap or {}, ss.get("our_ytw"))
+    cc = call_check.check(ss["deck_bullets"], deck_call(), facts.get("fair_clean"), facts.get("clean_price"))
+    ss["call_check"] = cc.lines()
+    with st.container(border=True):
+        st.markdown(md(f"**Does the deck agree with the call ({deck_call() or 'no call made yet'})?** {cc.score}"))
+        for w in cc.warnings:
+            st.warning(md(w))
+        if cc.by_slide:
+            with st.expander("Bullets for and against, slide by slide"):
+                st.markdown("\n".join(f"- {md(t)}: {f} for, {a} against" for t, f, a in cc.by_slide))
+
+
 def show_slides_tab(tables: list, notes: dict, charts: dict, company: str, bond: str,
                     terms: dict | None = None, cap: dict | None = None) -> None:
     st.subheader("Make slides from the results")
@@ -871,6 +894,7 @@ def show_slides_tab(tables: list, notes: dict, charts: dict, company: str, bond:
             st.error(md(f"The slides could not be made ({type(e).__name__}: {e})."))
         bar.empty()
     if ss.get("slides_bytes"):
+        deck_call_check(terms, cap)
         st.download_button("Download the slides (.pptx)", data=ss.slides_bytes, key="slides_download",
                            file_name=ss.get("slides_name", "slides.pptx"),
                            mime="application/vnd.openxmlformats-officedocument.presentationml.presentation")

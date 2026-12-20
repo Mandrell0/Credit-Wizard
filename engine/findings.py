@@ -17,7 +17,7 @@ RULES = [
 
 
 def findings_file(company: str, bond: str, secs: list, facts: dict, call: str = "", story: str = "",
-                  events: str = "", sheet_skip: str = "Standard", lessons=()) -> str:
+                  events: str = "", sheet_skip: str = "Standard", lessons=(), call_check=()) -> str:
     """The file: what it is, the rules, the team's call and story, then every result (tables row by row and their
     commentary) and what the default history says about the bond (lessons, from the Defaults tab). The standard
     approach's combined slides are left out: they repeat results already here."""
@@ -27,6 +27,8 @@ def findings_file(company: str, bond: str, secs: list, facts: dict, call: str = 
             "Tech's student-managed high-yield bond fund).", "",
             "HOW TO USE THESE FINDINGS:"] + [f"{i}. {r}" for i, r in enumerate(RULES, 1)]
     body = ["", "=" * 80, "THE TEAM'S CALL: " + (call or "not made yet"), "=" * 80]
+    if call_check:                       # Milestone 19 C: does the made deck agree with the call?
+        body += [""] + list(call_check)
     if story:
         body += ["", "THE CREDIT STORY (written in the Credit story tab):", story]
     if events:
