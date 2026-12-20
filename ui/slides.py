@@ -448,12 +448,14 @@ def deck_writing_box(fmt: str, reqs: list, company: str, bond: str, secs: list, 
     st.code(deck_writer.first_message(len(ps)), language=None, wrap_lines=True)
     kept_at = deck_reply_file(fmt, sig[:2], docs)
     kept = deck_replies(kept_at)
+    rkeys = [f"deck_reply_{fmt}_{zlib.crc32(repr(sig[:2]).encode())}_{i}" for i in range(1, len(ps) + 1)]
+    one_file_deck_story(company, bond, secs, facts, file_text, rkeys, kept)    # the story and slides in one file
     if kept:
         st.caption(md(f"✓ {len(kept)} of {len(ps)} parts already written by your AI for these documents are filled "
                       "in below: only the rest need the AI."))
     out, filled, left = [], 0, 0
     for i in range(1, len(ps) + 1):
-        rkey = f"deck_reply_{fmt}_{zlib.crc32(repr(sig[:2]).encode())}_{i}"
+        rkey = rkeys[i - 1]
         if rkey not in ss and kept.get(str(i)):
             ss[rkey] = kept[str(i)]
         reply = st.text_area(f"**Step {i + 2}.** Paste the AI's reply to part {i} of {len(ps)} here",

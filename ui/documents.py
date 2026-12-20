@@ -347,6 +347,7 @@ def show_free_route(unread: list) -> None:
     pending = unread
     if not pending:
         return
+    one_file_box()          # one AI file for every reading still waiting (ui/one_file.py)
     st.subheader("Read your documents with your AI chat (free)")
     n = len(pending)
     st.markdown(md(
@@ -401,6 +402,7 @@ def show_free_route(unread: list) -> None:
 
 
 def show_terms_and_sources() -> None:
+    one_file_box()          # here when there is no yellow "Read your documents first" tab (ui/one_file.py)
     view = ss.get("terms_view")
     if not view:
         return
