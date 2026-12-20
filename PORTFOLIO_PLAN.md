@@ -15,7 +15,7 @@ unchanged. A separate step merges both branches.
    Virginia Tech colours, logos, title, page numbers, analysts, industry, company, bond information, "Missing info"
    where something is not known.
 3. **A holdings sheet** with all of the fund's companies and bonds (CUSIPs and bond details) uploaded once.
-4. **Three tabs** in the portfolio function:
+4. **Tabs** in the portfolio function (a fourth, Where Can We Improve, added at 17:13):
    - **Schedule of Quarterly Releases:** when each holding's earnings and 10-Q / 10-K will come out.
    - **Build Quarterly Portfolio Management Report:** item 1 and 2.
    - **Manage the Portfolio:** my design: understandable, accurate, not too advanced, with some learning curve.
@@ -56,20 +56,43 @@ and downloads as the 2-page PDF and a plain-text memo.
   ratios chart; risks grown or mitigated; new events; what to watch. Bond facts in the strip: CUSIP, coupon, maturity,
   rating, call schedule, price and YTW at the pitch and now, call likelihood.
 
-### Manage the Portfolio (my design: `engine/portfolio.value / summary / what_if`)
-A portfolio dashboard the team can learn from, built on accurate bond math the app already has:
-1. **The book:** each bond's price now (sheet, price file or, flagged, the purchase price), yield to maturity and to
-   worst, duration, market value (price plus accrued interest), gain since purchase and weight.
-2. **The portfolio in a few numbers:** total value, gain, average yield to worst and duration (weighted by value),
-   average coupon, and **what a 1% rise in yields would cost** in dollars (duration x value), with a short line on
-   what each number means.
-3. **Mix and limits:** by rating (BBB / BB / B), industry, issuer and maturity year (a ladder chart). Flags: one issuer
-   over 15% of value, one industry over 30%, a rating outside the fund's B to BBB range, a bond with no price.
-   Guides, not rules: the thresholds are written at the top of `engine/portfolio.py` to change.
-4. **Try a trade on paper (the learning part):** sell some of a holding and/or buy a new bond; the app shows the
-   portfolio before and after side by side (yield, duration, rate risk, concentration, rating mix), so members see
-   what a trade does to the whole book before pitching it.
-5. **Check each holding against its pitch:** master's existing holding checks, unchanged.
+### Manage the Portfolio (Samuel's design, 17:13: `engine/portfolio.py`, `engine/portfolio_perf.py`)
+For the whole portfolio of the organization. Built as he described:
+1. **The main table (always shown, not in a dropdown):** each bond's company, CUSIP, bond, coupon, yield (to worst),
+   purchase price and date, price now, % change in price, total return (with coupons), market value, weight, rating,
+   industry.
+2. **Headline numbers:** market value, total return since purchase, average yield to worst and duration, and the
+   number of equal-size issuers the portfolio is as spread as (1 / HHI).
+3. **Best and worst performing bond**, and **growth by calendar year** (from the price history) or the average
+   yearly return since purchase.
+4. **Portfolio returns over time** (a line), against a **benchmark picked from a dropdown** (ICE BofA total return
+   indexes on FRED: US High Yield, US Investment Grade, BBB, BB, B, CCC), and **returns by industry** for our bonds.
+   The history needs a price file with dates (CUSIP, date, price) or FINRA trades.
+5. **Diversification:** allocation by industry, rating and maturity year (bar charts), the HHI reading, and flags
+   (one issuer over 15%, one industry over 30%, a rating outside B to BBB, a bond with no price), plus the loss if
+   yields rose 1%.
+6. **Industry performance (dropdown: pick an industry):** the industry's stock fund (SPDR sector ETFs, iShares
+   Transportation) from Alpha Vantage, and its business activity (output, sales or tonnage) from FRED, as lines.
+7. **Spreads for each tranche (dropdown: pick a tranche):** ICE BofA option-adjusted spreads by rating from FRED,
+   with where today sits in the last three years.
+8. **Try a trade on paper** (expander), and **master's holding checks** (expander), unchanged.
+
+### Where Can We Improve (new tab, Samuel 17:13)
+Brief, rule-based suggestions with the reason for each, most pressing first: concentration, mandate, diversification
+(equal-size issuers under 8), maturity clustering (over 40% in one year), rate risk (duration over 5), a heavy B tilt
+(over 60%), relative value (a bond's yield against its rating tranche's yield: rich or cheap), bonds likely to be
+called, and a **look back on every bond that lost money**: its yield change since purchase against its rating
+tranche's yield change over the same days. Much more than the tranche: the loss came from the company (the pick);
+about the same: the market. Each look back ends with **what to do next time**, collected at the bottom.
+
+### Keys (Streamlit secrets; the app shows an "add this key" note until each is set)
+- `FRED_API_KEY`: free at fred.stlouisfed.org (My Account, API Keys). Spreads by tranche, benchmarks, industry
+  activity, tranche yields for the recommendations, Treasury curve for spreads.
+- `ALPHAVANTAGE_API_KEY`: free at alphavantage.co. The industry stock funds (25 requests a day, shared with the rest
+  of the app; each fund is saved for a week).
+- `FINRA_CLIENT_ID` and `FINRA_CLIENT_SECRET`: free at developer.finra.org (a Public credential). Bond trade prices
+  (the dataset name is still unconfirmed, as master's notes say).
+- `SEC_USER_AGENT`: already set. The schedule and the quarterly report read SEC EDGAR.
 
 ## What I won't do without asking
 - Nothing goes live: everything stays on this branch until Samuel says to merge.
