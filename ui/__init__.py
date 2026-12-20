@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 
 HERE = Path(__file__).parent
-PARTS = ['common', 'sec_documents', 'model_function', 'positions', 'display', 'results', 'competitors', 'documents', 'bond_tools', 'defaults', 'covenants', 'slides', 'story', 'slide_picker', 'one_file', 'run']
+PARTS = ['common', 'sec_documents', 'model_function', 'positions', 'display', 'results', 'competitors', 'documents', 'bond_tools', 'defaults', 'covenants', 'slides', 'story', 'slide_picker', 'one_file', 'pitch_report', 'run']
 
 
 def run(name: str, namespace: dict) -> None:

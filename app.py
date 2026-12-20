@@ -12,7 +12,7 @@ Layout
                     per handbook category, with FCCR, covenant tests and permissions inside their boxes) |
                     Cash flow, debt capacity and liquidity (dividends and buybacks, free
                     cash flow, new debt capacity, liquidity) | Loss, recovery and value (refinancing, Altman
-                    Z-score, recovery, expected loss, fair price) | Defaults | Slides and downloads. The tab bar stays pinned
+                    Z-score, recovery, expected loss, fair price) | Defaults | Slides and downloads | Pitch report. The tab bar stays pinned
                     while scrolling.
   Sidebar ......... team models; the company's deal PDFs, read one document at a time by Claude, free
                     through each person's own AI chat account; which company to show

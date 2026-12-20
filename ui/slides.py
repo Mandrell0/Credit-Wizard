@@ -277,7 +277,7 @@ CALL_HELP = ("Your AI argues all three sides whatever the call. With a call, its
              "makes the call itself.")
 
 
-CALL_KEYS = ("deck_call", "slide_call")
+CALL_KEYS = ("deck_call", "slide_call", "report_call")
 
 
 def call_radio(key: str, label: str = "The team's call", where=None) -> str:

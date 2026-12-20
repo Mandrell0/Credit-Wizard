@@ -626,7 +626,7 @@ with checklist_slot:
 
 review_open = rv.open_items(ss.review["items"], ss.review["decisions"]) if ss.get("review") else []
 TAB_NAMES = ["Home", "EBITDA and Covenants", "Cash Flow, Debt Capacity and Liquidity", "Loss, Recovery and Value",
-             "Defaults", "Credit Story", "Slides and Downloads"]
+             "Defaults", "Credit Story", "Slides and Downloads", "Pitch Report"]
 
 START_PURPOSE = """**Function's Purpose:**
 
@@ -684,6 +684,10 @@ pitch.
 
 *Slides and downloads*
 - The results as an Excel file or a web page to share, and slides in CREDIT's format with commentary.
+
+*Pitch report*
+- The whole pitch on two pages (PDF) in CREDIT's standard format: thesis, terms, covenants, FCCR against the
+  1.50x buy floor, risks, maturities, recovery, peers, management, outlook and the scorecard.
 
 Each result has a "how" box with the inputs, the math and the source."""
 
