@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Optional
 
 from . import documents as D
+from . import peer_kpis as K
 from . import model_build as mb
 from . import segments as S
 from .default_research import to_pages
@@ -41,22 +42,27 @@ LISTS = Path(__file__).resolve().parent.parent / "data" / "peer_lists.json"
 
 # ------------------------------------------------------------------------------------------------ the metrics
 # (key, label, kind, better): kind says how it is shown; better says which way ranks first ("" = not ranked)
-MONEY, PCT, TIMES, LEV = "money", "pct", "times", "lev"
+MONEY, PCT, TIMES, LEV, DAYS = "money", "pct", "times", "lev", "days"
 CREDIT = [
     ("revenue", "Revenue ($mm)", MONEY, ""),
     ("revenue_growth", "Revenue growth, last fiscal year", PCT, "high"),
-    ("ebitda", "EBITDA ($mm)", MONEY, ""),
+    ("revenue_cagr3", "Revenue growth a year, last 3 years", PCT, "high"),
     ("adj_ebitda", "Adj. EBITDA ($mm)", MONEY, ""),
     ("adj_margin", "Adj. EBITDA margin", PCT, "high"),
     ("fcf", "Free cash flow ($mm)", MONEY, ""),
     ("fcf_margin", "Free cash flow % of revenue", PCT, "high"),
-    ("debt", "Total debt, excl. leases ($mm)", MONEY, ""),
-    ("cash", "Cash ($mm)", MONEY, ""),
-    ("gross_lev", "Debt / Adj. EBITDA", LEV, "low"),
+    ("payout_pct_fcf", "Dividends + buybacks % of FCF", PCT, "low"),
+    ("net_debt", "Net debt, excl. leases ($mm)", MONEY, ""),
     ("net_lev", "Net debt / Adj. EBITDA", LEV, "low"),
     ("coverage", "Adj. EBITDA / interest", TIMES, "high"),
     ("fccr", "FCCR: (Adj. EBITDA - capex) / interest", TIMES, "high"),
+    ("interest_rate", "Interest rate paid (interest / debt)", PCT, "low"),
+    ("roc", "Return on capital: EBIT / (debt + equity)", PCT, "high"),
+    ("capex_dna", "Capex / D&A", TIMES, ""),
+    ("dso", "Days to collect receivables", DAYS, "low"),
 ]
+# still worked out for every company (hover detail, other screens), but no longer lines of their own
+DETAIL_ONLY = ("ebitda", "debt", "cash", "gross_lev")
 
 # ratios the financial statements give for each industry (default_history.SIC_GROUPS names)
 STATEMENT_KPIS = {
@@ -204,7 +210,8 @@ DEFAULT_OPERATING = [
 ]
 
 
-# what the app says under the table
+# What the app used to say under the table. Its content now lives in the line hovers (HOVER below); kept only so
+# the app runs until it switches to table_rows().
 NOTES = [
     "Credit numbers for the last 12 months, worked out the same way for every company from its own 10-K and 10-Q "
     "numbers on SEC EDGAR, so they can differ from each company's own adjusted figures.",
@@ -215,6 +222,84 @@ NOTES = [
     "Total debt excludes operating and finance leases. Bond yields, spreads and ratings are not on SEC EDGAR: take "
     "them from Bloomberg.",
 ]
+
+
+# ------------------------------------------------------------------------------------------------ line hovers
+# the line each sub-line sits under (the app indents it); a line not listed stands on its own
+PARENT = {
+    "revenue_growth": "revenue", "revenue_cagr3": "revenue",
+    "adj_margin": "adj_ebitda",
+    "fcf_margin": "fcf", "payout_pct_fcf": "fcf",
+    "net_lev": "net_debt",
+    "operating_ratio": "revenue", "capex_pct": "revenue", "dna_pct": "revenue", "gross_margin": "revenue",
+    "sga_pct": "revenue", "rnd_pct": "revenue", "sbc_pct": "revenue",
+    "capex_pct_ebitda": "adj_ebitda",
+    **{k: "revenue" for k in K.COST_LINES},
+}
+
+_SAME_WAY = ("Last 12 months, worked out the same way for every company from its own 10-K and 10-Q numbers on SEC "
+             "EDGAR, so it can differ from the company's own adjusted figures.")
+# what each line is, how it is worked out and which way is better for a bondholder
+HOVER = {
+    "period": (_SAME_WAY + " A company with no 10-Q since its 10-K shows its fiscal year. Bond yields, spreads and "
+               "ratings are not on SEC EDGAR: take them from Bloomberg."),
+    "revenue": "Sales for the period ($ millions). " + _SAME_WAY + " Size is shown, not ranked: a bigger company "
+               "usually has more ways through a downturn.",
+    "revenue_growth": ("Revenue in the latest fiscal year ÷ the year before, less 1. Higher is better for a "
+                       "bondholder: growth carries fixed costs and debt more easily."),
+    "revenue_cagr3": ("Revenue growth a year over the last 3 fiscal years: (latest year ÷ 3 years earlier) ^ (1/3), "
+                      "less 1. Smoother than one year. Higher is better for a bondholder."),
+    "adj_ebitda": ("EBIT + D&A + one-off charges + stock pay, as in the model the app builds; it can differ from the "
+                   "company's own adjusted EBITDA. The cash earnings that pay interest and debt: more is better for a "
+                   "bondholder. Hover a number to see its parts."),
+    "adj_margin": ("Adj. EBITDA ÷ revenue. Higher is better for a bondholder: more room before a fall in sales "
+                   "reaches the interest payments."),
+    "fcf": ("Cash from operations less capex (the cash paid for property and equipment). A company that finances "
+            "its equipment with notes or leases shows lower capex and higher free cash flow, and repays that debt "
+            "instead. The cash left to repay debt: more is better for a bondholder."),
+    "fcf_margin": "Free cash flow ÷ revenue. Higher is better for a bondholder: more cash to repay debt.",
+    "payout_pct_fcf": ("(Dividends + share buybacks) ÷ free cash flow. Lower is better for a bondholder: cash paid "
+                       "to shareholders is not there to repay debt. Over 100% means payouts are funded with "
+                       "borrowing or cash. n/m when free cash flow is negative."),
+    "net_debt": ("Total debt (excluding operating and finance leases) less cash and short-term investments, at the "
+                 "end of the period. Hover a number to see debt and cash. Shown, not ranked."),
+    "net_lev": ("Net debt ÷ Adj. EBITDA: the years of earnings it would take to repay the debt, less cash. Lower is "
+                "better for a bondholder; net cash is best. Hover a number for debt ÷ Adj. EBITDA before cash."),
+    "coverage": ("Adj. EBITDA ÷ interest expense: how many times earnings cover the interest. Higher is better for a "
+                 "bondholder."),
+    "fccr": ("The team's fixed charge coverage: (Adj. EBITDA - capex) ÷ interest expense. Interest covered by the "
+             "earnings left after keeping the assets up. Higher is better for a bondholder."),
+    "interest_rate": ("Interest expense for the period ÷ debt at its end: the average rate the company pays. Lower "
+                      "is better for a bondholder (cheaper debt), but a much lower rate than peers can mean "
+                      "floating-rate debt or a refinancing at higher rates ahead."),
+    "roc": ("Return on capital: EBIT ÷ (debt + shareholders' equity). How much the business earns on the money put "
+            "into it. Higher is better for a bondholder: a business that earns well above its cost of debt keeps "
+            "lenders' money safe."),
+    "capex_dna": ("Capex ÷ D&A. Above 1x the company is investing beyond the wear on its assets (growing); below 1x "
+                  "it may be running its assets down, which lifts free cash flow today but not for long. Not "
+                  "ranked: read it with growth."),
+    "dso": ("Days to collect: receivables at the end of the period ÷ revenue × 365. Fewer days is better for a "
+            "bondholder: cash comes in sooner, and rising days can mean weaker customers."),
+    "operating_ratio": ("Operating costs ÷ revenue (1 - operating margin), GAAP, whole company. Lower is better for a "
+                        "bondholder: more of each dollar of sales is left as profit."),
+    "capex_pct": ("Capex ÷ revenue. How capital-hungry the business is. Not ranked: high capex can mean growth or a "
+                  "heavy asset base that must be kept up."),
+    "dna_pct": ("D&A ÷ revenue. How much of the business sits in assets that wear out. Not ranked; read it with "
+                "capex ÷ D&A."),
+    "gross_margin": ("(Revenue - cost of sales) ÷ revenue. Higher is better for a bondholder: pricing power and room "
+                     "to absorb cost increases."),
+    "sga_pct": ("Selling, general and administrative costs (every other operating cost) ÷ revenue. Lower is better "
+                "for a bondholder: a leaner cost base."),
+    "inventory_turns": ("Cost of sales ÷ inventory: how many times a year inventory sells (365 ÷ turns = days of "
+                        "inventory). Higher is better for a bondholder: less cash tied up, less risk of markdowns."),
+    "rnd_pct": ("R&D ÷ revenue. Not ranked: needed to stay competitive, but it is cash not available for debt."),
+    "sbc_pct": ("Stock pay ÷ revenue. Lower is better for a bondholder: stock pay is added back in Adj. EBITDA but "
+                "is a real cost to the business."),
+    "capex_pct_ebitda": ("Capex ÷ Adj. EBITDA: the share of earnings reinvested. Lower is better for a bondholder: "
+                         "more of the earnings are left to service debt."),
+    **{k: hover for k, (label, tags, words, hover) in K.COST_LINES.items()},
+}
+
 
 
 TRANSPORT_SIC = [(4011, 4019, "Railroads"), (4100, 4199, "Ground transport services"),
@@ -251,6 +336,18 @@ def operating_kpis(industry: Optional[str]) -> list:
     return OPERATING_KPIS.get(industry or "", DEFAULT_OPERATING)
 
 
+
+def _labels() -> dict:
+    out = {"period": "Period"}
+    for key, label, *_ in CREDIT + [(k, *v) for k, v in STATEMENT_KPIS.items()]:
+        out[key] = label
+    out.update({k: v[0] for k, v in K.COST_LINES.items()})
+    return out
+
+
+# key -> (label, parent key or None, hover): every line the table can show
+METRIC_INFO = {k: (label, PARENT.get(k), HOVER.get(k, "")) for k, label in _labels().items()}
+
 # ------------------------------------------------------------------------------------------------ the numbers
 
 @dataclass
@@ -260,7 +357,8 @@ class Figures:
     period: str                       # "LTM to 2026-09-30" or "FY 2025"
     ltm: bool
     values: dict                      # metric key -> number (money in $ millions, percent as a fraction) or None
-    notes: list = field(default_factory=list)
+    notes: list = field(default_factory=list)          # real warnings only (shown under the table)
+    details: dict = field(default_factory=dict)        # metric key -> what the number is made of (cell hover)
 
 
 def _h(b: mb.Build, key: str, c: str) -> Optional[float]:
@@ -318,6 +416,36 @@ def figures(b: mb.Build) -> Figures:
         "sbc_pct": _div(g("sbc"), rev),
         "capex_pct_ebitda": _div(capex, adj) if adj and adj > 0 else None,
     }
+    # the extra credit KPIs, from the same numbers
+    equity = g("equity")
+    capital = debt + equity if equity is not None else None
+    payouts = abs(g("dividends") or 0.0) + abs(g("buybacks") or 0.0)
+    old = _h(b, "revenue", cols[-4]) if len(cols) >= 4 else None
+    receivables = g("receivables") or None                 # 0 means the balance sheet did not tag it
+    v.update({
+        "net_debt": debt - (cash or 0.0),
+        "revenue_cagr3": (last / old) ** (1 / 3) - 1.0 if last and old and last > 0 and old > 0 else None,
+        "payout_pct_fcf": _div(payouts, fcf) if fcf and fcf > 0 else None,
+        "interest_rate": _div(interest, debt) if debt > 0 else None,
+        "roc": _div(ebit, capital) if capital and capital > 0 else None,
+        "capex_dna": _div(capex, dna) if dna and dna > 0 else None,
+        "dso": _div(receivables, rev) * 365 if _div(receivables, rev) is not None else None,
+    })
+    d = {
+        "net_debt": f"Debt (excl. leases) {_mm(debt)} less cash {_mm(cash)}",
+        "adj_ebitda": (f"EBITDA (EBIT + D&A) {_mm(ebitda)} + one-off charges {_mm(g('addbacks'))} + stock pay "
+                       f"{_mm(g('sbc'))}" if ebitda is not None else ""),
+        "fcf": f"Cash from operations {_mm(cfo)} less capex {_mm(capex)}" if fcf is not None else "",
+        "payout_pct_fcf": (f"Dividends {_mm(abs(g('dividends') or 0.0))} + buybacks "
+                           f"{_mm(abs(g('buybacks') or 0.0))}" + ("" if fcf and fcf > 0 else
+                                                                  "; free cash flow is negative")),
+        "net_lev": f"Debt / Adj. EBITDA (before cash): {show(v['gross_lev'], LEV)}",
+        "interest_rate": f"Interest {_mm(interest)} on debt of {_mm(debt)}",
+        "roc": f"EBIT {_mm(ebit)} on debt {_mm(debt)} + equity {_mm(equity)}",
+        "capex_dna": f"Capex {_mm(capex)} against D&A {_mm(dna)}",
+        "revenue_cagr3": (f"Revenue {_mm(old)} in {b.years[-4][:4]} to {_mm(last)} in {b.years[-1][:4]}"
+                          if len(cols) >= 4 else "Fewer than 4 years of 10-K numbers"),
+    }
     if interest is None:
         notes.append("No interest expense in the period, so coverage and FCCR are not meaningful.")
     fy_debt = sum(_h(b, k, fy) or 0.0 for k in ("st_debt", "revolver", "lt_debt"))
@@ -334,7 +462,11 @@ def figures(b: mb.Build) -> Figures:
     if adj is not None and adj <= 0:
         notes.append("Adj. EBITDA is negative, so leverage is not meaningful.")
     period = f"LTM to {b.ltm_end}" if ltm else f"FY {b.years[-1][:4]}"
-    return Figures(b.company, b.ticker, period, ltm, v, notes)
+    return Figures(b.company, b.ticker, period, ltm, v, notes, {k: t for k, t in d.items() if t})
+
+
+def _mm(x: Optional[float]) -> str:
+    return "n/a" if x is None else (f"-${abs(x):,.0f}mm" if x < 0 else f"${x:,.0f}mm")
 
 
 def show(x: Optional[float], kind: str) -> str:
@@ -344,6 +476,8 @@ def show(x: Optional[float], kind: str) -> str:
         return f"({abs(x):,.0f})" if x < 0 else f"{x:,.0f}"
     if kind == PCT:
         return f"{x * 100:.1f}%"
+    if kind == DAYS:
+        return f"{x:,.0f} days"
     if kind == LEV and x < 0:
         return "Net cash"
     if x > 100:
@@ -372,14 +506,40 @@ def _ordinal(n: int) -> str:
     return f"{n}{'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
 
 
+def metrics(industry: Optional[str]) -> list:
+    """[(key, label, kind, better)]: every line of the table, in order: the credit numbers, the industry's
+    statement ratios and its cost lines (each % of revenue)."""
+    return CREDIT + statement_kpis(industry) + K.cost_lines(industry)
+
+
 def table(rows: list, industry: Optional[str]) -> tuple:
     """(column heads, [(label, [cell per company], rank of the first company)]): the credit numbers and the
     industry's statement ratios, the company first."""
     heads = [f"{r.company} ({r.ticker})" if r.ticker else r.company for r in rows]
     out = [("Period", [r.period for r in rows], "")]
-    for key, label, kind, better in CREDIT + statement_kpis(industry):
+    for key, label, kind, better in metrics(industry):
         out.append((label, [show(r.values.get(key), kind) for r in rows], rank(key, better, rows)))
     return heads, out
+
+
+def table_rows(rows: list, industry: Optional[str]) -> list:
+    """The table with what the app needs to draw it: one dict a line, in order, with
+      key, label, parent (the key of the line it sits under, or None: indent the line when it has one),
+      hover (what it is, the ratio and which way is better for a bondholder),
+      cells (one per company, the company first), details (one per company: what that number is made of, for
+      the cell's hover; "" if nothing to add) and rank (where the first company stands, "" if not ranked)."""
+    out = [{"key": "period", "label": "Period", "parent": None, "hover": HOVER["period"],
+            "cells": [r.period for r in rows], "details": [""] * len(rows), "rank": ""}]
+    for key, label, kind, better in metrics(industry):
+        out.append({"key": key, "label": label, "parent": PARENT.get(key), "hover": HOVER.get(key, ""),
+                    "cells": [show(r.values.get(key), kind) for r in rows],
+                    "details": [r.details.get(key, "") for r in rows], "rank": rank(key, better, rows)})
+    return out
+
+
+def warnings(f: Figures) -> list:
+    """The real warnings for one company (the short list kept under the table)."""
+    return list(f.notes)
 
 
 def closest(own: mb.Build, builds: list, n: int = PEERS) -> list:

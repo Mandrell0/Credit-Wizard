@@ -1,8 +1,8 @@
 """Milestone 19 part D: a bond's yield, yield to worst, duration and spread from its price alone, so the Bloomberg
 boxes can be filled from a price (typed in, from a price file, or from FINRA TRACE when a key is set).
 
-Standard US corporate bond conventions: semi-annual coupons, 30/360 day count, settlement two business days after
-trade (here simply the trade date + 2 days). Call prices come from the indenture's call schedule as read by the app
+Standard US corporate bond conventions: semi-annual coupons, 30/360 day count, settlement one business day after
+the trade (T+1; weekends skipped, holidays not). Call prices come from the indenture's call schedule as read by the app
 (text such as "2027: 103.563%"). Nothing here is written for one bond."""
 from __future__ import annotations
 
@@ -17,7 +17,8 @@ FREQ = 2
 
 
 def _d360(a: dt.date, b: dt.date) -> int:
-    """30/360 days from a to b."""
+    """30/360 days from a to b (the US "bond basis": a 31st counts as the 30th; a 31st end date counts as the 30th
+    only when the start is the 30th or 31st; February is not adjusted)."""
     d1, d2 = min(a.day, 30), b.day
     if d1 == 30 and d2 == 31:
         d2 = 30
@@ -25,6 +26,7 @@ def _d360(a: dt.date, b: dt.date) -> int:
 
 
 def _add_months(d: dt.date, n: int) -> dt.date:
+    """The same day n months later (or earlier); a day the month lacks becomes the month's last day."""
     m = d.month - 1 + n
     y, m = d.year + m // 12, m % 12 + 1
     for day in (d.day, 30, 29, 28):
@@ -35,8 +37,18 @@ def _add_months(d: dt.date, n: int) -> dt.date:
     raise ValueError(d)
 
 
+def settlement(trade: dt.date) -> dt.date:
+    """US corporate bonds settle one business day after the trade (T+1 since May 2024). Weekends are skipped;
+    market holidays are not, a difference of a day's accrued interest at most."""
+    d = trade + dt.timedelta(days=1)
+    while d.weekday() >= 5:
+        d += dt.timedelta(days=1)
+    return d
+
+
 def coupon_dates(maturity: dt.date, settle: dt.date) -> tuple:
-    """(previous coupon date, [coupon dates after settle up to maturity])."""
+    """(previous coupon date on or before settle, [coupon dates after settle up to maturity]). Coupons fall every
+    12/FREQ months counting back from maturity."""
     k, nxt = 0, []
     while True:
         d = _add_months(maturity, -12 // FREQ * k)
@@ -47,40 +59,54 @@ def coupon_dates(maturity: dt.date, settle: dt.date) -> tuple:
 
 
 def accrued(coupon_pct: float, maturity: dt.date, settle: dt.date) -> float:
+    """Accrued interest per 100 of face: the coupon earned since the last coupon date, on 30/360."""
     prev, _ = coupon_dates(maturity, settle)
     return coupon_pct / FREQ * _d360(prev, settle) / (360 / FREQ)
 
 
+def _flows(coupon_pct: float, maturity: dt.date, settle: dt.date, redeem: float, end: dt.date) -> list:
+    """[(periods from settle, cash)] for a bond held to `end` and redeemed there at `redeem`. Full coupons on coupon
+    dates; if `end` falls between coupon dates (a call on an odd day), the part coupon earned up to it."""
+    prev, dates = coupon_dates(maturity, settle)
+    period = 360 / FREQ
+    c = coupon_pct / FREQ
+    w = _d360(settle, dates[0]) / period if dates else 0.0      # part of a period to the first coupon
+    out, last, t = [], prev, w - 1
+    for d in dates:
+        if d > end:
+            break
+        t += 1
+        out.append([t, c])
+        last = d
+    if last != end:                                              # redeemed between coupon dates
+        t = (t if out else w - 1) + _d360(last, end) / period
+        out.append([t, c * _d360(last, end) / period])
+    out[-1][1] += redeem
+    return out
+
+
 def _price_at(y: float, coupon_pct: float, maturity: dt.date, settle: dt.date, redeem: float = 100.0,
               end: Optional[dt.date] = None) -> float:
-    """Dirty price for yield y (decimal), redeemed at `redeem` on `end` (default maturity)."""
+    """Dirty price (clean + accrued) for yield y (decimal, compounded twice a year), redeemed at `redeem` on `end`
+    (default maturity). This is the street formula Excel's PRICE function uses (basis 0)."""
     end = end or maturity
-    prev, flows = coupon_dates(maturity, settle)
-    flows = [d for d in flows if d <= end] or [end]
-    if flows[-1] != end:
-        flows.append(end)
-    first = flows[0]
-    w = _d360(settle, first) / (360 / FREQ)          # fraction of a period to the first flow
-    c = coupon_pct / FREQ
-    pv = 0.0
-    for i, d in enumerate(flows):
-        t = w + i
-        cash = (c if d in coupon_dates(maturity, settle)[1] else c * _d360(flows[i - 1] if i else prev, d) /
-                (360 / FREQ))
-        if d == end:
-            cash += redeem
-        pv += cash / (1 + y / FREQ) ** t
-    return pv
+    return sum(cash / (1 + y / FREQ) ** t for t, cash in _flows(coupon_pct, maturity, settle, redeem, end))
+
+
+def clean_price(y: float, coupon_pct: float, maturity: dt.date, settle: dt.date, redeem: float = 100.0,
+                end: Optional[dt.date] = None) -> float:
+    """Clean price (what is quoted) for yield y (decimal)."""
+    return _price_at(y, coupon_pct, maturity, settle, redeem, end) - accrued(coupon_pct, maturity, settle)
 
 
 def yield_from_price(clean: float, coupon_pct: float, maturity: dt.date, settle: dt.date, redeem: float = 100.0,
                      end: Optional[dt.date] = None) -> Optional[float]:
-    """Yield (decimal) that gives this clean price, by bisection. None if the date has passed."""
+    """Yield (decimal) that gives this clean price, by halving the search range. None if the date has passed."""
     end = end or maturity
     if end <= settle:
         return None
     target = clean + accrued(coupon_pct, maturity, settle)
-    lo, hi = -0.5, 2.0
+    lo, hi = -0.5, 3.0
     for _ in range(200):
         mid = (lo + hi) / 2
         if _price_at(mid, coupon_pct, maturity, settle, redeem, end) > target:
@@ -92,6 +118,7 @@ def yield_from_price(clean: float, coupon_pct: float, maturity: dt.date, settle:
 
 def mod_duration(y: float, coupon_pct: float, maturity: dt.date, settle: dt.date, redeem: float = 100.0,
                  end: Optional[dt.date] = None) -> float:
+    """Modified duration: the % price change for a 1-point (100bp) change in yield, from a tiny move each way."""
     h = 0.0001
     p0 = _price_at(y, coupon_pct, maturity, settle, redeem, end)
     up, dn = (_price_at(y + h, coupon_pct, maturity, settle, redeem, end),
@@ -110,10 +137,7 @@ def parse_calls(text: str, maturity: dt.date) -> list:
         year = int(y)
         if year >= maturity.year:
             continue
-        try:
-            d = dt.date(year, maturity.month, min(maturity.day, 28 if maturity.month == 2 else maturity.day))
-        except ValueError:
-            continue
+        d = _add_months(maturity, -12 * (maturity.year - year))     # a 29 Feb maturity calls on 28 Feb
         out.setdefault(d, float(p))
     return sorted(out.items())
 
@@ -136,20 +160,20 @@ class Yields:
 def yields(clean: float, coupon_pct: float, maturity: dt.date, calls: list = (), trade: Optional[dt.date] = None,
            treasuries: Optional[dict] = None) -> Yields:
     """Yield to maturity and to each call, the worst of them, its duration, and the spread to Treasuries
-    (treasuries: {years: yield %}, e.g. from FRED's DGS series)."""
-    settle = (trade or dt.date.today()) + dt.timedelta(days=2)
-    rows = [("maturity", maturity, 100.0)] + [(f"call {d.isoformat()} at {p:.2f}", d, p) for d, p in calls
-                                               if d > settle]
-    by = []
-    for label, d, p in rows:
-        y = yield_from_price(clean, coupon_pct, maturity, settle, p, d)
-        if y is not None:
-            by.append((label if label != "maturity" else f"maturity {d.isoformat()}", d, y))
+    (treasuries: {years: yield %}, e.g. from FRED's DGS series). Calls already past or on/after maturity are
+    ignored. Raises ValueError if the bond has matured by settlement."""
+    settle = settlement(trade or dt.date.today())
+    if maturity <= settle:
+        raise ValueError(f"the bond matured on {maturity.isoformat()}, before settlement on {settle.isoformat()}")
+    live = [(d, p) for d, p in calls if settle < d < maturity]
+    rows = [(f"maturity {maturity.isoformat()}", maturity, 100.0)] + [(f"call {d.isoformat()} at {p:.2f}", d, p)
+                                                                       for d, p in live]
+    by = [(label, d, yield_from_price(clean, coupon_pct, maturity, settle, p, d), p) for label, d, p in rows]
     ytm = by[0][2]
     worst = min(by, key=lambda r: r[2])
-    dur = mod_duration(worst[2], coupon_pct, maturity, settle,
-                       100.0 if worst[1] == maturity else dict(calls)[worst[1]], worst[1])
-    out = Yields(clean, settle, accrued(coupon_pct, maturity, settle), ytm, worst[2], worst[0], worst[1], dur, by)
+    dur = mod_duration(worst[2], coupon_pct, maturity, settle, worst[3], worst[1])
+    out = Yields(clean, settle, accrued(coupon_pct, maturity, settle), ytm, worst[2], worst[0], worst[1], dur,
+                 [r[:3] for r in by])
     if treasuries:
         life = (worst[1] - settle).days / 365.25
         t = interpolate(treasuries, life)
@@ -160,7 +184,9 @@ def yields(clean: float, coupon_pct: float, maturity: dt.date, calls: list = (),
 
 
 def interpolate(curve: dict, years: float) -> Optional[float]:
-    pts = sorted((float(k), v) for k, v in curve.items() if v is not None)
+    """The Treasury yield (%) for a life in years, read along a straight line between the two nearest points of
+    the curve (flat beyond its ends). Keys may be numbers or text like "5"."""
+    pts = sorted((float(k), float(v)) for k, v in curve.items() if v is not None)
     if not pts:
         return None
     if years <= pts[0][0]:
@@ -171,84 +197,181 @@ def interpolate(curve: dict, years: float) -> Optional[float]:
     return pts[-1][1]
 
 
+def fill_from_price(clean: float, coupon_pct: float, maturity: dt.date, call_text: str = "",
+                    trade_date: Optional[dt.date] = None, treasuries: Optional[dict] = None) -> dict:
+    """The pricing boxes worked out from the clean price alone, keyed like the app's inputs:
+    px_clean, px_accrued, px_duration, our_ytw (percent), px_oas (bp; a spread to the Treasury curve, not a true
+    option-adjusted spread), plus `explain` (plain-English lines) and `problem` (None, or why nothing was filled).
+    treasuries: {years: yield} in percent (4.10) or decimal (0.041), as engine.rates stores it."""
+    out = {"px_clean": None, "px_accrued": None, "px_duration": None, "our_ytw": None, "px_oas": None,
+           "explain": [], "problem": None}
+    try:
+        clean = float(clean)
+        coupon_pct = float(coupon_pct)
+    except (TypeError, ValueError):
+        out["problem"] = "type a clean price and the coupon first"
+        return out
+    if not 0 < clean < 1000 or coupon_pct < 0 or maturity is None:
+        out["problem"] = "the price, coupon or maturity is missing or not sensible"
+        return out
+    curve = None
+    if treasuries:
+        vals = [v for v in treasuries.values() if v is not None]
+        scale = 100 if vals and max(vals) < 1 else 1
+        curve = {k: v * scale for k, v in treasuries.items() if v is not None}
+    calls = parse_calls(call_text, maturity)
+    try:
+        y = yields(clean, coupon_pct, maturity, calls, trade_date, curve)
+    except ValueError as e:
+        out["problem"] = str(e)
+        return out
+    trade = trade_date or dt.date.today()
+    out.update(px_clean=round(clean, 3), px_accrued=round(y.accrued, 3), px_duration=round(y.duration, 2),
+               our_ytw=round(y.ytw * 100, 3),
+               px_oas=round(y.spread_bp) if y.spread_bp is not None else None)
+    prev, _ = coupon_dates(maturity, y.settle)
+    lines = [
+        f"Price {clean:.3f} (clean) traded {trade.isoformat()}, settling {y.settle.isoformat()} (one business day "
+        "later, the US rule for corporate bonds).",
+        f"Accrued interest {y.accrued:.3f}: the {coupon_pct:g}% coupon earned since the last coupon on "
+        f"{prev.isoformat()}, counted on 30/360 days.",
+        f"Yield to maturity {y.ytm * 100:.3f}% (redeemed at 100 on {maturity.isoformat()}).",
+    ]
+    for label, d, yy in y.by_date[1:]:
+        lines.append(f"Yield to {label}: {yy * 100:.3f}%.")
+    if not calls and call_text:
+        lines.append("No call dates could be read from the call schedule text, so only maturity was used.")
+    elif not call_text:
+        lines.append("No call schedule given, so only maturity was used.")
+    lines.append(f"Yield to worst {y.ytw * 100:.3f}%: the lowest of these, to {y.worst}.")
+    lines.append(f"Modified duration {y.duration:.2f} to that date: the price moves about {y.duration:.2f}% for a "
+                 "1-point change in yield.")
+    if y.spread_bp is not None:
+        lines.append(f"Spread {y.spread_bp:.0f} bp: yield to worst minus the {y.treasury} (read off the Treasury "
+                     "curve for the same life). An approximation of OAS, not a true option-adjusted spread.")
+    else:
+        lines.append("No Treasury curve given, so the spread was left blank.")
+    lines.append("Estimates from the price alone; Bloomberg figures you type in take priority.")
+    out["explain"] = lines
+    return out
+
+
 # ------------------------------------------------------------------ price files
 
 @dataclass
 class PricePoint:
-    day: str
-    price: float
+    day: str                      # trade date, YYYY-MM-DD
+    price: float                  # clean price per 100 of face
     cusip: str = ""
-    size: Optional[float] = None
+    size: Optional[float] = None  # trade size (face), when the file has one
     source: str = ""
 
 
 class PriceFileProblem(ValueError):
-    pass
+    """A price file or feed that cannot be read; the message is plain English for the screen."""
 
 
-def _col(heads: list, *words) -> Optional[int]:
-    for i, h in enumerate(heads):
-        hl = h.lower().strip()
-        if any(w in hl for w in words):
-            return i
+# Column names in priority order: the first word that matches any column wins, so "PX_LAST" beats "PX_BID" and
+# "Trade Date" beats "Maturity Date".
+DATE_WORDS = ("trd_exctn_dt", "executiondate", "execution date", "trade date", "trade dt", "trade_date", "tradedate",
+              "date", "day")
+PRICE_WORDS = ("rptd_pr", "px_last", "last price", "close", "price", "px_mid", "mid", "px", "last")
+CUSIP_WORDS = ("cusip",)
+SIZE_WORDS = ("entrd_vol_qt", "entrd_vol", "size", "volume", "quantity", "qty", "amount")
+NOT_DATE = ("maturity", "settle", "issue", "call")
+NOT_PRICE = ("yield", "yld", "spread", "date", "time", "change", "chg")
+
+
+def _col(heads: list, words: tuple, avoid: tuple = ()) -> Optional[int]:
+    low = [h.lower().strip() for h in heads]
+    for w in words:
+        for i, h in enumerate(low):
+            if w in h and not any(a in h for a in avoid if a not in w):
+                return i
     return None
 
 
+def _header(rows: list) -> tuple:
+    """(header row index, date column, price column): Bloomberg exports often put a few title rows on top."""
+    for k, r in enumerate(rows[:15]):
+        di, pi = _col(r, DATE_WORDS, NOT_DATE), _col(r, PRICE_WORDS, NOT_PRICE)
+        if di is not None and pi is not None and di != pi:
+            return k, di, pi
+    raise PriceFileProblem("it needs a date column and a price column (e.g. 'Date' and 'Price')")
+
+
+def _number(v: str) -> Optional[float]:
+    try:
+        return float((v or "").replace(",", "").replace("$", "").strip())
+    except ValueError:
+        return None
+
+
 def read_price_file(raw: bytes, name: str = "", cusip: str = "") -> list:
-    """[PricePoint] from a CSV with a date column and a price column (Bloomberg export, TRACE via WRDS, a broker
-    sheet). Optional CUSIP column (rows for other bonds are dropped when our CUSIP is known) and size column."""
+    """[PricePoint], oldest first, from a CSV with a date column and a price column (Bloomberg export, TRACE via
+    WRDS, a broker sheet). Optional CUSIP column (rows for other bonds are dropped when our CUSIP is known; the
+    first 8 characters are compared, so a 9-character CUSIP with its check digit matches) and size column.
+    Raises PriceFileProblem with a plain message when nothing can be read."""
+    if not raw:
+        raise PriceFileProblem("the file is empty")
     text = raw.decode("utf-8-sig", errors="replace")
-    rows = list(csv.reader(io.StringIO(text)))
-    rows = [r for r in rows if any(c.strip() for c in r)]
+    try:
+        rows = [r for r in csv.reader(io.StringIO(text)) if any(c.strip() for c in r)]
+    except csv.Error:
+        raise PriceFileProblem("it is not a CSV file (save it from Excel as 'CSV UTF-8')")
     if len(rows) < 2:
         raise PriceFileProblem("the file has no rows of prices")
-    heads = rows[0]
-    di = _col(heads, "date", "trd_exctn_dt", "trade dt", "day")
-    pi = _col(heads, "rptd_pr", "price", "px", "last")
-    ci = _col(heads, "cusip")
-    si = _col(heads, "entrd_vol", "size", "volume", "qty", "quantity")
-    if di is None or pi is None:
-        raise PriceFileProblem("it needs a date column and a price column (e.g. 'Date' and 'Price')")
-    out = []
-    for r in rows[1:]:
-        try:
-            price = float(r[pi].replace(",", "").replace("$", ""))
-        except (ValueError, IndexError):
-            continue
-        day = _day(r[di])
-        if day is None or not 20 <= price <= 200:
+    k, di, pi = _header(rows)
+    heads = rows[k]
+    ci = _col(heads, CUSIP_WORDS)
+    si = _col(heads, SIZE_WORDS)
+    want = (cusip or "").strip().upper()[:8]
+    out, other = [], 0
+    for r in rows[k + 1:]:
+        price = _number(r[pi]) if pi < len(r) else None
+        day = _day(r[di]) if di < len(r) else None
+        if price is None or day is None or not 1 <= price <= 300:
             continue
         cu = r[ci].strip().upper() if ci is not None and ci < len(r) else ""
-        if cusip and cu and cu[:8] != cusip.upper()[:8]:
+        if want and cu and cu[:8] != want:
+            other += 1
             continue
-        size = None
-        if si is not None and si < len(r):
-            try:
-                size = float(r[si].replace(",", ""))
-            except ValueError:
-                pass
+        size = _number(r[si]) if si is not None and si < len(r) else None
         out.append(PricePoint(day, price, cu, size, name))
     if not out:
-        raise PriceFileProblem("no rows with a readable date and a price between 20 and 200"
-                               + (f" for CUSIP {cusip}" if cusip else ""))
+        extra = f" for CUSIP {cusip}" + (f" ({other} rows were for other bonds)" if other else "") if want else ""
+        raise PriceFileProblem("no rows with a readable date and a price between 1 and 300" + extra)
     return sorted(out, key=lambda p: p.day)
 
 
+DAY_FORMATS = ("%Y-%m-%d", "%m/%d/%Y", "%m/%d/%y", "%Y%m%d", "%d-%b-%Y", "%d-%b-%y", "%Y/%m/%d", "%d %b %Y",
+               "%b %d %Y", "%B %d %Y", "%m-%d-%Y")
+
+
 def _day(v: str) -> Optional[str]:
-    v = (v or "").strip()
-    for f in ("%Y-%m-%d", "%m/%d/%Y", "%m/%d/%y", "%Y%m%d", "%d-%b-%Y", "%Y-%m-%d %H:%M:%S"):
+    """A date in any of the usual spreadsheet forms -> "YYYY-MM-DD"; a time after it is ignored. None if unreadable.
+    Day-first forms like 18/12/2026 are not read (ambiguous with US month-first)."""
+    v = (v or "").strip().replace(",", " ")
+    if not v:
+        return None
+    v = re.split(r"[T ](?=\d{1,2}:)", v)[0].strip()          # drop a time part ("2026-12-18 14:05", "...T14:05")
+    v = " ".join(v.split())
+    for f in DAY_FORMATS:
         try:
-            return dt.datetime.strptime(v[:19] if "%H" in f else v[:10] if "-" in f[:3] else v, f).date().isoformat()
+            return dt.datetime.strptime(v, f).date().isoformat()
         except ValueError:
             continue
     return None
 
 
 def latest(points: list, days: int = 5) -> tuple:
-    """(last trade, size-weighted price of the last `days` calendar days ending at the last trade or None)."""
-    last = points[-1]
+    """(last trade, size-weighted price of the last `days` calendar days ending at the last trade, or None when no
+    trade there has a size). Raises PriceFileProblem when there are no prices."""
+    if not points:
+        raise PriceFileProblem("there are no prices")
+    pts = sorted(points, key=lambda p: p.day)
+    last = pts[-1]
     cut = (dt.date.fromisoformat(last.day) - dt.timedelta(days=days)).isoformat()
-    recent = [p for p in points if p.day > cut]
-    w = [(p.price, p.size) for p in recent if p.size]
+    w = [(p.price, p.size) for p in pts if p.day > cut and p.size]
     vwap = sum(p * s for p, s in w) / sum(s for _, s in w) if w else None
     return last, vwap
