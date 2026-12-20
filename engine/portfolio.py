@@ -24,6 +24,7 @@ import json
 import re
 import statistics
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Callable, Optional
 
 from . import bond_math as bm
@@ -174,6 +175,16 @@ def read_sheet(raw: bytes, name: str = "holdings.csv") -> tuple:
                             "out.")
         out.append(p)
     return out, problems
+
+
+# The example portfolio: 20 real public 144A bonds rated B to BBB in five sectors, with made-up position sizes and
+# purchase prices (fixtures/portfolio_example/SOURCES.md says where each figure comes from)
+EXAMPLE_SHEET = Path(__file__).resolve().parent.parent / "fixtures" / "portfolio_example" / "example_holdings.csv"
+
+
+def example_sheet() -> bytes:
+    """The example holdings sheet, as the team would upload it."""
+    return EXAMPLE_SHEET.read_bytes()
 
 
 def template_csv() -> bytes:

@@ -29,6 +29,15 @@ PF_QUARTER_HELP = ("The earnings call transcript, the investor presentation and 
                    "goes to the AI, an uploaded 10-Q or 10-K stands in when it isn't pulled from SEC EDGAR, and the "
                    "presentation is read with them.")
 
+PF_EXAMPLE_HELP = ("To try the function. Four real public 144A bonds rated B to BBB in each of Industrials, Energy, "
+                   "Healthcare, Consumer and TMT, with their CUSIPs and S&P ratings as publicly shown in late 2026. "
+                   "Ignored when you upload your own sheet.")
+PF_EXAMPLE_NOTE = ("Example: real bonds, coupons, maturities, CUSIPs and ratings; made-up positions ($100,000 each, "
+                   "bought at 100.00 on 2026-10-01). Add prices below (a price file, or FINRA) for real returns. "
+                   "Ratings change: check them before relying on one.")
+
+NO_PRICE = "has no price now: valued at its purchase price."     # engine/portfolio.summary's flag ending
+
 KEY_NOTES = {
     "FRED_API_KEY": "free at fred.stlouisfed.org (My Account, API Keys): spreads by rating, benchmarks, industry "
                     "activity",
@@ -45,6 +54,9 @@ def pf_holdings() -> list:
                                "words (Issuer, Face amount, Cost...) work too.")
     st.download_button("Download the template", pf.template_csv(), file_name="credit_holdings_template.csv",
                        mime="text/csv", key="pf_template", width="stretch")
+    given = up is not None or bool(ss.get("pf_sheet_given"))
+    st.checkbox("Use the example high yield portfolio (20 public 144A bonds)", key="pf_example", disabled=given,
+                help=PF_EXAMPLE_HELP)
     if up is not None:
         data = up.getvalue()
         if ss.get("pf_sheet_seen") != (up.name, len(data)):
@@ -53,6 +65,15 @@ def pf_holdings() -> list:
     elif ss.get("pf_sheet_given"):                       # tests: (bytes, name)
         data, name = ss["pf_sheet_given"]
         ss["pf_positions"], ss["pf_problems"] = pf.read_sheet(data, name)
+    elif ss.get("pf_example"):
+        ss["pf_positions"], ss["pf_problems"] = pf.read_sheet(pf.example_sheet(), pf.EXAMPLE_SHEET.name)
+        ss["pf_sheet_seen"] = None
+        st.caption(PF_EXAMPLE_NOTE)
+        st.download_button("Download the example sheet", pf.example_sheet(),
+                           file_name="credit_example_holdings.csv", mime="text/csv", key="pf_example_dl",
+                           width="stretch")
+    elif ss.get("pf_sheet_seen") is None:                # the example was ticked off: clear its bonds
+        ss["pf_positions"], ss["pf_problems"] = [], []
     for p in ss.get("pf_problems") or []:
         st.caption(md(f"⚠ {p}"))
     return ss.get("pf_positions") or []
@@ -395,8 +416,13 @@ def pf_mix(s, div) -> None:
     if s.shock_up:
         st.caption(md(f"Rate risk: if yields rose 1% across the board, the portfolio would lose about "
                       f"{_money(-s.shock_up)} ({-s.shock_up / s.market_value:.1%}), from its duration."))
+    unpriced = [f for f in s.flags if f.endswith(NO_PRICE)]
     for f in s.flags:
-        st.warning(md(f))
+        if f not in unpriced or len(unpriced) <= 3:
+            st.warning(md(f))
+    if len(unpriced) > 3:                                # one line, not a warning per bond
+        st.warning(md(f"{len(unpriced)} bonds have no price now, so they are valued at their purchase price. Add a "
+                      "price file or get FINRA's trades in the left column (Bond Prices)."))
 
 
 def pf_what_if(positions: list, prices: dict) -> None:
@@ -570,18 +596,18 @@ def show_portfolio_function() -> None:
             pf_manage(positions, points)
         else:
             st.info("Upload the holdings sheet on the left to see the portfolio (download the template there for "
-                    "the columns).")
+                    "the columns), or tick the example high yield portfolio to try it.")
             with st.expander("Check each holding against its pitch (holdings files from \"Save as a holding\")"):
                 show_positions()
     with tabs[1]:
         if positions:
             pf_improve(positions, points)
         else:
-            st.info("Upload the holdings sheet on the left first.")
+            st.info("Upload the holdings sheet on the left first, or tick the example portfolio.")
     with tabs[2]:
         if positions:
             pf_schedule(positions)
         else:
-            st.info("Upload the holdings sheet on the left first.")
+            st.info("Upload the holdings sheet on the left first, or tick the example portfolio.")
     with tabs[3]:
         show_pitch_update(positions, pitch, quarter)
