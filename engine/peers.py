@@ -84,12 +84,13 @@ STATEMENT_KPIS = {
     "rnd_pct": ("R&D % of revenue", PCT, ""),
     "sbc_pct": ("Stock pay % of revenue", PCT, "low"),
     "capex_pct_ebitda": ("Capex % of Adj. EBITDA", PCT, "low"),
+    "inventory_days": ("Inventory days (inventory / cost of sales x 365)", DAYS, "low"),
 }
 TRANSPORT = ("Trucking and logistics", "Railroads", "Airlines", "Shipping", "Ground transport services",
              "Transportation", "Car rental and leasing")
 INDUSTRY_STATEMENT = {
     **{g: ["operating_ratio", "capex_pct", "dna_pct"] for g in TRANSPORT},
-    "Retail and restaurants": ["gross_margin", "sga_pct", "inventory_turns", "capex_pct"],
+    "Retail and restaurants": ["gross_margin", "sga_pct", "inventory_turns", "inventory_days", "capex_pct"],
     "Wholesale and distribution": ["gross_margin", "sga_pct", "inventory_turns"],
     "Consumer products": ["gross_margin", "sga_pct", "inventory_turns"],
     "Food, beverage and agriculture": ["gross_margin", "sga_pct", "inventory_turns"],
@@ -123,12 +124,13 @@ COST_LINES = {
     "fuel": ("Fuel % of revenue", ["FuelCosts", "AircraftFuelAndRelatedTaxes"], r"fuel"),
     "insurance": ("Insurance and claims % of revenue",
                   ["OperatingInsuranceAndClaimsCostsProduction", "InsuranceAndClaims"], r"insurance.*claim|claim"),
+    "purchased": ("Purchased transportation % of revenue", [], r"purchasedtransportation|purchasedtransport"),
     "rent": ("Rent and leases % of revenue",
              ["LeaseAndRentalExpense", "OperatingLeasesRentExpenseNet", "OperatingLeaseCost"],
              r"rent|leaseexpense|equipmentrent"),
 }
-INDUSTRY_COSTS = {**{g: ["labor", "fuel", "insurance", "rent"] for g in TRANSPORT},
-                  "Airlines": ["labor", "fuel", "rent"], "Shipping": ["fuel", "labor"]}
+INDUSTRY_COSTS = {**{g: ["labor", "fuel", "purchased", "insurance", "rent"] for g in TRANSPORT},
+                  "Airlines": ["fuel", "labor", "rent"], "Shipping": ["fuel", "labor"]}
 COST_KEEP = frozenset({t for _, tags, _ in COST_LINES.values() for t in tags} | {sf.OWN})
 COST_CACHE = CACHE.parent / "sec_costs"
 PARENT.update({f"cost_{k}": "revenue" for k in COST_LINES})
@@ -302,6 +304,11 @@ HOVER = {
                  "company doesn't tag this line.",
     "cost_insurance": "Insurance and claims ÷ revenue. Lower is better for a bondholder (fewer accidents and claims). "
                       "n/m when the company doesn't tag this line.",
+    "inventory_days": "Inventory ÷ cost of sales × 365: days of stock on hand. Lower is better for a bondholder: "
+                      "less cash tied up and less risk of write-downs.",
+    "cost_purchased": "Purchased transportation (paid to other carriers) ÷ revenue. Lower is better for a bondholder: "
+                      "more of the work is done with the company's own assets. n/m when the company doesn't tag this "
+                      "line.",
     "cost_rent": "Rent and lease costs ÷ revenue. Lower is better for a bondholder: leases are debt-like fixed costs. "
                  "n/m when the company doesn't tag this line.",
 }
@@ -448,6 +455,7 @@ def figures(b: mb.Build, costs: Optional[dict] = None) -> Figures:
         "gross_margin": _div(rev - cogs, rev) if rev and cogs else None,
         "sga_pct": _div(-(g("sga") or 0.0) or None, rev),
         "inventory_turns": _div(cogs, g("inventory") or None),
+        "inventory_days": _div(g("inventory") or None, cogs) * 365 if _div(g("inventory") or None, cogs) else None,
         "rnd_pct": _div(-(g("rnd") or 0.0) or None, rev),
         "sbc_pct": _div(g("sbc"), rev),
         "capex_pct_ebitda": _div(capex, adj) if adj and adj > 0 else None,
