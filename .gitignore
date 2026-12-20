@@ -22,6 +22,7 @@ wrds_samples/
 data/alpha_vantage_usage.json
 data/market_cache.json
 data/estimates_cache.json
+data/earnings_calendar.json
 data/sec_facts/
 data/sofr_history.json
 data/company_tickers.json

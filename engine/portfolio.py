@@ -8,10 +8,11 @@
     summary(valued)                    -> Summary                     the portfolio's totals, averages, mix and risks
     what_if(valued, sell, buy)         -> (Summary before, Summary after)   a trade tried on paper
 
-Dates: an estimated date is never shown as confirmed. A date is "confirmed" only when the team types the company's
-announced date into the sheet; "filed" when SEC already has the filing; otherwise it is estimated from when the
-company filed the same quarter a year earlier (52 weeks later, so the same weekday), with SEC's deadline as the
-latest it can legally be.
+Dates: an estimated date is never shown as confirmed. The surest source wins: "filed" when SEC already has the
+filing; "confirmed" when the team typed the company's announced date into the sheet; "announced" when the company
+announced it in an 8-K on SEC; "expected" from Alpha Vantage's earnings calendar; otherwise estimated from when the
+company reported the same quarter a year earlier (52 weeks later, so the same weekday), with SEC's deadline as the
+latest it can legally be. Quarters follow each company's own fiscal calendar (month ends, or 52/53-week years).
 Money in dollars of face value as the sheet gives it; yields and coupons in percent; prices per 100 of face.
 """
 from __future__ import annotations
@@ -206,6 +207,7 @@ class Company:
     cik: int
     category: str = ""                      # e.g. "Large accelerated filer" (SEC's submissions list)
     fiscal_year_end: str = ""               # "MMDD", e.g. "1231"
+    website: str = ""                       # the company's own site as SEC's record lists it (investor site first)
 
 
 def company_info(cik, cache=None, download: Optional[Callable[[str], bytes]] = None) -> Company:
@@ -213,7 +215,19 @@ def company_info(cik, cache=None, download: Optional[Callable[[str], bytes]] = N
     cache = cache or S.CACHE
     raw = json.loads(S._get(S.SUBMISSIONS.format(cik=int(cik)), cache / str(int(cik)) / "submissions.json", 1,
                             download))
-    return Company(int(cik), str(raw.get("category") or ""), str(raw.get("fiscalYearEnd") or ""))
+    return Company(int(cik), str(raw.get("category") or ""), str(raw.get("fiscalYearEnd") or ""),
+                   site_link(raw.get("investorWebsite") or raw.get("website") or ""))
+
+
+def site_link(v) -> str:
+    """The company's web address from SEC's record, as a safe https link ("" when it isn't a plain web address)."""
+    v = str(v or "").strip()
+    if not v or any(c in v for c in " <>\"'`"):
+        return ""
+    if not re.match(r"^https?://", v, re.I):
+        v = "https://" + v
+    m = re.match(r"^https?://([A-Za-z0-9.-]+\.[A-Za-z]{2,})(/[^\s]*)?$", v)
+    return f"https://{m.group(1)}{m.group(2) or ''}" if m else ""
 
 
 def month_end(d: dt.date, months: int) -> dt.date:
@@ -236,13 +250,20 @@ def deadline(period_end: dt.date, form: str, category: str) -> dt.date:
 @dataclass
 class Dated:
     day: Optional[dt.date]
-    status: str                     # "filed", "confirmed", "estimated", "unknown"
+    status: str                     # "filed", "confirmed", "announced", "expected", "estimated", "unknown"
     basis: str = ""                 # how the date was found, in words
+    link: str = ""                  # the filing that announced it (status "announced")
 
     def show(self) -> str:
         if self.day is None:
             return "Unknown"
-        return f"{self.day.isoformat()} ({self.status})"
+        return f"{self.day.isoformat()} ({STATUS_WORDS.get(self.status, self.status)})"
+
+
+# How each kind of date reads on screen, surest first
+STATUS_WORDS = {"filed": "filed", "confirmed": "confirmed", "announced": "confirmed: company announcement, SEC",
+                "expected": "Alpha Vantage's expected date", "estimated": "estimated", "unknown": "unknown"}
+SURE = ("filed", "confirmed", "announced")
 
 
 @dataclass
@@ -255,12 +276,15 @@ class Release:
     filing: Dated
     deadline: Optional[dt.date]
     notes: list = field(default_factory=list)
+    fiscal: str = ""                # "Fiscal Q1 2027": the company's own name for the quarter
+    period_basis: str = ""          # how the quarter's end date was worked out
 
     @property
     def quarter(self) -> str:
         if not self.period_end:
             return "?"
-        return f"{'Fiscal year' if self.form == '10-K' else 'Quarter'} ended {self.period_end.isoformat()}"
+        what = self.fiscal or ("Fiscal year" if self.form == "10-K" else "Quarter")
+        return f"{what}, ends {self.period_end.isoformat()}"
 
 
 def _periodic(fs: list) -> list:
@@ -288,27 +312,145 @@ def _release_for(fs: list, periodic: S.Filing) -> Optional[S.Filing]:
     return min(near, key=lambda f: abs((dt.date.fromisoformat(f.filed) - day).days))
 
 
+# ----------------------------------------------------------------------------------------------- fiscal calendars
+def is_month_end(d: dt.date) -> bool:
+    return d.day == calendar.monthrange(d.year, d.month)[1]
+
+
+def _last_weekday(year: int, month: int, weekday: int) -> dt.date:
+    d = dt.date(year, month, calendar.monthrange(year, month)[1])
+    return d - dt.timedelta(days=(d.weekday() - weekday) % 7)
+
+
+def _nearest_weekday(year: int, month: int, weekday: int) -> dt.date:
+    """The `weekday` closest to the last day of the month (52/53-week years ending 'on the Saturday nearest
+    December 31')."""
+    end = dt.date(year, month, calendar.monthrange(year, month)[1])
+    back = (end.weekday() - weekday) % 7
+    return end - dt.timedelta(days=back) if back <= 3 else end + dt.timedelta(days=7 - back)
+
+
+def _anchor_month(d: dt.date) -> tuple:
+    """(year, month) a 52/53-week year end belongs to: an end in the first week of a month belongs to the month
+    before (a year 'ending the Saturday nearest December 31' can end on January 2)."""
+    if d.day <= 7:
+        prev = d.replace(day=1) - dt.timedelta(days=1)
+        return prev.year, prev.month
+    return d.year, d.month
+
+
+def _year_end_rule(year_ends: list):
+    """For a company on a 52/53-week year: the rule its fiscal years end by, worked out from the year ends SEC has
+    ("last Saturday of September" or "Saturday nearest December 31"), as a function year -> end date. None when
+    neither rule fits every known year end, or there is none to learn from."""
+    if not year_ends:
+        return None
+    w = year_ends[0].weekday()
+    if any(d.weekday() != w for d in year_ends):
+        return None
+    _, month = _anchor_month(year_ends[0])
+    rules = []
+    for name, f in (("nearest", _nearest_weekday), ("last", _last_weekday)):
+        if all(f(_anchor_month(d)[0], month, w) == d for d in year_ends):
+            rules.append(lambda y, f=f: f(y, month, w))
+    return rules[0] if len(rules) == 1 else (rules[0] if rules and all(
+        r(year_ends[0].year + 1) == rules[0](year_ends[0].year + 1) for r in rules) else None)
+
+
+def next_period(fs: list, info: "Company") -> tuple:
+    """(end date of the next quarter to be reported, "10-Q" or "10-K", how the end was worked out, fiscal label).
+
+    Companies whose quarters end on the last day of a month (most, including fiscal years ending in September or
+    June) keep doing so: three month ends later. Companies on a 52/53-week year (quarters ending on a Saturday or
+    Friday, like Performance Food Group or US Foods) end 13 weeks later, or 14 when the year has a 53rd week; their
+    year end follows the rule their past year ends follow. Whether it is the 10-K comes from the same quarter a year
+    earlier, otherwise from the fiscal year end SEC lists."""
+    per = sorted(_periodic(fs), key=lambda f: f.period, reverse=True)
+    last_end = dt.date.fromisoformat(per[0].period)
+    ends = [dt.date.fromisoformat(f.period) for f in per[:6]]
+    year_ends = sorted({dt.date.fromisoformat(f.period) for f in per if f.form.startswith("10-K")}, reverse=True)
+    if all(is_month_end(d) for d in ends):
+        end = month_end(last_end, 3)
+        basis = "three month ends after the last quarter SEC has (the company's quarters end on month ends)"
+        yr_end = None
+    else:
+        end = last_end + dt.timedelta(weeks=13)
+        basis = "13 weeks after the last quarter SEC has (a 52/53-week fiscal year)"
+        rule = _year_end_rule(year_ends)
+        yr_end = None
+        ago_q = _near(fs, end - dt.timedelta(days=364), days=10)
+        if ago_q is not None:                     # the same quarter last year: 52 weeks on, or its month end
+            ago_end = dt.date.fromisoformat(ago_q.period)
+            if is_month_end(ago_end):
+                end = month_end(ago_end, 12)
+                basis = "the same quarter a year earlier ended on a month end, so this one does too"
+            else:
+                end = ago_end + dt.timedelta(weeks=52)
+                basis = "52 weeks after the same quarter a year earlier (a 52/53-week fiscal calendar)"
+        if rule is not None:
+            for y in (end.year - 1, end.year, end.year + 1):
+                cand = rule(y)
+                if 0 <= (cand - end).days <= 7:
+                    end, yr_end = cand, cand
+                    if (cand - last_end).days == 98:
+                        basis = ("14 weeks after the last quarter SEC has: the fiscal year has a 53rd week (it "
+                                 "ends by the same rule as its past years)")
+                    break
+        elif year_ends:
+            basis += " (it may end a week later if this fiscal year has a 53rd week)"
+    ago = _near(fs, end - dt.timedelta(days=364), days=10)
+    fye = info.fiscal_year_end
+    if ago is not None:
+        form = "10-K" if ago.form.startswith("10-K") else "10-Q"
+    elif yr_end is not None:
+        form = "10-K"
+    elif fye and is_month_end(end):
+        form = "10-K" if f"{end.month:02d}{end.day:02d}" == fye else "10-Q"
+    else:
+        form = "10-Q"
+    return end, form, basis, fiscal_label(end, form, year_ends)
+
+
+def fiscal_label(end: dt.date, form: str, year_ends: list) -> str:
+    """"Fiscal Q1 2027": quarters counted from the last fiscal year end. A fiscal year is named for the calendar
+    year it ends in (an end in the first week of January counts as the year before, as companies name it)."""
+    if form == "10-K":
+        q = 4
+    elif year_ends:
+        q = round((end - year_ends[0]).days / 91.3)
+        while q > 4:
+            q -= 4
+        if q < 1:
+            return ""
+    else:
+        return ""
+    fy_end = end if form == "10-K" else end + dt.timedelta(days=round((4 - q) * 91.3))
+    year = fy_end.year - 1 if (fy_end.month == 1 and fy_end.day <= 7) else fy_end.year
+    return f"Fiscal Q{q} {year}"
+
+
+# ----------------------------------------------------------------------------------------------- the next release
 def next_release(fs: list, info: Company, company: str = "", ticker: str = "", today: Optional[dt.date] = None,
-                 confirmed: Optional[dt.date] = None) -> Release:
-    """The next quarter to be reported: the first quarter end with no 10-Q / 10-K on file yet. Its earnings
-    release (and call, usually the same day) and its 10-Q / 10-K date: filed if SEC has it, confirmed if the team
-    typed the announced date, otherwise estimated from the same quarter a year earlier."""
+                 confirmed: Optional[dt.date] = None, announced: Optional[Dated] = None,
+                 expected: Optional[dt.date] = None) -> Release:
+    """The next quarter to be reported: the first quarter end with no 10-Q / 10-K on file yet, on the company's own
+    fiscal calendar. Its earnings release date (the call is usually the same day) and its 10-Q / 10-K date, the
+    surest source first:
+        filed      SEC has the results 8-K
+        confirmed  the team typed the announced date in the sheet
+        announced  the company announced the date in an 8-K on SEC (found by `announced_date`)
+        expected   Alpha Vantage's earnings calendar (`engine.earnings_calendar`)
+        estimated  52 weeks after last year's release for the same quarter, or the company's usual gap."""
     today = today or dt.date.today()
     per = sorted(_periodic(fs), key=lambda f: f.period, reverse=True)
     if not per:
         return Release(company, ticker, None, "10-Q", Dated(confirmed, "confirmed" if confirmed else "unknown"),
                        Dated(None, "unknown"), None, ["SEC lists no 10-Q or 10-K for this company in the last two "
                                                       "years."])
-    last_end = dt.date.fromisoformat(per[0].period)
-    end = month_end(last_end, 3)
-    fye = info.fiscal_year_end
-    form = "10-K" if fye and f"{end.month:02d}{end.day:02d}" == fye else "10-Q"
-    if not fye:                                          # no fiscal year end listed: the year-ago form decides
-        ago = _near(fs, month_end(end, -12))
-        form = "10-K" if ago is not None and ago.form.startswith("10-K") else "10-Q"
+    end, form, period_basis, fiscal = next_period(fs, info)
     notes = []
     due = deadline(end, form, info.category)
-    year_ago = _near(fs, month_end(end, -12))
+    year_ago = _near(fs, end - dt.timedelta(days=364), days=10)
     # the earnings release
     released = [f for f in fs if f.form.startswith("8-K") and "2.02" in (f.items or "") and f.filed > end.isoformat()]
     if released:
@@ -316,6 +458,11 @@ def next_release(fs: list, info: Company, company: str = "", ticker: str = "", t
         earnings = Dated(dt.date.fromisoformat(r.filed), "filed", "results 8-K on SEC EDGAR")
     elif confirmed:
         earnings = Dated(confirmed, "confirmed", "the date the company announced, as typed in the sheet")
+    elif announced is not None and announced.day and announced.day >= end:
+        earnings = announced
+    elif expected and end < expected <= due + dt.timedelta(days=21):
+        earnings = Dated(expected, "expected", "Alpha Vantage's earnings calendar (its expected date; the company "
+                                               "has not confirmed it on SEC)")
     else:
         ago_rel = _release_for(fs, year_ago) if year_ago else None
         if ago_rel is not None:
@@ -346,15 +493,75 @@ def next_release(fs: list, info: Company, company: str = "", ticker: str = "", t
     if earnings.status == "estimated" and earnings.day and filing.day and earnings.day > filing.day:
         earnings = replace(earnings, day=filing.day, basis=earnings.basis + "; moved to the filing date, since "
                                                                             "results come out by then")
-    if earnings.status == "estimated" and earnings.day and earnings.day < today:
-        notes.append("The estimated earnings date has passed with no results 8-K on SEC yet: check the company's "
+    if earnings.status in ("estimated", "expected") and earnings.day and earnings.day < today:
+        notes.append("The expected earnings date has passed with no results 8-K on SEC yet: check the company's "
                      "investor relations page.")
     if today > due:
         notes.append(f"Past SEC's {form} deadline ({due.isoformat()}) with no {form} on file: a late filing can "
                      "be a warning sign (check for an NT 10-Q / NT 10-K notice).")
     if not info.category:
         notes.append("SEC lists no filer category, so the deadline assumes the longest (smaller companies).")
-    return Release(company, ticker, end, form, earnings, filing, due, notes)
+    return Release(company, ticker, end, form, earnings, filing, due, notes, fiscal, period_basis)
+
+
+# ----------------------------------------------------------------------------------------------- announced dates
+MONTHS = ("january|february|march|april|may|june|july|august|september|october|november|december|jan\\.?|feb\\.?|"
+          "mar\\.?|apr\\.?|jun\\.?|jul\\.?|aug\\.?|sept?\\.?|oct\\.?|nov\\.?|dec\\.?")
+DATE_WORDS = re.compile(rf"(?:(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday),?\s+)?({MONTHS})\s+"
+                        r"(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})", re.I)
+ANNOUNCE = re.compile(r"(?:report|release|announce|issue|publish)\w*\s+(?:its\s+|their\s+)?[^.]{0,90}?"
+                      r"(?:results|earnings)|(?:conference\s+call|webcast|earnings\s+call)", re.I)
+ANNOUNCE_ITEMS = ("7.01", "8.01")
+EARLIEST_ANNOUNCE = 30      # days before the quarter ends: some companies announce the date before it closes
+
+
+def _month(word: str) -> int:
+    w = word.lower().rstrip(".")[:3]
+    return ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"].index(w) + 1
+
+
+def find_announced(text: str, after: dt.date, before: dt.date) -> Optional[dt.date]:
+    """The results date a company's announcement gives ("XYZ will report fourth quarter results on February 5,
+    2027 ... conference call ..."): a date between `after` and `before` written in the same sentence as words about
+    reporting results or a conference call. None when no sentence says so."""
+    for sentence in re.split(r"(?<=[.!?])\s+", re.sub(r"\s+", " ", text or "")):
+        if not ANNOUNCE.search(sentence):
+            continue
+        for m in DATE_WORDS.finditer(sentence):
+            try:
+                d = dt.date(int(m.group(3)), _month(m.group(1)), int(m.group(2)))
+            except (ValueError, IndexError):
+                continue
+            if after < d <= before:
+                return d
+    return None
+
+
+def announced_date(cik, fs: list, end: dt.date, due: dt.date, today: dt.date,
+                   read: Optional[Callable[[S.Filing], str]] = None, most: int = 3) -> Optional[Dated]:
+    """The earnings date the company announced in an 8-K on SEC (items 7.01 / 8.01 filed from a month before the
+    quarter ends, newest first, at most `most` read: each filing is read once and saved). Many companies announce
+    the date only in a press release on their own site, not on SEC; then this finds nothing."""
+    start = (end - dt.timedelta(days=EARLIEST_ANNOUNCE)).isoformat()
+    cands = [f for f in fs if f.form.startswith("8-K") and f.filed >= start and f.filed <= today.isoformat()
+             and any(i in (f.items or "") for i in ANNOUNCE_ITEMS) and "2.02" not in (f.items or "")]
+    cands.sort(key=lambda f: f.filed, reverse=True)
+    if read is None:
+        def read(f):
+            doc = S.fetch_document(cik, f)
+            return " ".join(p.text for p in doc.pages)
+    for f in cands[:most]:
+        try:
+            text = read(f)
+        except Exception:                                    # noqa: BLE001
+            continue
+        day = find_announced(text, max(end, dt.date.fromisoformat(f.filed) - dt.timedelta(days=1)),
+                             due + dt.timedelta(days=21))
+        if day:
+            link = S.ARCHIVE.format(cik=int(cik), acc=f.acc, name=f.primary)
+            return Dated(day, "announced", f"the company's announcement in its 8-K filed {f.filed} on SEC EDGAR",
+                         link)
+    return None
 
 
 def calendar_ics(releases: list, stamp: Optional[dt.datetime] = None) -> bytes:
@@ -367,7 +574,7 @@ def calendar_ics(releases: list, stamp: Optional[dt.datetime] = None) -> bytes:
             if d.day is None or d.status == "filed":
                 continue
             n += 1
-            tag = "" if d.status == "confirmed" else " (estimated)"
+            tag = {"confirmed": "", "announced": "", "expected": " (expected)"}.get(d.status, " (estimated)")
             name = r.ticker or r.company
             lines += ["BEGIN:VEVENT", f"UID:cw-{re.sub(r'[^A-Za-z0-9]', '', name)}-{n}-{d.day:%Y%m%d}@credit-wizard",
                       f"DTSTAMP:{stamp:%Y%m%dT%H%M%SZ}", f"DTSTART;VALUE=DATE:{d.day:%Y%m%d}",
@@ -443,6 +650,45 @@ def value(positions: list, prices: Optional[dict] = None, today: Optional[dt.dat
     for v in out:
         v.weight = v.market_value / total if total and v.market_value else None
     return out
+
+
+# ----------------------------------------------------------------------------------------------- calls
+@dataclass
+class CallStatus:
+    callable_now: bool
+    since: Optional[dt.date]         # callable now: the call date it became callable on (its current price's date)
+    price: Optional[float]           # callable now: today's call price; otherwise the next call's price
+    next_date: Optional[dt.date]     # the next date the call price steps (down) or the first call
+    next_price: Optional[float]
+    text: str                        # one line for the screen
+    given: bool = True               # False: the sheet gives no call schedule
+
+
+def call_status(p: "Position", today: Optional[dt.date] = None) -> CallStatus:
+    """Whether the bond can be called today, since when and at what price, or when it first can be and at what
+    price, from the call schedule in the sheet. Nothing is guessed: no schedule reads "Not given"."""
+    today = today or dt.date.today()
+    calls = bm.parse_calls(p.calls, p.maturity) if p.calls and p.maturity else []
+    if not calls:
+        why = "Not given: add the call schedule from the indenture (e.g. 2028-06-01 103.563%)" if not p.calls \
+            else "Not given: the call schedule text could not be read (write e.g. 2028-06-01 103.563%)"
+        return CallStatus(False, None, None, None, None, why, False)
+    past = [(d, px) for d, px in calls if d <= today]
+    future = [(d, px) for d, px in calls if d > today]
+    nxt = future[0] if future else (None, None)
+    if past:
+        since_d, px = past[-1]
+        first = past[0][0]
+        line = f"Callable now at {px:.3f}% (callable since {first.isoformat()}"
+        line += f"; this price since {since_d.isoformat()})" if since_d != first else ")"
+        if nxt[0]:
+            line += f"; steps to {nxt[1]:.3f}% on {nxt[0].isoformat()}"
+        return CallStatus(True, first, px, nxt[0], nxt[1], line)
+    d, px = calls[0]
+    mw = "make-whole" in (p.calls or "").lower().replace(" ", "-")
+    line = f"Not callable yet: first call {d.isoformat()} at {px:.3f}%"
+    line += " (before then only a make-whole call, costly for the company)" if mw else ""
+    return CallStatus(False, None, px, d, px, line)
 
 
 def notch(rating: str) -> Optional[int]:

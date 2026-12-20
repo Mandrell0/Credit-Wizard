@@ -7,6 +7,7 @@ until show_portfolio_function() is called. The table helpers (table, R, C) from 
 from __future__ import annotations
 
 from engine import bond_math
+from engine import earnings_calendar
 from engine import finra
 from engine import fred
 from engine import portfolio as pf
@@ -419,6 +420,57 @@ def _money(v) -> str:
     return "n.a." if v is None else f"${v:,.0f}" if v >= 0 else f"-${-v:,.0f}"
 
 
+def _annual_cell(b) -> dict:
+    """A bond's total return annualized, flagged when held under SHORT_DAYS and blank under MIN_DAYS."""
+    if b.total_return is None:
+        return C("n.a.")
+    if b.yearly is None:
+        return C("n.a.", hover=f"Held {b.days or 0} days: under {perf.MIN_DAYS}, too short to annualize")
+    short = (b.days or 0) < perf.SHORT_DAYS
+    return C(_pct(b.yearly) + (" ‡" if short else ""), "green" if b.yearly > 0 else "red" if b.yearly < 0 else "",
+             hover=f"Over {b.days} days, compounded to a year: (1 + {b.total_return:.2f}%) ^ (365 / {b.days}) - 1"
+                   + (". Short holding: this can exaggerate" if short else ""))
+
+
+def pf_calls(valued: list) -> None:
+    """Calls: for each bond, callable now (since when, at what price) or its first call date and price."""
+    st.markdown("#### Calls")
+    st.caption("When the company can buy each bond back early, from the *Call schedule* column of the holdings "
+               "sheet (the indenture's optional redemption table). A bond trading above its call price is likely "
+               "to be called, which caps what it can earn.")
+    today = dt.date.today()
+    rows, missing = [], 0
+    for v in valued:
+        p = v.p
+        cs = pf.call_status(p, today)
+        if not cs.given:
+            missing += 1
+            rows.append(R(p.company, [C(p.bond or "n.a."), C("Not given", "n.a."), C("n.a."), C("n.a."), C("n.a."),
+                                      C(cs.text)]))
+            continue
+        price = v.price
+        above = price is not None and cs.price is not None and price >= cs.price
+        if cs.callable_now:
+            status = C("Callable now", "yellow" if above else "")
+            when = C(cs.since.isoformat(), under="callable since")
+            px = C(f"{cs.price:.3f}", under="today")
+            nxt = C(f"{cs.next_date.isoformat()} at {cs.next_price:.3f}" if cs.next_date else "No further step")
+        else:
+            status = C("Not yet", "")
+            when = C(cs.next_date.isoformat(), under="first call")
+            px = C(f"{cs.price:.3f}", under="at first call")
+            nxt = C("n.a.")
+        note = ("Trading at or above the call price: likely to be called" if above and cs.callable_now else
+                "Trading above its first call price" if above else "")
+        rows.append(R(p.company, [C(p.bond or "n.a."), status, when, px, nxt, C(note or cs.text)]))
+    table(["Bond", "Callable now?", "Since / first call", "Call price", "Next price step", "What it means"], rows,
+          first="Company", col_cls=["left wrap", "", "", "", "", "left wrap"], slide=False)
+    if missing:
+        st.caption(md(f"{missing} bond{'s have' if missing != 1 else ' has'} no call schedule in the sheet, so "
+                      "nothing is guessed. Add each from its indenture, like `2028-06-01 103.563%; 2029-06-01 "
+                      "101.781%; 2030-06-01 100%`."))
+
+
 def pf_bond_table(valued: list, perfs: list) -> None:
     """The main table: each bond, its CUSIP, coupon, yield, prices and the change since purchase."""
     rows = []
@@ -438,13 +490,15 @@ def pf_bond_table(valued: list, perfs: list) -> None:
             C(_pct(chg), "green" if (chg or 0) > 0 else "red" if (chg or 0) < 0 else ""),
             C(_pct(tr), "green" if (tr or 0) > 0 else "red" if (tr or 0) < 0 else "",
               hover="Price change plus the coupons received and the change in accrued interest"),
+            _annual_cell(b),
             C(_money(v.market_value)), C(f"{v.weight:.1%}" if v.weight is not None else "n.a."),
             C(p.rating or "n.a."), C(p.industry or "n.a.")]))
     table(["CUSIP", "Bond", "Coupon", "Yield", "Purchase price", "Price now", "Price change", "Total return",
-           "Market value", "Weight", "Rating", "Industry"], rows, first="Company",
-          col_cls=["", "left wrap", "", "", "", "", "", "", "", "", "", "left"], slide=False)
+           "Annualized", "Market value", "Weight", "Rating", "Industry"], rows, first="Company",
+          col_cls=["", "left wrap", "", "", "", "", "", "", "", "", "", "", "left"], slide=False)
     if any(v.price_source.startswith("purchase") for v in valued):
         st.caption("* No price now (sheet or price file): shown at the purchase price, so its change reads 0.")
+    st.caption(md(f"**Annualized:** {perf.ANNUALIZE_NOTE} ‡ marks bonds held under {perf.SHORT_DAYS} days."))
     if any(v.price_source == pf_ex.MADE_UP for v in valued):
         st.caption(md(MADE_UP_NOTE))
 
@@ -472,13 +526,26 @@ def pf_performance(valued: list, perfs: list, positions: list, points: list) -> 
         val = worst.total_return if worst.total_return is not None else worst.price_change
         c2.error(md(f"**Worst performing:** {worst.label}, {_pct(val)}"))
     hist = perf.history(positions, points)
-    years = perf.calendar_years(hist.get("Portfolio", []))
-    if years:
-        c3.info(md("**Growth by year:** " + ", ".join(f"{y} {_pct(r)}" for y, r in years.items())
-                   + f" (average {_pct(sum(years.values()) / len(years))})"))
+    growth = perf.periods(perf.growth_line(positions, points))
+    since = next((g for g in growth if g.name == "Since the first purchase"), None)
+    if since is not None and since.annualized is not None:
+        c3.info(md(f"**Annualized growth:** {_pct(since.annualized)} a year since {since.start} "
+                   f"({_pct(since.ret)} over {since.days} days, compounded to a year)"))
     else:
-        c3.info(md(f"**Average yearly growth:** {_pct(yearly)} a year since purchase" if yearly is not None else
-                   "**Yearly growth:** needs purchase dates and prices."))
+        c3.info(md(f"**Annualized growth:** {_pct(yearly)} a year (each bond's since purchase, weighted by cost)"
+                   if yearly is not None else "**Annualized growth:** needs purchase dates and prices."))
+    if growth:
+        st.markdown("#### Growth, Annualized")
+        st.caption("The portfolio's time-weighted growth over each period (new purchases don't count as growth), "
+                   "then the yearly rate if it kept going at that pace.")
+        table(["Period", "Days", "Growth over the period", "Annualized (if the trend continues)"],
+              [R(g.name, [C(f"{g.start} to {g.end}"), C(str(g.days)),
+                          C(_pct(g.ret), "green" if g.ret > 0 else "red" if g.ret < 0 else ""),
+                          C("n.a." if g.annualized is None else _pct(g.annualized) + (" ‡" if g.short else ""),
+                            hover=f"(1 + {g.ret:.2f}%) ^ (365 / {g.days}) - 1" if g.annualized is not None else
+                            f"Under {perf.MIN_DAYS} days: too short to annualize")])
+               for g in growth], first="Period", col_cls=["", "", "", ""], slide=False)
+        st.caption(md(f"{perf.ANNUALIZE_NOTE} ‡ under {perf.SHORT_DAYS} days: read with care."))
 
     st.markdown("#### Portfolio Returns Over Time")
     if not hist:
@@ -801,6 +868,7 @@ def pf_manage(positions: list, points: list) -> None:
     pf_bond_table(valued, perfs)
     for m in s.missing:
         st.caption(md(f"Left out of the averages: {m}."))
+    pf_calls(valued)
     pf_performance(valued, perfs, positions, points)
     pf_mix(s, div)
     pf_rates(valued)
@@ -884,66 +952,160 @@ def pf_improve(positions: list, points: list) -> None:
 
 
 # ----------------------------------------------------------------------------------------------- the schedule
-@st.cache_data(ttl=6 * 3600, show_spinner=False, max_entries=64)
-def pf_release(cik: int, company: str, ticker: str, today: str, confirmed: str) -> tuple:
-    """(Release or None, problem) for one company, from SEC EDGAR."""
+SCHEDULE_HELP = (
+    "When each holding's next earnings release and 10-Q or 10-K are due, so the team can prepare. **Earnings "
+    "release** is the day the company publishes its results (often before the market opens or the evening before); "
+    "the **earnings call** is almost always the same day, so one date covers both. Each company's own fiscal "
+    "calendar is used, so a company whose year ends in September shows its December quarter as fiscal Q1, and "
+    "companies on 52/53-week years end their quarters on a Saturday or Friday rather than a month end.\n\n"
+    "Where each date comes from, surest first:\n"
+    "- **Filed**: SEC already has the results.\n"
+    "- **Confirmed**: the date the company announced, typed in the sheet's *Confirmed earnings date* column.\n"
+    "- **Confirmed by the company (SEC)**: the app found the company's own announcement of the date in an 8-K on "
+    "SEC EDGAR, linked below. The app looks for these by itself each day. Many companies announce the date only in a "
+    "press release on their investor relations site, which the app can't read: then type it in the *Confirmed "
+    "earnings date* column.\n"
+    "- **Alpha Vantage's expected date**: from Alpha Vantage's earnings calendar (free key). Usually right, but not "
+    "confirmed by the company.\n"
+    "- **Estimated**: 52 weeks after the same quarter last year (same weekday); companies often move by a few days.\n"
+    "\n**SEC deadline**: the latest the 10-Q or 10-K can legally be filed.")
+SCHEDULE_COLOUR = {"filed": "green", "confirmed": "green", "announced": "Available", "expected": "grey",
+                   "estimated": "yellow", "unknown": "n.a."}
+SCHEDULE_WORDS = {"filed": "filed", "confirmed": "confirmed (typed in)", "announced": "confirmed by the company (SEC)",
+                  "expected": "Alpha Vantage's expected date", "estimated": "estimated", "unknown": "unknown"}
+
+
+def pf_release(cik: int, company: str, ticker: str, today: str, confirmed: str, expected_rows: tuple = ()) -> tuple:
+    """(Release or None, problem, investor relations link) for one company, from SEC EDGAR: its filings, its fiscal
+    calendar, any announcement of the earnings date in its recent 8-Ks, and Alpha Vantage's expected date for that
+    quarter (expected_rows: its rows of the day's calendar). Kept for the day (a filing read once is saved for
+    good), so SEC is asked at most once a day per company."""
+    day = dt.date.fromisoformat(today)
     try:
-        since = (dt.date.fromisoformat(today) - dt.timedelta(days=760)).isoformat()
+        # six years: enough past year ends to tell how a 52/53-week company's year ends
+        since = (day - dt.timedelta(days=6 * 366)).isoformat()
         fs = sec_filings.filings(cik, forms=("10-K", "10-KT", "10-Q", "8-K"), since=since)
         info = pf.company_info(cik)
     except sec_filings.SecError as e:
-        return None, str(e)
-    return pf.next_release(fs, info, company, ticker, dt.date.fromisoformat(today),
-                           dt.date.fromisoformat(confirmed) if confirmed else None), ""
+        return None, str(e), ""
+    conf = dt.date.fromisoformat(confirmed) if confirmed else None
+    first = pf.next_release(fs, info, company, ticker, day, conf)
+    exp = earnings_calendar.expected_for({ticker.upper(): [list(r) for r in expected_rows]}, ticker,
+                                         first.period_end)
+    ann = None
+    if first.period_end and first.earnings.status not in ("filed", "confirmed"):
+        try:
+            ann = pf.announced_date(cik, fs, first.period_end, first.deadline or day, day)
+        except Exception:                                    # noqa: BLE001
+            ann = None
+    if exp or ann:
+        first = pf.next_release(fs, info, company, ticker, day, conf, announced=ann, expected=exp)
+    return first, "", info.website
+
+
+pf_release = st.cache_data(ttl=24 * 3600, show_spinner=False, max_entries=128)(pf_release)
+
+
+def pf_schedule_auto() -> bool:
+    """The schedule fills itself in when the tab opens (once a day; the tests switch it off)."""
+    return os.environ.get("CREDIT_OFFLINE_SCHEDULE", "") != "1"
+
+
+def pf_schedule_fetch(companies: dict) -> None:
+    rows, problems, links = [], [], {}
+    today = dt.date.today()
+    av_rows, av_msg = earnings_calendar.expected_dates(today)
+    ss["pf_schedule_av"] = av_msg if not av_rows else ""
+    names = sec_company_list()
+    with st.spinner("Reading each company's filings and announcements from SEC EDGAR..."):
+        for key, p in companies.items():
+            hits = sec_facts.find(p.ticker or p.company, names) if names else []
+            if not hits:
+                problems.append(f"{p.company}: not found on SEC EDGAR (check the ticker).")
+                continue
+            ticker = hits[0][0]
+            av = tuple(tuple(x) for x in (av_rows.get(ticker.upper()) or av_rows.get(ticker.upper().replace(".", "-"))
+                                          or []))
+            r, prob, site = pf_release(int(hits[0][2]), p.company, ticker, today.isoformat(),
+                                       p.confirmed.isoformat() if p.confirmed else "", av)
+            if r is None:
+                problems.append(f"{p.company}: {prob}")
+                continue
+            rows.append(r)
+            links[r.ticker or r.company] = site
+    ss["pf_schedule"] = (rows, problems)
+    ss["pf_schedule_links"] = links
+    ss["pf_schedule_at"] = (dt.datetime.now(dt.timezone.utc), tuple(sorted(companies)))
 
 
 def pf_schedule(positions: list) -> None:
-    st.markdown("When each holding's next earnings release (and call) and 10-Q or 10-K are due, so the team can "
-                "prepare. **Filed**: SEC already has it. **Confirmed**: the date the company announced, typed in the "
-                "sheet's *Confirmed earnings date* column. **Estimated**: 52 weeks after the same quarter last year "
-                "(same weekday); companies often move by a few days, so check their investor relations page. "
-                "**SEC deadline**: the latest the 10-Q or 10-K can legally be filed.")
+    st.markdown(md(SCHEDULE_HELP))
     if not positions:
         return
     companies = {}
     for p in positions:
         companies.setdefault(p.ticker or p.company, p)
+    at = ss.get("pf_schedule_at")
+    stale = (at is None or at[1] != tuple(sorted(companies))
+             or at[0].astimezone(dt.timezone.utc).date() != dt.datetime.now(dt.timezone.utc).date())
     clicked = st.button(f"Get the dates for {len(companies)} compan{'ies' if len(companies) != 1 else 'y'} from "
-                        "SEC EDGAR", key="pf_schedule_go", type="primary")
+                        "SEC EDGAR now", key="pf_schedule_go", type="primary" if stale else "secondary",
+                        help="The schedule fills itself in once a day when this page opens; this checks again now.")
     if clicked:
-        rows, problems = [], []
-        names = sec_company_list()
-        with st.spinner("Reading each company's filing history from SEC EDGAR..."):
-            for key, p in companies.items():
-                hits = sec_facts.find(p.ticker or p.company, names) if names else []
-                if not hits:
-                    problems.append(f"{p.company}: not found on SEC EDGAR (check the ticker).")
-                    continue
-                r, prob = pf_release(int(hits[0][2]), p.company, hits[0][0], dt.date.today().isoformat(),
-                                     p.confirmed.isoformat() if p.confirmed else "")
-                if r is None:
-                    problems.append(f"{p.company}: {prob}")
-                else:
-                    rows.append(r)
-        ss["pf_schedule"] = (rows, problems)
+        pf_release.clear()
+        pf_schedule_fetch(companies)
+    elif stale and pf_schedule_auto():
+        pf_schedule_fetch(companies)
     if not ss.get("pf_schedule"):
         return
     rows, problems = ss["pf_schedule"]
+    at = ss.get("pf_schedule_at")
+    if at:
+        try:
+            from zoneinfo import ZoneInfo
+            when = at[0].astimezone(ZoneInfo("America/New_York")).strftime("%b %d, %Y at %I:%M %p ET")
+        except Exception:                                    # noqa: BLE001
+            when = at[0].strftime("%b %d, %Y at %H:%M UTC")
+        st.caption(md(f"Dates last refreshed: {when}. They refresh by themselves once a day when this page opens."))
     for x in problems:
         st.warning(md(x))
+    if ss.get("pf_schedule_av"):
+        st.caption(md(f"No Alpha Vantage expected dates this time: {ss['pf_schedule_av']}"))
     if not rows:
         return
-    colour = {"filed": "green", "confirmed": "green", "estimated": "yellow", "unknown": "n.a."}
     rows = sorted(rows, key=lambda r: (r.earnings.day or dt.date.max))
+
+    def shown(d):
+        return "Unknown" if d.day is None else f"{d.day.isoformat()} ({SCHEDULE_WORDS.get(d.status, d.status)})"
+
     table(["Quarter", "Earnings release and call", "10-Q / 10-K", "SEC deadline", "How the date was found"],
-          [R(f"{r.company} ({r.ticker})", [C(r.quarter), C(r.earnings.show(), colour.get(r.earnings.status, "")),
-                                          C(f"{r.form}: {r.filing.show()}", colour.get(r.filing.status, "")),
+          [R(f"{r.company} ({r.ticker})", [C(r.quarter, hover=f"Quarter end: {r.period_basis}" if r.period_basis
+                                             else ""),
+                                          C(shown(r.earnings), SCHEDULE_COLOUR.get(r.earnings.status, "")),
+                                          C(f"{r.form}: {r.filing.show()}", SCHEDULE_COLOUR.get(r.filing.status, "")),
                                           C(r.deadline.isoformat() if r.deadline else "n.a."),
                                           C(r.earnings.basis + (" " + " ".join(r.notes) if r.notes else ""))])
-           for r in rows], first="Company", col_cls=["", "", "", "", "left wrap"], slide=False)
+           for r in rows], first="Company", col_cls=["", "", "", "", "left wrap"], slide=False,
+          col_tips=["The company's own fiscal quarter and the day it ends",
+                    "The day results come out. The earnings call is almost always the same day.", "", "", ""])
+    links = ss.get("pf_schedule_links") or {}
+    lines = []
+    for r in rows:
+        bits = []
+        if r.earnings.status == "announced" and r.earnings.link.startswith("https://www.sec.gov/"):
+            bits.append(f"[the company's announcement on SEC]({r.earnings.link})")
+        site = links.get(r.ticker or r.company, "")
+        if site.startswith("https://"):
+            bits.append(f"[investor relations / company site]({site})")
+        if bits:
+            lines.append(f"- **{md(r.company)}:** " + ", ".join(bits))
+    if lines:
+        st.markdown("**Sources**  \n" + "\n".join(lines))
+        st.caption("Company sites are the address in each company's own SEC record.")
     st.download_button("Add the dates to your calendar (.ics)", pf.calendar_ics(rows), file_name="credit_releases.ics",
                        mime="text/calendar", key="pf_ics",
-                       help="Opens in Outlook, Google Calendar or Apple Calendar. Estimated dates say so in their title.")
+                       help="Opens in Outlook, Google Calendar or Apple Calendar. Estimated and expected dates say so "
+                            "in their title.")
 
 
 # ----------------------------------------------------------------------------------------------- Quarterly Review

@@ -92,9 +92,111 @@ class BondPerf:
     price: Optional[float]
     price_change: Optional[float]      # % change in clean price
     total_return: Optional[float]      # %: price change + coupons received + accrued interest change
-    yearly: Optional[float]            # % a year (when held at least a month)
+    yearly: Optional[float]            # % a year: the total return annualized (when held at least MIN_DAYS)
     years: Optional[float]
     cost: Optional[float] = None       # $ paid (dirty), the weight in the portfolio's return
+    days: Optional[int] = None         # days held
+
+
+# ----------------------------------------------------------------------------------------------- annualizing
+MIN_DAYS = 30                 # shorter than this, an annualized figure is mostly noise: not shown
+SHORT_DAYS = 180              # shorter than this, it is shown with a warning that it can exaggerate
+ANNUALIZE_NOTE = ("Annualized = (1 + return) ^ (365 / days) - 1: the yearly rate that, compounded, gives the same "
+                  "return over the same days. It assumes the trend keeps going for a full year, so a short period "
+                  "can exaggerate it (a 2% month becomes about 27% a year). Under 30 days it is not shown.")
+
+
+def annualize(r_pct: Optional[float], days: Optional[int]) -> Optional[float]:
+    """A return over `days` days as a yearly rate, compounded: (1 + r) ^ (365 / days) - 1, in %. None for under
+    MIN_DAYS days, where one week's move would be blown up into a yearly figure."""
+    if r_pct is None or not days or days < MIN_DAYS or r_pct <= -100:
+        return None
+    return ((1 + r_pct / 100) ** (365 / days) - 1) * 100
+
+
+@dataclass
+class Period:
+    name: str                          # "Last 3 months", "Year to date", "Since the first purchase"
+    start: dt.date
+    end: dt.date
+    days: int
+    ret: float                         # % over the period
+    annualized: Optional[float]        # % a year (None under MIN_DAYS)
+
+    @property
+    def short(self) -> bool:
+        return self.days < SHORT_DAYS
+
+
+def growth_line(positions: list, points: list, today: Optional[dt.date] = None, step_days: int = 7) -> list:
+    """[(date, cumulative %)]: the portfolio's time-weighted return, the standard way to measure a fund's growth.
+    Each week's return is the change in value of the bonds held over that week (price, accrued interest and coupons
+    received), so buying a new bond adds to the portfolio without counting as growth; the weeks are then chained:
+    (1 + r1) x (1 + r2) x ... - 1."""
+    today = today or dt.date.today()
+    prices = _by_cusip(points)
+    usable = [p for p in positions if p.cusip and p.cusip.upper()[:8] in prices and p.purchase_date and p.par
+              and p.purchase_price and p.coupon is not None and p.maturity]
+    if not usable:
+        return []
+    start = min(p.purchase_date for p in usable)
+    days, d = [], start
+    while d < today:
+        days.append(d)
+        d += dt.timedelta(days=step_days)
+    days.append(today)
+
+    def worth(p, day):
+        if day <= p.purchase_date:
+            return p.par * (p.purchase_price + bm.accrued(p.coupon, p.maturity, bm.settlement(p.purchase_date))) / 100
+        px = _price_on(prices[p.cusip.upper()[:8]], day.isoformat()) or p.purchase_price
+        s0, s1 = bm.settlement(p.purchase_date), bm.settlement(day)
+        return p.par * (px + bm.accrued(p.coupon, p.maturity, s1) + coupons_between(p, s0, s1)) / 100
+
+    line, level = [(days[0], 0.0)], 1.0
+    for a, b in zip(days, days[1:]):
+        # a bond bought during the week joins from the next week, at its market value then
+        held = [p for p in usable if p.purchase_date <= a and p.maturity > b]
+        v0 = sum(worth(p, a) for p in held)
+        v1 = sum(worth(p, b) for p in held)
+        if v0 > 0:
+            level *= v1 / v0
+        line.append((b, (level - 1) * 100))
+    return line
+
+
+def periods(line: list, today: Optional[dt.date] = None) -> list:
+    """[Period]: the portfolio's growth over the last 3 and 6 months, the year to date and since the first
+    purchase, each with its annualized rate, from a growth_line. A period starting before the line is left out."""
+    if len(line) < 2:
+        return []
+    today = today or line[-1][0]
+    first, end_d, end_r = line[0][0], line[-1][0], line[-1][1]
+
+    def at(day):
+        best = None
+        for d, r in line:
+            if d <= day:
+                best = (d, r)
+        return best
+
+    out = []
+    for name, start in (("Last 3 months", today - dt.timedelta(days=91)),
+                        ("Last 6 months", today - dt.timedelta(days=182)),
+                        ("Year to date", dt.date(today.year, 1, 1)),
+                        ("Since the first purchase", first)):
+        if start < first:
+            continue
+        got = at(start)
+        if got is None:
+            continue
+        d0, r0 = got
+        ret = ((1 + end_r / 100) / (1 + r0 / 100) - 1) * 100
+        n = (end_d - d0).days
+        if n <= 0:
+            continue
+        out.append(Period(name, d0, end_d, n, ret, annualize(ret, n)))
+    return out
 
 
 def bond_return(p: P.Position, price: Optional[float], today: dt.date) -> BondPerf:
@@ -113,9 +215,9 @@ def bond_return(p: P.Position, price: Optional[float], today: dt.date) -> BondPe
     paid = coupons_between(p, bm.settlement(p.purchase_date), bm.settlement(today))
     cost = p.purchase_price + a0
     out.total_return = ((price + a1 + paid) / cost - 1) * 100
-    out.years = max((today - p.purchase_date).days / 365.25, 0.0)
-    if out.years >= 1 / 12:
-        out.yearly = ((1 + out.total_return / 100) ** (1 / out.years) - 1) * 100
+    out.days = max((today - p.purchase_date).days, 0)
+    out.years = out.days / 365.25
+    out.yearly = annualize(out.total_return, out.days)
     if p.par:
         out.cost = p.par * cost / 100
     return out

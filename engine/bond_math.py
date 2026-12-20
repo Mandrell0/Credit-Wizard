@@ -138,11 +138,36 @@ def convexity(y: float, coupon_pct: float, maturity: dt.date, settle: dt.date, r
 
 
 CALL_LINE = re.compile(r"((?:19|20)\d\d)[^0-9%]{0,40}?(1\d\d(?:\.\d+)?|100(?:\.0+)?)\s*%")
+# a full call date and its price: "2028-06-01 101.781%", "06/01/2028: 101.781%", "June 1, 2028 at 101.781%"
+_MONTHS = "january|february|march|april|may|june|july|august|september|october|november|december"
+CALL_DATED = re.compile(r"(?:((?:19|20)\d\d)-(\d{1,2})-(\d{1,2})|(\d{1,2})/(\d{1,2})/((?:19|20)\d\d)|"
+                        rf"({_MONTHS})\s+(\d{{1,2}}),?\s+((?:19|20)\d\d))"
+                        r"[^0-9%]{0,40}?(1\d\d(?:\.\d+)?|100(?:\.0+)?)\s*%", re.I)
+
+
+def _dated_calls(text: str) -> dict:
+    out = {}
+    for m in CALL_DATED.finditer(text or ""):
+        try:
+            if m.group(1):
+                d = dt.date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+            elif m.group(4):
+                d = dt.date(int(m.group(6)), int(m.group(4)), int(m.group(5)))
+            else:
+                d = dt.date(int(m.group(9)), _MONTHS.split("|").index(m.group(7).lower()) + 1, int(m.group(8)))
+        except ValueError:
+            continue
+        out.setdefault(d, float(m.group(10)))
+    return out
 
 
 def parse_calls(text: str, maturity: dt.date) -> list:
-    """[(call date, price)] from call schedule text like "2027 ... 103.563%". Each year's call starts on the
-    bond's coupon anniversary (maturity's month and day) in that year."""
+    """[(call date, price)] from call schedule text. Full dates are used as written ("2028-06-01 101.781%",
+    "06/01/2028 101.781%"); a year alone ("2027 ... 103.563%") calls on the bond's coupon anniversary (maturity's
+    month and day) in that year."""
+    dated = {d: p for d, p in _dated_calls(text).items() if d < maturity}
+    if dated:
+        return sorted(dated.items())
     out = {}
     for y, p in CALL_LINE.findall(text or ""):
         year = int(y)
