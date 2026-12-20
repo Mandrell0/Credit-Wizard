@@ -71,7 +71,7 @@ def show_pitch_report_tab(company: str, bond: str, terms: dict, cap: dict, read_
     with st.container(border=True):
         st.markdown("**Step 1.** The team's part")
         c1, c2 = st.columns(2)
-        analysts = c1.text_input("Analysts", key="report_analysts", placeholder="e.g. Ben Woltman, John King",
+        analysts = c1.text_input("Analysts", key="report_analysts", placeholder="e.g. Firstname Lastname, Firstname Lastname",
                                  help="Every analyst on the pitch, as they should appear on the report.")
         industry = c2.text_input("Industry", key="report_industry", placeholder="e.g. Trucking: less-than-truckload")
         c3, c4 = st.columns(2)

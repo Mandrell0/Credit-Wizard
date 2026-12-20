@@ -277,7 +277,7 @@ def test_the_deck_title_slide_is_reused_for_another_company(template):
     text = " | ".join(sh.text_frame.text for sh in slide.shapes if sh.has_text_frame)
     assert "Acme Corp" in text and "5.0% Notes due 2030" in text and "November 2026" in text
     assert "XPO" not in text and "101.13" not in text                         # the other company's numbers go
-    assert "Ben Woltman" in text                                              # the team's names are reused
+    assert "Firstname Lastname" in text                                       # the team's names are reused
     assert "BUY / HOLD / SELL" in text
     assert any("Dropped from the title slide" in x for x in report)
     assert any("Removed a picture" in x for x in report)
