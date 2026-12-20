@@ -33,6 +33,7 @@ def test_the_call_and_storyline_are_picked_on_the_slides_tab(monkeypatch, tmp_pa
     at.radio(key="deck_call").set_value("Hold").run()                     # and back the other way
     assert at.radio(key="slide_call").value == "Hold"
     at2 = run_app()
+    at2.session_state["story_example"] = False           # write the story, not the XPO example
     from test_deck_saved import _deck
     _deck(at2)                                                  # the XPO sample documents, for the story
     fx = Path(__file__).resolve().parent.parent / "fixtures" / "credit_story"

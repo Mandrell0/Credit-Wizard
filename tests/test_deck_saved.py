@@ -55,6 +55,7 @@ def test_the_story_shows_as_bullets_for_each_position(monkeypatch, tmp_path):
                                     "Hold": ["Growth is already priced."], "Sell": ["Freight is weak."]},
                           "would_change": ["A debt-funded deal."]}
     at = run_app()
+    at.session_state["story_example"] = False            # the XPO example story off: this test pastes its own
     _deck(at).set_value(json.dumps(reply))
     at.radio(key="deck_call").set_value("Sell")
     at.run()

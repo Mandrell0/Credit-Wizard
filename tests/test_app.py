@@ -286,14 +286,14 @@ def answers_by_type() -> dict:
 def test_no_documents_tab_and_the_sidebar_steps():
     at = run_app()
     assert not at.exception, at.exception
-    labels = [t.label for t in at.tabs]
+    labels = [t.label for t in at.tabs if not t.label.startswith(("BUY", "HOLD", "SELL"))]   # the XPO story's
     assert labels == ["Home", "EBITDA and Covenants", "Cash Flow, Debt Capacity and Liquidity",
                       "Loss, Recovery and Value", "Defaults", "Credit Story", "Slides and Downloads"]   # no debt tab
     assert any(e.label.startswith("Change the debt table") for e in at.expander)
     assert any(e.label.startswith("Change the recovery assumptions") for e in at.expander)
     heads = [h.value for h in at.sidebar.header]
-    assert heads == ["1. Your models", "2. Company documents", "3. Read them with your AI chat (free)",
-                     "Saved companies"]   # one company:
+    assert heads == ["1. Your Models", "2. Company Documents", "3. Read Them with Your AI Chat (Free)",
+                     "Saved Companies"]   # one company:
     assert not [s for s in at.selectbox if s.key == "company_choice"]                            # no picker
     assert any(e.label == "Save or load terms (.json)" for e in at.sidebar.expander)
     assert any("Terms and sources" in e.label for e in at.expander)
@@ -400,7 +400,7 @@ def test_everything_is_free_no_key_box_and_an_online_copy_has_no_folder_option(m
     at = ai_app(monkeypatch, tmp_path, online=True, samples=True)
     assert not at.exception, at.exception
     assert not [t for t in at.text_input if t.key in ("ai_typed_key", "doc_folder")]
-    assert "3. Read them with your AI chat (free)" in [h.value for h in at.sidebar.header]
+    assert "3. Read Them with Your AI Chat (Free)" in [h.value for h in at.sidebar.header]
     side = " ".join(str(m.value) for m in at.sidebar.markdown)
     assert "4 documents to read with your AI of choice (Claude preferred" in side and "API" not in side
 
@@ -654,7 +654,7 @@ def test_slide_list_has_headings_and_a_downside_tick_per_slide():
     assert heads[:4] == ["Home", "EBITDA and Covenants", "Cash Flow, Debt Capacity and Liquidity",
                          "Loss, Recovery and Value"]
     subs = [re.sub("<[^>]+>", "", str(m.value)) for m in at.markdown if "class='sl-sub'" in str(m.value)]
-    assert {"EBITDA", "Covenants", "Default risk", "Recovery and value"} <= set(subs)
+    assert {"EBITDA", "Covenants", "Default Risk", "Recovery and Value"} <= set(subs)
     names = [c.label for c in at.checkbox if (c.key or "").startswith("sl_inc_")]
     assert "Free cash flow" in names and not any("Downside case" in x for x in names)   # one row per slide
     fcf_key = next(c.key for c in at.checkbox if c.label == "Free cash flow")[len("sl_inc_"):].split("_")[0]
@@ -968,7 +968,7 @@ def test_which_function_question_switches_between_the_bond_and_modeling_help():
     q = at.radio(key="function")
     assert q.label == "Which function do you want to use?" and q.value == "Interpret the Results"
     assert list(q.options) == ["Build and Improve the Model", "Interpret the Results"]   # model first
-    assert len(at.tabs) == 7                                            # the bond side, as before
+    assert len([t for t in at.tabs if not t.label.startswith(("BUY", "HOLD", "SELL"))]) == 7   # the bond side
     q.set_value("Build and Improve the Model").run()
     assert not at.exception, at.exception
     assert [t.label for t in at.tabs] == ["Model Check and Consolidations", "Projections", "Revenue Build",
@@ -987,7 +987,7 @@ def test_which_function_question_switches_between_the_bond_and_modeling_help():
     tables = " ".join(str(m.value) for m in at.markdown if "ct findings" in str(m.value))
     assert "Dividends % of Net Income" in tables and "#REF!" in tables
     at.radio(key="function").set_value("Interpret the Results").run()
-    assert len(at.tabs) == 7
+    assert len([t for t in at.tabs if not t.label.startswith(("BUY", "HOLD", "SELL"))]) == 7
 
 
 def test_the_income_statement_and_balance_sheet_calls_use_the_xpo_sample():
@@ -1022,7 +1022,7 @@ def test_the_segment_analysis_builds_xpo_revenue_and_takes_edits():
     assert not at.exception, at.exception
     seg = at.tabs[2]
     assert [s.value for s in seg.subheader] == ["Revenue Build"]
-    assert any("needs your model" in str(i.value) and "Full Model Export" in str(i.value) for i in at.tabs[0].info)
+    assert any("needs your model" in str(i.value) and "Full model export" in str(i.value) for i in at.tabs[0].info)
     html_ = " ".join(str(m.value) for m in seg.markdown)
     assert "#### North American LTL" in html_ and "#### European Transportation" in html_
     assert "Working days" in html_ and "2030E" in html_ and "10,319" not in html_   # no guidance yet
