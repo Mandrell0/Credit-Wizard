@@ -33,3 +33,7 @@ data/sec_statements/
 data/sec_filings/
 sample_models/
 data/peer_lists.json
+data/sec_costs/
+data/sec_secured/
+# saved holdings (Monitor a Position): per server, downloaded and loaded as files
+data/positions/
