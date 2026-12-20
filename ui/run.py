@@ -131,8 +131,8 @@ def main_tabs(unread: int = 0) -> list:
 
 st.markdown(f"### {esc(bond_title(base_terms))}")
 all_tabs = main_tabs(len(unread_docs))
-tab_home, tab_cov, tab_cash, tab_value, tab_defaults, tab_story, tab_slides = all_tabs[-7:]
-OTHER_TABS[:] = [tab_cov, tab_cash, tab_value, tab_defaults, tab_story, tab_slides]
+tab_home, tab_cov, tab_cash, tab_value, tab_defaults, tab_story, tab_slides, tab_report = all_tabs[-8:]
+OTHER_TABS[:] = [tab_cov, tab_cash, tab_value, tab_defaults, tab_story, tab_slides, tab_report]
 if unread_docs:         # the documents come first: their own yellow tab, and a reminder at the top of every other tab
     with all_tabs[0]:
         with st.container(border=True):
@@ -282,5 +282,10 @@ with tab_story:
 with tab_slides:
     run_section("Slides", lambda: show_slides_tab(list(EXPORT["tables"]), dict(EXPORT["notes"]), dict(EXPORT["charts"]), base_terms.get("company") or "Company", bond_title(base_terms)
                     .split(": ", 1)[-1], base_terms, edited_cap))
+
+with tab_report:
+    run_section("Pitch report", lambda: show_pitch_report_tab(base_terms.get("company") or "Company",
+                                                              bond_title(base_terms).split(": ", 1)[-1], base_terms,
+                                                              edited_cap, read_docs))
 
 end_wait()          # every result is drawn: take the loading wheel away

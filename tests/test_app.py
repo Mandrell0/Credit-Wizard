@@ -288,7 +288,8 @@ def test_no_documents_tab_and_the_sidebar_steps():
     assert not at.exception, at.exception
     labels = [t.label for t in at.tabs if not t.label.startswith(("BUY", "HOLD", "SELL"))]   # the XPO story's
     assert labels == ["Home", "EBITDA and Covenants", "Cash Flow, Debt Capacity and Liquidity",
-                      "Loss, Recovery and Value", "Defaults", "Credit Story", "Slides and Downloads"]   # no debt tab
+                      "Loss, Recovery and Value", "Defaults", "Credit Story", "Slides and Downloads",
+                      "Pitch Report"]   # no debt tab
     assert any(e.label.startswith("Change the debt table") for e in at.expander)
     assert any(e.label.startswith("Change the recovery assumptions") for e in at.expander)
     heads = [h.value for h in at.sidebar.header]
@@ -958,7 +959,8 @@ def test_home_tab_holds_what_was_above_the_ebitda_add_backs():
     assert any("Terms and sources" in e.label for e in home.expander)          # documents and quotes
     assert "Breaks the limit" not in home_text                                  # no colour key on Home
     assert [b.label for b in home.get("download_button")] == ["Save as a holding (download)"]   # the rest: slides
-    assert any(b.label.startswith("Download the results") for b in at.tabs[-1].get("download_button"))
+    slides = next(t for t in at.tabs if t.label == "Slides and Downloads")
+    assert any(b.label.startswith("Download the results") for b in slides.get("download_button"))
     assert "Breaks the limit" not in cov_text and not any("Terms and sources" in e.label for e in cov.expander)
     assert "EBITDA" in cov_text                                                 # the first tab starts at EBITDA
 
@@ -970,7 +972,7 @@ def test_which_function_question_switches_between_the_bond_and_modeling_help():
     assert q.label == "Which function do you want to use?" and q.value == "Interpret the Results"
     assert list(q.options) == ["Build and Improve the Model", "Interpret the Results",
                               "Monitor a Position"]                       # model first
-    assert len([t for t in at.tabs if not t.label.startswith(("BUY", "HOLD", "SELL"))]) == 7   # the bond side
+    assert len([t for t in at.tabs if not t.label.startswith(("BUY", "HOLD", "SELL"))]) == 8   # the bond side
     q.set_value("Build and Improve the Model").run()
     assert not at.exception, at.exception
     assert [t.label for t in at.tabs] == ["Home", "Model Check and Consolidations", "Projections", "Revenue Build",
@@ -991,7 +993,7 @@ def test_which_function_question_switches_between_the_bond_and_modeling_help():
     tables = " ".join(str(m.value) for m in at.markdown if "ct findings" in str(m.value))
     assert "Dividends % of Net Income" in tables and "#REF!" in tables
     at.radio(key="function").set_value("Interpret the Results").run()
-    assert len([t for t in at.tabs if not t.label.startswith(("BUY", "HOLD", "SELL"))]) == 7
+    assert len([t for t in at.tabs if not t.label.startswith(("BUY", "HOLD", "SELL"))]) == 8
 
 
 def test_the_income_statement_and_balance_sheet_calls_use_the_xpo_sample():
