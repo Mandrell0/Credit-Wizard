@@ -28,7 +28,7 @@
   - Every bullet in `engine/commentary.py` says what it means for bondholders. Keep that style: interpret, never
     just describe.
 - **M17:**
-  - Analysts' forecasts moved to *Analyze and improve the model* → Projections tab (`show_analysts`,
+  - Analysts' forecasts moved to *Build and Improve the Model* → Projections tab (`show_analysts`,
     `engine/analysts.py`). The bond side only shows a pointer note.
   - The display helpers (`C`, `R`, `table`, `EXPORT`, `comment`, …) and the WRDS/analysts block were moved
     **above** `show_modeling_function`. The model function runs and `st.stop()`s before the rest of the script, so
@@ -37,7 +37,7 @@
 ## 3. Gotchas found the hard way
 - **Text escaping in tests:** AppTest markdown escapes `$` as `&#36;` and `'` as `&#x27;`. Glossary tooltips wrap
   words like "EBITDA" in notes, so assert on short phrases.
-- **Don't edit `app.py` while the suite runs:** AppTest re-reads `app.py` for each test. Engine edits are safe,
+- **Don't edit `app.py` or `ui/` while the suite runs:** AppTest re-reads them for each test. Engine edits are safe,
   because modules are cached.
 - **The full suite takes ~18 minutes.** Run it in the background, and run single test files while working.
 - **The test fixture's recovery is 0.3%.** That's real for the fixture; the live XPO app shows about 24%. It is not
@@ -71,3 +71,15 @@
 
 ## Suite result for Milestones 15–17 (filled in after handoff)
 - Still running at handoff; no failures so far.
+
+## Done by Duet (Dec 20)
+- Master's Dec 20 work (deck style, title-case headings, renamed functions, the model function's Home tab, the XPO
+  example story) is merged into this branch. The Milestone 15-16 tests now expect the title-case slide titles.
+- M19 F: `app.py` split into `ui/` (see the end of `MILESTONE_18_HANDOFF.md`). The split was checked statement by
+  statement against the old file; the app tests were not run in the cloud (no Streamlit there).
+- M18 A and B, M19 A to E built. Engine tests: `test_milestone18.py`, `test_peers.py`, `test_one_file.py`,
+  `test_positions.py`, `test_call_check.py`, `test_bond_math.py`. App tests to run on Windows: `test_milestone18_app.py`,
+  `test_milestone19_app.py`, `test_peers_app.py`, `test_deck_standard.py`, `test_app.py`.
+- Not done from the M19 F plan: splitting the slow app tests so one tab can run alone.
+- FINRA: `engine/finra.py` is written but untested against the real API; the dataset name is a guess
+  (`FINRA_DATASET` overrides it). Check it with a real key.

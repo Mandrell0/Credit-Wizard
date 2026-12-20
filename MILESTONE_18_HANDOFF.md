@@ -19,7 +19,8 @@ high-yield bond fund. Read `CLAUDE.md` first: the rules there apply to you.
 - Run tests with `.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider`. The full suite takes about 18 minutes
   and passed on `master` before Milestones 15–17 (610 tests). See `DUET_NOTES.md` for the run on this branch.
 - App tests use Streamlit's AppTest (`tests/test_app.py: run_app()`). The bond function is the default in tests;
-  `at.radio(key="function").set_value("Analyze and improve the model")` switches to the model function.
+  `at.radio(key="function").set_value("Build and Improve the Model")` switches to the model function
+  (renamed on master on Dec 20; the bond function is "Interpret the Results", the new one "Monitor a Position").
 - SEC requests must send the user agent from `engine/keys.agent` (`engine/sec_facts.agent()`). Never put the user's
   personal details in requests.
 - API keys stay in `.env` and Streamlit secrets. Never hardcode them.
@@ -42,7 +43,7 @@ high-yield bond fund. Read `CLAUDE.md` first: the rules there apply to you.
    - Transportation: the 5 look-alikes had FCCR 0.90x and leverage 4.5x (medians) vs our 2.45x and 2.1x, both
      Mitigants.
 
-   Inputs come from the app's Defaults section, `show_default_history` in `app.py`:
+   Inputs come from the app's Defaults section, `show_default_history` in `ui/defaults.py`:
    - `defaults = _ratios_for_view(dres.apply_saved(dh.load_defaults()), stage, years_left)`;
    - `picks = dh.similar(..., n=N_SIMILAR)`;
    - `k, lev, fccr, cov = _latest_ratios(result)`;
@@ -61,7 +62,7 @@ high-yield bond fund. Read `CLAUDE.md` first: the rules there apply to you.
    `"Default history | Default history: what it says about our bond"`.
 2. Add it to the Standard credit approach:
    - `engine/deck_standard.py STANDARD_KEYS` (after the EBITDA key);
-   - `app.py STANDARD_LIST` (the bullet list under the tick);
+   - `ui/slides.py STANDARD_LIST` (the bullet list under the tick);
    - `engine/deck_full.py STANDARD_PLACE` and `PLACE`: `("Default history:", {"1": "risks", "2": "risks"},
      "after")`. Format 2's risks slide key is also `risks` ("Key Credit Risks").
 3. Give the lessons to the AI as facts it must use for risks, mitigants and the thesis:
@@ -76,7 +77,7 @@ high-yield bond fund. Read `CLAUDE.md` first: the rules there apply to you.
    - the slide in both formats and in the standard set;
    - the lessons appear in the AI file, the findings and the story inputs.
 
-### B. Competitor table (`show_competitors` in `app.py`, `engine/peers.py`)
+### B. Competitor table (`show_competitors` in `ui/competitors.py`, `engine/peers.py`)
 1. **New KPIs from SEC numbers already in each company's build** (`mb.Build.hist`, $000s):
    - return on capital: EBIT ÷ (debt + `equity_total`);
    - interest rate paid: interest ÷ debt;
@@ -127,3 +128,12 @@ high-yield bond fund. Read `CLAUDE.md` first: the rules there apply to you.
 - The new tests pass, and the full suite passes.
 - All of it is committed and pushed to `milestone-18`.
 - There is a short plain-English summary of what changed for the user.
+
+## Where things are after Milestone 19 part F (done by Duet, Dec 20)
+- `app.py` keeps the imports and the engine check, then runs the `ui/` files in the order `UI_PARTS` lists, as one
+  page: `common`, `documents`, `results`, `model_function`, `builds`, `competitors`, `defaults`, `slides`, `story`,
+  `one_file`, `positions` (these only define things), then `page.py`, the page itself top to bottom.
+- The files run in app.py's namespace (`exec`), not as imported modules, so every name works as when it was one file
+  and each rerun reads them fresh. Every function is defined before the page runs, so the Milestone 17 trap is gone.
+  Turning them into imported modules with explicit imports is a later step, best done where the full suite runs.
+- Milestone 18 and Milestone 19 A to E are built on this branch; see the commits.
