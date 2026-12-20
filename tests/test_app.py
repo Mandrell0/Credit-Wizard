@@ -685,7 +685,7 @@ def test_slides_tab_makes_the_full_presentation():
     prs = Presentation(io.BytesIO(at.session_state["slides_bytes"]))
     assert len(prs.slides) > 30
     words = " ".join(sh.text_frame.text for s in prs.slides for sh in s.shapes if sh.has_text_frame)
-    assert "[to write]" in words and "Covenants: key findings" in words and "To verify" in words
+    assert "[to write]" in words and "Covenants: Key Findings" in words and "To Verify" in words
     cells = " ".join(c.text for s in prs.slides for sh in s.shapes if sh.has_table
                      for r in sh.table.rows for c in r.cells)
     assert "7.125%" in cells and "Senior unsecured" in cells                    # key terms from the documents

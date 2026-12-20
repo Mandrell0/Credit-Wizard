@@ -73,8 +73,8 @@ def test_the_full_presentation_follows_the_xpo_order_with_the_fair_value():
     assert not at.exception, at.exception
     slides = _texts(Presentation(io.BytesIO(at.session_state["slides_bytes"])))
     titles = [t[0].split("\n")[0] if t else "" for t, _ in slides]
-    order = ["Executive Summary", "Capital Structure", "Covenants: key findings", "Covenant tests and headroom",
-             "EBITDA: issuer vs. yours", "Free Cash Flow: Base and Downside", "Debt Maturities and Liquidity",
+    order = ["Executive Summary", "Capital Structure", "Covenants: Key Findings", "Covenant Tests and Headroom",
+             "EBITDA: Issuer vs. Yours", "Free Cash Flow: Base and Downside", "Debt Maturities and Liquidity",
              "Debt Capacity and Recovery", "Altman Z-Score and Loan to Value", "Scorecard"]
     at_ = [titles.index(t) for t in order]
     assert at_ == sorted(at_)                                    # the XPO deck's order
