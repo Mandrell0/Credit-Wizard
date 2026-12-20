@@ -1107,10 +1107,6 @@ def edgar_box(prefix: str, where) -> dict:
     with where.container(border=True):
         st.markdown("**Or pull them from SEC EDGAR** (no download needed)")
         st.caption(EDGAR_HELP)
-        if not sec_filings.agent_is_set():
-            st.caption("SEC asks every app to give a name and an email: add SEC_USER_AGENT to the app's secrets "
-                       "(Manage app, Settings, Secrets), e.g. SEC_USER_AGENT = \"Credit Wizard Your Name "
-                       "you@school.edu\". Without it SEC may refuse.")
         sec_hint(f"{prefix}_edgar_q")
         q = st.text_input("Ticker or company name", key=f"{prefix}_edgar_q", placeholder="e.g. XPO")
         if q.strip():
@@ -1254,9 +1250,6 @@ def sec_debt_box() -> None:
     with st.container(border=True):
         st.markdown("**Or get them from SEC** (no download needed)")
         st.caption(SEC_DEBT_HELP)
-        if not sec_filings.agent_is_set():
-            st.caption("SEC asks every app to give a name and an email: add SEC_USER_AGENT to the app's secrets, "
-                       "e.g. SEC_USER_AGENT = \"Credit Wizard Your Name you@school.edu\". Without it SEC may refuse.")
         sec_hint("bd_sec_q", ss.get("bond_company_hint", ""))
         q = st.text_input("Ticker or company name", key="bd_sec_q", placeholder="e.g. XPO")
         if q.strip():

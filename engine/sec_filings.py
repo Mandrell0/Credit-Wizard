@@ -96,8 +96,8 @@ def _download(url: str) -> bytes:
             data = r.read()
     except urllib.error.HTTPError as e:
         if e.code == 403:
-            raise SecError("SEC refused the request (403). It wants an app name and an email in the SEC_USER_AGENT "
-                           "secret, and no more than 10 requests a second.") from e
+            raise SecError("SEC turned the request away for now (403). Wait a minute and try again; if it keeps "
+                           "happening, whoever runs the app should check its SEC_USER_AGENT setting.") from e
         if e.code == 404:
             raise SecError(f"SEC has no such page ({url}).") from e
         raise SecError(f"SEC answered {e.code} for {url}.") from e
