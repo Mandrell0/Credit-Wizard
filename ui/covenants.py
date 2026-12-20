@@ -51,18 +51,19 @@ def show_covenants(result, terms, choice) -> None:
     for group, members in K.scorecard(cats):
         table(["Verdict", "In short", "Terms checked"], [
             R(c.name, [C(c.verdict, c.color), C(c.summary), C(f"{len(c.checked)} of {len(c.items)}")],
-              href=f"#cat-{c.id}")
+              href=f"#cat-{c.id}", name_tip=c.what)
             for c in members], first=group, col_cls=["left", "left wrap", ""], slide_drop=["Terms checked"])
     worst = [c for c in cats if c.verdict in (K.EXPOSED, K.LOOSER) or c.color == flags.RED]
     comment([f"{c.name}: {c.verdict.lower()}. {c.summary}" for c in worst][:5] or
             ["Every category read so far is standard or tighter than the handbook's typical terms."])
-    st.caption("Green: standard or tighter than typical. Yellow: looser than typical (weaker for us). Red: a "
+    st.caption("Hover over a covenant's name (dotted underline) to see what it means. "
+               "Green: standard or tighter than typical. Yellow: looser than typical (weaker for us). Red: a "
                "standard protection is missing, or a test breaks. Grey: not checked yet. No colour: for "
                "information (the handbook gives no typical term).")
     for c in cats:
         with st.container(border=True, key=f"cat_{c.id}"):
             st.markdown(f"<div class='anchor' id='cat-{c.id}'></div>", unsafe_allow_html=True)
-            st.subheader(c.name, anchor=False)
+            st.subheader(c.name, anchor=False, help=c.what)
             pages = f" · see handbook p.{c.pages}" if c.pages else " · beyond the handbook"
             st.markdown(f"<span class='chip' style='{colour_css(c.color)}'>{esc(c.verdict)}</span>"
                         f"<span style='opacity:.6;font-size:.85rem'>{esc(pages)}</span>", unsafe_allow_html=True)
@@ -78,7 +79,7 @@ def show_covenants(result, terms, choice) -> None:
                 if nums:
                     cells.append(C(i.numbers, i.colour or ""))
                 cells.append(C(i.where, under=i.quote))
-                rows.append(R(i.name, cells))
+                rows.append(R(i.name, cells, name_tip=i.definition or ""))
             table(cols, rows, first="Term", col_cls=["left wrap"] * len(cols), slide=False)
             if c.meaning:
                 st.markdown("**What it means for us**")

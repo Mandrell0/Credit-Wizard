@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from . import calculations as calc
+from . import covenant_help
 from . import flags
 from .explain import money, times
 
@@ -44,10 +45,16 @@ class Item:
     sources: list = field(default_factory=list)
     numbers: str = ""               # our numbers, where the app computes them
     colour: Optional[str] = None    # overrides the verdict's colour (e.g. a test that breaks)
+    key: str = ""                   # the term's id, to find its plain-English definition (engine/covenant_help.py)
 
     @property
     def color(self) -> str:
         return self.colour if self.colour is not None else COLOUR[self.verdict]
+
+    @property
+    def definition(self) -> Optional[str]:
+        """What this covenant is, for the hover on its name (None when the name matches no definition)."""
+        return covenant_help.define(self.name, self.key)
 
     @property
     def where(self) -> str:
@@ -405,7 +412,7 @@ def build(terms, result, read_new: bool = False) -> list:
         says = f"{op[0].upper() + op[1:]} {c.limit:.2f}x, {terms.from_documents(c)}."
         if not c.active:
             cats[home].items.append(Item(c.name, says + f" Not in force yet: {c.inactive_reason}", INFO,
-                                         BEYOND if home != "bank_tests" else "", [c.source]))
+                                         BEYOND if home != "bank_tests" else "", [c.source], key=c.id))
             continue
         if home == "debt" and c.family == "coverage":
             verdict = STANDARD if abs(c.limit - 2.0) < 1e-9 else (TIGHTER if c.limit > 2.0 else LOOSER)
@@ -420,17 +427,17 @@ def build(terms, result, read_new: bool = False) -> list:
         else:
             verdict, typical = STANDARD, "Many deals allow unlimited payments while leverage is below a level (p.6)."
         cats[home].items.append(Item(c.name, says, verdict, typical, [c.source], nums,
-                                     flags.RED if colour == flags.RED else None))
+                                     flags.RED if colour == flags.RED else None, key=c.id))
         if home == "liens":
             if c.cash_cap is None:
                 cats["liens"].items.append(Item(
                     "Cash taken off the debt", "All cash can be netted from secured debt in this test, with no cap.",
                     LOOSER, "A cap on netted cash; with no cap, secured debt capacity is hard to predict (p.13).",
-                    [c.source]))
+                    [c.source], key="cash_netting"))
             else:
                 cats["liens"].items.append(Item("Cash taken off the debt", f"At most {money(c.cash_cap)} of cash "
                                                 "can be netted.", STANDARD, "A cap on netted cash (p.13).",
-                                                [c.source]))
+                                                [c.source], key="cash_netting"))
 
     # baskets
     for b in terms.baskets.values():
@@ -447,7 +454,7 @@ def build(terms, result, read_new: bool = False) -> list:
             verdict = LOOSER if b.can_be_secured else STANDARD
             typical = "Usable for anything; some deals also let it be secured (p.10, 12)."
             says += " Can also be secured." if b.can_be_secured else " Cannot be secured on its own."
-        cats[home].items.append(Item(b.name, says, verdict, typical, [b.source]))
+        cats[home].items.append(Item(b.name, says, verdict, typical, [b.source], key=b.id))
 
     # definitions
     for d in terms.definitions.values():
@@ -458,7 +465,7 @@ def build(terms, result, read_new: bool = False) -> list:
             verdict = STANDARD if "50%" in text else INFO
             typical = "50% of net income since the bonds were issued, minus 100% of losses, plus equity raised (p.5)."
         name = DEFINITION_NAMES.get(d.id, d.name) if d.name in ("", d.id) else d.name
-        cats[home].items.append(Item(name, d.text, verdict, typical, [d.source]))
+        cats[home].items.append(Item(name, d.text, verdict, typical, [d.source], key=d.id))
 
     # other terms
     for o in terms.other_terms.values():
@@ -478,16 +485,16 @@ def build(terms, result, read_new: bool = False) -> list:
             typical = BEYOND + "; cross-acceleration (not cross-default) is usual for bonds."
         elif o.id == "fall_away":
             typical = BEYOND + "."
-        cats[home].items.append(Item(o.name, says, verdict, typical, [o.source]))
+        cats[home].items.append(Item(o.name, says, verdict, typical, [o.source], key=o.id))
 
     # standard protections looked for and not found
     for oid, home in MUST_HAVE.items():
         if oid not in terms.other_terms:
             cats[home].items.insert(0, Item(cats[home].name, "Not found in the documents.", EXPOSED,
-                                            "Every high yield bond has one (p." + cats[home].pages + ")."))
+                                            "Every high yield bond has one (p." + cats[home].pages + ").", key=oid))
     if not any(_covenant_home(c) == "debt" for c in terms.covenants):
         cats["debt"].items.insert(0, Item("Ratio debt test", "Not found in the documents.", EXPOSED,
-                                          "Ratio debt at an FCCR of at least 2.00x (p.8)."))
+                                          "Ratio debt at an FCCR of at least 2.00x (p.8).", key="ratio_debt"))
 
     # the handbook checklist: read terms, or why a term is blank
     docs = getattr(terms, "documents", {}) or {}
@@ -503,7 +510,7 @@ def build(terms, result, read_new: bool = False) -> list:
             many = len(found[tid]) > 1
             label = (docs.get(h.document) or {}).get("label", h.document)
             cats[cid].items.append(Item(f"{name} ({label})" if many and label else name, h.text,
-                                        VERDICT_OF.get(h.comparison, INFO), typical, [h.source]))
+                                        VERDICT_OF.get(h.comparison, INFO), typical, [h.source], key=tid))
         if tid in found:
             continue
         bank_only = cats[cid].group == BANK or tid == "soft_call"
@@ -516,7 +523,7 @@ def build(terms, result, read_new: bool = False) -> list:
                              "(see 'Other documents worth reading')."), LOOSER
         else:
             says, verdict = "Not found in the documents read.", INFO
-        cats[cid].items.append(Item(name, says, verdict, typical))
+        cats[cid].items.append(Item(name, says, verdict, typical, key=tid))
 
     # what it means for us: the tiered notes (already filled with numbers), then our own lines
     for n in (result.tiered_notes if result else []):

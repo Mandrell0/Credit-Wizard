@@ -30,10 +30,13 @@ def _cell(v) -> dict:
     return C(str(v))
 
 
-def R(label: str, cells: list, formula: str = "", hover: str = "", cls: str = "", href: str = "") -> dict:
+def R(label: str, cells: list, formula: str = "", hover: str = "", cls: str = "", href: str = "",
+      name_tip: str = "") -> dict:
     """One table row: name, cells, a small formula line under the name, and a hover tip on the ▸ arrow.
-    href: the name is a link (e.g. '#cat-debt' jumps to that box)."""
-    return {"label": label, "cells": cells, "formula": formula, "hover": hover, "cls": cls, "href": href}
+    href: the name is a link (e.g. '#cat-debt' jumps to that box). name_tip: hovering the name itself (dotted
+    underline) shows this text, e.g. what a covenant is."""
+    return {"label": label, "cells": cells, "formula": formula, "hover": hover, "cls": cls, "href": href,
+            "name_tip": name_tip}
 
 
 # Every table drawn is also recorded here (with its section title and sheet) for the Excel download.
@@ -85,6 +88,8 @@ def table(columns: list, rows: list, first: str = "", col_cls: list = None, col_
         name = f"<b>{esc(r['label'])}</b>" if "total" in r["cls"] else esc(r["label"])
         if r.get("href"):
             name = f"<a href='{r['href']}' target='_self'>{name}</a>"
+        if r.get("name_tip"):
+            name = tip(name, r["name_tip"], cls="g")
         if r["hover"]:
             name += tip("<span class='arw'>▸</span>", r["hover"])
         if r["formula"]:
