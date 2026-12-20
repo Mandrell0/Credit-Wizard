@@ -176,3 +176,20 @@ def test_the_connection_check_reads_writes_and_warns_about_a_public_repository(m
     assert "PUBLIC" in sd.GitHubStore("owner/public", "t", branch="main").check()
     with pytest.raises(sd.SaveError, match="won't let it"):
         sd.GitHubStore("owner/readonly", "t", branch="main").check()
+
+
+def test_token_problems_say_how_to_fix_the_token_not_to_make_the_repo_public(monkeypatch):
+    import io
+    import urllib.error
+    import urllib.request
+    from engine.saved_docs import GitHubStore, SaveError
+    for code in (401, 403, 404):
+        def boom(*a, code=code, **k):
+            raise urllib.error.HTTPError("u", code, "x", {}, io.BytesIO(b""))
+        monkeypatch.setattr(urllib.request, "urlopen", boom)
+        try:
+            GitHubStore("owner/repo", "t").check()
+        except SaveError as e:
+            msg = str(e)
+        assert "Contents, Read and write" in msg and "SAVED_DOCS_TOKEN" in msg, (code, msg)
+        assert "make it public" not in msg.lower()

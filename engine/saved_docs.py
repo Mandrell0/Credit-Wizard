@@ -112,6 +112,12 @@ class LocalStore:
 
 # ------------------------------------------------------------------------------------------------ private GitHub
 
+FIX_TOKEN = ("To fix it: on GitHub, Settings, Developer settings, Personal access tokens, Fine-grained tokens, "
+             "Generate new token; Repository access: Only select repositories, the saved-documents repository; "
+             "Permissions: Contents, Read and write. Then in Streamlit (the app's Settings, Secrets) set "
+             "SAVED_DOCS_TOKEN to the new token and SAVED_DOCS_REPO to \"owner/name\" of that repository, and save.")
+
+
 class GitHubStore:
     where = "in the team's private GitHub folder"
     API = "https://api.github.com"
@@ -132,19 +138,20 @@ class GitHubStore:
         except urllib.error.HTTPError as e:
             if e.code == 401:
                 raise SaveError("GitHub no longer accepts the token in SAVED_DOCS_TOKEN: it has expired, been deleted "
-                                "or regenerated on GitHub, or was copied wrong. Make a new one and put it in the "
-                                "Streamlit secrets.") from None
+                                "or regenerated on GitHub, or was copied wrong. " + FIX_TOKEN) from None
             if e.code in (403, 429) and (e.headers.get("x-ratelimit-remaining") == "0" or e.headers.get("retry-after")):
                 raise SaveError("GitHub's hourly limit for this token is used up. It resets within the hour; "
                                 "nothing needs changing.") from None
             if e.code == 403:
                 raise SaveError("GitHub accepts the token but won't let it do this: in the token's settings on "
-                                "GitHub, Contents must be 'Read and write' for this repository.") from None
+                                "GitHub, Contents must be 'Read and write' for this repository. " + FIX_TOKEN
+                                ) from None
             if e.code == 404:
                 raise SaveError(f"GitHub could not open the repository {self.repo}. Either the name in "
                                 "SAVED_DOCS_REPO is wrong, or (most often) the token in SAVED_DOCS_TOKEN has no "
                                 "access to it: GitHub answers 'not found' for a private repository the token cannot "
-                                "see.") from None
+                                "see. Keep the repository private and give the token access instead: " + FIX_TOKEN
+                                ) from None
             if e.code == 409:
                 raise SaveError(f"The repository {self.repo} is empty: add a README file to it on GitHub "
                                 "once, then try again.") from None
