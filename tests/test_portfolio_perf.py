@@ -1,0 +1,124 @@
+"""How the portfolio did, how spread out it is, the market's lines and the recommendations. FRED and Alpha Vantage
+are never called: their answers are made up."""
+import datetime as dt
+import json
+
+import pytest
+
+from engine import bond_math as bm
+from engine import fred
+from engine import portfolio as P
+from engine import portfolio_perf as F
+
+TODAY = dt.date(2026, 12, 20)
+
+
+def _pos(company, cusip, coupon, mat, par, buy, bought, price=None, rating="BB", industry="Transport", calls=""):
+    return P.Position(company, company[:4].upper(), cusip, f"{coupon}% notes due {mat.year}", coupon, mat, par, buy,
+                      bought, price, rating, industry, "", calls)
+
+
+def _book():
+    return [_pos("Acme Freight", "00000AAA1", 7.125, dt.date(2031, 6, 1), 400000, 101.0, dt.date(2025, 12, 1), 90.0),
+            _pos("Beta Retail", "11111BBB2", 5.75, dt.date(2029, 6, 30), 300000, 95.0, dt.date(2025, 6, 1), 99.0,
+                 "B", "Retail"),
+            _pos("Gamma Chem", "22222CCC3", 8.0, dt.date(2032, 3, 15), 200000, 100.0, dt.date(2026, 3, 1), 100.5,
+                 "BB-", "Chemicals")]
+
+
+def test_total_return_counts_price_coupons_and_accrued_interest():
+    p = _book()[1]
+    b = F.bond_return(p, 99.0, TODAY)
+    assert b.price_change == pytest.approx((99 / 95 - 1) * 100)
+    paid = F.coupons_between(p, bm.settlement(p.purchase_date), bm.settlement(TODAY))
+    assert paid == pytest.approx(8.625)                      # Jun 30 2025, Dec 30 2025, Jun 30 2026: 2.875 each
+    a0 = bm.accrued(5.75, p.maturity, bm.settlement(p.purchase_date))
+    a1 = bm.accrued(5.75, p.maturity, bm.settlement(TODAY))
+    assert b.total_return == pytest.approx(((99 + a1 + paid) / (95 + a0) - 1) * 100)
+    assert b.yearly is not None and b.years == pytest.approx((TODAY - p.purchase_date).days / 365.25)
+    assert F.bond_return(p, None, TODAY).total_return is None
+
+
+def test_best_worst_and_the_portfolio_total():
+    v = P.value(_book(), {}, TODAY)
+    perfs = F.performance(v, TODAY)
+    best, worst = F.best_worst(perfs)
+    assert best.company == "Beta Retail" and worst.company == "Acme Freight"
+    total, yearly = F.portfolio_total(perfs)
+    cost = sum(b.cost for b in perfs)
+    assert total == pytest.approx(sum(b.total_return * b.cost for b in perfs) / cost)
+    assert yearly is not None
+
+
+def test_history_from_a_price_file_by_cusip():
+    pts = [bm.PricePoint("2026-01-15", 100.0, "00000AAA1"), bm.PricePoint("2026-06-15", 103.0, "00000AAA1"),
+           bm.PricePoint("2026-12-15", 98.0, "00000AAA1"), bm.PricePoint("2026-06-15", 97.0, "11111BBB2")]
+    h = F.history(_book(), pts, TODAY)
+    assert set(h) == {"Portfolio", "Transport", "Retail"}       # Gamma has no prices in the file
+    port = h["Portfolio"]
+    assert port[0][0] == dt.date(2025, 6, 1) and port[-1][0] == TODAY
+    assert port[0][1] == pytest.approx(0.0, abs=0.01)            # day one: bought at the purchase price
+    years = F.calendar_years(port)
+    assert set(years) == {2025, 2026}
+    end = (1 + years[2025] / 100) * (1 + years[2026] / 100) - 1
+    assert end * 100 == pytest.approx(port[-1][1], abs=1e-6)
+    assert F.history(_book(), [], TODAY) == {}
+
+
+def test_diversification_counts_equal_size_issuers():
+    s = P.summary(P.value(_book(), {}, TODAY))
+    d = F.diversification(s)
+    assert d.issuer_hhi == pytest.approx(sum(w * w for w in s.by_issuer.values()))
+    assert 2.5 < d.issuer_effective < 3.0 and d.verdict.startswith("Concentrated")
+    assert d.largest_issuer[0] == "Acme Freight"
+
+
+def test_rebased_benchmark_and_the_industry_lookups():
+    obs = {"2026-01-02": 200.0, "2026-06-01": 210.0, "2025-12-01": 190.0}
+    assert F.rebased(obs, dt.date(2026, 1, 1)) == [(dt.date(2026, 1, 2), 100.0), (dt.date(2026, 6, 1), 105.0)]
+    assert F.sector_for("Transportation & logistics")[0] == "IYT"
+    assert F.sector_for("Specialty chemicals")[0] == "XLB"
+    assert F.activity_for("Chemicals")[0] == fred.DEMAND["Chemicals"][0]
+    assert F.activity_for("Trucking")[0] == fred.DEMAND["Transportation"][0]      # through the stock fund's group
+    assert F.sector_for("Something odd") is None
+
+
+def test_sector_prices_need_a_key_and_use_the_saved_copy(tmp_path, monkeypatch):
+    monkeypatch.setattr(F.keys, "secret", lambda name: "")
+    closes, msg = F.sector_prices("XLI", TODAY, cache=tmp_path / "s.json")
+    assert closes == {} and "ALPHAVANTAGE_API_KEY" in msg
+    (tmp_path / "s.json").write_text(json.dumps({"XLI": {"fetched": "2026-12-18", "closes": {"2026-12-12": 140.0}}}))
+    closes, msg = F.sector_prices("XLI", TODAY, cache=tmp_path / "s.json")
+    assert closes == {"2026-12-12": 140.0} and msg == ""
+
+
+def _series(sid, start_value, end_value):
+    return fred.Series(sid, obs={"2025-06-02": start_value, "2025-12-01": start_value, "2026-03-02": start_value,
+                                 "2026-12-18": end_value})
+
+
+def test_a_loser_is_looked_back_on_against_its_rating_tranche():
+    v = P.value(_book(), {}, TODAY)
+    perfs = F.performance(v, TODAY)
+    flat = _series("BAMLH0A1HYBBEY", 6.5, 6.5)                  # BB yields did not move: the loss is the company's
+    rec = F.look_back(v[0], perfs[0], flat, TODAY)
+    assert rec.level == "act" and "came from this company" in rec.text and rec.lesson
+    up = _series("BAMLH0A1HYBBEY", 6.0, 9.0)                    # BB yields rose more than Acme's: the market
+    rec = F.look_back(v[0], perfs[0], up, TODAY)
+    assert "mostly the market" in rec.text
+    assert F.look_back(v[1], perfs[1], flat, TODAY) is None     # Beta made money
+
+
+def test_recommendations_put_actions_first():
+    v = P.value(_book(), {}, TODAY)
+    s = P.summary(v)
+    perfs = F.performance(v, TODAY)
+    yields = {"BB": _series("BB", 6.5, 6.5), "B": _series("B", 8.0, 8.0)}
+    recs = F.recommendations(v, s, perfs, yields, F.diversification(s), TODAY)
+    levels = [r.level for r in recs]
+    assert levels == sorted(levels, key={"act": 0, "watch": 1, "good": 2}.get)
+    text = " ".join(r.text for r in recs)
+    assert "equal-size issuers" in text
+    assert "Best so far: Beta Retail" in text
+    assert "below bonds rated B" in text                          # Beta yields ~6% against B at 8%
+    assert F.lessons(recs)

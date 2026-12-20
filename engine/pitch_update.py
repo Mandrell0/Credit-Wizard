@@ -1,0 +1,651 @@
+"""Quarterly pitch update: how a pitch's argument has changed since the team made it.
+
+The team uploads its own pitch deck (.pptx) and its short pitch report (.pdf). The app finds the new quarter's
+filing on SEC EDGAR (the 10-Q, or the 10-K when the new quarter ends the fiscal year), the earnings release filed
+with it (8-K item 2.02) and the 8-Ks filed since the pitch, and takes the earnings call transcript from the team (it
+is not filed with SEC). Then:
+
+    market_change(...)       -> Market    the bond's price, yield to maturity and yield to worst at the pitch and
+                                          now (worked out by the app, no AI)
+    call_odds(...)           -> CallOdds  how likely the company is to call the bond, at the pitch and now (an
+                                          estimate from the price, the call schedule and what refinancing would save)
+    reading_file(...)        -> str       ONE file for the team's own AI chat (free): instructions, the pitch, the
+                                          new filings and the app's numbers. The AI explains what changed for the
+                                          argument, with a page and an exact quote for every claim.
+    read_reply(text, docs)   -> Update    the AI's answer, each quote looked up on its page
+    memo(...)                -> str       the update as a plain-text memo to download
+
+Every reading is a suggestion: the team decides whether the thesis still holds.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import io
+import json
+import re
+from dataclasses import dataclass, field
+from typing import Callable, Optional
+
+from . import bond_math as bm
+from . import documents as D
+from . import sec_filings as S
+from . import segments as seg
+
+PROMPT_VERSION = 2
+PERIODIC = ("10-Q", "10-K", "10-KT")
+RELEASE_BEFORE, RELEASE_AFTER = 60, 10        # days: the results 8-K is filed up to ~2 months before the 10-Q
+MAX_FILING_PAGES = 40
+MAX_DOC_CHARS = 150_000                        # per document, so the whole file stays in one chat
+MAX_EVENT_8KS = 4                              # 8-Ks since the pitch whose text goes to the AI
+
+DEBT_WORDS = re.compile(r"\b(indebtedness|senior notes|credit agreement|revolving credit|term loan|covenant|"
+                        r"liquidity and capital resources|debt maturit|refinanc|redeem|redemption|secured)", re.I)
+RISK_WORDS = re.compile(r"\b(indebtedness|leverage|debt|liquidity|downgrade|tariff|recession|customer|"
+                        r"competition|cyber|litigation)", re.I)
+
+
+# ------------------------------------------------------------------------------------------- the team's pitch
+
+def read_deck(data: bytes, name: str) -> D.Document:
+    """The pitch deck (.pptx) as a document with one page per slide: every text box, table cell and the speaker
+    notes, so a quote can be found on its slide."""
+    from pptx import Presentation
+    try:
+        prs = Presentation(io.BytesIO(data))
+    except Exception as e:                                    # noqa: BLE001
+        raise D.DocumentError(f"{name} could not be opened as a PowerPoint file ({type(e).__name__}).") from e
+    pages = []
+    for i, slide in enumerate(prs.slides, start=1):
+        lines = []
+        for sh in slide.shapes:
+            lines += _shape_text(sh)
+        try:
+            notes = slide.notes_slide.notes_text_frame.text.strip() if slide.has_notes_slide else ""
+        except AttributeError:
+            notes = ""
+        if notes:
+            lines.append("Speaker notes: " + notes)
+        text = "\n".join(t for t in lines if t.strip())
+        pages.append(D.Page(i, text, text))
+    if not pages:
+        raise D.DocumentError(f"{name} has no slides.")
+    doc = D.Document(name, D.fingerprint(data), "pitch_deck", None, pages, "python-pptx")
+    doc.date = D.guess_date(" ".join(p.text for p in pages[:2]))
+    return doc
+
+
+def _shape_text(sh) -> list:
+    out = []
+    if getattr(sh, "shape_type", None) == 6 and hasattr(sh, "shapes"):          # a group of shapes
+        for s in sh.shapes:
+            out += _shape_text(s)
+        return out
+    if sh.has_text_frame:
+        out += [p_text for p_text in (_para(p) for p in sh.text_frame.paragraphs) if p_text]
+    if getattr(sh, "has_table", False) and sh.has_table:
+        for row in sh.table.rows:
+            cells = [c.text_frame.text.strip().replace("\n", " ") for c in row.cells]
+            if any(cells):
+                out.append(" | ".join(cells))
+    return out
+
+
+def _para(p) -> str:
+    return "".join(r.text for r in p.runs).strip()
+
+
+def read_report(data: bytes, name: str) -> D.Document:
+    doc = D.read_pdf(data, name)
+    doc.doc_type = "pitch_report"
+    doc.date = D.guess_date(" ".join(p.text for p in doc.pages[:2]))
+    return doc
+
+
+def pitch_date_guess(docs: list) -> Optional[str]:
+    """The pitch's date as the report (else the deck) prints it on its first pages."""
+    for d in sorted(docs, key=lambda d: d.doc_type != "pitch_report"):
+        if d.date:
+            return d.date
+    return None
+
+
+# ------------------------------------------------------------------------------------------- the new filings
+
+def quarter_options(fs: list, pitch_date: str) -> list:
+    """The 10-Qs and 10-Ks filed after the pitch, newest first; when none is, the latest one (so the team still
+    sees something, marked as filed before the pitch)."""
+    periodic = [f for f in fs if f.form in PERIODIC]
+    after = [f for f in periodic if f.filed > pitch_date]
+    return after or periodic[:1]
+
+
+def quarter_filing(fs: list, pitch_date: str) -> tuple:
+    """(Filing or None, why): the newest 10-Q or 10-K filed after the pitch. A 10-K when the new quarter ends the
+    fiscal year: it holds that quarter and the full year."""
+    opts = quarter_options(fs, pitch_date)
+    if not opts:
+        return None, "SEC lists no 10-Q or 10-K for this company."
+    f = opts[0]
+    if f.filed <= pitch_date:
+        return f, (f"No 10-Q or 10-K has been filed since the pitch ({pitch_date}) yet. The latest is the "
+                   f"{f.form} filed {f.filed}, which the pitch may already use.")
+    if f.form.startswith("10-K"):
+        return f, (f"The newest quarter ({f.period or '?'}) ends the fiscal year, so it is in the 10-K filed "
+                   f"{f.filed} (the year and its fourth quarter).")
+    return f, f"The newest quarter is the 10-Q for the period ended {f.period or '?'} (filed {f.filed})."
+
+
+def results_8k(fs: list, filing: S.Filing) -> Optional[S.Filing]:
+    """The earnings release 8-K (item 2.02) for the same quarter: the one filed closest to the 10-Q or 10-K,
+    from about two months before it to ten days after."""
+    day = dt.date.fromisoformat(filing.filed)
+    lo = (day - dt.timedelta(days=RELEASE_BEFORE)).isoformat()
+    hi = (day + dt.timedelta(days=RELEASE_AFTER)).isoformat()
+    near = [f for f in fs if f.form.startswith("8-K") and "2.02" in (f.items or "") and lo <= f.filed <= hi]
+    if not near:
+        return None
+    return min(near, key=lambda f: abs((dt.date.fromisoformat(f.filed) - day).days))
+
+
+def events_since(fs: list, pitch_date: str, release: Optional[S.Filing] = None) -> list:
+    """The 8-Ks filed since the pitch, newest first, without the earnings release (it is read on its own)."""
+    return [f for f in fs if f.form.startswith("8-K") and f.filed > pitch_date
+            and (release is None or f.acc != release.acc)]
+
+
+def release_document(cik, release: S.Filing, company: str = "", cache=None,
+                     download: Optional[Callable[[str], bytes]] = None) -> Optional[D.Document]:
+    """The earnings release (exhibit 99.1 of the results 8-K)."""
+    cache = cache or S.CACHE
+    names = sorted(S._exhibits_all(int(cik), release, cache, download), key=S._RELEASE_FIRST)
+    if not names:
+        return None
+    doc = S._exhibit_doc(int(cik), release, names[0], "earnings", cache, download)
+    doc.name = f"{company.strip() or 'Company'} earnings release {release.filed} (SEC EDGAR)"
+    doc.type_guessed = doc.date_guessed = False
+    return doc
+
+
+def filing_pages(doc: D.Document, limit: int = MAX_FILING_PAGES) -> list:
+    """The pages of the 10-Q or 10-K that bear on a bond: MD&A (results, outlook, liquidity), the debt note and
+    pages about debt, refinancing and covenants, and the risk factors (a 10-Q's are short: all of them; a 10-K's:
+    the ones about debt, leverage and liquidity)."""
+    mdna = D.mdna_pages(doc)
+    items = D.item_pages(doc)
+    debt = [p.number for p in doc.pages if not p.empty and len(DEBT_WORDS.findall(p.text)) >= 2]
+    risk = []
+    start = items.get("1a")
+    if start:
+        stop = min((v for k, v in items.items() if v > start), default=doc.page_count + 1)
+        pages = [n for n in range(start, stop) if doc.page(n) and not doc.page(n).empty]
+        risk = pages if doc.doc_type == "10q" else [n for n in pages if RISK_WORDS.search(doc.page(n).text)]
+    keep = []
+    for group, cap in ((mdna, 24), (debt, 12), (risk, 6)):
+        for n in group:
+            if n not in keep and sum(1 for k in keep if k in group) < cap:
+                keep.append(n)
+    if not keep:                                          # no item headings found: the first pages
+        keep = [p.number for p in doc.pages if not p.empty][:limit]
+    return sorted(keep)[:limit]
+
+
+# ------------------------------------------------------------------------------------------- price and yield
+
+@dataclass
+class Market:
+    coupon: float
+    maturity: dt.date
+    calls: list
+    pitch_date: dt.date
+    today: dt.date
+    pitch: Optional[bm.Yields]
+    now: Optional[bm.Yields]
+
+    @property
+    def price_change(self) -> Optional[float]:
+        return None if not (self.pitch and self.now) else self.now.clean - self.pitch.clean
+
+    @property
+    def ytw_change_bp(self) -> Optional[float]:
+        return None if not (self.pitch and self.now) else (self.now.ytw - self.pitch.ytw) * 10000
+
+    @property
+    def ytm_change_bp(self) -> Optional[float]:
+        return None if not (self.pitch and self.now) else (self.now.ytm - self.pitch.ytm) * 10000
+
+    def readings(self) -> list:
+        """Plain sentences: what the move means for the fund."""
+        out = []
+        if self.pitch and self.now:
+            d = self.price_change
+            bp = self.ytw_change_bp
+            if abs(d) < 0.125:
+                out.append(f"The price is about where it was at the pitch ({self.now.clean:.2f}).")
+            elif d > 0:
+                out.append(f"The price rose {d:.2f} points ({self.pitch.clean:.2f} to {self.now.clean:.2f}): a "
+                           f"gain for the fund, and the yield to worst fell {abs(bp):.0f} bp, so the bond is less "
+                           "cheap than when we pitched it.")
+            else:
+                out.append(f"The price fell {abs(d):.2f} points ({self.pitch.clean:.2f} to {self.now.clean:.2f}): "
+                           f"a loss on paper, and the yield to worst rose {abs(bp):.0f} bp. Either the market sees "
+                           "more risk than at the pitch, or rates rose; the thesis check below says which.")
+            if self.pitch.worst.split()[0] != self.now.worst.split()[0]:
+                out.append(f"The worst case moved from {self.pitch.worst} to {self.now.worst}: the market now "
+                           + ("prices the bond to be called early." if self.now.worst.startswith("call") else
+                              "prices the bond to run to maturity."))
+            if self.pitch.spread_bp is not None and self.now.spread_bp is not None:
+                s = self.now.spread_bp - self.pitch.spread_bp
+                out.append(f"The spread to Treasuries {'widened' if s > 0 else 'tightened'} {abs(s):.0f} bp "
+                           f"({self.pitch.spread_bp:.0f} to {self.now.spread_bp:.0f} bp): "
+                           + ("the market asks more for this company's risk." if s > 0 else
+                              "the market asks less for this company's risk."))
+        elif self.pitch and not self.now:
+            out.append("Enter today's price to see the change since the pitch.")
+        return out
+
+
+def market_change(coupon: float, maturity: dt.date, calls_text: str, pitch_date: dt.date,
+                  pitch_price: Optional[float], price_now: Optional[float], today: Optional[dt.date] = None,
+                  treasuries_pitch: Optional[dict] = None, treasuries_now: Optional[dict] = None) -> Market:
+    """Yields at the pitch and now from the clean prices, the coupon, maturity and call schedule (bond_math)."""
+    today = today or dt.date.today()
+    calls = bm.parse_calls(calls_text or "", maturity)
+
+    def y(px, day, curve):
+        if not px:
+            return None
+        try:
+            return bm.yields(float(px), coupon, maturity, calls, trade=day, treasuries=curve)
+        except (ValueError, ZeroDivisionError, IndexError, KeyError, TypeError):
+            return None
+    return Market(coupon, maturity, calls, pitch_date, today, y(pitch_price, pitch_date, treasuries_pitch),
+                  y(price_now, today, treasuries_now))
+
+
+# ------------------------------------------------------------------------------------------- call likelihood
+
+@dataclass
+class CallOdds:
+    level: str                    # High / Medium / Low / No call
+    reasons: list = field(default_factory=list)
+    call_price: Optional[float] = None
+    call_date: Optional[dt.date] = None
+    saving_pts: Optional[float] = None        # coupon minus the bond's own yield, % a year
+    benefit_pts: Optional[float] = None       # saving x years left after the call, points
+
+
+LEVELS = ("No call", "Low", "Medium", "High")
+
+
+def call_odds(coupon: float, maturity: dt.date, calls: list, y: Optional[bm.Yields],
+              day: Optional[dt.date] = None) -> CallOdds:
+    """How likely the company is to call (redeem early) the bond, judged like a CFO would. The bond's own yield is
+    roughly what the company would pay on new debt, so calling on a date saves (coupon - yield) a year for the years
+    left after it, and costs that date's call premium (call price - 100). The app takes the call date where that
+    trade is best (now, or a later date when the premium is lower).
+    High: the call saves at least 0.5% a year and either the market already prices it (the yield to worst is to a
+    call and the price is at or above that call price) or the best call saves more than 2 points. Medium: a call would still pay off,
+    or the yield to worst is to a call. Low: new debt would cost the company more than the bond does.
+    An estimate: the company also needs market access, and management's own words (the AI reads the call
+    transcript for them) can override it."""
+    day = day or dt.date.today()
+    if not calls:
+        return CallOdds("No call", ["No call schedule entered (or the bond has only a make-whole call, which is "
+                                    "rarely used because it costs the company the full value of the coupons)."])
+    if y is None:
+        return CallOdds("Low", ["No price: the call likelihood needs the bond's price."])
+    callable_now = [(d, p) for d, p in calls if d <= y.settle]
+    ahead = [(d, p) for d, p in calls if d > y.settle]
+    options = ([(y.settle, callable_now[-1][1])] if callable_now else []) + ahead
+    if not options:
+        return CallOdds("No call", ["The call schedule has no dates before maturity."])
+    saving = coupon - y.ytm * 100
+
+    def net(opt):
+        d, p = opt
+        return saving * max((maturity - d).days / 365.25, 0.0) - (p - 100)
+    best = max(options, key=net)
+    c_date, c_price = best
+    benefit = net(best) + (c_price - 100)
+    when = (f"callable now at {callable_now[-1][1]:.2f}" if callable_now else
+            f"first callable {ahead[0][0].isoformat()} at {ahead[0][1]:.2f}")
+    reasons = [f"The bond is {when}; it trades at {y.clean:.2f}."]
+    if saving > 0:
+        on = "now" if c_date == y.settle else f"on {c_date.isoformat()}"
+        reasons.append(f"Refinancing at the bond's own yield ({y.ytm * 100:.2f}%) saves about {saving:.2f}% a year. "
+                       f"The best time to call is {on} at {c_price:.2f}: about {benefit:.1f} points saved against "
+                       f"{c_price - 100:.2f} points of call premium.")
+    else:
+        reasons.append(f"The bond's own yield ({y.ytm * 100:.2f}%) is above its {coupon:.3g}% coupon: new debt "
+                       "would cost the company more, so it has no reason to call.")
+    worst_is_call = y.worst.startswith("call")
+    worst_price = dict(calls).get(y.worst_date)
+    if worst_is_call:
+        reasons.append(f"The yield to worst is to a call ({y.worst}): the market prices an early call.")
+    if (worst_is_call and worst_price is not None and y.clean >= worst_price - 0.5 and saving >= 0.5) or \
+            (saving >= 0.5 and net(best) > 2.0):
+        level = "High"
+    elif saving > 0 and (net(best) > 0 or worst_is_call):
+        level = "Medium"
+    else:
+        level = "Low"
+    return CallOdds(level, reasons, c_price, c_date, saving, benefit)
+
+
+def call_reading(before: CallOdds, after: CallOdds) -> str:
+    """One sentence: how the call likelihood moved, and what it means for the fund's upside."""
+    if before.level == after.level:
+        return f"Call likelihood unchanged: {after.level}."
+    up = LEVELS.index(after.level) > LEVELS.index(before.level)
+    return (f"Call likelihood {'rose' if up else 'fell'} from {before.level} to {after.level}: "
+            + ("an early call caps the price near the call price and cuts the years of coupon we collect."
+               if up else "the bond is more likely to run longer, so price upside is less capped."))
+
+
+# ------------------------------------------------------------------------------------------- the AI file
+
+INSTRUCTIONS = """INSTRUCTIONS FOR THE AI
+
+You are a credit analyst for CREDIT, a student fund that owns high yield corporate bonds. Our team pitched the
+bond below; the pitch deck and pitch report follow. Since then the company has reported a new quarter. Your job:
+explain how OUR ARGUMENT has changed. Do not describe the company: say what each change means for us as
+bondholders (better or worse for repayment, and why).
+
+The file holds, each part marked <document file="..."> with its pages marked <page number="N">:
+- OUR PITCH: the deck (one page per slide) and the report. Read the thesis, the reasons, the risks we named and
+  the numbers we relied on.
+- THE NEW QUARTER: the 10-Q or 10-K, the earnings release and, when provided, the earnings call transcript.
+- EVENTS SINCE THE PITCH: the 8-Ks filed since then (a list, and the text of the ones that matter most).
+- THE APP'S NUMBERS: price, yields and call likelihood at the pitch and now, worked out by the app. Use them as
+  given; do not redo them.
+
+If no earnings call transcript is included and you can search the web, find the transcript of the call for this
+quarter and use it; mark those sources with "file": "web" and give the web page instead of a page number. If you
+cannot, say so in "not_found".
+
+Reply with ONE JSON object, in one ```json code block, and nothing else:
+{
+  "company": "the company",
+  "analysts": ["each analyst's name as the pitch lists it"],
+  "industry": "the company's industry, in a few words",
+  "bond": "the bond, e.g. 7.125% senior notes due 2031",
+  "rating": "the bond's (or company's) rating at the pitch, and now if a new filing or event says it changed",
+  "business": "one or two sentences: what the company does and where its revenue comes from, as the pitch says",
+  "pitch_date": "the pitch's date as the pitch prints it",
+  "new_period": "the quarter just reported, e.g. Q4 2026 (10-K for fiscal 2026)",
+  "pitch_call": "Buy | Hold | Sell, as the pitch made it",
+  "thesis_summary": "our thesis in one or two sentences, as the pitch argued it",
+  "headline": "one sentence: has the argument changed, and the single biggest reason",
+  "thesis_changed": "no | partly | yes",
+  "thesis_points": [
+    {"point": "one reason of the pitch, in a few words",
+     "status": "stronger | holds | weaker | broken",
+     "evidence": "what the new quarter shows, with the numbers, and what it means for us",
+     "sources": [{"file": "...", "page": 3, "quote": "copied word for word"}]}
+  ],
+  "metrics": [
+    {"name": "e.g. Adjusted EBITDA (LTM), net leverage, FCCR, liquidity, free cash flow, secured debt",
+     "at_pitch": "the figure the pitch used", "now": "the new figure", "reading": "better | worse | same for us, and why",
+     "sources": [{"file": "...", "page": 3, "quote": "..."}]}
+  ],
+  "risks": [
+    {"risk": "a risk the pitch named, or a new one",
+     "status": "new | worse | unchanged | mitigated | resolved",
+     "what_changed": "what the new filings show",
+     "credit_impact": "what it means for repayment of our bond",
+     "sources": [{"file": "...", "page": 3, "quote": "..."}]}
+  ],
+  "events": [
+    {"date": "YYYY-MM-DD", "event": "a deal, new debt, refinancing, rating action, guidance change, management change...",
+     "impact": "positive | negative | neutral", "why": "what it does to our bond (ranking, leverage, cash, call)",
+     "sources": [{"file": "...", "page": 3, "quote": "..."}]}
+  ],
+  "call_comment": {"what_management_said": "anything about refinancing, redeeming or repaying debt, or capital
+                   allocation that bears on our bond being called", "effect": "raises | lowers | no change to the
+                   app's call likelihood, and why", "sources": [{"file": "...", "page": 3, "quote": "..."}]},
+  "confidence": {"direction": "higher | unchanged | lower", "why": ["each thing that changes our confidence"]},
+  "call_check": {"still_fits": true, "suggested": "Buy | Hold | Sell", "why": "one or two sentences"},
+  "watch_next": ["what to check at the next quarter"],
+  "not_found": ["what you looked for and could not find"]
+}
+
+Rules:
+- Every claim about the company needs a source: the file name exactly as on its <document> line, the page number,
+  and a quote copied word for word from that page that contains the numbers it supports. A claim from our pitch
+  cites the pitch; a claim about now cites the new filings.
+- Cover every reason and every risk the pitch names, even when nothing changed (then status holds / unchanged).
+- Compare like with like: if the pitch used last-twelve-months figures, use last-twelve-months figures now.
+- Interpret, don't describe: each "evidence", "reading", "credit_impact" and "why" says whether it is good or bad
+  for us and why.
+- Do not invent numbers. If a figure is not in the documents, leave it out and list it in "not_found".
+"""
+
+PASTE_MESSAGE = ("I have attached a file that starts with instructions for you. Follow them and reply with the JSON "
+                 "object only, in one ```json code block.")
+
+
+def _block(doc: D.Document, pages: Optional[list] = None, cap: int = MAX_DOC_CHARS) -> str:
+    nums = pages if pages is not None else [p.number for p in doc.pages if not p.empty]
+    body, used = [], 0
+    for n in nums:
+        p = doc.page(n)
+        if p is None or not p.text.strip():
+            continue
+        chunk = f'<page number="{n}">\n{p.text.strip()}\n</page>\n'
+        if used + len(chunk) > cap:
+            body.append(f"(pages after {n - 1} left out to keep the file a size one chat can read)\n")
+            break
+        body.append(chunk)
+        used += len(chunk)
+    label = D.TYPE_LABELS.get(doc.doc_type, doc.doc_type.replace("_", " "))
+    return f'<document file="{doc.name}" type="{label}" date="{doc.date or "?"}">\n' + "".join(body) + "</document>\n"
+
+
+def numbers_block(bond: str, market: Market, before: CallOdds, after: CallOdds) -> str:
+    def yl(y):
+        if y is None:
+            return "not given"
+        s = f"clean price {y.clean:.2f}, yield to maturity {y.ytm * 100:.2f}%, yield to worst {y.ytw * 100:.2f}% ({y.worst})"
+        return s + (f", spread {y.spread_bp:.0f} bp over the {y.treasury}" if y.spread_bp is not None else "")
+    lines = [f"Bond: {bond}, coupon {market.coupon:.3f}%, maturity {market.maturity.isoformat()}",
+             "Call schedule: " + ("; ".join(f"{d.isoformat()} at {p:.3f}" for d, p in market.calls) or "none entered"),
+             f"At the pitch ({market.pitch_date.isoformat()}): {yl(market.pitch)}",
+             f"Now ({market.today.isoformat()}): {yl(market.now)}"]
+    if market.price_change is not None:
+        lines.append(f"Change: price {market.price_change:+.2f} points, yield to worst {market.ytw_change_bp:+.0f} bp")
+    lines += [f"Call likelihood at the pitch: {before.level}. " + " ".join(before.reasons),
+              f"Call likelihood now: {after.level}. " + " ".join(after.reasons)]
+    return "<app_numbers>\n" + "\n".join(lines) + "\n</app_numbers>\n"
+
+
+def reading_file(pitch_docs: list, filing: Optional[D.Document], release: Optional[D.Document],
+                 transcript: Optional[D.Document], events: list, event_docs: list, numbers: str) -> str:
+    """The one file for the team's AI chat."""
+    parts = [INSTRUCTIONS, "\n=== OUR PITCH ===\n"]
+    parts += [_block(d) for d in pitch_docs]
+    parts.append("\n=== THE NEW QUARTER ===\n")
+    if filing is not None:
+        parts.append(_block(filing, filing_pages(filing)))
+    if release is not None:
+        parts.append(_block(release))
+    if transcript is not None:
+        parts.append(_block(transcript))
+    else:
+        parts.append("(No earnings call transcript was provided: search the web for it if you can, as the "
+                     "instructions say.)\n")
+    parts.append("\n=== EVENTS SINCE THE PITCH ===\n")
+    parts.append("8-Ks filed since the pitch: " + ("; ".join(f.label() for f in events) if events else "none") + "\n")
+    parts += [_block(d, cap=30_000) for d in event_docs]
+    parts.append("\n=== THE APP'S NUMBERS ===\n" + numbers)
+    return "".join(parts)
+
+
+def key_events(events: list, limit: int = MAX_EVENT_8KS) -> list:
+    """The 8-Ks since the pitch whose text the AI should read: the credit ones (deals, new debt, defaults,
+    impairments) first, newest first."""
+    credit = S.credit_8ks(events)
+    rest = [f for f in events if f not in credit and not set(i.strip() for i in f.items.split(",")) <= {"9.01",
+                                                                                                    "5.07"}]
+    return (credit + rest)[:limit]
+
+
+# ------------------------------------------------------------------------------------------- the reply
+
+STATUS_THESIS = ("stronger", "holds", "weaker", "broken")
+STATUS_RISK = ("new", "worse", "unchanged", "mitigated", "resolved")
+SECTIONS = ("thesis_points", "metrics", "risks", "events")
+
+
+@dataclass
+class Source:
+    file: str
+    page: Optional[int]
+    quote: str
+    check: str = ""               # found / found on another page / not found / web / no such file
+
+
+@dataclass
+class Update:
+    raw: dict
+    sources: list                 # every Source, checked
+    problems: list
+
+    def get(self, key, default=None):
+        return self.raw.get(key, default)
+
+    def items(self, section: str) -> list:
+        v = self.raw.get(section)
+        return [x for x in v if isinstance(x, dict)] if isinstance(v, list) else []
+
+    @property
+    def checked(self) -> tuple:
+        """(quotes found, quotes looked up) among the quotes from the files the app gave."""
+        mine = [s for s in self.sources if s.check not in ("web",)]
+        return sum(1 for s in mine if s.check.startswith("found")), len(mine)
+
+
+class ReplyError(ValueError):
+    pass
+
+
+def _match(name: str, docs: list) -> Optional[D.Document]:
+    n = re.sub(r"[^a-z0-9]", "", (name or "").lower())
+    if not n:
+        return None
+    for d in docs:
+        if re.sub(r"[^a-z0-9]", "", d.name.lower()) == n:
+            return d
+    hits = [d for d in docs if n in re.sub(r"[^a-z0-9]", "", d.name.lower())
+            or re.sub(r"[^a-z0-9]", "", d.name.lower()) in n]
+    return hits[0] if len(hits) == 1 else None
+
+
+def _sources_of(obj) -> list:
+    out = []
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k == "sources" and isinstance(v, list):
+                out += [s for s in v if isinstance(s, dict)]
+            else:
+                out += _sources_of(v)
+    elif isinstance(obj, list):
+        for v in obj:
+            out += _sources_of(v)
+    return out
+
+
+def read_reply(text: str, docs: list) -> Update:
+    """The AI's JSON, every quote looked up on its page in the documents the app gave it."""
+    if not (text or "").strip():
+        raise ReplyError("The reply box is empty.")
+    if "INSTRUCTIONS FOR THE AI" in text:
+        raise ReplyError("This is the file the app made for the AI, not the AI's reply. Attach the file in your AI "
+                         "chat, send the message, and paste back what the AI writes (it starts with {).")
+    objs = [o for o in seg.json_objects(text) if any(k in o for k in ("thesis_points", "headline", "risks"))]
+    if not objs:
+        if text.count("{") > text.count("}"):
+            raise ReplyError("The reply stops partway through (the AI probably ran out of room). Ask it: "
+                             "\"Please continue the JSON exactly where you stopped.\" and paste both parts.")
+        raise ReplyError("The pasted text has no answer in the format the instructions ask for (a JSON object with "
+                         "\"thesis_points\").")
+    raw = objs[-1]
+    problems = []
+    for key in ("thesis_points", "risks"):
+        if not isinstance(raw.get(key), list) or not raw.get(key):
+            problems.append(f"The AI gave no \"{key}\": ask it to cover every reason and risk of the pitch.")
+    if str(raw.get("thesis_changed", "")).lower() not in ("no", "partly", "yes"):
+        problems.append("The AI did not say whether the thesis changed (no / partly / yes).")
+    sources = []
+    for s in _sources_of(raw):
+        page = s.get("page")
+        try:
+            page = int(page) if page not in (None, "") else None
+        except (TypeError, ValueError):
+            page = None
+        src = Source(str(s.get("file") or ""), page, str(s.get("quote") or ""))
+        if src.file.lower() == "web" or src.file.lower().startswith("http"):
+            src.check = "web"
+        else:
+            doc = _match(src.file, docs)
+            if doc is None:
+                src.check = "no such file"
+            else:
+                res, pages = D.check_citation(src.quote, page, doc)
+                src.check = {D.FOUND: "found", D.OTHER_PAGE: f"found on page {', '.join(map(str, pages))}"
+                             }.get(res, "not found")
+                src.file = doc.name
+        sources.append(src)
+    bad = [s for s in sources if s.check in ("not found", "no such file")]
+    if bad:
+        problems.append(f"{len(bad)} of {len(sources)} quotes could not be found where the AI says: treat those "
+                        "claims as unchecked.")
+    return Update(raw, sources, problems)
+
+
+# ------------------------------------------------------------------------------------------- the memo
+
+def memo(u: Update, market: Market, before: CallOdds, after: CallOdds, company: str, bond: str,
+         filing_label: str = "") -> str:
+    g = u.get
+    lines = [f"QUARTERLY PITCH UPDATE: {company}, {bond}", f"Pitch: {g('pitch_date') or market.pitch_date} "
+             f"({g('pitch_call') or 'call not stated'}). New quarter: {g('new_period') or filing_label}.", "",
+             f"Headline: {g('headline') or ''}",
+             f"Thesis changed: {g('thesis_changed') or '?'}. Confidence: "
+             f"{(g('confidence') or {}).get('direction', '?')}.", ""]
+    lines.append("PRICE, YIELD AND CALL")
+    lines += [f"- {r}" for r in market.readings()]
+    lines.append(f"- {call_reading(before, after)}")
+    lines += [f"  {r}" for r in after.reasons]
+    cc = g("call_comment") or {}
+    if isinstance(cc, dict) and cc.get("what_management_said"):
+        lines.append(f"- Management: {cc['what_management_said']} ({cc.get('effect', '')})")
+    lines += ["", "THESIS POINTS"]
+    for t in u.items("thesis_points"):
+        lines.append(f"- [{str(t.get('status', '?')).upper()}] {t.get('point', '')}: {t.get('evidence', '')}")
+    lines += ["", "KEY NUMBERS"]
+    for m in u.items("metrics"):
+        lines.append(f"- {m.get('name', '')}: {m.get('at_pitch', '?')} -> {m.get('now', '?')}. {m.get('reading', '')}")
+    lines += ["", "RISKS"]
+    for r in u.items("risks"):
+        lines.append(f"- [{str(r.get('status', '?')).upper()}] {r.get('risk', '')}: {r.get('what_changed', '')} "
+                     f"{r.get('credit_impact', '')}")
+    lines += ["", "EVENTS SINCE THE PITCH"]
+    for e in u.items("events") or [{"event": "none reported"}]:
+        lines.append(f"- {e.get('date', '')} {e.get('event', '')} ({e.get('impact', '')}): {e.get('why', '')}")
+    conf = g("confidence") or {}
+    if isinstance(conf, dict) and conf.get("why"):
+        lines += ["", "WHAT CHANGES OUR CONFIDENCE"] + [f"- {w}" for w in conf["why"]]
+    chk = g("call_check") or {}
+    if isinstance(chk, dict) and chk:
+        lines += ["", f"DOES THE CALL STILL FIT? {'Yes' if chk.get('still_fits') else 'No'}: suggested "
+                      f"{chk.get('suggested', '?')}. {chk.get('why', '')}"]
+    if g("watch_next"):
+        lines += ["", "WATCH NEXT QUARTER"] + [f"- {w}" for w in g("watch_next")]
+    found, total = u.checked
+    lines += ["", f"Sources: {found} of {total} quotes found on their pages by the app. A suggestion only: the team "
+                  "decides."]
+    return "\n".join(lines)
+
+
+def to_json(u: Update) -> str:
+    return json.dumps(u.raw, indent=1)
