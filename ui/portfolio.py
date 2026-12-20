@@ -1014,7 +1014,7 @@ def pf_schedule_auto() -> bool:
 def pf_schedule_fetch(companies: dict) -> None:
     rows, problems, links = [], [], {}
     today = dt.date.today()
-    av_rows, av_msg = earnings_calendar.expected_dates(today)
+    av_rows, av_msg = earnings_calendar.expected_dates(today, fetch=pf_schedule_auto())   # tests: the saved copy
     ss["pf_schedule_av"] = av_msg if not av_rows else ""
     names = sec_company_list()
     with st.spinner("Reading each company's filings and announcements from SEC EDGAR..."):

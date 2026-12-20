@@ -63,8 +63,8 @@ def test_the_schedule_reads_sec_and_marks_estimates(monkeypatch):
     at.button(key="pf_schedule_go").click().run()
     assert not at.exception, at.exception
     text = page(at)
-    assert "2027-02-04 (estimated)" in text and "Fiscal year ended 2026-12-31" in text
-    assert "2027-02-05 (confirmed)" in text                       # Acme's announced date from the sheet
+    assert "2027-02-04 (estimated)" in text and "Fiscal Q4 2026, ends 2026-12-31" in text
+    assert "2027-02-05 (confirmed (typed in))" in text            # Acme's announced date from the sheet
     assert at.get("download_button")
 
 
