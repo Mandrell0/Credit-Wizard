@@ -1650,11 +1650,98 @@ def show_cds(terms) -> None:
     st.caption(f"Source: Markit CDS Composites via WRDS ({name}).")
 
 
+@st.cache_data(ttl=86400, show_spinner=False)
+def treasury_curve(day: str) -> dict:
+    """{years: yield %} from FRED's Treasury series, latest readings ({} when FRED can't be reached)."""
+    try:
+        got = fred.load(list(fred.TREASURY.values()), today=dt.date.fromisoformat(day))
+    except Exception:                                        # noqa: BLE001
+        return {}
+    out = {}
+    for years, sid in fred.TREASURY.items():
+        s = got.get(sid) if isinstance(got, dict) else None
+        v = s.latest() if s is not None else None
+        if v is not None and v[1] is not None:
+            out[years] = float(v[1])
+    return out
+
+
+def _use_bond_prices(vals: dict) -> None:
+    """Fill the empty price boxes (Bloomberg numbers typed in always win)."""
+    for key, v in vals.items():
+        if v is not None and ss.get(key) is None:
+            ss[key] = round(v, 3)
+
+
+def bond_price_box(terms) -> None:
+    """Milestone 19 D: prices without Bloomberg. A price from a file (Bloomberg export, TRACE through WRDS, a
+    broker sheet), from FINRA when its keys are set, or typed in; the app works out the yield to maturity and to each
+    call, the yield to worst, its duration, the accrued interest and the spread to Treasuries from it."""
+    bond = terms.our_bond or {}
+    if bond.get("coupon") is None or not bond.get("maturity_date"):
+        return
+    with st.expander("No Bloomberg? Work out YTW, duration and spread from a price"):
+        cusip = str(bond.get("cusip") or "")
+        up = st.file_uploader("A price file (.csv: a date column and a price column; a CUSIP column is optional)",
+                              type=["csv"], key="price_file")
+        last = vwap = None
+        if up is not None:
+            try:
+                pts = bond_math.read_price_file(up.getvalue(), up.name, cusip)
+                last, vwap = bond_math.latest(pts)
+            except bond_math.PriceFileProblem as e:
+                st.warning(md(f"The price file could not be read: {e}."))
+        if finra.is_on():
+            if st.button("Get recent trades from FINRA (TRACE)", key="finra_get", disabled=not cusip):
+                pts, msg = finra.trades(cusip, (dt.date.today() - dt.timedelta(days=30)).isoformat())
+                ss["finra_points"] = pts
+                if msg:
+                    st.caption(msg)
+            if ss.get("finra_points"):
+                last, vwap = bond_math.latest(ss["finra_points"])
+        else:
+            st.caption("FINRA's free API (TRACE trades) switches on once FINRA_CLIENT_ID and FINRA_CLIENT_SECRET are "
+                       "set: make a free account at developer.finra.org and create a Public credential.")
+        if last is not None:
+            age = (dt.date.today() - dt.date.fromisoformat(last.day)).days
+            st.markdown(md(f"**Last trade:** {last.price:.2f} on {last.day}" + (f" ({age} days ago: stale)" if age > 7
+                                                                                  else "") +
+                           (f"; size-weighted price of its last 5 days {vwap:.2f}" if vwap else "") +
+                           f" ({last.source or 'price file'})."))
+        typed = st.number_input("Or type the clean price", min_value=0.0, max_value=250.0, value=None, step=0.125,
+                                format="%.3f", key="px_typed")
+        price = typed if typed is not None else (vwap or (last.price if last else None))
+        if price is None:
+            return
+        mat = dt.date.fromisoformat(str(bond["maturity_date"])[:10])
+        sched = (terms.other_terms or {}).get("call_schedule")
+        calls = bond_math.parse_calls(getattr(sched, "text", "") or "", mat)
+        trade = dt.date.fromisoformat(last.day) if typed is None and last is not None else None
+        y = bond_math.yields(price, bond["coupon"] * 100, mat, calls, trade=trade,
+                             treasuries=treasury_curve(dt.date.today().isoformat()))
+        rows = [R(lab.capitalize(), [C(f"{yy * 100:.3f}%")]) for lab, _, yy in y.by_date]
+        rows += [R("Yield to worst", [C(f"{y.ytw * 100:.3f}% ({y.worst})")], cls="total"),
+                 R("Modified duration (to worst)", [C(f"{y.duration:.2f}")]),
+                 R("Accrued interest", [C(f"{y.accrued:.3f}")]),
+                 R("Spread to Treasuries", [C(f"{y.spread_bp:.0f}bp over the {y.treasury}" if y.spread_bp is not None
+                                              else "n.a. (FRED's Treasury yields could not be read)")])]
+        table([f"From a clean price of {price:.3f}"], rows, first="", slide=False)
+        st.caption("Semi-annual coupons, 30/360, settling 2 days after the trade. The call schedule is the one read "
+                   "from the indenture" + (f" ({len(calls)} call dates)." if calls else
+                                           " (none found: to maturity only).") +
+                   " The spread to Treasuries stands in for the OAS.")
+        st.button("Use these where the boxes below are empty", key="px_use", on_click=_use_bond_prices,
+                  args=({"px_clean": price, "px_accrued": y.accrued, "px_duration": y.duration,
+                         "px_oas": y.spread_bp, "our_ytw": y.ytw * 100},),
+                  help="Numbers you typed from Bloomberg stay: only empty boxes are filled.")
+
+
 def show_pricing(terms) -> None:
     section("Fair price (hold to maturity)", [], estimate=True,
             intro="Is the bond cheap or expensive? Work out what the price would be if its spread moved to where "
                   "you think it should be (the fair spread), and compare that with today's price. Enter the inputs "
                   "below; where to find each one is written under its name.")
+    bond_price_box(terms)
     cols = st.columns(len(PRICE_INPUTS))
     for col, (key, label, where, fmt, ph) in zip(cols, PRICE_INPUTS):
         col.number_input(f"{label}", value=None, format=fmt, key=key, placeholder=ph, help=f"Where: {where}")

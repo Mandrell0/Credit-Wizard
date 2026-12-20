@@ -100,21 +100,36 @@ def mod_duration(y: float, coupon_pct: float, maturity: dt.date, settle: dt.date
 
 
 CALL_LINE = re.compile(r"((?:19|20)\d\d)[^0-9%]{0,40}?(1\d\d(?:\.\d+)?|100(?:\.0+)?)\s*%")
+_WHEN = r"(?:from|on|after|beginning|starting)\s+(?:[A-Z][a-z]+\s+(?:\d{1,2},\s*)?)?((?:19|20)\d\d)"
+PRICE_FROM = re.compile(r"(1\d\d(?:\.\d+)?|100(?:\.0+)?)\s*%[^.;%]{0,30}?" + _WHEN)          # "101.781% from June 2027"
+PAR_FROM = re.compile(r"\bpar\b[^.;%]{0,20}?" + _WHEN, re.I)                               # "par from June 2028"
+UNTIL_THEN = re.compile(r"until\s+(?:[A-Z][a-z]+\s+(?:\d{1,2},\s*)?)?((?:19|20)\d\d)[^%]{0,80}?then\s+"
+                        r"(1\d\d(?:\.\d+)?)\s*%")                                          # "until June 1, 2026 ... then 103.563%"
 
 
 def parse_calls(text: str, maturity: dt.date) -> list:
-    """[(call date, price)] from call schedule text like "2027 ... 103.563%". Each year's call starts on the
-    bond's coupon anniversary (maturity's month and day) in that year."""
+    """[(call date, price)] from the call schedule as the app read it: a table ("2027 ... 103.563%") or a sentence
+    ("No call until June 1, 2026; then 103.563%, 101.781% from June 2027, and par from June 2028"). Each year's call
+    starts on the bond's coupon anniversary (maturity's month and day) in that year."""
+    text = text or ""
+    found = []
+    for y, p in UNTIL_THEN.findall(text):
+        found.append((int(y), float(p)))
+    for p, y in PRICE_FROM.findall(text):
+        found.append((int(y), float(p)))
+    for y in PAR_FROM.findall(text):
+        found.append((int(y), 100.0))
+    if not found:
+        found = [(int(y), float(p)) for y, p in CALL_LINE.findall(text)]
     out = {}
-    for y, p in CALL_LINE.findall(text or ""):
-        year = int(y)
+    for year, price in found:
         if year >= maturity.year:
             continue
         try:
             d = dt.date(year, maturity.month, min(maturity.day, 28 if maturity.month == 2 else maturity.day))
         except ValueError:
             continue
-        out.setdefault(d, float(p))
+        out.setdefault(d, price)
     return sorted(out.items())
 
 

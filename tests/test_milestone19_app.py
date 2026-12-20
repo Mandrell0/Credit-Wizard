@@ -64,3 +64,17 @@ def test_a_holding_is_saved_and_checked_with_no_change(monkeypatch, tmp_path):
     got = at.session_state[f"holding_result_{key}"]
     assert got["alerts"] == [] and got["action"] == "keep"
     assert "No alerts." in [s.value for s in at.success]
+
+
+def test_a_typed_price_gives_the_ytw_and_fills_only_the_empty_boxes(monkeypatch):
+    monkeypatch.setenv("CREDIT_OFFLINE_RATES", "1")
+    at = run_app()
+    at.number_input(key="px_duration").set_value(3.10).run()            # typed from Bloomberg: stays
+    at.number_input(key="px_typed").set_value(101.10).run()
+    assert not at.exception, at.exception
+    t = find_table(at, "Yield to worst")
+    assert "%" in row_cells(t, "Yield to worst")[0]
+    at.button(key="px_use").click().run()
+    assert not at.exception, at.exception
+    assert at.session_state["px_clean"] == 101.1 and at.session_state["px_duration"] == 3.10
+    assert at.session_state["px_accrued"] is not None and at.session_state["our_ytw"] is not None
