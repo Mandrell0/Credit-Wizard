@@ -101,6 +101,9 @@ def competitor_kpis(companies: list, heads: list, industry, short: list = None) 
             st.caption("Not found automatically: " + "; ".join(lab for _, lab, _ in left) + ".")
             c1, c2 = st.columns([1, 2])
             text = peers_engine.reading_file(label, doc, left)
+            ai_task(one_file.Task(f"kpi:{tag}", label, "Competitor KPIs", text),
+                    lambda got, tag=tag, doc=doc, label=label: (ss.__setitem__(f"kpi_paste_{tag}", got[f"kpi:{tag}"]),
+                                                               check_kpi_reply(doc, label, tag)))
             c1.download_button("(1) Download this company's file", text, key=f"kpi_dl_{tag}", mime="text/plain",
                                file_name=peers_engine.file_name(label))
             c1.caption(f"{len(doc.pages)} pages from {got_from}, about {len(text) // 4:,} tokens.")

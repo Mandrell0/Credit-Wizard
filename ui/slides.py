@@ -439,6 +439,16 @@ def deck_writing_box(fmt: str, reqs: list, company: str, bond: str, secs: list, 
                                          events=lookback.for_the_writer(lb) if lb else "",
                                          story=story_for_deck(), lessons=ss.get("default_lessons") or ())
     allowed = deck_writer.allowed_numbers(secs, facts, ss.get("default_lessons") or ())
+    rkeys = [f"deck_reply_{fmt}_{zlib.crc32(repr(sig[:2]).encode())}_{i}" for i in range(1, len(ps) + 1)]
+    ai_task(one_file.Task("slides", f"The slides (Format {fmt})", "Slides", file_text,
+                          answers=tuple((f"slides-{i}", f"Slides, part {i} of {len(ps)}")
+                                        for i in range(1, len(ps) + 1))),
+            lambda got, rkeys=rkeys: [ss.__setitem__(k, got[f"slides-{i}"]) for i, k in enumerate(rkeys, 1)
+                                      if got.get(f"slides-{i}")])
+    with st.container(border=True):
+        st.markdown("**The slides and the credit story in one file** (optional)")
+        st.caption("Asks your AI for the credit story and the slides together, in one chat: one reply fills both.")
+        one_file_box(WRITE_KINDS, key="one_file_write")
     n_boxes = len(deck_writer.ai_slots(slots))
     used = ", ".join(d.name for d in deck_writer.pick_documents(docs))
     st.markdown(md(f"**Step 1.** Download this file ({n_boxes} boxes on {sum(len(x) for x in ps)} slides, in "
@@ -456,7 +466,7 @@ def deck_writing_box(fmt: str, reqs: list, company: str, bond: str, secs: list, 
                       "in below: only the rest need the AI."))
     out, filled, left = [], 0, 0
     for i in range(1, len(ps) + 1):
-        rkey = f"deck_reply_{fmt}_{zlib.crc32(repr(sig[:2]).encode())}_{i}"
+        rkey = rkeys[i - 1]
         if rkey not in ss and kept.get(str(i)):
             ss[rkey] = kept[str(i)]
         reply = st.text_area(f"**Step {i + 2}.** Paste the AI's reply to part {i} of {len(ps)} here",

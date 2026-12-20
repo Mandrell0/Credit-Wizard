@@ -254,6 +254,13 @@ def example_story():
         return None
 
 
+def _fill_story(got: dict) -> None:
+    """The One AI file box: each part of the story goes in its own paste box."""
+    for i in range(1, cstory.N_PARTS + 1):
+        if got.get(f"story-{i}"):
+            ss[f"story_reply_{i}"] = got[f"story-{i}"]
+
+
 def show_story_tab(company: str, bond: str, terms: dict, cap: dict, read_docs: list) -> None:
     st.subheader("Credit Story")
     st.markdown(md(STORY_INTRO))
@@ -320,6 +327,10 @@ def show_story_tab(company: str, bond: str, terms: dict, cap: dict, read_docs: l
                            + ", ".join(d.name for d in docs) + ")."))
             text = cstory.story_file(company, bond, docs, secs, facts,
                                      lessons=ss.get("default_lessons") or ())
+            ai_task(one_file.Task("story", "The credit story", "Credit story", text,
+                                  answers=tuple((f"story-{i}", f"Credit story, part {i} of {cstory.N_PARTS}")
+                                                for i in range(1, cstory.N_PARTS + 1))),
+                    _fill_story)
             st.download_button("Download the file for your AI (.txt)", data=text.encode("utf-8"),
                                file_name=f"{slug(company)}_credit_story_for_your_AI.txt", mime="text/plain",
                                key="story_file")

@@ -13,6 +13,9 @@ st.set_page_config(page_title="Credit Wizard", page_icon=str(ICON) if ICON.exist
 st.markdown(CSS, unsafe_allow_html=True)
 
 
+ss["ai_tasks_before"] = ss.pop("ai_tasks", {})     # the One AI file box: the tasks the boxes listed on the last run
+
+
 _GLOSS_RE = re.compile(r"(?<![\w.])(" + "|".join(re.escape(k) for k in _GLOSS_KEYS) + r")(?!\w)", re.IGNORECASE)
 
 

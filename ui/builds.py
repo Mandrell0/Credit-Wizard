@@ -256,6 +256,9 @@ def show_guide_paste(pending: list) -> None:
                     continue
             c1, c2 = st.columns([1, 2])
             text = guide_engine.reading_file(d)
+            ai_task(one_file.Task(f"gd:{tag}", f"{d.name} ({d.type_label})", "Guidance", text),
+                    lambda got, tag=tag, d=d: (ss.__setitem__(f"gd_paste_{tag}", got[f"gd:{tag}"]),
+                                               check_guide_reply(d)))
             c1.download_button("(1) Download this document's file", text, key=f"gd_dl_{tag}", mime="text/plain",
                                file_name=f"{Path(d.name).stem}_guidance_for_ai.txt")
             c1.caption(f"{len(guide_engine.relevant_pages(d))} pages, about {len(text) // 4:,} tokens. (2) Attach it, "

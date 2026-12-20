@@ -145,6 +145,7 @@ from engine import zscore as zs
 from engine import zscore_industry as zind
 from engine import default_history as dh, default_research as dres
 from engine import default_lessons
+from engine import one_file
 from engine import recovery as rec
 from engine import breach
 from engine.refinancing import next_large_maturity
@@ -170,7 +171,7 @@ SAMPLE_MODELS = [ROOT / "XPO_CREDIT_Underwriting_Model Base.xlsx",
 # this order, as one page: first everything the page uses (so a function is defined wherever the page calls it),
 # then the page. Each file sees the names the files before it set up, as when they were all in this file.
 UI_PARTS = ("common", "documents", "results", "model_function", "builds", "competitors", "defaults", "slides", "story",
-            "page")
+            "one_file", "page")
 
 
 def _run_part(name: str) -> None:

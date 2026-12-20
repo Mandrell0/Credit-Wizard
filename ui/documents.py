@@ -768,6 +768,7 @@ def sidebar_reading(docs: list) -> tuple:
     if skipped:
         note("Not read (only indentures, credit agreements, 10-Qs and 10-Ks are): " +
              ", ".join(d.name for d in skipped), small=True)
+    one_file_box()                       # Milestone 19 A: every open AI file (documents, 10-Ks, guidance, KPIs) in one
     return companies, unread
 
 
@@ -936,6 +937,12 @@ def run_free_replies(pending: list) -> None:
             ss.ai_just_read = d.fingerprint
 
 
+def _fill_document(answer: str, tag: str, fingerprint: str) -> None:
+    """The One AI file box: the document's answer goes in its paste box and is checked on the next run (as Run)."""
+    ss[f"free_paste_{tag}"] = answer
+    ss.free_run_pending = list(dict.fromkeys(list(ss.get("free_run_pending") or []) + [fingerprint]))
+
+
 def show_free_route(unread: list) -> None:
     pending = unread
     if not pending:
@@ -955,6 +962,8 @@ def show_free_route(unread: list) -> None:
     st.code(ai.PASTE_MESSAGE, language=None, wrap_lines=True)
     for i, d in enumerate(pending, 1):
         tag = d.fingerprint[:12]
+        ai_task(one_file.Task(f"doc:{tag}", f"{d.type_label}: {d.name}", "Document", free_file(d)),
+                lambda got, tag=tag, fp=d.fingerprint: _fill_document(got[f"doc:{tag}"], tag, fp))
         with st.container(border=True):
             st.markdown(f"**{i}. {esc(d.type_label)}:** {esc(d.name)}")
             c1, c2 = st.columns([1, 2])

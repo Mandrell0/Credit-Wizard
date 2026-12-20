@@ -261,6 +261,9 @@ def show_tenk_paste(pending: list) -> None:
                     continue
             c1, c2 = st.columns([1, 2])
             text = segs.reading_file(d)
+            ai_task(one_file.Task(f"seg:{tag}", d.name, "10-K segments", text),
+                    lambda got, tag=tag, d=d: (ss.__setitem__(f"seg_paste_{tag}", got[f"seg:{tag}"]),
+                                               check_tenk_reply(d)))
             c1.download_button("(1) Download this 10-K's file", text, key=f"seg_dl_{tag}", mime="text/plain",
                                file_name=f"{Path(d.name).stem}_segments_for_ai.txt")
             c1.caption(f"{len(segs.relevant_pages(d))} pages, about {len(text) // 4:,} tokens. (2) Attach it, with "
@@ -1056,6 +1059,7 @@ def show_modeling_function() -> None:
                     disabled=bool(guides), help="Readings of XPO's Q3 2026 documents, already checked.")
         guides = with_outlook(guides, tenks or [], bool(ss.get("gd_sample")))
         st.caption("The most recent ones: guidance changes every quarter.")
+        one_file_box()                   # Milestone 19 A: the 10-Ks' and guidance files in one
         saved_companies_box()
     if up is not None:
         data, name = up.getvalue(), up.name
