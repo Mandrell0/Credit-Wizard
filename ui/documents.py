@@ -721,6 +721,9 @@ if NOTHING_LOADED:
     documents_needed()
     st.divider()
     st.markdown(START_STEPS)
+    with st.expander("Already made your pitch deck? Build the two-page pitch report from it",
+                     expanded=ss.get("deck_file") is not None):
+        show_deck_report()
     end_wait()
     st.stop()
 edited_cap, edited_recovery = debt_inputs(ss.base_bundle)      # the boxes are drawn inside Results

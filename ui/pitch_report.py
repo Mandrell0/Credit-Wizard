@@ -17,6 +17,7 @@ The numbers come from the other tabs. The story comes from the Credit Story tab.
 paragraphs about the business (step 2). Anything not there yet says **Missing info** in grey, so you can see what
 to fill."""
 REPORT_EXAMPLE = ROOT / "fixtures" / "pitch_report"
+REPORT_FROM_APP, REPORT_FROM_DECK = "The app's results (steps below)", "Your own slide deck"
 
 
 def check_report_reply(reply: str, key: tuple, _docs: list, _allowed: tuple):
@@ -66,6 +67,14 @@ def show_pitch_report_tab(company: str, bond: str, terms: dict, cap: dict, read_
     facts = deck_facts(terms or {}, cap or {}, ss.get("our_ytw"))
     allowed = deck_writer.allowed_numbers(secs, facts)
     story = ss.get("credit_story_obj")
+    source = st.radio("Build the report from", [REPORT_FROM_APP, REPORT_FROM_DECK], key="report_source",
+                      horizontal=True, captions=["The numbers from the other tabs, the story from the Credit Story "
+                                                 "tab, the paragraphs from your AI.",
+                                                 "Upload the deck the team already made; the app's results fill "
+                                                 "what the deck leaves out."])
+    if source == REPORT_FROM_DECK:
+        show_deck_report(company, bond, dict(EXPORT), story, facts)
+        return
 
     # ---- step 1: what only the team knows
     with st.container(border=True):
