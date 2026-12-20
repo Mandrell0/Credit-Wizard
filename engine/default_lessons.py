@@ -15,6 +15,9 @@ from typing import Optional
 RISK, MITIGANT, CONTEXT = "Risk", "Mitigant", "Context"
 OURS, OTHERS = "Our industry", "Other industries"         # the chart's two series (ours in the deck's accent)
 CHART_INDUSTRIES = 8                                       # the industries with most defaults shown on the slide
+# The industry chart goes on the slide only when this is True: with the look-alikes table and 4-5 takeaways it may
+# not fit one slide, which could not be checked by eye yet (the Defaults tab shows the same chart on screen).
+CHART_ON_SLIDE = False
 TITLE = "Default history: what it says about our bond"
 SHEET = "Default history"
 

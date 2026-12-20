@@ -44,7 +44,8 @@ def test_the_standard_tick_makes_the_teams_slides_in_order():
     assert not at.exception, at.exception
     slides = _texts(Presentation(io.BytesIO(at.session_state["slides_bytes"])))
     titles = [t[0] for t, _ in slides]
-    assert titles[1:] == ["Fair Price and Bond Terms", "EBITDA: issuer vs. yours", "Covenants: key findings",
+    assert titles[1:] == ["Fair Price and Bond Terms", "EBITDA: issuer vs. yours",
+                          "Default history: what it says about our bond", "Covenants: key findings",
                           "Covenant tests and headroom", "Free Cash Flow: Base and Downside",
                           "Debt Maturities and Liquidity", "Debt Capacity and Recovery",
                           "Altman Z-Score and Loan to Value"]            # one slide each: nothing spills over

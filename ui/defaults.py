@@ -189,7 +189,7 @@ def show_default_lessons(defaults, industry, picks, lev, fccr, result=None) -> N
         rows = [R("No close defaults found", ["", "", "", "", ""])]
     table(["Year", "Why it defaulted", "Their leverage vs ours", "Their FCCR vs ours", "Recovery"], rows,
           first="Defaults most like our bond", col_cls=["", "left wrap", "", "", ""])
-    graph = default_lessons.chart(defaults, industry)
+    graph = default_lessons.chart(defaults, industry) if default_lessons.CHART_ON_SLIDE else None
     if graph:
         EXPORT["charts"][default_lessons.TITLE] = graph
     comment(default_lessons.slide_bullets(ls))
