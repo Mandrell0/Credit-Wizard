@@ -71,3 +71,12 @@
 
 ## Suite result for Milestones 15–17 (filled in after handoff)
 - Finished after handoff: 631 passed, 0 failed.
+
+## Update (after handoff): the main Claude session took the work back
+- The user asked the main session to build Milestones 18 and 19 itself, using parallel Claude sessions. Duet should
+  not work on this branch.
+- `app.py` is now a short loader. The screens live in `ui/*.py`, which `ui/__init__.py` runs in order (`PARTS`) in
+  one shared namespace, so every function still sees every other one. Rules:
+  - add a new screen file to `PARTS`;
+  - functions only need to exist by the time they are called;
+  - AppTest still re-reads every `ui/` file on each run, so don't edit them while the suite runs.
