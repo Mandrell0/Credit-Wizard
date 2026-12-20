@@ -124,7 +124,7 @@ def test_github_errors_say_why_the_token_stopped_working(monkeypatch):
             raise urllib.error.HTTPError(req.full_url, code, "", h, None)
         monkeypatch.setattr(urllib.request, "urlopen", fail)
 
-    store = sd.GitHubStore("owner/repo", "not-a-real-token", branch="main")
+    store = sd.GitHubStore("owner/repo", "not-a-real-token")     # as the app makes it: the repository is read first
     for code, headers, says in ((401, {}, "expired, been deleted"), (403, {}, "Read and write"),
                                 (403, {"x_ratelimit_remaining": "0"}, "hourly limit"),
                                 (404, {}, "could not open the repository")):
@@ -193,3 +193,89 @@ def test_token_problems_say_how_to_fix_the_token_not_to_make_the_repo_public(mon
             msg = str(e)
         assert "Contents, Read and write" in msg and "SAVED_DOCS_TOKEN" in msg, (code, msg)
         assert "make it public" not in msg.lower()
+
+
+def test_the_token_loses_stray_spaces_line_breaks_and_quotes(monkeypatch):
+    from engine import saved_docs as S
+    monkeypatch.setenv("SAVED_DOCS_TOKEN", ' "github_pat_ABC\n DEF " ')
+    monkeypatch.setenv("SAVED_DOCS_REPO", " https://github.com/Owner/saved.git/ ")
+    assert S._setting("SAVED_DOCS_TOKEN") == "github_pat_ABCDEF"
+    assert S._setting("SAVED_DOCS_REPO") == "Owner/saved"
+    g = S.GitHubStore(" Owner/saved ", "github_pat_A B\n")
+    assert g.repo == "Owner/saved" and g._token == "github_pat_AB"
+
+
+def test_settings_under_a_section_of_the_streamlit_secrets_are_found(monkeypatch):
+    import streamlit as st
+    from engine import saved_docs as S
+
+    class Table(dict):
+        pass
+    fake = Table(github=Table(SAVED_DOCS_TOKEN="github_pat_X", SAVED_DOCS_REPO="o/r"))
+    monkeypatch.setattr(st, "secrets", fake)
+    monkeypatch.delenv("SAVED_DOCS_TOKEN", raising=False)
+    assert S._setting_from("SAVED_DOCS_TOKEN") == ("github_pat_X", "Streamlit secrets, under [github]")
+    monkeypatch.setattr(st, "secrets", Table(SAVED_DOCS_TOKEN="github_pat_NEW", other="x"))
+    monkeypatch.setenv("SAVED_DOCS_TOKEN", "github_pat_OLD")      # a value left over in the environment loses
+    assert S._setting("SAVED_DOCS_TOKEN") == "github_pat_NEW"
+
+
+def test_a_missing_path_is_not_reported_as_the_repository(monkeypatch):
+    import io
+    import urllib.error
+    import urllib.request
+    from engine.saved_docs import GitHubStore, SaveError
+
+    def boom(req, *a, **k):
+        raise urllib.error.HTTPError(req.full_url, 404, "x", {}, io.BytesIO(b""))
+    monkeypatch.setattr(urllib.request, "urlopen", boom)
+    g = GitHubStore("o/r", "t", branch="main")
+    try:
+        g.listing()
+    except SaveError as e:
+        assert "git/trees/main" in str(e) and "could not open the repository" not in str(e)
+
+
+def test_the_check_names_where_each_setting_came_from_and_never_shows_the_token(monkeypatch):
+    import io
+    import json
+    import urllib.request
+    from engine import saved_docs as S
+    tok = "github_pat_" + "Z" * 82
+    monkeypatch.delenv("CREDIT_SAVED_DIR", raising=False)
+    monkeypatch.setattr(S, "_streamlit_secret", lambda name: ("", ""))
+    monkeypatch.setenv("SAVED_DOCS_TOKEN", tok)
+    monkeypatch.setenv("SAVED_DOCS_REPO", "Owner/saved")
+
+    class R(io.BytesIO):
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def fake(req, *a, **k):
+        if req.full_url.endswith("/user"):
+            return R(json.dumps({"login": "Owner"}).encode())
+        raise urllib.error.HTTPError(req.full_url, 404, "x", {}, io.BytesIO(b""))
+    import urllib.error
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    text = "\n".join(S.diagnose())
+    assert "found in environment variable: Owner/saved" in text
+    assert "93 characters; a fine-grained token" in text and "accepted by GitHub (account Owner)" in text
+    assert "not found for this token (404)" in text
+    assert "ZZZ" not in text
+
+
+def test_the_check_button_shows_its_lines_under_saved_companies(monkeypatch):
+    from streamlit.testing.v1 import AppTest
+    from test_app import APP
+    at = AppTest.from_file(APP, default_timeout=120)
+    at.session_state["function"] = "Monitor a Position"
+    at.run()
+    at.sidebar.button(key="saved_diag").click().run()
+    assert not at.exception, at.exception
+    text = "\n".join(str(m.value) for m in at.sidebar.markdown)
+    assert "SAVED_DOCS_REPO" in text and "SAVED_DOCS_TOKEN" in text and "CREDIT_SAVED_DIR is set" in text

@@ -792,6 +792,15 @@ def saved_companies_box() -> None:
     (the boxes above read the pick from the session, so they fill in the same run)."""
     st.header("Saved Companies")
     store_status()
+    with st.expander("Check the GitHub connection"):
+        st.caption("Shows whether the app found SAVED_DOCS_REPO and SAVED_DOCS_TOKEN, where, and what GitHub answers. "
+                   "The token itself is never shown.")
+        if st.button("Run the check", key="saved_diag"):
+            with st.spinner("Asking GitHub..."):
+                ss["saved_diag_lines"] = saved_docs.diagnose()
+            _store_check.clear()                     # the next run checks the connection again, not from the cache
+        for line in ss.get("saved_diag_lines") or []:
+            st.markdown(md(f"- {line}"))
     listing = saved_listing()
     names = list(listing)
     if ss.get("saved_company") not in [NONE_SAVED] + names:

@@ -59,25 +59,101 @@ def folder_name(company: str) -> str:
     return name[:80]
 
 
-def _setting(name: str) -> str:
-    v = os.environ.get(name, "").strip()
-    if v:
-        return v
+def _streamlit_secret(name: str) -> tuple:
+    """(value, where) from the Streamlit secrets: a top-level line, else inside any [section] (e.g. [github])."""
     try:
         import streamlit as st
-        v = str(st.secrets.get(name, "")).strip()
-        if v:
-            return v
-    except Exception:
+        sec = st.secrets
+        v = sec.get(name)
+        if v not in (None, "") and not hasattr(v, "keys"):
+            return str(v), "Streamlit secrets"
+        for section in list(sec.keys()):
+            table = sec.get(section)
+            if hasattr(table, "keys") and table.get(name) not in (None, ""):
+                return str(table.get(name)), f"Streamlit secrets, under [{section}]"
+    except Exception:                                   # noqa: BLE001  (no secrets file, or one that won't parse)
         pass
+    return "", ""
+
+
+def _clean(name: str, value: str) -> str:
+    """The token loses every space, tab and line break (a paste can split it); both lose wrapping quotes; the repo
+    also loses a pasted https://github.com/ address and .git."""
+    v = str(value).strip().strip('"').strip("'").strip()
+    if name == "SAVED_DOCS_TOKEN":
+        return re.sub(r"\s+", "", v)
+    v = re.sub(r"^(https?://)?(www\.)?github\.com/", "", v, flags=re.I)
+    return re.sub(r"\.git$", "", v.strip().strip("/")).strip().strip("/")
+
+
+def _setting_from(name: str) -> tuple:
+    """(value, where it came from). The Streamlit secrets come first: they are what the live app's Secrets box
+    holds, and reading them picks up an edit straight away. Then the environment, then the project's .env."""
+    v, where = _streamlit_secret(name)
+    if v.strip():
+        return _clean(name, v), where
+    v = os.environ.get(name, "")
+    if v.strip():
+        return _clean(name, v), "environment variable"
     try:
         for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
             k, _, val = line.partition("=")
-            if k.strip() == name:
-                return val.strip().strip('"').strip("'")
+            if k.strip() == name and val.strip():
+                return _clean(name, val), ".env file"
     except OSError:
         pass
-    return ""
+    return "", ""
+
+
+def _setting(name: str) -> str:
+    return _setting_from(name)[0]
+
+
+def diagnose(timeout: int = 20) -> list:
+    """Plain lines on the GitHub connection, for the Saved Companies box. Never shows the token or any part of it:
+    only where it was found, its length and what kind of token it looks like."""
+    repo, repo_from = _setting_from("SAVED_DOCS_REPO")
+    token, token_from = _setting_from("SAVED_DOCS_TOKEN")
+    lines = [f"SAVED_DOCS_REPO: {'found in ' + repo_from + ': ' + repo if repo else 'not found'}."]
+    if not token:
+        lines.append("SAVED_DOCS_TOKEN: not found.")
+    else:
+        kind = ("a fine-grained token (starts with github_pat_)" if token.startswith("github_pat_") else
+                "a classic token (starts with ghp_)" if token.startswith("ghp_") else
+                "not a GitHub personal access token (it should start with github_pat_)")
+        lines.append(f"SAVED_DOCS_TOKEN: found in {token_from}; {len(token)} characters; {kind}.")
+    if os.environ.get("CREDIT_SAVED_DIR"):
+        lines.append("CREDIT_SAVED_DIR is set, so a folder is used instead of GitHub (tests).")
+        return lines
+    if not (repo and token):
+        lines.append("Both settings are needed: until then, saved documents stay in the app's own folder.")
+        return lines
+
+    def get(path: str) -> tuple:
+        req = urllib.request.Request(f"{GitHubStore.API}/{path}", headers={
+            "Authorization": f"Bearer {token}", "User-Agent": "CreditWizard", "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.status, json.loads(r.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            return e.code, {}
+        except urllib.error.URLError:
+            return None, {}
+    code, me = get("user")
+    if code is None:
+        lines.append("GitHub could not be reached from the app.")
+        return lines
+    lines.append("The token: " + (f"accepted by GitHub (account {me.get('login', '?')})." if code == 200 else
+                                  "rejected by GitHub (401: expired, deleted or copied wrong)." if code == 401 else
+                                  f"GitHub answered {code}."))
+    code, info = get(f"repos/{repo}")
+    lines.append(f"The repository {repo}: " + (
+        f"opens ({'private' if info.get('private') else 'PUBLIC'}; default branch {info.get('default_branch')})."
+        if code == 200 else
+        "not found for this token (404): the name is wrong, or the token was not given this repository." if code == 404
+        else f"GitHub answered {code}."))
+    return lines
 
 
 # ------------------------------------------------------------------------------------------------ on this computer
@@ -123,7 +199,8 @@ class GitHubStore:
     API = "https://api.github.com"
 
     def __init__(self, repo: str, token: str, branch: str = ""):
-        self.repo, self._token, self.branch = repo.strip().strip("/"), token, branch
+        self.repo, self._token = _clean("SAVED_DOCS_REPO", repo), _clean("SAVED_DOCS_TOKEN", token)
+        self.branch = branch
 
     def _call(self, method: str, path: str, body: Optional[dict] = None, raw: bool = False):
         req = urllib.request.Request(
@@ -146,6 +223,9 @@ class GitHubStore:
                 raise SaveError("GitHub accepts the token but won't let it do this: in the token's settings on "
                                 "GitHub, Contents must be 'Read and write' for this repository. " + FIX_TOKEN
                                 ) from None
+            if e.code == 404 and path not in ("", "git/blobs"):
+                raise SaveError(f"GitHub answered 'not found' for {path.split('?')[0]} in {self.repo} (the "
+                                "repository itself opens).") from None
             if e.code == 404:
                 raise SaveError(f"GitHub could not open the repository {self.repo}. Either the name in "
                                 "SAVED_DOCS_REPO is wrong, or (most often) the token in SAVED_DOCS_TOKEN has no "
