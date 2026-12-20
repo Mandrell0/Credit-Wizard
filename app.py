@@ -97,6 +97,7 @@ from engine import questionnaire as quest
 from engine import stance
 from engine import events as events_engine
 from engine import credit_story as cstory
+from engine import deck_standard
 from engine import build_excel
 from engine import rates as rates_engine
 from engine import fred
@@ -110,6 +111,7 @@ from engine import model_values
 from engine import keys
 from engine import sec_filings
 from engine import lookback
+from engine import findings as findings_file
 from engine import wrds_files as wf
 from engine import recovery_estimate as rec_est
 from engine import sec_facts
@@ -1043,8 +1045,33 @@ EDGAR_HELP = ("Public filers only (every CREDIT bond is a 144A of an SEC filer).
               "with their page numbers, so nothing has to be downloaded.")
 
 
+EDGAR_PREFIXES = ("mr", "slide")     # the SEC boxes for the core filings: they all share one pull
+
+
 def edgar_state(prefix: str) -> dict:
-    return ss.setdefault(f"{prefix}_edgar", {})
+    """The core filings pulled from SEC (10-Ks, latest 10-Q, earnings release, 8-Ks). One pull serves the whole app:
+    every box shows it and every tab that reads the company's filings uses it."""
+    core = ss.setdefault("sec_core", {})
+    ss[f"{prefix}_edgar"] = core
+    return core
+
+
+def _set_core(got: dict) -> None:
+    ss["sec_core"] = got
+    for p in EDGAR_PREFIXES:
+        ss[f"{p}_edgar"] = got
+
+
+def sec_remember(pick) -> None:
+    """The company picked in any SEC box: every other SEC box and company search starts with it."""
+    if pick:
+        ss["sec_ticker"] = pick[0] or pick[1]
+
+
+def sec_hint(key: str, hint: str = "") -> None:
+    """Fill an empty company box with the company already picked elsewhere in the app (or the hint given)."""
+    if not (ss.get(key) or "").strip() and (ss.get("sec_ticker") or hint):
+        ss[key] = ss.get("sec_ticker") or hint
 
 
 def edgar_pull(prefix: str, pick: tuple) -> None:
@@ -1055,21 +1082,22 @@ def edgar_pull(prefix: str, pick: tuple) -> None:
         fs = sec_filings.filings(cik, since=since)
         docs = [sec_filings.fetch_document(cik, f, ticker or name) for f in sec_filings.core(fs)]
     except (sec_filings.SecError, docs_engine.DocumentError) as e:
-        ss[f"{prefix}_edgar"] = {"error": str(e)}
+        _set_core({"error": str(e)})
         return
     if not docs:
-        ss[f"{prefix}_edgar"] = {"error": f"SEC lists no 10-K for {name} in the last five years."}
+        _set_core({"error": f"SEC lists no 10-K for {name} in the last five years."})
         return
+    sec_remember(pick)
     try:            # the latest earnings release and investor presentation (8-K exhibits 99.x) join the 10-Q
         extra, notes = sec_filings.guidance_documents(cik, fs, ticker or name)
     except (sec_filings.SecError, docs_engine.DocumentError, ValueError) as e:
         extra, notes = [], [f"The earnings release could not be pulled ({e})."]
-    ss[f"{prefix}_edgar"] = {"cik": int(cik), "ticker": ticker, "name": name, "since": since,
+    _set_core({"cik": int(cik), "ticker": ticker, "name": name, "since": since,
                              "tenks": [d for d in docs if d.doc_type == "10k"],
                              "guides": [d for d in docs if d.doc_type == "10q"] + extra, "eightks": [],
                              "guide_notes": notes + ["Earnings call transcripts are not filed with SEC: upload or "
                                                      "paste them."],
-                             "eight_list": [f for f in fs if f.form.startswith("8-K")]}
+                             "eight_list": [f for f in fs if f.form.startswith("8-K")]})
 
 
 def edgar_box(prefix: str, where) -> dict:
@@ -1083,6 +1111,7 @@ def edgar_box(prefix: str, where) -> dict:
             st.caption("SEC asks every app to give a name and an email: add SEC_USER_AGENT to the app's secrets "
                        "(Manage app, Settings, Secrets), e.g. SEC_USER_AGENT = \"Credit Wizard Your Name "
                        "you@school.edu\". Without it SEC may refuse.")
+        sec_hint(f"{prefix}_edgar_q")
         q = st.text_input("Ticker or company name", key=f"{prefix}_edgar_q", placeholder="e.g. XPO")
         if q.strip():
             hits = sec_facts.find(q, sec_company_list())
@@ -1097,6 +1126,9 @@ def edgar_box(prefix: str, where) -> dict:
                     got = edgar_state(prefix)
         if got.get("error"):
             st.error(got["error"])
+        if got.get("cik"):
+            st.caption(md(f"Pulled for {got.get('ticker') or got.get('name')}: used everywhere in the app that "
+                          "reads the company's filings."))
         for d in got.get("tenks", []) + got.get("guides", []) + got.get("eightks", []):
             st.markdown(md(f"✓ **{d.name}** ({d.page_count} pages)"))
         for n in got.get("guide_notes", []):
@@ -1176,6 +1208,7 @@ def sec_debt_find(pick: tuple) -> None:
         ss["bd_sec"] = {"error": f"SEC lists no 10-K for {name}, so there is no exhibit index to read."}
         return
     ss["bd_sec"] = {"cik": int(cik), "ticker": ticker, "name": name, "list": found, "docs": [], "refs": []}
+    sec_remember(pick)
 
 
 def _tick_key(ex) -> str:
@@ -1224,6 +1257,7 @@ def sec_debt_box() -> None:
         if not sec_filings.agent_is_set():
             st.caption("SEC asks every app to give a name and an email: add SEC_USER_AGENT to the app's secrets, "
                        "e.g. SEC_USER_AGENT = \"Credit Wizard Your Name you@school.edu\". Without it SEC may refuse.")
+        sec_hint("bd_sec_q", ss.get("bond_company_hint", ""))
         q = st.text_input("Ticker or company name", key="bd_sec_q", placeholder="e.g. XPO")
         if q.strip():
             hits = sec_facts.find(q, sec_company_list())
@@ -1334,6 +1368,7 @@ def show_tenk_section(data: bytes, name: str, ups: list, sample: bool):
     if not ups and not sample:
         st.info("Upload the company's 10-Ks on the left (the latest and the one from two years earlier give five "
                 "years) to compare your model's actual years with them.")
+        sec_pull_here("tenk_cmp", "the latest 10-K and the one from two years earlier, for the comparison.")
         return None
     for rd in readings:
         bad = rd.unverified
@@ -1691,6 +1726,8 @@ def show_guidance_section(data: bytes, name: str, got, review_res, ups: list, sa
         st.info("Upload the latest earnings call transcript, investor presentation and 10-Q on the left to check "
                 "your projections against management's guidance. Until then, the projections are only compared "
                 "with the company's past years:")
+        sec_pull_here("guide_cmp", "the latest 10-Q and earnings release (the call transcript isn't filed with SEC, "
+                                   "so upload or paste it).")
     for d, items in lists:
         bad = [g for g in items if not g.checked]
         if not bad and not ups:
@@ -1930,6 +1967,8 @@ def build_inputs(tenks: list, sample: bool, guide_ups: list, gd_sample: bool, wh
         st.info(f"Upload the company's 10-Ks on the left (or tick the XPO sample) and read them in the first tab: the "
                 f"{what} is built from them." if not pending else
                 f"Read the 10-Ks through your AI chat in the first tab first: the {what} is built from them.")
+        if not pending:
+            sec_pull_here(f"build_{re.sub(r'[^a-z]', '', what.lower())}", f"the 10-Ks the {what} is built from.")
         return None
     h = segs.combine(readings)
     if not [x for x in h.segments if segs._key(x) not in ("total", "corporate")]:
@@ -2967,7 +3006,7 @@ def build_company_model(cik, ticker: str, answers: bool = True, workbook: bool =
 
 def company_picker(key: str, hint: str = "", label: str = "Company name or ticker"):
     """(ticker, name, cik) of the company typed in, or None (with a message when nothing matches)."""
-    ss.setdefault(f"{key}_query", hint)
+    sec_hint(f"{key}_query", hint)
     q = st.text_input(label, key=f"{key}_query", placeholder="e.g. XPO or United Rentals")
     if not q.strip():
         return None
@@ -2982,7 +3021,26 @@ def company_picker(key: str, hint: str = "", label: str = "Company name or ticke
     pick = found[0]
     if len(found) > 1:
         pick = st.selectbox("Which company?", found, key=f"{key}_pick", format_func=lambda r: f"{r[1]} ({r[0]})")
+    sec_remember(pick)
     return pick
+
+
+def sec_pull_here(key: str, why: str) -> None:
+    """Where the app asks for the company's 10-Ks or guidance: get them from SEC right here. The pull is the same
+    one as the sidebar's and the Slides tab's, so it serves the whole app."""
+    got = edgar_state("mr")
+    with st.container(border=True):
+        st.markdown(md(f"**Get them from SEC here** (no download needed): {why}"))
+        if got.get("cik"):
+            st.caption(md(f"Already pulled for {got.get('ticker') or got.get('name')}: "
+                          + ", ".join(d.name for d in got.get("tenks", []) + got.get("guides", [])) + "."))
+        pick = company_picker(f"{key}_sec", ss.get("bond_company_hint", ""), label="Ticker or company name")
+        if pick and st.button("Pull the 10-Ks, the latest 10-Q and earnings release", key=f"{key}_sec_go"):
+            with st.spinner("Reading the filings from SEC EDGAR: about 20 seconds the first time..."):
+                edgar_pull("mr", pick)
+            st.rerun()
+        if got.get("error"):
+            st.error(got["error"])
 
 
 READ_COMPANY = [
@@ -3261,13 +3319,15 @@ def show_modeling_function() -> None:
             st.markdown(MODEL_STEPS)
             st.info("Upload your model on the left to see the suggestions, or the company's 10-Ks for the segment "
                     "analysis. No model yet? The Full model export tab builds a full one from the company's filings.")
-        for tab in (proj_tab, rev_tab, cost_tab):
+        for tab, k in ((proj_tab, "nomodel_proj"), (rev_tab, "nomodel_rev"), (cost_tab, "nomodel_cost")):
             with tab:
                 st.info("Upload your model or the company's 10-Ks on the left first.")
+                sec_pull_here(k, "the company's 10-Ks, latest 10-Q and earnings release.")
         with pb_tab:
             st.markdown(md(PB_INTRO))
             st.info("Upload the company's 10-Ks on the left (or tick the XPO sample) and read them in the first tab: "
                     "the questions are made from them.")
+            sec_pull_here("nomodel_pb", "the 10-Ks the questions are made from.")
         with export_tab:
             show_export_tab()
         return
@@ -7252,10 +7312,93 @@ def slide_wishes_box(secs: list, company: str, bond: str):
         return plan if plan.requests else None
 
 
+def findings_box(secs: list, facts: dict, company: str, bond: str) -> None:
+    """Every finding in one file for the user's AI chat, with a first message: to work on the deck or the story
+    with Claude (both kinds of slides; the full presentation's step 5 also writes the boxes)."""
+    with st.container(border=True):
+        st.markdown("**Send the findings to Claude**")
+        st.caption("Every table and note in Credit Wizard, your call and your credit story, in one small text file. "
+                   "Attach it in Claude (or your AI of choice) with the message below to brainstorm the deck, test "
+                   "the call or draft talking points. A link can't do this: Claude can't open the app, and your "
+                   "results are only in your session.")
+        lb = edgar_state("slide").get("lookback")
+        text = findings_file.findings_file(company, bond, secs, facts, call=deck_call(),
+                                           story=story_for_deck(),
+                                           events=lookback.for_the_writer(lb) if lb else "")
+        ss["findings_text"] = text
+        c1, c2 = st.columns([1, 2])
+        c1.download_button("Download the findings (.txt)", data=text.encode("utf-8"), key="findings_dl",
+                           file_name=f"{slug(company)}_credit_wizard_findings.txt", mime="text/plain")
+        c2.caption(f"{len(text.splitlines()):,} lines, about {len(text) // 4:,} tokens: fits easily in one chat.")
+        st.markdown("Then paste this as your first message (the copy button is at its top right):")
+        st.code(findings_file.first_message(company, bond), language=None, wrap_lines=True)
+
+
+NO_CALL = "Not made yet"
+CALL_HELP = ("Your AI argues all three sides whatever the call. With a call, its case comes first and only its case "
+             "(and what would change it) goes in the slides' speaker notes and the recommendation box. The AI never "
+             "makes the call itself.")
+
+
+CALL_KEYS = ("deck_call", "slide_call")
+
+
+def call_radio(key: str, label: str = "The team's call", where=None) -> str:
+    """The team's call, picked here or on the other tab: both pickers show the same call (whichever was changed
+    last). Returns "" when none is made yet."""
+    where = where or st
+    team = ss.get("team_call", NO_CALL)
+    if key in ss and ss[key] != ss.get(f"{key}_seen", ss[key]):
+        team = ss["team_call"] = ss[key]               # changed here since the last run
+        ss[f"{key}_seen"] = team
+        if any(k in ss and ss[k] != team for k in CALL_KEYS if k != key):
+            st.rerun()                                  # the other picker was drawn already: draw it again
+    elif ss.get(key) != team:
+        ss[key] = team                                  # changed on the other tab
+    c = where.radio(label, (NO_CALL,) + deck_writer.CALLS, horizontal=True, key=key, help=CALL_HELP)
+    ss["team_call"] = ss[f"{key}_seen"] = c
+    return "" if c == NO_CALL else c
+
+
 def deck_call() -> str:
-    """The team's call picked in step 5, or "" when none is made yet."""
-    c = st.session_state.get("deck_call") or ""
-    return "" if c == "Not made yet" else c
+    """The team's call (Slides tab or Credit story tab), or "" when none is made yet."""
+    c = ss.get("team_call") or NO_CALL
+    return "" if c == NO_CALL else c
+
+
+def deck_lead() -> str:
+    """The storyline picked for the deck, or "" (all of them, as the story tells it)."""
+    return ss.get("deck_lead") or ""
+
+
+def story_for_deck() -> str:
+    """The credit story for the AI files, led by the storyline picked for the call ("" when none is written)."""
+    told = ss.get("credit_story_obj")
+    return cstory.writer_text(told, deck_call(), deck_lead()) if told else ""
+
+
+ALL_LINES = "All of them, as the story tells it"
+
+
+def call_and_storyline_box() -> None:
+    """Pick the call and the storyline each time a deck is made (the Credit story tab shares the call)."""
+    with st.container(border=True):
+        st.markdown("**Your call and storyline for this deck**")
+        call = call_radio("slide_call", "Recommendation")
+        told = ss.get("credit_story_obj")
+        lines = cstory.storylines(told, call) if told and call else []
+        if lines:
+            lead = st.radio("The storyline the deck leads with", [ALL_LINES] + lines, key=f"deck_lead_{call}",
+                            help="The stories your AI wrote for this call in the Credit story tab. The one picked "
+                                 "opens the executive summary and the investment thesis; the others support it.")
+            ss["deck_lead"] = "" if lead == ALL_LINES else lead
+        else:
+            ss["deck_lead"] = ""
+            st.caption("Pick a call to choose its storyline." if told else
+                       "Write the credit story in the Credit story tab to choose a storyline: its BUY, HOLD and SELL "
+                       "cases give the storylines. Until then the slides follow the results.")
+        if call:
+            st.caption(md(f"The recommendation box reads **{call.upper()}**, and the speaker notes argue its case."))
 
 
 def slide_documents() -> list:
@@ -7329,16 +7472,20 @@ def deck_writing_box(fmt: str, reqs: list, company: str, bond: str, secs: list, 
     if not docs:
         st.info("Add the company's 10-K (and guidance, if you have it) in step 3 first: the AI writes the slides from "
                 "them. Without it the boxes stay [to write].")
+        sec_pull_here("deckw", "the 10-Ks, latest 10-Q and earnings release the AI writes the slides from.")
         return {}, {}, "", {}
     coverage_box(docs)
     st.caption(WRITE_HELP)
     call = deck_call()
     told = ss.get("credit_story_obj")
+    lead = deck_lead()
     st.markdown(md(f"**The team's call:** {call or 'not made yet'}. "
-                   + ("The slides follow the credit story from the Credit story tab." if told else
+                   + ((f"The slides lead with the storyline '{lead}'." if lead else
+                       "The slides follow the credit story from the Credit story tab.") if told else
                       "Write the credit story in the Credit story tab first: the slides then follow it.")
-                   + " Pick the call at the top of that tab."), unsafe_allow_html=True)
-    sig = (fmt, tuple(r.section.title for r in reqs), call)
+                   + " Change the call and storyline above step 5."), unsafe_allow_html=True)
+    sig_story = (call, lead)
+    sig = (fmt, tuple(r.section.title for r in reqs), sig_story)
     with st.spinner("Listing the boxes to write: about 5 seconds..."):
         slots = deck_slots(fmt, sig[:2], reqs)
     ps = deck_writer.parts(slots)
@@ -7346,7 +7493,7 @@ def deck_writing_box(fmt: str, reqs: list, company: str, bond: str, secs: list, 
     file_text = deck_writer.writing_file(fmt, slots, company, bond, docs, secs, facts, call=call,
                                          headlines=tuple(r.section.title for r in reqs),
                                          events=lookback.for_the_writer(lb) if lb else "",
-                                         story=cstory.writer_text(told) if told else "")
+                                         story=story_for_deck())
     allowed = deck_writer.allowed_numbers(secs, facts)
     n_boxes = len(deck_writer.ai_slots(slots))
     used = ", ".join(d.name for d in deck_writer.pick_documents(docs))
@@ -7660,11 +7807,7 @@ def story_documents(read_docs: list) -> list:
 def show_story_tab(company: str, bond: str, terms: dict, cap: dict, read_docs: list) -> None:
     st.subheader("Credit story")
     st.markdown(md(STORY_INTRO))
-    call = st.radio("The team's call", ("Not made yet",) + deck_writer.CALLS, horizontal=True, key="deck_call",
-                    help="Your AI argues all three sides whatever the call. With a call, its case comes first here and "
-                         "only its case (and what would change it) goes in the slides' speaker notes. The AI never "
-                         "makes the call itself.")
-    call = "" if call == "Not made yet" else call
+    call = call_radio("deck_call")
     docs = story_documents(read_docs)
     secs = deck.sections(list(EXPORT["tables"]), dict(EXPORT["notes"]), dict(EXPORT["charts"]))
     facts = deck_facts(terms or {}, cap or {}, ss.get("our_ytw"))
@@ -7709,6 +7852,7 @@ def show_story_tab(company: str, bond: str, terms: dict, cap: dict, read_docs: l
         if not docs:
             st.info("Add the company's 10-K, 10-Qs and earnings call or presentation first: in the sidebar, or in "
                     "step 3 of the Slides and downloads tab. The AI writes the story from them and from the results.")
+            sec_pull_here("story", "the 10-Ks, latest 10-Q and earnings release the story is written from.")
         else:
             st.markdown(md("**Step 1.** Download this file (the Credit Wizard results and the useful pages of: "
                            + ", ".join(d.name for d in docs) + ")."))
@@ -7820,9 +7964,32 @@ def deck_facts(terms: dict, cap: dict, ytw: float | None) -> dict:
         total = sum(float(i["principal"]) for i in debts) * cs
         sec = sum(float(i["principal"]) for i in debts if i.get("secured")) * cs
         out["capital_structure"] = f"{money(total)} total debt, {money(sec)} secured"
+    ours = next((i for i in (cap.get("instruments") or []) if i.get("is_our_bond")), None)
+    try:
+        if ours and ours.get("issue_date"):
+            out["issued"] = dt.date.fromisoformat(str(ours["issue_date"])[:10]).strftime("%m/%d/%Y")
+    except ValueError:
+        pass
     if ytw is not None:
         out["ytw"] = f"{ytw:.3f}%"
-    return {k: v for k, v in out.items() if v}
+    # the Fair price section's Bloomberg inputs (Loss, recovery and value tab), when typed in
+    px = {k: ss.get(k) for k, *_ in PRICE_INPUTS}
+    if px.get("px_clean") is not None:
+        acc = px.get("px_accrued")
+        out["price"] = (f"{px['px_clean'] + acc:.2f} / {px['px_clean']:.2f}" if acc is not None
+                        else f"{px['px_clean']:.2f} (clean)")
+        out["clean_price"] = px["px_clean"]
+    if px.get("px_oas") is not None:
+        out["spread"] = f"+{px['px_oas']:.0f} bp OAS"
+    if px.get("px_duration") is not None:
+        out["duration"] = f"{px['px_duration']:.2f}"
+    if all(v is not None for v in px.values()):
+        f = pricing.fair_value(px["px_clean"], px["px_accrued"], px["px_duration"], px["px_oas"], px["px_fair"])
+        out["fair_clean"] = f.fair_clean
+        out["fair_value"] = f"{f.fair_clean:.2f} vs {f.clean_price:.2f} today"
+    if ss.get("saved_issuer_rating"):
+        out["ratings"] = f"S&P {ss['saved_issuer_rating']}"
+    return {k: v for k, v in out.items() if v not in (None, "")}
 
 
 def show_verify(items: list) -> None:
@@ -7834,7 +8001,7 @@ def show_verify(items: list) -> None:
 
 
 # ------------------------------------------------------------------- step 4: the slide list, by heading
-SLIDE_HEADING_ORDER = ("Home", "EBITDA and covenants", "Cash flow, debt capacity and liquidity",
+SLIDE_HEADING_ORDER = ("Standard credit approach", "Home", "EBITDA and covenants", "Cash flow, debt capacity and liquidity",
                        "Loss, recovery and value", "Defaults", "Revenue and cost builds",
                        "Financial statements and peers", "Other results")
 SLIDE_PICK_CSS = """<style>
@@ -7850,6 +8017,8 @@ SLIDE_PICK_CSS = """<style>
 def _slide_place(sec) -> tuple:
     """(heading, subheading) for a slide section in the step 4 list."""
     sheet = sec.key.split(" | ", 1)[0]
+    if sheet == deck_standard.SHEET:
+        return "Standard credit approach", ""
     tab = next((t.get("tab") for t in sec.tables if isinstance(t, dict) and t.get("tab")), "")
     if sheet.startswith("Revenue build"):
         return "Revenue and cost builds", "Revenue build"
@@ -7880,7 +8049,7 @@ def _slide_place(sec) -> tuple:
 def slide_rows(secs: list) -> list:
     """The step 4 list: [(heading, [(subheading, [(main section, [downside versions])])])]. A Downside version
     of a slide (another scenario's sheet, or a build's downside) rides on its Base row as a tick."""
-    skip = deck.FIXED_SHEETS + ("All scenarios", deck_premake.SHEET, "Default history")
+    skip = deck.FIXED_SHEETS + ("All scenarios", deck_premake.SHEET, "Default history", deck_standard.SHEET)
     scen = [x.key.split(" | ", 1)[0] for x in secs]
     scen = [sh for sh in dict.fromkeys(scen) if sh not in skip and not sh.startswith(("Revenue build", "Cost build"))]
     first = scen[0] if scen else ""
@@ -7905,20 +8074,30 @@ def slide_rows(secs: list) -> list:
     return [(h, list(groups[h].items())) for h in order if h in groups]
 
 
-def _slide_row(n: int, level: int, name: str, key: str, default: bool, down: list, has_comm: bool) -> tuple:
+STANDARD_HELP = ("Ticks the team's standard set of slides, each with its key takeaways: the title slide, the fair "
+                 "price with the bond's terms, EBITDA issuer vs. yours, the covenant key findings and the tests and "
+                 "headroom, and four combined slides: free cash flow (Base and Downside), debt maturities and "
+                 "liquidity with the refinancing rate, debt capacity and recovery, and the Altman Z-score with loan "
+                 "to value. In the full presentation each goes where the XPO deck has that subject.")
+
+
+def _slide_row(n: int, level: int, name: str, key: str, default: bool, down: list, has_comm: bool,
+               std: bool = False) -> tuple:
     """One row of the list: Include | Downside too | Detail | Commentary. Returns (include, downside, detail, notes)."""
     with st.container(key=f"slrow{level}_{n}"):
         c = st.columns([5.4, 1.15, 1.7, 1.25], vertical_alignment="center")
         # the starting tick is part of the key: a graph switched on (which ticks its slide) shows at once
-        inc = c[0].checkbox(name, value=default, key=f"sl_inc_{key}_{int(default)}")
+        tag = f"{int(default)}{'s' if std else ''}"           # the standard tick starts every row afresh
+        inc = c[0].checkbox(name, value=default, key=f"sl_inc_{key}_{tag}")
         dn = False
         if down:
             d0 = any(d.default for d in down)
-            dn = c[1].checkbox("Downside", value=d0, key=f"sl_dn_{key}_{int(d0)}",
+            d0 = d0 and not std
+            dn = c[1].checkbox("Downside", value=d0, key=f"sl_dn_{key}_{int(d0)}{'s' if std else ''}",
                                help=f"Also make the Downside version of '{name}', right after it.")
         det = c[2].selectbox("Detail", deck.DETAILS, key=f"sl_det_{key}", label_visibility="collapsed",
                              help=DETAIL_HELP)
-        com = c[3].checkbox("Notes", value=has_comm, key=f"sl_com_{key}", help=COMMENTARY_HELP)
+        com = c[3].checkbox("Notes", value=has_comm, key=f"sl_com_{key}{'s' if std else ''}", help=COMMENTARY_HELP)
     return inc, dn, det, com
 
 
@@ -7926,13 +8105,24 @@ def slide_picker(secs: list, company: str) -> list:
     """Step 4: every Credit Wizard slide under its tab's heading, subsections indented; a Downside tick on each
     slide that has a Downside version. Returns the slide requests in list order."""
     st.markdown(SLIDE_PICK_CSS, unsafe_allow_html=True)
+    std = st.checkbox("**Standard credit approach**", key="slide_standard", help=STANDARD_HELP)
+    combined = [x for x in secs if x.key.startswith(deck_standard.SHEET + " | ")]
+    secs = [x for x in secs if x not in combined]          # made only by the tick: no rows of their own
+    if std:
+        st.caption(md("Adds the team's standard slides, each with its key takeaways, in this order: title, fair price "
+                      "and bond terms, EBITDA, covenant key findings, covenant tests and headroom, free cash flow "
+                      "(Base and Downside), debt maturities and liquidity, debt capacity and recovery, Altman "
+                      f"Z-score and loan to value ({len(combined)} of them combined from several results). Tick "
+                      "anything else below to add it too."))
     hd = st.columns([5.4, 1.15, 1.7, 1.25])
     for col, t in zip(hd, ("Slide (tick to include)", "Downside too", "Detail", "Commentary")):
         col.markdown(f"<div class='sl-cols'>{t}</div>", unsafe_allow_html=True)
     requests, n = [], 0
-    inc, _, det, com = _slide_row(n, 0, deck.TITLE_SLIDE + f": {company}", "title", True, [], False)
+    inc, _, det, com = _slide_row(n, 0, deck.TITLE_SLIDE + f": {company}", "title", True, [], False, std)
+    ranks = []                                  # each request's place in the standard order
     if inc:
         requests.append(deck.SlideRequest(None, det or deck.FULL, com))
+        ranks.append(-1)
     for heading, subs in slide_rows(secs):
         st.markdown(f"<div class='sl-head'>{esc(heading)}</div>", unsafe_allow_html=True)
         for sub, items in subs:
@@ -7944,14 +8134,23 @@ def slide_picker(secs: list, company: str) -> list:
                 n += 1
                 k = f"{zlib.crc32(sec.key.encode()):08x}"
                 name = re.sub(r"\s*\((Base case|base case|Base)\)$", "", sec.name) if down else sec.name
-                inc, dn, det, com = _slide_row(n, level, name, k, sec.default, down,
-                                               bool(sec.commentary or sec.row_commentary))
+                has_c = bool(sec.commentary or sec.row_commentary)
+                on = (sec.key in deck_standard.STANDARD_KEYS) if std else sec.default
+                inc, dn, det, com = _slide_row(n, level, name, k, on, down, has_c, std)
                 if inc:
                     requests.append(deck.SlideRequest(sec, det or deck.FULL, com))
+                    ranks.append(deck_standard.rank(sec.key))
                 if dn:
                     requests += [deck.SlideRequest(d, det or deck.FULL, com) for d in down]
+                    ranks += [deck_standard.rank(sec.key)] * len(down)
     st.caption("Tick a slide to include it. \"Downside too\" adds the same slide for the Downside case right "
                "after it. " + DETAIL_HELP)
+    if std:                                     # the combined slides join; the standard set in its own order
+        for x in combined:
+            requests.append(deck.SlideRequest(x, deck.FULL, True))
+            ranks.append(deck_standard.rank(x.key))
+        order = sorted(range(len(requests)), key=lambda i: ranks[i])
+        requests = [requests[i] for i in order]
     return requests
 
 
@@ -7983,6 +8182,7 @@ def show_slides_tab(tables: list, notes: dict, charts: dict, company: str, bond:
         premade, premade_texts = premake_box(company, fmt)
 
     secs = deck.sections(tables, notes, charts) + slide_build_sections() + premade
+    secs = deck_standard.sections(secs, deck_facts(terms or {}, cap or {}, ss.get("our_ytw"))) + secs
     st.markdown("**4. The Credit Wizard slides**" + (" to put in the presentation" if full else ""))
     requests = slide_picker(secs, company)
     plan = slide_wishes_box(secs, company, bond)
@@ -7993,6 +8193,8 @@ def show_slides_tab(tables: list, notes: dict, charts: dict, company: str, bond:
     else:
         st.caption(f"{len(requests)} slide{'s' if len(requests) != 1 else ''} ticked "
                    "(long sections may add a continuation slide).")
+    call_and_storyline_box()
+    findings_box(secs, deck_facts(terms or {}, cap or {}, ss.get("our_ytw")), company, bond)
     texts, extra, story, sources = {}, {}, "", {}
     if full:
         cw_reqs = [r for r in requests if r.section is not None]          # the title slide is the format's own
@@ -8195,6 +8397,9 @@ with tab_home:      # Home: the bond, the documents, what's missing, downloads, 
                    "down this tab. "
                    "The results below use the documents' values until you decide."))
     EXPORT["tab"] = "Home"
+    if base_terms.get("company"):            # the bond's company starts the SEC boxes when nothing is picked yet
+        ss["bond_company_hint"] = re.sub(r",? (inc|corp|corporation|co|ltd|plc|llc)\.?$", "",
+                                         str(base_terms["company"]), flags=re.I)
     show_terms_and_sources()
     if ss.get("company_problems"):
         for p in ss.company_problems:

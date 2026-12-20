@@ -126,6 +126,12 @@ GENERIC_HEADING = re.compile(r"^(key takeaways?|overall takeaway|commentary|over
 
 # where the Credit Wizard slides go: (title start, {format: slide key}, "replace" or "after")
 PLACE = [
+    # the standard credit approach's combined slides (engine/deck_standard.py). The fair price and bond terms go
+    # into the Executive Summary's key terms table and its "Fair value" line, so they are no slide of their own
+    ("Fair Price and Bond Terms", {"1": "exec_summary", "2": "exec_summary"}, "fold"),
+    ("Free Cash Flow: Base and Downside", {"1": "downside", "2": "output_downside"}, "after"),
+    ("Debt Maturities and Liquidity", {"1": "liquidity", "2": "liquidity"}, "replace"),
+    ("Debt Capacity and Recovery", {"1": "liquidity", "2": "liquidity"}, "after"),
     ("EBITDA", {"1": "ebitda", "2": "ebitda"}, "replace"),
     ("Covenant", {"1": "covenants", "2": "covenants"}, "replace"),
     ("What the bond lets", {"1": "covenants", "2": "covenants"}, "replace"),
@@ -197,6 +203,8 @@ def place(fmt: str, requests: list) -> tuple:
         hit = next(((k[fmt], how) for start, k, how in PLACE if t.startswith(start)), None)
         if hit is None:
             rest.append(r)
+            continue
+        if hit[1] == "fold":                 # its content goes into the slide's own boxes (key terms, fair value)
             continue
         out.setdefault(hit[0], {"replace": [], "after": []})[hit[1]].append(r)
     return out, rest
@@ -366,7 +374,7 @@ def _drop_chart_notes(s, boxes: list) -> None:
 REC_BOX = re.compile(r"\s*(?:Recommendation:\s*)?(BUY|HOLD|SELL)\b", re.I)
 
 
-def rec_text(example: str, call: str) -> str:
+def rec_text(example: str, call: str, fair: str = "") -> str:
     """The recommendation box with the team's call: Format 1's "BUY   Fair value ..." keeps its layout, with the fair
     value left for the team; Format 2's "Recommendation: Buy" takes the call."""
     m = REC_BOX.match(example)
@@ -374,7 +382,7 @@ def rec_text(example: str, call: str) -> str:
     said = call.upper() if word.isupper() else call.capitalize()
     rest = example[m.end(1):]
     if re.search(r"fair value", rest, re.I):
-        rest = "   Fair value: " + PLACEHOLDER
+        rest = "   Fair value" + (" " + fair if fair else ": " + PLACEHOLDER)
     return example[:m.start(1)] + said + rest
 
 
@@ -681,7 +689,7 @@ def _stack_line_above(chart, bars: list, line: list) -> None:
 
 
 def _blank_slide(fmt: str, spec: C.SlideSpec, s, texts: dict, slots: list, verify: list, title: str,
-                 company: str, call: str = "", charts: Optional[dict] = None) -> None:
+                 company: str, call: str = "", charts: Optional[dict] = None, fair: str = "") -> None:
     """Turn a copy of the format's slide into its slots, paste boxes and emptied tables."""
     owner = "user" if spec.fill in (C.USER,) else "ai"
     roles = F.slide_roles(s, fixes={k[2]: v for k, v in F.ROLE_FIXES.items() if k[:2] == (fmt, spec.no)})
@@ -729,7 +737,7 @@ def _blank_slide(fmt: str, spec: C.SlideSpec, s, texts: dict, slots: list, verif
             slots.append(Slot(sid_, spec.key, "text", example, owner, look=_marked(sh)))
             given = texts.get(sid_)
             if given is None and call and spec.key == "exec_summary" and REC_BOX.match(example):
-                given = rec_text(example, call)
+                given = rec_text(example, call, fair)
             if given is not None:
                 _write(sh, given, False)
             elif owner == "user":
@@ -986,7 +994,8 @@ def build(fmt: str, requests: list, palette: dict, company: str, bond: str, when
             copies.add(s.part)
             origins.append((spec.no, "copy"))
             title = texts.get(f"{spec.key}.title") or topics.get(spec.key, spec.title)
-            _blank_slide(fmt, spec, s, texts, slots, verify, title, short_name(company), call, charts)
+            _blank_slide(fmt, spec, s, texts, slots, verify, title, short_name(company), call, charts,
+                         facts.get("fair_value", ""))
             verify.extend((title, what) for what in extra.get(spec.key, []))
             if spec.key == "exec_summary":
                 _fill_terms(s, facts, verify, title)

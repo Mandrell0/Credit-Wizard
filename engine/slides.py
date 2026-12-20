@@ -640,7 +640,8 @@ def blocks_for(sec: Section, detail: str) -> list:
         elif _is_cards(t):
             out.append(Block("tiles", {"tiles": [(r["label"], r["cells"][0]["text"],
                                                    r["cells"][1]["text"] if len(r["cells"]) > 1 else "")
-                                                  for r in t["rows"]]}))
+                                                  for r in t["rows"]],
+                                       "beside": bool(t.get("beside"))}))   # in the corner beside the table
         else:
             if "z-score" in sec.title.lower() and not sec.chart:
                 chart = _chart_data(t)

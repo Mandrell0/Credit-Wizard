@@ -788,6 +788,31 @@ def test_model_review_pulls_the_10ks_from_sec_edgar(monkeypatch, tmp_path):
     assert at.checkbox(key="seg_sample").disabled                        # the pulled 10-Ks stand in for the sample
 
 
+def test_one_sec_pull_serves_the_whole_app(monkeypatch, tmp_path):
+    """Where a tab asks for the 10-Ks it offers the SEC pull right there; that pull is the same one the sidebar and
+    the Slides tab use, and the company picked starts every other SEC box."""
+    from engine import sec_facts, sec_filings
+    from test_sec_filings import CIK, FakeSec
+    monkeypatch.setattr(sec_filings, "_download", FakeSec())
+    monkeypatch.setattr(sec_filings, "CACHE", tmp_path)
+    monkeypatch.setattr(sec_facts, "companies", lambda *a, **k: [("XPO", "XPO, Inc.", CIK)])
+    at = run_app()
+    at.radio(key="function").set_value("Analyze and improve the model").run()
+    assert not at.exception, at.exception
+    at.text_input(key="nomodel_rev_sec_query").set_value("XPO").run()      # in the Revenue build tab itself
+    next(b for b in at.button if b.key == "nomodel_rev_sec_go").click()
+    at.run()
+    assert not at.exception, at.exception
+    assert len(at.session_state["mr_edgar"]["tenks"]) == 2                 # the sidebar has them too
+    assert at.checkbox(key="seg_sample").disabled
+    at.radio(key="function").set_value("Interpret the results for the bond").run()
+    assert not at.exception, at.exception
+    assert at.text_input(key="bd_sec_q").value == "XPO"                    # the bond side starts with the company
+    at.radio(key="slide_what").set_value("The full presentation").run()
+    assert at.session_state["slide_edgar"]["tenks"][0].name == "XPO 10-K FY2025 (SEC EDGAR)"
+    assert at.text_input(key="slide_edgar_q").value == "XPO"
+
+
 def test_slides_tab_adds_the_revenue_and_cost_build_slides():
     import io
     from pptx import Presentation

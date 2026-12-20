@@ -624,6 +624,8 @@ def _section(m: Made, sec: old.Section, detail: str, with_commentary: bool) -> N
 
     def block_need(b, lay=None, chart_h=2.4) -> float:
         bar = 0.5 if m.kit.bar and caption and b.kind in ("table", "chart") else 0.0
+        if b.kind == "tiles" and any(t is b for t in beside.values()):
+            return 0.0                                   # beside its table: the table's need covers it
         if b.kind == "tiles":
             n = math.ceil(len(b.data["tiles"]) / 4)
             return n * (m.kit.tile_size[1] + 0.15)
@@ -632,7 +634,16 @@ def _section(m: Made, sec: old.Section, detail: str, with_commentary: bool) -> N
         if b.kind == "bullets":
             return min(BOTTOM - top, len(b.data["items"]) * 0.32 + 0.5)
         size, widths, texts, heights, head_h = lay
-        return bar + head_h + sum(heights) + 0.2
+        return bar + max(head_h + sum(heights), corner_h if id(b) in beside else 0.0) + 0.2
+
+    # tiles marked "beside" sit in the corner to the right of the table just before them (one slide only)
+    beside = {id(a): b for a, b in zip(blocks, blocks[1:])
+              if a.kind == "table" and b.kind == "tiles" and b.data.get("beside") and len(b.data["tiles"]) <= 2}
+    beside_w = 1.75 * 2 + 0.12
+    corner_h = m.kit.tile_size[1] + 0.45
+
+    def width_of(b) -> float:
+        return cw - beside_w - GAP if id(b) in beside else cw
 
     # try one slide: tables at the format's size, then smaller (not under MIN_TABLE_PT), charts lower
     plan = None
@@ -641,7 +652,7 @@ def _section(m: Made, sec: old.Section, detail: str, with_commentary: bool) -> N
         # the table keeps its size longest: the commentary gets smaller first, then the chart, then the table
         pts = [None] + [p / 2 for p in range(int(start_pt * 2) - 1, int(MIN_TABLE_PT * 2) - 1, -1)]
         for force in pts:
-            lays = {id(b): table_layout(b, cw, start_pt, force) for b in tables}
+            lays = {id(b): table_layout(b, width_of(b), start_pt, force) for b in tables}
             if any(v is None for v in lays.values()):
                 continue
             for chart_h in ((2.4, 2.0, 1.7) if any(b.kind == "chart" for b in blocks) else (2.4,)):
@@ -673,6 +684,8 @@ def _section(m: Made, sec: old.Section, detail: str, with_commentary: bool) -> N
         chart_h, lays = plan
         y = top
         for b in blocks:
+            if b.kind == "tiles" and any(t is b for t in beside.values()):
+                continue                                 # drawn with its table
             if b.kind == "tiles":
                 for i in range(0, len(b.data["tiles"]), 4):
                     y += _tiles(m, first, b.data["tiles"][i:i + 4], LEFT, y, cw) + 0.15
@@ -686,9 +699,14 @@ def _section(m: Made, sec: old.Section, detail: str, with_commentary: bool) -> N
                 y += h + 0.15
             else:
                 lay = lays[id(b)]
-                y += _bar(m, first, caption, LEFT, y, cw)
-                y += put_table(m.prs, first, m.kit, m.rows, b, list(range(len(b.data["rows"]))), LEFT, y, cw, lay,
+                tw = width_of(b)
+                y0 = y
+                y += _bar(m, first, caption, LEFT, y, tw)
+                y += put_table(m.prs, first, m.kit, m.rows, b, list(range(len(b.data["rows"]))), LEFT, y, tw, lay,
                                m.palette) + 0.2
+                if id(b) in beside:
+                    th = _tiles(m, first, beside[id(b)].data["tiles"], LEFT + tw + GAP, y0, beside_w)
+                    y = max(y, y0 + th + 0.2)
         if per_row:
             _side(m, first, [t for t in per_row if t], side_x, top, side_w, BOTTOM)
         else:

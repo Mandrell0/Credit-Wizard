@@ -455,10 +455,24 @@ def deck_story(story: CreditStory, edits: Optional[dict] = None) -> W.Story:
     return W.Story(driver, cases, change, "", [f"{w}: {why}" for w, _, why in story.problems()])
 
 
-def writer_text(story: CreditStory) -> str:
-    """The story for the deck's writing file: the slides follow it."""
+def storylines(story: CreditStory, call: str) -> list:
+    """The storylines the deck can lead with for a call: the titles of that call's stories."""
+    c = (story.cases or {}).get(call) if story else None
+    return [s.title for s in c.stories if s.title] if c else []
+
+
+def writer_text(story: CreditStory, call: str = "", lead: str = "") -> str:
+    """The story for the deck's writing file: the slides follow it, led by the storyline picked for the call."""
     lines = ["THE TEAM'S CREDIT STORY (already written and checked: the executive summary, thesis, risks and key event "
              "slides must agree with it, use its figures and name the same driver and risks)"]
+    case = (story.cases or {}).get(call)
+    pick = next((s for s in case.stories if s.title == lead), None) if case and lead else None
+    if pick:
+        lines.append(f"THE STORYLINE THE DECK LEADS WITH (the team's {call.upper()} call): {plain(pick.title)}"
+                     + (f". {plain(pick.summary)}" if pick.summary else "")
+                     + "".join(f"\n  - {plain(p.text)}" for p in pick.points)
+                     + "\nOpen the executive summary and the investment thesis with it; the other storylines "
+                       "support it.")
     if story.driver:
         lines.append(f"What drives this credit: {plain(story.driver.text)}")
     lines += [f"- {plain(p.text)}" for p in story.summary]
