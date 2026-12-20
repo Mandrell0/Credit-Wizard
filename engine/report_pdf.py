@@ -452,7 +452,11 @@ def _tiles(t: Tiles, width: float, st: _Styles, look: Look) -> Table:
     cells = []
     for label, value, sub in t.tiles:
         v = str(value)
-        vs = big if MISSING not in v else replace_style(big, "bm", fontSize=7.5, leading=13.5, textColor=hexc(look.grey),
+        size = big.fontSize                       # a long value shrinks to fit its tile on one line
+        while size > 8 and stringWidth(v, look.bold_font, size) > width / n - 10:
+            size -= 0.5
+        fit = replace_style(big, "bf", fontSize=size, leading=max(size * 1.12, 9))
+        vs = fit if MISSING not in v else replace_style(big, "bm", fontSize=7.5, leading=13.5, textColor=hexc(look.grey),
                                                         fontName=look.italic_font)
         cells.append([Paragraph(markup(label, look), lab), Paragraph(_esc(v), vs),
                       Paragraph(markup(sub, look), note)])
@@ -641,7 +645,7 @@ def _section(sec: Section, width: float, st: _Styles, look: Look) -> list:
                              ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (0, -1), look.gutter),
                              ("RIGHTPADDING", (1, 0), (1, -1), 0),
                              ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0)]))
-    return out + [tab]
+    return [KeepTogether(out + [tab])]          # the heading, the writing and the figure stay on one page
 
 
 class _Doc(BaseDocTemplate):
