@@ -122,3 +122,53 @@ def test_recommendations_put_actions_first():
     assert "Best so far: Beta Retail" in text
     assert "below bonds rated B" in text                          # Beta yields ~6% against B at 8%
     assert F.lessons(recs)
+
+
+def test_gone_wrong_leads_with_losers_and_says_why():
+    v = P.value(_book(), {}, TODAY)
+    perfs = F.performance(v, TODAY)
+    flat = _series("BAMLH0A1HYBBEY", 6.5, 6.5)
+    wrong = F.gone_wrong(v, perfs, {"BB": flat}, {}, TODAY)
+    assert [g.company for g in wrong][:1] == ["Acme Freight"]                    # bought at 101, now 90
+    acme = wrong[0]
+    assert acme.kind == "Losing money" and acme.level == "act" and acme.total_return < 0
+    assert "this company, not the market" in acme.why and "Recheck what the pitch missed" in acme.next_time
+    assert acme.made < 0 and acme.expected and acme.dollars > 0
+    assert "Beta Retail" not in [g.company for g in wrong]                    # bought at 95, now 99: ahead of plan
+
+
+def test_a_bond_that_makes_money_but_less_than_its_yield_is_flagged():
+    book = [_pos("Delta Foods", "33333DDD4", 6.0, dt.date(2030, 6, 1), 100000, 100.0, dt.date(2026, 1, 15), 97.5,
+                 "BB", "Food")]
+    v = P.value(book, {}, TODAY)
+    perfs = F.performance(v, TODAY)
+    assert 0 < perfs[0].total_return
+    exp = F.expected_return(book[0], perfs[0].years)
+    assert 5 < exp < 6.5                                                      # ~6% a year for most of a year
+    wrong = F.gone_wrong(v, perfs, {}, {}, TODAY)
+    assert len(wrong) == 1 and wrong[0].kind == "Earning less than expected" and wrong[0].level == "watch"
+    peers = fred.Series("BAMLHYH0A1BBTRIV", obs={"2026-01-15": 1000.0, "2026-12-18": 1080.0})
+    wrong = F.gone_wrong(v, perfs, {}, {"BB": peers}, TODAY)
+    assert abs(wrong[0].peers - 8.0) < 0.01 and "returned +8.0%" in wrong[0].why
+
+
+def test_recommendations_can_leave_the_look_backs_out():
+    v = P.value(_book(), {}, TODAY)
+    s = P.summary(v)
+    perfs = F.performance(v, TODAY)
+    yields = {"BB": _series("BB", 6.5, 6.5), "B": _series("B", 8.0, 8.0)}
+    recs = F.recommendations(v, s, perfs, yields, F.diversification(s), TODAY, look_backs=False)
+    assert not [r for r in recs if r.area == "Look back" and r.level != "good"]
+
+
+def test_industry_bonds_draw_our_bonds_and_their_average():
+    book = _book() + [_pos("Echo Rail", "44444EEE5", 6.0, dt.date(2030, 1, 1), 100000, 100.0, dt.date(2026, 2, 1),
+                           None)]
+    pts = [bm.PricePoint("2026-06-01", 100.0, "00000AAA1"), bm.PricePoint("2026-12-18", 90.0, "00000AAA1"),
+           bm.PricePoint("2026-06-01", 100.0, "44444EEE5"), bm.PricePoint("2026-12-18", 102.0, "44444EEE5"),
+           bm.PricePoint("2026-06-01", 95.0, "11111BBB2"), bm.PricePoint("2026-12-18", 99.0, "11111BBB2")]
+    lines = F.industry_bonds(book, pts, "Transport", TODAY)
+    assert set(lines) == {"Acme Freight", "Echo Rail", "Average of our bonds"}    # Beta is Retail
+    assert abs(lines["Acme Freight"][-1][1] + 10.0) < 1e-9 and abs(lines["Echo Rail"][-1][1] - 2.0) < 1e-9
+    assert abs(lines["Average of our bonds"][-1][1] + 4.0) < 1e-9
+    assert F.industry_bonds(book, pts[:1], "Transport", TODAY) == {}           # one price is not a line

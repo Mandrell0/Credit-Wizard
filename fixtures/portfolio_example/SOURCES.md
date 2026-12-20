@@ -12,12 +12,13 @@
 | Rating | Real, as publicly shown | S&P rating on the bond as shown on TradingView's public bond list for the issuer (page copies dated Sep to Dec 2026). Ratings change: check before relying on one |
 | Industry | Example grouping | The five sectors asked for: Industrials, Energy, Healthcare, Consumer, TMT |
 | Par held ($) | **Example** | $100,000 per bond, $2.0 million in all |
-| Purchase price, Purchase date | **Example** | 100.00 on 2026-10-01 for every bond: made up, not a real trade |
-| Price now | Left empty | Use the price file or FINRA (Bond Prices in the left column) for real prices |
+| Purchase date | **Example** | Spread from January to October 2026: made up, not real trades |
+| Purchase price | **Example** | Made up (94 to 106). When the app gets FINRA trades for the bond, it uses FINRA's price within 10 days of the purchase date instead |
+| Price now | Left empty | FINRA's trades when the app can get them (asked automatically for the example). Otherwise the bond follows a **made-up example price path** (`example_price_paths.csv`: the made-up price it ends at today, with a repeatable weekly wiggle from the purchase price). Made-up prices are marked † on screen and are used only for this example, never for the team's own holdings |
 | Analyst | Placeholder | Firstname Lastname |
 | Call schedule, Confirmed earnings date | Left empty | Fill from each indenture and the company's announcements |
 
-No Bloomberg data and nothing copied from licensed sources. No prices are stored here.
+No Bloomberg data and nothing copied from licensed sources. No real prices are stored here: `example_price_paths.csv` holds made-up end prices only.
 
 ## The bonds
 

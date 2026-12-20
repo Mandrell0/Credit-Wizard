@@ -228,6 +228,44 @@ def as_return(line: list) -> list:
     return [(d, 100 + r) for d, r in line]
 
 
+def industry_bonds(positions: list, points: list, industry: str, today: Optional[dt.date] = None,
+                   days: int = 365, step_days: int = 7) -> dict:
+    """A bond-market view of one industry from the bonds the fund holds in it: {company: [(date, % price change)]}
+    plus "Average of our bonds" when there are two or more. Each line starts at 0 on its first price in the last
+    `days` days (price file, FINRA trades or, for the example only, its made-up path). Bonds with fewer than two
+    prices are left out."""
+    today = today or dt.date.today()
+    since = (today - dt.timedelta(days=days)).isoformat()
+    prices = _by_cusip(points)
+    out = {}
+    for p in positions:
+        if (p.industry or "Not given") != industry or not p.cusip:
+            continue
+        series = [pt for pt in prices.get(p.cusip.upper()[:8], []) if since <= pt.day <= today.isoformat()]
+        if len(series) < 2:
+            continue
+        first = dt.date.fromisoformat(series[0].day)
+        line, d = [], first
+        while d <= today:
+            px = _price_on(series, d.isoformat())
+            if px is not None:
+                line.append((d, (px / series[0].price - 1) * 100))
+            d += dt.timedelta(days=step_days)
+        if line and line[-1][0] != today:
+            line.append((today, (series[-1].price / series[0].price - 1) * 100))
+        name = p.company if p.company not in out else p.label
+        out[name] = line
+    if len(out) >= 2:
+        by_day = {}
+        for line in out.values():
+            for d, v in line:
+                by_day.setdefault(d, []).append(v)
+        avg = [(d, statistics.fmean(v)) for d, v in sorted(by_day.items()) if len(v) >= 2]
+        if len(avg) >= 2:
+            out["Average of our bonds"] = avg
+    return out
+
+
 # ----------------------------------------------------------------------------------------------- the market's lines
 def sector_for(industry: str) -> Optional[tuple]:
     """(ETF ticker, its name) for an industry written in the sheet, or None."""
@@ -383,9 +421,10 @@ def look_back(v: P.Valued, perf: BondPerf, tranche: Optional[fred.Series], today
 
 
 def recommendations(valued: list, s: P.Summary, perfs: list, tranche_yields: dict, div: Optional[Diversity],
-                    today: Optional[dt.date] = None) -> list:
+                    today: Optional[dt.date] = None, look_backs: bool = True) -> list:
     """Brief, checkable suggestions, the most pressing first. tranche_yields: {tranche: fred.Series} of effective
-    yields (TRANCHE_YIELD)."""
+    yields (TRANCHE_YIELD). look_backs=False leaves out the losers' look backs (the screen shows them in
+    gone_wrong's list instead)."""
     from . import pitch_update as U
     today = today or dt.date.today()
     out = []
@@ -412,16 +451,18 @@ def recommendations(valued: list, s: P.Summary, perfs: list, tranche_yields: dic
     if share_b > 0.6:
         out.append(Rec("Ratings", "watch", f"{share_b:.0%} of the value is rated B or lower: more yield, but more "
                        "default risk if the economy turns. BB names would steady it."))
+    rich = []
     for v, b in zip(valued, perfs):
         key = _tranche_key(v.p.rating)
         ser = tranche_yields.get(key) if key else None
-        rec = look_back(v, b, ser, today)
+        rec = look_back(v, b, ser, today) if look_backs else None
         if rec:
             out.append(rec)
         if v.ytw is not None and ser is not None and ser.on_or_before(today):
             ty = ser.on_or_before(today)[1]
             gap = v.ytw - ty
             if gap < RICH:
+                rich.append((gap, v))
                 out.append(Rec("Relative value", "watch", f"{v.p.label} yields {v.ytw:.2f}%, {abs(gap):.2f} points "
                                f"below bonds rated {v.p.rating} ({ty:.2f}%): the fund is paid less than its peers for "
                                "the same rating. A candidate to sell or swap if the price is high."))
@@ -438,12 +479,148 @@ def recommendations(valued: list, s: P.Summary, perfs: list, tranche_yields: dic
             if odds is not None and odds.level == "High":
                 out.append(Rec("Call", "watch", f"{v.p.label} is likely to be called (it trades at {v.price:.2f}): its "
                                "price can't rise much past the call price. Consider taking the gain and reinvesting."))
+    if len(rich) > 3:                    # one line, not a bullet per bond
+        out = [r for r in out if not (r.area == "Relative value" and r.level == "watch" and "points below" in r.text)]
+        rich.sort(key=lambda x: x[0])
+        names = ", ".join(f"{v.p.company} ({g:+.2f})" for g, v in rich)
+        out.append(Rec("Relative value", "watch", f"{len(rich)} bonds yield less than bonds of the same rating "
+                       f"(points of yield against their tranche): {names}. The fund is paid less than its peers "
+                       "for the same risk; the furthest below are candidates to sell or swap if their prices are "
+                       "high."))
     best, worst = best_worst(perfs)
     if best is not None and best.total_return is not None and best.total_return > 0:
         out.append(Rec("Look back", "good", f"Best so far: {best.label}, {best.total_return:.1f}% since purchase. "
                        "Note what the pitch got right, to repeat it."))
     order = {"act": 0, "watch": 1, "good": 2}
     return sorted(out, key=lambda r: order.get(r.level, 3))
+
+
+# ----------------------------------------------------------------------------------------------- what went wrong
+# ICE BofA total return indexes by rating (FRED): what bonds rated like ours returned over the same days
+TRANCHE_RETURN = {"BBB": "BAMLCC0A4BBBTRIV", "BB": "BAMLHYH0A1BBTRIV", "B": "BAMLHYH0A2BTRIV",
+                  "CCC and below": "BAMLHYH0A3CMTRIV"}
+SHORT_OF_PLAN = 1.0          # points of total return below what the purchase yield promised over the same time
+BEHIND_PEERS = 1.5           # points of total return below bonds rated like it
+
+
+@dataclass
+class GoneWrong:
+    label: str
+    company: str
+    industry: str
+    kind: str                        # "Losing money" or "Earning less than expected"
+    level: str                       # "act" or "watch"
+    total_return: float              # % since purchase
+    expected: Optional[float]        # % the purchase yield promised over the same time (the carry the pitch bought)
+    peers: Optional[float]           # % bonds rated like it returned over the same time (FRED), when known
+    dollars: Optional[float]         # $ short of what the purchase yield promised (None when not known)
+    made: Optional[float]            # $ made (+) or lost (-) since purchase, all in
+    why: str
+    next_time: str
+
+
+def expected_return(p: P.Position, years: Optional[float]) -> Optional[float]:
+    """% the bond was set to earn from purchase to now if nothing moved: its yield to worst at the purchase price,
+    compounded twice a year over the years held. That's what the pitch bought."""
+    if years is None or not p.purchase_date or p.purchase_price is None or p.coupon is None or p.maturity is None:
+        return None
+    y0 = _yield_at(p, p.purchase_price, p.purchase_date)
+    if y0 is None:
+        return None
+    return ((1 + y0 / 200) ** (2 * years) - 1) * 100
+
+
+def peer_return(p: P.Position, series: Optional[fred.Series], today: dt.date) -> Optional[float]:
+    """% the rating tranche's total return index moved from the purchase date to today."""
+    if series is None or not p.purchase_date:
+        return None
+    a, b = series.on_or_before(p.purchase_date), series.on_or_before(today)
+    if not a or not b or not a[1] or a[0] == b[0]:
+        return None
+    return (b[1] / a[1] - 1) * 100
+
+
+def _why(v: P.Valued, perf: BondPerf, tranche: Optional[fred.Series], today: dt.date) -> tuple:
+    """(why it went wrong, what to do next time, True when the company's own credit drove it), from how its yield to
+    worst moved against its rating tranche's yield."""
+    p = v.p
+    y0 = _yield_at(p, p.purchase_price, p.purchase_date) if p.purchase_date and p.purchase_price else None
+    if y0 is None or v.ytw is None:
+        return ("Its price fell, but the app can't work out its yields (check the coupon, maturity and dates).",
+                "Watch the next quarter's numbers before deciding.", False)
+    moved = v.ytw - y0
+    t0 = tranche.on_or_before(p.purchase_date) if tranche else None
+    t1 = tranche.on_or_before(today) if tranche else None
+    if not (t0 and t1):
+        if moved > SELECTION_GAP:
+            return (f"Its yield to worst rose {moved:+.2f} points since purchase. Without the rating tranche's yields "
+                    "(FRED key or rating missing) the app can't split the market's part from the company's.",
+                    f"Recheck the thesis on {p.company} in the quarterly report.", False)
+        return (f"Its yield to worst moved {moved:+.2f} points since purchase: the price drifted, and the coupons "
+                "haven't made up for it yet.", "Watch the next quarter's numbers before deciding.", False)
+    tmove = t1[1] - t0[1]
+    gap = moved - tmove
+    if gap > SELECTION_GAP:
+        return (f"Its yield to worst rose {moved:+.2f} points while bonds rated {p.rating or 'like it'} moved "
+                f"{tmove:+.2f}: {gap:.2f} points of that is this company, not the market. The market lost "
+                "confidence in the credit.",
+                f"Recheck what the pitch missed on {p.company} (the quarterly report shows which reason broke), and "
+                f"weigh that risk harder in the next {p.industry or 'industry'} pitch.", True)
+    if tmove > MARKET_MOVE:
+        if gap < -MARKET_MOVE:
+            return (f"Its yield to worst rose {moved:+.2f} points, less than bonds rated {p.rating or 'like it'} "
+                    f"({tmove:+.2f}): the whole market sold off (rates and spreads) and this bond held up better than "
+                    "its peers. The shortfall is the market, not the pick.",
+                    "Timing, not selection: a shorter bond or a higher rating would have lost less in a sell-off.",
+                    False)
+        return (f"Its yield to worst rose {moved:+.2f} points, about the same as bonds rated {p.rating or 'like it'} "
+                f"({tmove:+.2f}): mostly the market (rates and spreads), not the pick.",
+                "Timing, not selection: a shorter bond or a higher rating would have lost less in a sell-off.", False)
+    if p.purchase_price > 100.5:
+        return (f"Its yield moved little ({moved:+.2f} points), but it was bought above par at "
+                f"{p.purchase_price:.2f} and the premium wears away as it nears its call or maturity.",
+                "Count the premium's pull back toward par (or the call price) in the expected return when buying "
+                "above 100.", False)
+    return (f"Its yield moved {moved:+.2f} points against {tmove:+.2f} for bonds rated {p.rating or 'like it'}: "
+            "a small move of its own, with the market flat.", "Watch the next quarter's numbers before deciding.",
+            False)
+
+
+def gone_wrong(valued: list, perfs: list, tranche_yields: dict, tranche_returns: Optional[dict] = None,
+               today: Optional[dt.date] = None) -> list:
+    """The bonds that have gone wrong, the most pressing first (the most dollars lost or short of plan):
+    losing money since purchase, or earning clearly less than the purchase yield promised over the same time
+    (or than bonds rated like it). Each says why, from the yields, and what to do next time."""
+    today = today or dt.date.today()
+    tranche_returns = tranche_returns or {}
+    out = []
+    for v, b in zip(valued, perfs):
+        if b.total_return is None:
+            continue
+        p = v.p
+        key = _tranche_key(p.rating)
+        exp = expected_return(p, b.years)
+        peers = peer_return(p, tranche_returns.get(key) if key else None, today)
+        short = None if exp is None else exp - b.total_return
+        behind = None if peers is None else peers - b.total_return
+        if b.total_return < 0:
+            kind, level = "Losing money", "act"
+        elif (short is not None and short > SHORT_OF_PLAN) or (behind is not None and behind > BEHIND_PEERS):
+            kind, level = "Earning less than expected", "watch"
+        else:
+            continue
+        why, lesson, company = _why(v, b, tranche_yields.get(key) if key else None, today)
+        if company:
+            level = "act"                    # the market lost confidence in this credit: look at it now
+        if behind is not None and behind > BEHIND_PEERS:
+            why += f" Bonds rated {p.rating} returned {peers:+.1f}% over the same time."
+        dollars = b.cost * short / 100 if b.cost and short is not None else None
+        made = b.cost * b.total_return / 100 if b.cost else None
+        out.append(GoneWrong(p.label, p.company, p.industry or "Not given", kind, level, b.total_return, exp, peers,
+                             dollars, made, why, lesson))
+    return sorted(out, key=lambda g: (g.kind != "Losing money", {"act": 0, "watch": 1}[g.level],
+                                      g.made if g.kind == "Losing money" and g.made is not None else 0,
+                                      -(g.dollars or 0)))
 
 
 def lessons(recs: list) -> list:

@@ -405,18 +405,21 @@ class Valued:
             * 0.0001
 
 
-def value(positions: list, prices: Optional[dict] = None, today: Optional[dt.date] = None) -> list:
+def value(positions: list, prices: Optional[dict] = None, today: Optional[dt.date] = None,
+          sources: Optional[dict] = None) -> list:
     """Each bond's price now (the sheet's, else the price file's by CUSIP, else the purchase price, flagged), its
-    yields to maturity and to worst, duration, market value, gain since purchase and weight."""
+    yields to maturity and to worst, duration, market value, gain since purchase and weight. sources: {first 8 of the
+    CUSIP: where that price came from}, when it isn't a price file (the example's FINRA or made-up prices)."""
     today = today or dt.date.today()
     prices = prices or {}
+    sources = sources or {}
     out = []
     for p in positions:
         v = Valued(p)
         if p.price is not None:
             v.price, v.price_source = p.price, "sheet"
         elif p.cusip and p.cusip[:8] in prices:
-            v.price, v.price_source = prices[p.cusip[:8]], "price file"
+            v.price, v.price_source = prices[p.cusip[:8]], sources.get(p.cusip[:8], "price file")
         elif p.purchase_price is not None:
             v.price, v.price_source = p.purchase_price, "purchase price (no price now)"
         if v.price is not None and p.coupon is not None and p.maturity is not None:

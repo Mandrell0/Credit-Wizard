@@ -1,6 +1,6 @@
 """Credit Wizard screens: the portfolio function ("Monitor a Position"): the holdings sheet, then four tabs:
-Manage the Portfolio, Where Can We Improve, Schedule of Quarterly Releases, Build Quarterly Portfolio Management
-Report (ui/pitch_update.py). The math is in engine/portfolio.py and engine/portfolio_perf.py.
+Manage the Portfolio, Where Can We Improve, Schedule of Quarterly Releases, and the Quarterly Review (check every
+holding against its pitch, ui/positions.py, then build one bond's report, ui/pitch_update.py). The math is in engine/portfolio.py and engine/portfolio_perf.py.
 
 Run by app.py in its own namespace, in order (see ui/__init__.py). This file only defines things: nothing is drawn
 until show_portfolio_function() is called. The table helpers (table, R, C) from display.py exist by then."""
@@ -10,10 +10,11 @@ from engine import bond_math
 from engine import finra
 from engine import fred
 from engine import portfolio as pf
+from engine import portfolio_example as pf_ex
 from engine import portfolio_perf as perf
 
-PORTFOLIO_TABS = ["Manage the Portfolio", "Where Can We Improve", "Schedule of Quarterly Releases",
-                  "Build Quarterly Portfolio Management Report"]
+QUARTERLY_TAB = "Quarterly Review: Check Holdings and Build the Report"
+PORTFOLIO_TABS = ["Manage the Portfolio", "Where Can We Improve", "Schedule of Quarterly Releases", QUARTERLY_TAB]
 PF_MAROON, PF_ORANGE, PF_GREY = "#861F41", "#E5751F", "#75787B"
 PF_COLOURS = [PF_MAROON, PF_ORANGE, PF_GREY, "#3D0E21", "#F7B37D", "#A7A9AC"]
 
@@ -25,16 +26,19 @@ PORTFOLIO_INTRO = (
     "**pitch deck and report** and the **new quarter's documents**.")
 
 PF_QUARTER_HELP = ("The earnings call transcript, the investor presentation and the 10-Q (or the 10-K when the quarter "
-                   "ends the fiscal year). Used by the Build Quarterly Portfolio Management Report tab: the transcript "
+                   "ends the fiscal year). Used by the Quarterly Review tab's report: the transcript "
                    "goes to the AI, an uploaded 10-Q or 10-K stands in when it isn't pulled from SEC EDGAR, and the "
                    "presentation is read with them.")
 
 PF_EXAMPLE_HELP = ("To try the function. Four real public 144A bonds rated B to BBB in each of Industrials, Energy, "
                    "Healthcare, Consumer and TMT, with their CUSIPs and S&P ratings as publicly shown in late 2026. "
-                   "Ignored when you upload your own sheet.")
+                   "Bought on different dates through 2026. Prices come from FINRA's trades where the app can get "
+                   "them; the rest follow made-up example prices. Ignored when you upload your own sheet.")
 PF_EXAMPLE_NOTE = ("Example: real bonds, coupons, maturities, CUSIPs and ratings; made-up positions ($100,000 each, "
-                   "bought at 100.00 on 2026-10-01). Add prices below (a price file, or FINRA) for real returns. "
-                   "Ratings change: check them before relying on one.")
+                   "bought on different dates through 2026). Ratings change: check them before relying on one.")
+MADE_UP_MARK = "†"
+MADE_UP_NOTE = (f"{MADE_UP_MARK} Example price, made up (not a real trade): FINRA had no trades for this bond here. "
+                "Only the example portfolio ever gets made-up prices; your own holdings never do.")
 
 NO_PRICE = "has no price now: valued at its purchase price."     # engine/portfolio.summary's flag ending
 
@@ -57,6 +61,7 @@ def pf_holdings() -> list:
     given = up is not None or bool(ss.get("pf_sheet_given"))
     st.checkbox("Use the example high yield portfolio (20 public 144A bonds)", key="pf_example", disabled=given,
                 help=PF_EXAMPLE_HELP)
+    ss["pf_using_example"] = False
     if up is not None:
         data = up.getvalue()
         if ss.get("pf_sheet_seen") != (up.name, len(data)):
@@ -68,6 +73,7 @@ def pf_holdings() -> list:
     elif ss.get("pf_example"):
         ss["pf_positions"], ss["pf_problems"] = pf.read_sheet(pf.example_sheet(), pf.EXAMPLE_SHEET.name)
         ss["pf_sheet_seen"] = None
+        ss["pf_using_example"] = True
         st.caption(PF_EXAMPLE_NOTE)
         st.download_button("Download the example sheet", pf.example_sheet(),
                            file_name="credit_example_holdings.csv", mime="text/csv", key="pf_example_dl",
@@ -93,7 +99,7 @@ def pf_price_points(positions: list) -> list:
             st.warning(md(f"Could not read the price file: {e}"))
     elif ss.get("pf_prices_given"):
         pts = bond_math.read_price_file(*ss["pf_prices_given"])
-    if finra.enabled() and positions:
+    if finra.enabled() and positions and not ss.get("pf_using_example"):     # the example asks FINRA by itself
         if st.button("Get a year of trades from FINRA for every CUSIP", key="pf_finra"):
             got, notes = [], []
             with st.spinner("Asking FINRA for each bond's trades..."):
@@ -108,6 +114,39 @@ def pf_price_points(positions: list) -> list:
                 st.caption(md(n))
         pts = pts + list(ss.get("pf_finra_points") or [])
     return pts
+
+
+@st.cache_data(ttl=12 * 3600, show_spinner=False, max_entries=8)
+def pf_example_finra(cusips: tuple, today: str) -> dict:
+    """{CUSIP: [PricePoint]} of the example's bonds from FINRA (a year and a bit of trades), asked once a day."""
+    out = {}
+    for c in cusips:
+        rows, _ = finra.fetch_trades(c, days=400, today=dt.date.fromisoformat(today))
+        if rows:
+            out[c] = [replace(r, cusip=r.cusip or c) for r in rows]
+    return out
+
+
+def pf_example_prices(positions: list, points: list) -> tuple:
+    """The example portfolio only: (positions, points, {CUSIP: source}). Real prices first (a price file, then
+    FINRA's trades, asked automatically when the FINRA keys are set); a bond with neither follows its made-up
+    example path, marked as made up."""
+    real = {}
+    for pt in points:
+        if pt.cusip:
+            real.setdefault(pt.cusip.upper()[:8], []).append(pt)
+    if finra.enabled():
+        with st.spinner("Asking FINRA for the example bonds' trades..."):
+            got = pf_example_finra(tuple(p.cusip for p in positions if p.cusip), dt.date.today().isoformat())
+        for c, rows in got.items():
+            real.setdefault(c.upper()[:8], rows)
+    e = pf_ex.build(positions, real)
+    other = [pt for pt in points if not pt.cusip or pt.cusip.upper()[:8] not in e.sources]
+    n_real, n_made = len(e.real), len(e.made_up)
+    st.caption(md(f"Example prices: **{n_real}** bond{'s' if n_real != 1 else ''} from real trades (FINRA or your "
+                  f"price file), **{n_made}** on a made-up example path ({MADE_UP_MARK} in the table)."
+                  + ("" if finra.enabled() else " FINRA keys aren't set here, so every price is made up.")))
+    return e.positions, other + e.points, e.sources
 
 
 def pf_latest(points: list) -> dict:
@@ -214,6 +253,9 @@ def pf_sidebar() -> tuple:
         positions = pf_holdings()
         st.header("2. Bond Prices")
         points = pf_price_points(positions)
+        ss["pf_sources"] = {}
+        if ss.get("pf_using_example") and positions:
+            positions, points, ss["pf_sources"] = pf_example_prices(positions, points)
         st.header("3. Your Pitch")
         pitch = pf_pitch_uploads()
         st.header("4. The New Quarter")
@@ -223,6 +265,67 @@ def pf_sidebar() -> tuple:
 
 
 # ----------------------------------------------------------------------------------------------- charts
+# What each chart shows and how to read it: (a short caption, the longer explanation in "What this chart shows")
+CHART_HELP = {
+    "returns": (
+        "The whole portfolio's value over time, with 100 = what the bonds cost on the first purchase date. Above "
+        "100 the fund is ahead; a benchmark, if picked, starts at 100 on the same day.",
+        "**What it shows:** every week, the value of the bonds held that week (price plus accrued interest plus the "
+        "coupons already received) against what they cost, as an index that starts at 100.\n\n"
+        "**How to read it:** 104 means the bonds held are worth 4% more than they cost, coupons included. A bond "
+        "joins the line on its purchase date, so jumps can come from new purchases as well as price moves.\n\n"
+        "**The benchmark:** an ICE BofA total return index from FRED (for example US High Yield), also started at "
+        "100 on the portfolio's first day. If the portfolio's line sits above it, the fund's picks beat simply "
+        "owning the market; below it, the market did better."),
+    "by_industry": (
+        "The same return, split by industry: each line is only our bonds in that industry, in % since their cost.",
+        "**What it shows:** for each industry the fund holds, the cumulative total return (price, accrued interest "
+        "and coupons) of our bonds in it, in %.\n\n"
+        "**How to read it:** 0% is break-even. A line below 0 means that industry's bonds are worth less than they "
+        "cost, even after coupons. A line that rises steadily at about the coupon rate means the prices held and "
+        "the fund is earning its carry. Compare the lines to see which sector is dragging the portfolio."),
+    "stock": ("The industry's stock market fund (a sector ETF), weekly, started at 100. It shows how equity "
+              "investors see the industry, which often moves before its bonds do.", ""),
+    "activity": ("A FRED series of the industry's real activity (output, sales or volumes). Rising means business "
+                 "is growing, which supports the companies' earnings and their bonds.", ""),
+    "bonds": (
+        "Our own bonds in this industry: each line is the bond's price change in % since its first price in the "
+        "last year, with the average of our bonds when there are two or more.",
+        "**What it shows:** the bond market's view of the industry, built from the bonds the fund holds in it. Each "
+        "line is one bond's clean price, as a % change from its first price in the window (from your price file, "
+        "FINRA's trades or, for the example portfolio only, made-up example prices).\n\n"
+        "**How to read it:** a line falling below 0 means buyers now pay less for that bond: its yield has risen, "
+        "because rates rose, spreads widened or the market worries about the company. When one bond falls and "
+        "the others hold, the problem is that company; when they all fall together, it's the industry or the "
+        "market.\n\n"
+        "**Why not a wider index:** there's no free, public bond index for each high yield industry. FINRA's free "
+        "data covers single bonds' trades (by CUSIP) and market-wide statistics, not industries, so this view uses "
+        "the bonds you hold. Add more of the industry's bonds to the price file to widen it."),
+    "spreads": (
+        "The extra yield the market asks over Treasuries for bonds of this rating, in basis points (100 bp = 1%). "
+        "Wider spreads mean lower bond prices.",
+        "**What it shows:** the ICE BofA option-adjusted spread for the rating tranche, daily, from FRED.\n\n"
+        "**How to read it:** when the line rises (spreads widen), investors want more pay for the risk and bond "
+        "prices fall; when it falls (spreads tighten), prices rise. The caption says how today's level compares "
+        "with every reading in the window: near the lows, bonds are expensive and have little room to gain; near "
+        "the highs, they're cheap but the market is nervous."),
+    "industry_mix": ("Each industry's share of the portfolio's market value. One bar far longer than the rest means "
+                     "one sector's bad year hits the whole fund.", ""),
+    "rating_mix": ("Each rating bucket's share of the market value. More B and below means more yield but more "
+                   "default risk.", ""),
+    "ladder": ("How much of the value matures in each year. A tall bar is a year when the fund must reinvest a "
+               "lot at once, at whatever yields are then.", ""),
+}
+
+
+def pf_explain(key: str) -> None:
+    """The chart's caption, and its longer explanation in a closed dropdown when it has one."""
+    short, long = CHART_HELP[key]
+    st.caption(md(short))
+    if long:
+        with st.expander("What this chart shows"):
+            st.markdown(md(long))
+
 def pf_line(lines: dict, y_title: str, fmt: str = ".1f", height: int = 260) -> None:
     """Lines over time: {name: [(date, value)]}."""
     rows = [{"Date": d, "Series": name, "Value": v} for name, pts in lines.items() for d, v in pts if v is not None]
@@ -256,7 +359,7 @@ def _pct(v, signed: bool = True) -> str:
 
 
 def _money(v) -> str:
-    return "n.a." if v is None else f"${v:,.0f}"
+    return "n.a." if v is None else f"${v:,.0f}" if v >= 0 else f"-${-v:,.0f}"
 
 
 def pf_bond_table(valued: list, perfs: list) -> None:
@@ -266,14 +369,15 @@ def pf_bond_table(valued: list, perfs: list) -> None:
         p = v.p
         chg = b.price_change
         tr = b.total_return
-        price_txt = "n.a." if v.price is None else f"{v.price:.2f}" + (" *" if v.price_source.startswith("purchase")
-                                                                      else "")
+        price_txt = "n.a." if v.price is None else f"{v.price:.2f}" + (
+            " *" if v.price_source.startswith("purchase") else f" {MADE_UP_MARK}" if v.price_source == pf_ex.MADE_UP
+            else "")
         rows.append(R(p.company, [
             C(p.cusip or "n.a."), C(p.bond or "n.a."), C(f"{p.coupon:.3f}%" if p.coupon is not None else "n.a."),
             C(_pct(v.ytw, False), hover=f"Yield to worst ({v.worst})" if v.worst else ""),
             C(f"{p.purchase_price:.2f}" if p.purchase_price is not None else "n.a.",
               under=p.purchase_date.isoformat() if p.purchase_date else ""),
-            C(price_txt, hover=f"From the {v.price_source}" if v.price_source else ""),
+            C(price_txt, hover=f"Source: {v.price_source}" if v.price_source else ""),
             C(_pct(chg), "green" if (chg or 0) > 0 else "red" if (chg or 0) < 0 else ""),
             C(_pct(tr), "green" if (tr or 0) > 0 else "red" if (tr or 0) < 0 else "",
               hover="Price change plus the coupons received and the change in accrued interest"),
@@ -284,6 +388,8 @@ def pf_bond_table(valued: list, perfs: list) -> None:
           col_cls=["", "left wrap", "", "", "", "", "", "", "", "", "", "left"], slide=False)
     if any(v.price_source.startswith("purchase") for v in valued):
         st.caption("* No price now (sheet or price file): shown at the purchase price, so its change reads 0.")
+    if any(v.price_source == pf_ex.MADE_UP for v in valued):
+        st.caption(md(MADE_UP_NOTE))
 
 
 def pf_headline(s, perfs: list, div) -> None:
@@ -338,10 +444,12 @@ def pf_performance(valued: list, perfs: list, positions: list, points: list) -> 
             else:
                 pf_key_note("FRED_API_KEY")
         pf_line(lines, "Value (start = 100)")
+        pf_explain("returns")
         inds = [k for k in hist if k != "Portfolio"]
         if inds:
             st.markdown("#### Returns by Industry (Our Bonds)")
             pf_line({k: hist[k] for k in inds}, "Cumulative return (%)")
+            pf_explain("by_industry")
 
 
 def pf_market(positions: list, points: list) -> None:
@@ -358,6 +466,7 @@ def pf_market(positions: list, points: list) -> None:
                 start = dt.date.fromisoformat(min(closes))
                 st.markdown(md(f"**Stock market view:** {hit[1]} ({hit[0]}), weekly, start = 100"))
                 pf_line({hit[0]: perf.rebased(closes, start)}, "Index (start = 100)", height=220)
+                pf_explain("stock")
             else:
                 st.caption(md(msg or "No prices yet."))
                 if "ALPHAVANTAGE" in (msg or ""):
@@ -374,10 +483,24 @@ def pf_market(positions: list, points: list) -> None:
                           .isoformat()}
                 pf_line({act[1][:40]: [(dt.date.fromisoformat(k), v) for k, v in sorted(recent.items())]},
                         got.units or "Level", height=220)
+                pf_explain("activity")
             else:
                 pf_key_note("FRED_API_KEY")
         else:
             st.caption("No activity series matched to this industry.")
+    st.markdown(md(f"**Bond market view:** our bonds in {ind}, % price change"))
+    lines = perf.industry_bonds(positions, points, ind)
+    if lines:
+        pf_line(lines, "Price change (%)", height=240)
+        last = {k: v[-1][1] for k, v in lines.items() if v}
+        if "Average of our bonds" in last:
+            worst = min((k for k in last if k != "Average of our bonds"), key=last.get)
+            st.caption(md(f"Our {ind} bonds moved {last['Average of our bonds']:+.1f}% on average; weakest: {worst} "
+                          f"({last[worst]:+.1f}%)."))
+        pf_explain("bonds")
+    else:
+        st.caption("Needs prices with dates for at least one bond in this industry: a price file or FINRA's trades "
+                   "(left column, 2. Bond Prices).")
 
     st.markdown("#### Spreads by Rating Tranche")
     tranche = st.selectbox("Tranche", list(perf.TRANCHE_SPREAD), key="pf_tranche",
@@ -392,8 +515,7 @@ def pf_market(positions: list, points: list) -> None:
         st.caption(md(f"{tranche}: {last[1]:,.0f} bp on {last[0]}, tighter than "
                       f"{100 - pct_rank:.0f}% of the readings since {pts[0][0]}." if pct_rank is not None else ""))
         pf_line({f"{tranche} spread": pts}, "Spread (bp)", fmt=",.0f")
-        st.caption("A wider spread means the market asks more for the risk: bond prices fall. A spread near its lows "
-                   "leaves little room for prices to rise.")
+        pf_explain("spreads")
     else:
         pf_key_note("FRED_API_KEY")
 
@@ -408,11 +530,14 @@ def pf_mix(s, div) -> None:
     c1, c2, c3 = st.columns(3)
     with c1:
         pf_bars(s.by_industry, "Allocation by industry")
+        pf_explain("industry_mix")
     with c2:
         pf_bars(s.by_rating, "Allocation by rating")
+        pf_explain("rating_mix")
     with c3:
         total = sum(s.ladder.values()) or 1
         pf_bars({str(y): v / total for y, v in s.ladder.items()}, "Maturity ladder (share of value)")
+        pf_explain("ladder")
     if s.shock_up:
         st.caption(md(f"Rate risk: if yields rose 1% across the board, the portfolio would lose about "
                       f"{_money(-s.shock_up)} ({-s.shock_up / s.market_value:.1%}), from its duration."))
@@ -473,7 +598,7 @@ def pf_what_if(positions: list, prices: dict) -> None:
 
 def pf_manage(positions: list, points: list) -> None:
     prices = pf_latest(points)
-    valued = pf.value(positions, prices)
+    valued = pf.value(positions, prices, sources=ss.get("pf_sources"))
     perfs = perf.performance(valued)
     s = pf.summary(valued)
     div = perf.diversification(s)
@@ -486,38 +611,78 @@ def pf_manage(positions: list, points: list) -> None:
     pf_mix(s, div)
     pf_market(positions, points)
     pf_what_if(positions, prices)
-    with st.expander("Check each holding against its pitch (holdings files from \"Save as a holding\")"):
-        show_positions()
+    st.caption(md(f"To check each holding against its pitch, or write a bond's quarterly report, open the "
+                  f"**{QUARTERLY_TAB}** tab."))
 
 
 # ----------------------------------------------------------------------------------------------- Where Can We Improve
 REC_MARK = {"act": ("🔴", "Act on it"), "watch": ("🟠", "Keep an eye on it"), "good": ("🟢", "Working well")}
 
 
+def pf_gone_wrong(valued: list, perfs: list, tranche: dict, returns: dict) -> list:
+    """Bonds That Went Wrong: the losers and the bonds earning less than they were bought to earn, most pressing
+    first, each with why and what to do next time."""
+    st.markdown("#### Bonds That Went Wrong")
+    st.caption("Losing money since purchase (price, accrued interest and coupons all counted), or earning clearly "
+               "less than expected: **expected** is what the bond's yield to worst at the purchase price would have "
+               "earned over the same time, the return the pitch bought. Losers first, the biggest dollar loss first.")
+    wrong = perf.gone_wrong(valued, perfs, tranche, returns)
+    if not wrong:
+        st.success("No bond is losing money or earning clearly less than its purchase yield promised.")
+        return []
+    rows = []
+    for g in wrong:
+        rows.append(R(g.company, [
+            C(g.kind, "red" if g.kind == "Losing money" else "yellow"),
+            C(_pct(g.total_return), "red" if g.total_return < 0 else ""),
+            C(_pct(g.expected), hover="What the purchase yield promised over the same time"),
+            C(_money(g.made), "red" if (g.made or 0) < 0 else ""),
+            C(_money(g.dollars), hover="Dollars behind what the purchase yield promised"),
+            C(g.industry)]))
+    table(["What went wrong", "Return since purchase", "Expected by now", "Made or lost", "Short of plan",
+           "Industry"], rows, first="Bond", col_cls=["left", "", "", "", "", "left"], slide=False)
+    for g in wrong:
+        icon = REC_MARK["act" if g.level == "act" else "watch"][0]
+        peers = f" Bonds rated like it returned {_pct(g.peers)}." if g.peers is not None and "rated" not in g.why \
+            else ""
+        st.markdown(md(f"{icon} **{g.label}** ({g.kind.lower()}, {_pct(g.total_return)} since purchase): {g.why}"
+                       f"{peers}  \n*Next time:* {g.next_time}"))
+    return wrong
+
+
 def pf_improve(positions: list, points: list) -> None:
-    st.markdown("Brief suggestions from the portfolio's own numbers and the market's, the most pressing first. Each "
-                "says why. Suggestions only: the team decides.")
+    st.markdown("Where the portfolio is falling short, the most pressing first: the bonds losing money or earning "
+                "less than we bought them to earn, then the rest of the book. Each says why. Suggestions only: the "
+                "team decides.")
     prices = pf_latest(points)
-    valued = pf.value(positions, prices)
+    valued = pf.value(positions, prices, sources=ss.get("pf_sources"))
     perfs = perf.performance(valued)
     s = pf.summary(valued)
-    yields = pf_fred(perf.TRANCHE_YIELD.values())
+    yields = pf_fred(list(perf.TRANCHE_YIELD.values()) + list(perf.TRANCHE_RETURN.values()))
     tranche = {k: yields.get(sid) for k, sid in perf.TRANCHE_YIELD.items() if yields.get(sid)}
+    returns = {k: yields.get(sid) for k, sid in perf.TRANCHE_RETURN.items() if yields.get(sid)}
     if not tranche:
         pf_key_note("FRED_API_KEY")
-        st.caption("Without it, the look back can't tell the market's part of a loss from the company's, and bonds "
-                   "can't be compared with their rating's yield.")
-    recs = perf.recommendations(valued, s, perfs, tranche, perf.diversification(s))
+        st.caption("Without it, the app can't tell the market's part of a loss from the company's, and bonds "
+                   "can't be compared with bonds of the same rating.")
+    if not any(b.total_return is not None for b in perfs):
+        st.info("No bond has a price now, so the app can't tell which are losing money. Add a price file or FINRA's "
+                "trades in the left column (2. Bond Prices).")
+        wrong = []
+    else:
+        wrong = pf_gone_wrong(valued, perfs, tranche, returns)
+    recs = perf.recommendations(valued, s, perfs, tranche, perf.diversification(s), look_backs=False)
+    st.markdown("#### The Rest of the Portfolio")
     if not recs:
-        st.success("Nothing stands out: the portfolio is spread out, inside its mandate, and no bond has lost money.")
+        st.success("Nothing else stands out: the portfolio is spread out and inside its mandate.")
     for level in ("act", "watch", "good"):
         group = [r for r in recs if r.level == level]
         if not group:
             continue
         icon, words = REC_MARK[level]
-        st.markdown(f"#### {icon} {words}")
+        st.markdown(f"##### {icon} {words}")
         st.markdown("\n".join(f"- **{md(r.area)}:** {md(r.text)}" for r in group))
-    les = perf.lessons(recs)
+    les = list(dict.fromkeys([g.next_time for g in wrong] + perf.lessons(recs)))
     if les:
         st.markdown("#### What to Do Next Time")
         st.markdown("\n".join(f"- {md(x)}" for x in les))
@@ -586,6 +751,25 @@ def pf_schedule(positions: list) -> None:
                        help="Opens in Outlook, Google Calendar or Apple Calendar. Estimated dates say so in their title.")
 
 
+# ----------------------------------------------------------------------------------------------- Quarterly Review
+QUARTERLY_INTRO = (
+    "Each quarter, two questions in one place. **Part 1** answers *is every holding still on track?*: a quick check "
+    "of all the bonds at once. **Part 2** answers *what changed for this bond, and does its pitch still hold?*: the "
+    "written report for one bond after it reports. Run Part 1 across the book, then write Part 2 for the bonds it "
+    "flags (and any the team owes a report on).")
+
+
+def pf_quarterly(positions: list, pitch: list, quarter: dict) -> None:
+    """The Quarterly Review tab: the check of every holding (ui/positions.py), then one bond's report
+    (ui/pitch_update.py)."""
+    st.markdown(md(QUARTERLY_INTRO))
+    st.markdown("### Part 1. Check Every Holding Against Its Pitch")
+    show_positions()
+    st.divider()
+    st.markdown("### Part 2. Build One Bond's Quarterly Report")
+    show_pitch_update(positions, pitch, quarter)
+
+
 # ----------------------------------------------------------------------------------------------- the function
 def show_portfolio_function() -> None:
     positions, points, pitch, quarter = pf_sidebar()
@@ -597,8 +781,6 @@ def show_portfolio_function() -> None:
         else:
             st.info("Upload the holdings sheet on the left to see the portfolio (download the template there for "
                     "the columns), or tick the example high yield portfolio to try it.")
-            with st.expander("Check each holding against its pitch (holdings files from \"Save as a holding\")"):
-                show_positions()
     with tabs[1]:
         if positions:
             pf_improve(positions, points)
@@ -610,4 +792,4 @@ def show_portfolio_function() -> None:
         else:
             st.info("Upload the holdings sheet on the left first, or tick the example portfolio.")
     with tabs[3]:
-        show_pitch_update(positions, pitch, quarter)
+        pf_quarterly(positions, pitch, quarter)
