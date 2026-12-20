@@ -112,6 +112,8 @@ from engine import keys
 from engine import sec_filings
 from engine import lookback
 from engine import findings as findings_file
+from engine import interpret
+from engine import analysts
 from engine import wrds_files as wf
 from engine import recovery_estimate as rec_est
 from engine import sec_facts
@@ -3266,6 +3268,352 @@ _FIT_WAY = {"revenue_build": "from your Revenue build (Segment analysis tab)", "
             "equity_roll": "last year + stock pay − buybacks", "tax_avg": "the average tax rate of recent years"}
 
 
+# =================================================================== display
+
+def colour_css(color: str) -> str:
+    if color not in PALETTE:
+        return ""
+    bg, fg = PALETTE[color]
+    return f"background-color:{bg};color:{fg}"
+
+
+def C(text, color: str = "", hover: str = "", under: str = "") -> dict:
+    """One table cell: shown text, colour name, an optional hover tip and an optional small line underneath."""
+    return {"text": text, "color": color, "tip": hover, "under": under}
+
+
+def _cell(v) -> dict:
+    if v is None:
+        return C("")
+    if isinstance(v, dict):
+        return v
+    if hasattr(v, "display"):
+        return C(v.display, v.color)
+    if isinstance(v, tuple):
+        return C(*v)
+    return C(str(v))
+
+
+def R(label: str, cells: list, formula: str = "", hover: str = "", cls: str = "", href: str = "") -> dict:
+    """One table row: name, cells, a small formula line under the name, and a hover tip on the ▸ arrow.
+    href: the name is a link (e.g. '#cat-debt' jumps to that box)."""
+    return {"label": label, "cells": cells, "formula": formula, "hover": hover, "cls": cls, "href": href}
+
+
+# Every table drawn is also recorded here (with its section title and sheet) for the Excel download.
+DECK_CHARTS: dict = {}       # the app's own charts for the full deck (deck_full.APP_CHARTS)
+EXPORT = {"sheet": "Results", "title": "", "tab": "", "tables": [], "cards": [], "notes": {}, "charts": {}}
+GRAPH_SLOTS = {}        # section title -> the empty space under its visible table, where its graph goes
+HIDDEN = {"on": False}  # True while the other scenarios are drawn (hidden, only for the downloads)
+
+
+def comment(lines) -> None:
+    """Slide commentary for the section being drawn (sheet and title as recorded for the export): a list of
+    bullets, or {"per_row": [...]} for one bullet beside each table row."""
+    if lines:
+        EXPORT["notes"][f"{EXPORT['sheet']} | {EXPORT['title'] or 'Results'}"] =             dict(lines) if isinstance(lines, dict) else list(lines)
+
+
+def flush_cards() -> None:
+    """Number cards drawn so far become one small table (label, value, note) in the export."""
+    if EXPORT["cards"]:
+        rows, EXPORT["cards"] = EXPORT["cards"], []
+        record(["Value", "Note"], rows, "")
+
+
+def record(columns: list, rows: list, first: str, **slide) -> None:
+    """slide: how the table goes on a slide (slide=False leaves it off; slide_drop=[columns];
+    formulas=True writes each row's formula under its name; rows_per_slide=n)."""
+    EXPORT["tables"].append({
+        "sheet": EXPORT["sheet"], "title": EXPORT["title"], "tab": EXPORT["tab"], "first": first,
+        "columns": [str(c) for c in columns],
+        "rows": [{"label": r["label"], "formula": r["formula"], "cls": r["cls"],
+                  "cells": [{k: _cell(c)[k] for k in ("text", "color", "under")} for c in r["cells"]]}
+                 for r in rows], **slide})
+
+
+def table(columns: list, rows: list, first: str = "", col_cls: list = None, **slide) -> None:
+    """Draw an HTML table. Hover tips work on row names (the ▸ arrow) and on cells."""
+    flush_cards()
+    record(columns, rows, first, **slide)
+    col_cls = col_cls or [""] * len(columns)
+    head = f"<th>{esc(first)}</th>" + "".join(f"<th class='{c}'>{esc(h)}</th>" for h, c in zip(columns, col_cls))
+    body = []
+    n = len(columns)
+    for r in rows:
+        name = f"<b>{esc(r['label'])}</b>" if "total" in r["cls"] else esc(r["label"])
+        if r.get("href"):
+            name = f"<a href='{r['href']}' target='_self'>{name}</a>"
+        if r["hover"]:
+            name += tip("<span class='arw'>▸</span>", r["hover"])
+        if r["formula"]:
+            name += f"<span class='fx'>{esc(r['formula'])}</span>"
+        tds = [f"<td class='lab'>{name}</td>"]
+        for j, raw in enumerate(r["cells"]):
+            c = _cell(raw)
+            inner = esc(c["text"])
+            if c.get("under"):
+                inner += f"<span class='fx'>{esc(c['under'])}</span>"
+            if c["tip"]:
+                inner = tip(inner, c["tip"], right=j >= n - 3)
+            style = colour_css(c["color"])
+            tds.append(f"<td class='{col_cls[j]}' style='{style}'>{inner}</td>")
+        body.append(f"<tr class='{r['cls']}'>{''.join(tds)}</tr>")
+    st.markdown(f"<table class='ct'><thead><tr>{head}</tr></thead><tbody>{''.join(body)}</tbody></table>",
+                unsafe_allow_html=True)
+    if not HIDDEN["on"] and not first and EXPORT["title"] not in GRAPH_SLOTS:
+        GRAPH_SLOTS[EXPORT["title"]] = st.container()
+
+
+
+WRDS_TYPES = ["csv", "xlsx", "xls"]
+
+
+def wrds_upload(key: str, label: str, how: str):
+    """An upload box with where-to-get-it directions; the parsed file, or None (with the reason shown)."""
+    up = st.file_uploader(label, type=WRDS_TYPES, key=key, help=how)
+    st.caption(md(how))
+    data, name = (up.getvalue(), up.name) if up is not None else (ss.get(key + "_given") or (None, None))
+    if data is None:                                    # *_given: a (bytes, name) pair set by the tests
+        return None
+    try:
+        return wf.read_table(data, name), name
+    except wf.FileProblem as e:
+        st.warning(md(f"{name}: {e}"))
+        return None
+
+
+IBES_HOW = ("**Where:** WRDS → IBES → IBES Academic → Summary History → Summary Statistics (Non-EPS, "
+            "statsum_xepsus). Company: the ticker. Measures: **SAL** (revenue), **EBT** (EBITDA), **EBI** (EBIT). "
+            "Fiscal period: annual. Output: .csv or Excel. All amounts are in $ millions.")
+
+
+# IBES and Markit come from WRDS, which students can't use: their upload boxes stay hidden unless the secret
+# WRDS_UPLOADS is set (e.g. WRDS_UPLOADS = "on" once someone with WRDS access can download the files).
+WRDS_UPLOADS = bool(keys.secret("WRDS_UPLOADS"))
+FORECASTS_FRESH_DAYS = 7          # analysts' forecasts change slowly: a saved copy this recent needs no new request
+
+
+def forecast_button(cik: str, fetched: str) -> None:
+    """Uses one of the day's requests on the shared Alpha Vantage key, only when pressed."""
+    left = market.uses_left()
+    try:
+        age = (dt.date.today() - dt.date.fromisoformat(fetched)).days if fetched else None
+    except ValueError:
+        age = None
+    fresh = age is not None and age < FORECASTS_FRESH_DAYS
+    a, b = st.columns([1.4, 3], vertical_alignment="center")
+    pressed = a.button("Get analysts' forecasts", key="get_forecasts", disabled=not cik or left == 0 or fresh,
+                       help="Uses one of the day's requests on the shared Alpha Vantage key.")
+    b.markdown(md(f"**{left} of {market.DAILY_LIMIT} uses left today.** Limited use per day for all users, so be "
+                  "careful using it too much." + (f" The saved forecasts are under {FORECASTS_FRESH_DAYS} days old: "
+                                                  "no need to use one." if fresh else "")))
+    if pressed:
+        with st.spinner("Getting the analysts' forecasts..."):
+            _, _, _, msg = market.load_estimates(cik, fetch=True)
+        ss.forecast_msg = msg
+        st.rerun()
+
+
+ANALYSTS_INTRO = ("What Wall Street's analysts expect, next to your projections: revenue and earnings per share "
+                  "(EPS) for each year and the coming quarters, where the estimates are heading, how much analysts "
+                  "disagree, and the net income their EPS implies. Projections well above the consensus need a "
+                  "reason; well below it may be too cautious.")
+
+
+def model_lines(m) -> tuple:
+    """({year: revenue $mm}, {year: net income $mm}) of a team model's projected years."""
+    rev, ni = {}, {}
+    for pp in (m.projected if m else []):
+        for key, out in (("revenue", rev), ("net_income", ni)):
+            v = m.value(key, pp.key) if m.lines.get(key) else None
+            if v is not None:
+                out[pp.year] = v / 1000.0
+    return rev, ni
+
+
+def build_lines() -> dict:
+    """{year: revenue $mm} from the Revenue build when it has been made this visit (no model needed)."""
+    a = ss.get("export_rev_build")
+    if a is None:
+        return {}
+    k = 1 / 1000.0 if "thousand" in str(a.units).lower() or "000" in str(a.units) else 1.0
+    return {y: a.total[y] * k for y in a.projected if a.total.get(y) is not None}
+
+
+def analysts_company() -> tuple:
+    """(cik, name) of the company the forecasts are for: the one pulled from SEC, else the model's own company."""
+    core = ss.get("sec_core") or {}
+    if core.get("cik"):
+        return str(core["cik"]), core.get("ticker") or core.get("name", "")
+    for name in (ss.get("sec_ticker"), ss.get("analysts_company_name"),
+                 "XPO" if ss.get("review_sample") or ss.get("seg_sample") else ""):
+        if name:
+            found = dh.lookup_sic(name, online=False) or dh.lookup_sic(name)
+            if found:
+                return str(found["cik"]), name
+    return "", ""
+
+
+def show_analysts(ours_rev: dict, ours_ni: dict, ours_label: str, models_for_ibes=None) -> None:
+    """The analysts' forecasts against the projections: every figure the free source gives."""
+    st.markdown("#### Analysts' forecasts")
+    st.caption(ANALYSTS_INTRO)
+    cik, name = analysts_company()
+    if not cik:
+        note("Pick the company in an SEC box on the left (or upload its model) to see the analysts' forecasts.",
+             small=True)
+        return
+    fc, ticker, fetched, msg = market.load_estimates(cik)
+    if keys.secret(keys.ALPHA_VANTAGE):
+        forecast_button(cik, fetched)
+    if ss.get("forecast_msg"):
+        st.warning(md(ss.pop("forecast_msg")))
+    hit = market.saved_estimates(cik)
+    ests = analysts.parse(hit.get("raw"))
+    ys = [e for e in analysts.years(ests) if e.revenue or e.eps is not None]
+    if not ys:
+        note(msg or "No forecasts for this company.", small=True)
+        return
+    cols = [e.label for e in ys]
+
+    def money_(v):
+        return C(f"${v:,.0f}mm" if v else "n.a.")
+
+    def diff(ours, cons):
+        if ours is None or not cons:
+            return C("n.a.")
+        d = ours / cons - 1
+        return C(f"{d * 100:+.1f}%", flags.RED if abs(d) > 0.10 else "")
+    # 1. revenue and EPS
+    rows = [R("Revenue: consensus (average)", [money_(e.revenue) for e in ys]),
+            R("Range (lowest to highest analyst)",
+              [C(f"${e.revenue_low:,.0f}-{e.revenue_high:,.0f}mm" if e.revenue_low and e.revenue_high else "n.a.")
+               for e in ys]),
+            R("Analysts", [C(str(e.revenue_analysts or "n.a.")) for e in ys])]
+    if ours_rev:
+        rows += [R(f"Revenue: {ours_label}", [money_(ours_rev.get(e.year)) for e in ys]),
+                 R("Difference", [diff(ours_rev.get(e.year), e.revenue) for e in ys], cls="total")]
+    g = analysts.growth(ests)
+    ours_g = {y: ours_rev[y] / ours_rev[y - 1] - 1 for y in ours_rev if y - 1 in ours_rev and ours_rev[y - 1]}
+    if g:
+        rows.append(R("Revenue growth: consensus", [C(f"{g[e.year]:+.1%}" if e.year in g else "n.a.") for e in ys]))
+        if ours_g:
+            rows.append(R(f"Revenue growth: {ours_label}",
+                          [C(f"{ours_g[e.year]:+.1%}" if e.year in ours_g else "n.a.") for e in ys]))
+    rows += [R("EPS: consensus (average)", [C(f"${e.eps:.2f}" if e.eps is not None else "n.a.") for e in ys]),
+             R("EPS range", [C(f"${e.eps_low:.2f}-{e.eps_high:.2f}" if e.eps_low is not None and e.eps_high
+                               is not None else "n.a.") for e in ys]),
+             R("EPS analysts", [C(str(e.eps_analysts or "n.a.")) for e in ys]),
+             R("How much analysts disagree (range ÷ average)",
+               [C("revenue " + (f"{e.spread('revenue'):.0%}" if e.spread("revenue") is not None else "n.a.")
+                  + ", EPS " + (f"{e.spread('eps'):.0%}" if e.spread("eps") is not None else "n.a."),
+                  flags.RED if max(e.spread("revenue") or 0, e.spread("eps") or 0) > analysts.WIDE else "")
+                for e in ys])]
+    shares = (hit.get("shares") or 0) / 1e6
+    if shares:
+        ni = {e.year: analysts.implied_net_income(e, shares) for e in ys}
+        rows.append(R("Net income the EPS implies (worked out)", [money_(ni[e.year]) for e in ys],
+                      hover=f"EPS × {shares:,.1f}mm shares outstanding ({hit.get('shares_form', 'filing')} cover, "
+                            f"{hit.get('shares_date', '')}), as the app works it out."))
+        rows.append(R("Net margin the consensus implies", [C(f"{ni[e.year] / e.revenue:.1%}" if ni[e.year] and
+                                                            e.revenue else "n.a.") for e in ys]))
+        if ours_ni:
+            rows += [R(f"Net income: {ours_label}", [money_(ours_ni.get(e.year)) for e in ys]),
+                     R("Difference ", [diff(ours_ni.get(e.year), ni[e.year]) for e in ys], cls="total")]
+    table(cols, rows, first="Fiscal year")
+    red = any(e.year in ours_rev and e.revenue and abs(ours_rev[e.year] / e.revenue - 1) > 0.10 for e in ys)
+    lines = [("Red: more than 10% away from the consensus. Check the assumptions behind those years."
+              if red else "Your revenue is within 10% of the consensus in every year both cover.") if ours_rev
+             else "Upload your model (or make the Revenue build) to compare your projections.",
+             analysts.growth_reading(g, ours_g), analysts.spread_reading(ests)]
+    bullets([x for x in lines if x])
+    # 2. where the estimates are heading
+    trend = [e for e in ys if any(e.eps_ago.get(d) is not None for d in analysts.AGO)]
+    if trend:
+        st.markdown("**Where the estimates are heading (EPS)**")
+        rows = [R(f"Change on {d} days ago", [C(f"{e.change(d):+.1%}" if e.change(d) is not None else "n.a.",
+                                                 flags.RED if (e.change(d) or 0) < -0.02 else "") for e in trend])
+                for d in analysts.AGO]
+        rows += [R("Analysts raising / cutting, last 7 days", [C(f"{e.up[7]} / {e.down[7]}") for e in trend]),
+                 R("Analysts raising / cutting, last 30 days", [C(f"{e.up[30]} / {e.down[30]}") for e in trend])]
+        table([e.label for e in trend], rows, first="Fiscal year")
+        t = analysts.trend_reading(ests)
+        if t:
+            bullets([t])
+    # 3. the coming quarters
+    qs = analysts.quarters(ests, dt.date.today().isoformat())[:4]
+    if qs:
+        st.markdown("**The coming quarters**")
+        table([q.label for q in qs],
+              [R("Revenue: consensus", [money_(q.revenue) for q in qs]),
+               R("EPS: consensus", [C(f"${q.eps:.2f}" if q.eps is not None else "n.a.") for q in qs]),
+               R("Analysts (revenue / EPS)", [C(f"{q.revenue_analysts or '?'} / {q.eps_analysts or '?'}")
+                                              for q in qs])], first="Quarter")
+        note("The next earnings release is the first check on these: a miss on the coming quarter usually moves "
+             "the yearly estimates too.", small=True)
+    note("The free source gives revenue and earnings-per-share forecasts, not EBITDA, capex or cash flow.",
+         small=True)
+    st.caption(md(f"Source: analysts' estimates from Alpha Vantage ({ticker or name}), saved {fetched or 'n.a.'}."))
+    if WRDS_UPLOADS and models_for_ibes:
+        show_ibes(models_for_ibes)
+
+
+def show_consensus(models, terms) -> None:
+    """The bond function points to the Projections tab, where the forecasts now sit."""
+    note("Analysts' forecasts: see the Projections tab of *Analyze and improve the model*, next to the "
+         "projections they check.", small=True)
+
+
+def show_ibes(models) -> None:
+    st.markdown("**IBES consensus (from WRDS), with EBITDA**")
+    got = wrds_upload("ibes_file", "Upload the IBES consensus file", IBES_HOW)
+    if got is None:
+        return
+    df, name = got
+    try:
+        f = wf.read_ibes(df)
+    except wf.FileProblem as e:
+        st.warning(md(f"{name}: {e}"))
+        return
+    m = models[0] if models else None
+    proj = [pp for pp in m.projected] if m else []
+    years = sorted({y for v in f.values.values() for y in v})
+    rows = []
+    for measure, keys_ in (("Revenue", ("revenue",)), ("EBITDA", ("adj_ebitda", "ebitda")), ("EBIT", ())):
+        cons = f.values.get(measure)
+        if not cons:
+            continue
+        key = next((k for k in keys_ if m and m.lines.get(k)), None)
+        ours = {pp.year: m.value(key, pp.key) / 1000.0 for pp in proj if key and m.value(key, pp.key) is not None}
+        n = max((c.analysts or 0) for c in cons.values())
+        rows.append(R(f"{measure}: consensus (median)", [C(f"${cons[y].median:,.0f}mm" if y in cons else "n.a.",
+                                                            hover=(f"{cons[y].analysts or '?'} analysts, as of "
+                                                                   f"{cons[y].as_of}; range ${cons[y].low or 0:,.0f}"
+                                                                   f"-{cons[y].high or 0:,.0f}mm") if y in cons
+                                                            else "") for y in years],
+                      hover=f"Up to {n} analysts."))
+        if ours:
+            label = {"adj_ebitda": "Adjusted EBITDA", "ebitda": "EBITDA", "revenue": "Revenue"}[key]
+            rows.append(R(f"{measure}: your base case ({label})",
+                          [C(f"${ours[y]:,.0f}mm" if y in ours else "n.a.") for y in years]))
+            rows.append(R("Difference", [C("n.a." if y not in ours or y not in cons or not cons[y].median else
+                                           f"{(ours[y] / cons[y].median - 1) * 100:+.1f}%",
+                                           flags.RED if y in ours and y in cons and cons[y].median and
+                                           abs(ours[y] / cons[y].median - 1) > 0.10 else "") for y in years],
+                          cls="total"))
+    if not rows:
+        st.warning("The file has no revenue or EBITDA forecasts for these years.")
+        return
+    table([str(y) for y in years], rows, first="Fiscal year")
+    big = [r for r in rows if r["label"] == "Difference" and any(c.get("color") for c in r["cells"])]
+    note(("Red: more than 10% away from the consensus. Check the assumptions behind those years." if big else
+          "Your base case is within 10% of the consensus in every year shown.") +
+         " IBES EBITDA follows each analyst's own definition, closer to reported than adjusted EBITDA.", small=True)
+    st.caption(f"Source: IBES Summary History via WRDS ({name}){', ' + f.company if f.company else ''}.")
+
+
+
 def show_modeling_function() -> None:
     """The second function: checks on the team's model. Suggestions only; the model is never changed."""
     prepare_saved()
@@ -3323,6 +3671,9 @@ def show_modeling_function() -> None:
             with tab:
                 st.info("Upload your model or the company's 10-Ks on the left first.")
                 sec_pull_here(k, "the company's 10-Ks, latest 10-Q and earnings release.")
+        with proj_tab:
+            with st.container(border=True):
+                show_analysts({}, {}, "")
         with pb_tab:
             st.markdown(md(PB_INTRO))
             st.info("Upload the company's 10-Ks on the left (or tick the XPO sample) and read them in the first tab: "
@@ -3340,6 +3691,9 @@ def show_modeling_function() -> None:
     with export_tab:
         show_export_tab("XPO" if ss.get("review_sample") or ss.get("seg_sample") else "")
     if data is None:
+        with proj_tab:
+            with st.container(border=True):
+                show_analysts(build_lines(), {}, "your Revenue build")
         for tab in (check_tab, proj_tab):
             with tab:
                 st.info("This tab checks your own model against the filings, so it needs your model (upload it on "
@@ -3361,6 +3715,14 @@ def show_modeling_function() -> None:
             show_statement_section(data, name, got, "howto")
         with st.container(border=True):
             show_guidance_section(data, name, got, res, guides or [], bool(ss.get("gd_sample")))
+        with st.container(border=True):
+            try:
+                m = load_model_bytes(name, data)
+            except Exception as e:                  # noqa: BLE001  (a model the loader can't read: no comparison)
+                ss["analysts_model_problem"] = f"{type(e).__name__}: {e}"
+                m = None
+            rev_, ni_ = model_lines(m)
+            show_analysts(rev_, ni_, "your model", [m] if m else None)
 
 
 INTRO = ROOT / "assets" / "intro.html"
@@ -3732,103 +4094,6 @@ def debt_inputs(base: dict, draw: str = "") -> tuple:
     return c, r
 
 
-
-
-# =================================================================== display
-
-def colour_css(color: str) -> str:
-    if color not in PALETTE:
-        return ""
-    bg, fg = PALETTE[color]
-    return f"background-color:{bg};color:{fg}"
-
-
-def C(text, color: str = "", hover: str = "", under: str = "") -> dict:
-    """One table cell: shown text, colour name, an optional hover tip and an optional small line underneath."""
-    return {"text": text, "color": color, "tip": hover, "under": under}
-
-
-def _cell(v) -> dict:
-    if v is None:
-        return C("")
-    if isinstance(v, dict):
-        return v
-    if hasattr(v, "display"):
-        return C(v.display, v.color)
-    if isinstance(v, tuple):
-        return C(*v)
-    return C(str(v))
-
-
-def R(label: str, cells: list, formula: str = "", hover: str = "", cls: str = "", href: str = "") -> dict:
-    """One table row: name, cells, a small formula line under the name, and a hover tip on the ▸ arrow.
-    href: the name is a link (e.g. '#cat-debt' jumps to that box)."""
-    return {"label": label, "cells": cells, "formula": formula, "hover": hover, "cls": cls, "href": href}
-
-
-# Every table drawn is also recorded here (with its section title and sheet) for the Excel download.
-DECK_CHARTS: dict = {}       # the app's own charts for the full deck (deck_full.APP_CHARTS)
-EXPORT = {"sheet": "Results", "title": "", "tab": "", "tables": [], "cards": [], "notes": {}, "charts": {}}
-GRAPH_SLOTS = {}        # section title -> the empty space under its visible table, where its graph goes
-HIDDEN = {"on": False}  # True while the other scenarios are drawn (hidden, only for the downloads)
-
-
-def comment(lines) -> None:
-    """Slide commentary for the section being drawn (sheet and title as recorded for the export): a list of
-    bullets, or {"per_row": [...]} for one bullet beside each table row."""
-    if lines:
-        EXPORT["notes"][f"{EXPORT['sheet']} | {EXPORT['title'] or 'Results'}"] =             dict(lines) if isinstance(lines, dict) else list(lines)
-
-
-def flush_cards() -> None:
-    """Number cards drawn so far become one small table (label, value, note) in the export."""
-    if EXPORT["cards"]:
-        rows, EXPORT["cards"] = EXPORT["cards"], []
-        record(["Value", "Note"], rows, "")
-
-
-def record(columns: list, rows: list, first: str, **slide) -> None:
-    """slide: how the table goes on a slide (slide=False leaves it off; slide_drop=[columns];
-    formulas=True writes each row's formula under its name; rows_per_slide=n)."""
-    EXPORT["tables"].append({
-        "sheet": EXPORT["sheet"], "title": EXPORT["title"], "tab": EXPORT["tab"], "first": first,
-        "columns": [str(c) for c in columns],
-        "rows": [{"label": r["label"], "formula": r["formula"], "cls": r["cls"],
-                  "cells": [{k: _cell(c)[k] for k in ("text", "color", "under")} for c in r["cells"]]}
-                 for r in rows], **slide})
-
-
-def table(columns: list, rows: list, first: str = "", col_cls: list = None, **slide) -> None:
-    """Draw an HTML table. Hover tips work on row names (the ▸ arrow) and on cells."""
-    flush_cards()
-    record(columns, rows, first, **slide)
-    col_cls = col_cls or [""] * len(columns)
-    head = f"<th>{esc(first)}</th>" + "".join(f"<th class='{c}'>{esc(h)}</th>" for h, c in zip(columns, col_cls))
-    body = []
-    n = len(columns)
-    for r in rows:
-        name = f"<b>{esc(r['label'])}</b>" if "total" in r["cls"] else esc(r["label"])
-        if r.get("href"):
-            name = f"<a href='{r['href']}' target='_self'>{name}</a>"
-        if r["hover"]:
-            name += tip("<span class='arw'>▸</span>", r["hover"])
-        if r["formula"]:
-            name += f"<span class='fx'>{esc(r['formula'])}</span>"
-        tds = [f"<td class='lab'>{name}</td>"]
-        for j, raw in enumerate(r["cells"]):
-            c = _cell(raw)
-            inner = esc(c["text"])
-            if c.get("under"):
-                inner += f"<span class='fx'>{esc(c['under'])}</span>"
-            if c["tip"]:
-                inner = tip(inner, c["tip"], right=j >= n - 3)
-            style = colour_css(c["color"])
-            tds.append(f"<td class='{col_cls[j]}' style='{style}'>{inner}</td>")
-        body.append(f"<tr class='{r['cls']}'>{''.join(tds)}</tr>")
-    st.markdown(f"<table class='ct'><thead><tr>{head}</tr></thead><tbody>{''.join(body)}</tbody></table>",
-                unsafe_allow_html=True)
-    if not HIDDEN["on"] and not first and EXPORT["title"] not in GRAPH_SLOTS:
-        GRAPH_SLOTS[EXPORT["title"]] = st.container()
 
 
 def card(label: str, value: str, sub: str = "", kind: str = "plain", explain: str = "") -> str:
@@ -5096,143 +5361,6 @@ def show_equity_cushion(terms, cap, models) -> None:
         note(msg, small=True)
     st.caption("The stock market's value moves every day and can fall fast in a downturn, exactly when lenders need "
                "the cushion. Use it next to the recovery analysis, not instead of it.")
-
-
-WRDS_TYPES = ["csv", "xlsx", "xls"]
-
-
-def wrds_upload(key: str, label: str, how: str):
-    """An upload box with where-to-get-it directions; the parsed file, or None (with the reason shown)."""
-    up = st.file_uploader(label, type=WRDS_TYPES, key=key, help=how)
-    st.caption(md(how))
-    data, name = (up.getvalue(), up.name) if up is not None else (ss.get(key + "_given") or (None, None))
-    if data is None:                                    # *_given: a (bytes, name) pair set by the tests
-        return None
-    try:
-        return wf.read_table(data, name), name
-    except wf.FileProblem as e:
-        st.warning(md(f"{name}: {e}"))
-        return None
-
-
-IBES_HOW = ("**Where:** WRDS → IBES → IBES Academic → Summary History → Summary Statistics (Non-EPS, "
-            "statsum_xepsus). Company: the ticker. Measures: **SAL** (revenue), **EBT** (EBITDA), **EBI** (EBIT). "
-            "Fiscal period: annual. Output: .csv or Excel. All amounts are in $ millions.")
-
-
-# IBES and Markit come from WRDS, which students can't use: their upload boxes stay hidden unless the secret
-# WRDS_UPLOADS is set (e.g. WRDS_UPLOADS = "on" once someone with WRDS access can download the files).
-WRDS_UPLOADS = bool(keys.secret("WRDS_UPLOADS"))
-FORECASTS_FRESH_DAYS = 7          # analysts' forecasts change slowly: a saved copy this recent needs no new request
-
-
-def forecast_button(cik: str, fetched: str) -> None:
-    """Uses one of the day's requests on the shared Alpha Vantage key, only when pressed."""
-    left = market.uses_left()
-    try:
-        age = (dt.date.today() - dt.date.fromisoformat(fetched)).days if fetched else None
-    except ValueError:
-        age = None
-    fresh = age is not None and age < FORECASTS_FRESH_DAYS
-    a, b = st.columns([1.4, 3], vertical_alignment="center")
-    pressed = a.button("Get analysts' forecasts", key="get_forecasts", disabled=not cik or left == 0 or fresh,
-                       help="Uses one of the day's requests on the shared Alpha Vantage key.")
-    b.markdown(md(f"**{left} of {market.DAILY_LIMIT} uses left today.** Limited use per day for all users, so be "
-                  "careful using it too much." + (f" The saved forecasts are under {FORECASTS_FRESH_DAYS} days old: "
-                                                  "no need to use one." if fresh else "")))
-    if pressed:
-        with st.spinner("Getting the analysts' forecasts..."):
-            _, _, _, msg = market.load_estimates(cik, fetch=True)
-        ss.forecast_msg = msg
-        st.rerun()
-
-
-def show_consensus(models, terms) -> None:
-    section("Analysts' forecasts", [],
-            intro="What Wall Street's analysts expect for revenue, next to your base case. A model well above the "
-                  "consensus needs a reason; one well below it may be too cautious.")
-    found = dh.lookup_sic(terms.company)
-    cik = found["cik"] if found else ""
-    fc, ticker, fetched, msg = market.load_estimates(cik)
-    if found and keys.secret(keys.ALPHA_VANTAGE):
-        forecast_button(cik, fetched)
-    if ss.get("forecast_msg"):
-        st.warning(md(ss.pop("forecast_msg")))
-    m = models[0] if models else None
-    rev = {pp.year: m.value("revenue", pp.key) / 1000.0 for pp in (m.projected if m else [])
-           if m.lines.get("revenue") and m.value("revenue", pp.key) is not None}
-    shown = [f for f in fc if f.revenue_mm]
-    if not shown:
-        note(msg or "No revenue forecasts for this company.", small=True)
-    else:
-        def diff(f):
-            if f.year not in rev:
-                return C("n.a.")
-            d = rev[f.year] / f.revenue_mm - 1
-            return C(f"{d * 100:+.1f}%", flags.RED if abs(d) > 0.10 else "")
-        rows = [R("Revenue: consensus (average)", [C(f"${f.revenue_mm:,.0f}mm") for f in shown]),
-                R("Range (lowest to highest analyst)",
-                  [C(f"${f.low_mm:,.0f}-{f.high_mm:,.0f}mm" if f.low_mm and f.high_mm else "n.a.") for f in shown]),
-                R("Analysts", [C(str(f.analysts or "n.a.")) for f in shown]),
-                R("Revenue: your base case", [C(f"${rev[f.year]:,.0f}mm" if f.year in rev else "n.a.")
-                                              for f in shown]),
-                R("Difference", [diff(f) for f in shown], cls="total")]
-        table([str(f.year) for f in shown], rows, first="Fiscal year")
-        red = any(f.year in rev and abs(rev[f.year] / f.revenue_mm - 1) > 0.10 for f in shown)
-        note(("Red: more than 10% away from the consensus. Check the assumptions behind those years. " if red else
-              "Your base case is within 10% of the consensus in every year both cover. ") +
-             "The free source gives revenue and earnings-per-share forecasts, not EBITDA.", small=True)
-        st.caption(md(f"Source: analysts' estimates from Alpha Vantage ({ticker}), saved {fetched}."))
-    if WRDS_UPLOADS:
-        show_ibes(models)
-
-
-def show_ibes(models) -> None:
-    st.markdown("**IBES consensus (from WRDS), with EBITDA**")
-    got = wrds_upload("ibes_file", "Upload the IBES consensus file", IBES_HOW)
-    if got is None:
-        return
-    df, name = got
-    try:
-        f = wf.read_ibes(df)
-    except wf.FileProblem as e:
-        st.warning(md(f"{name}: {e}"))
-        return
-    m = models[0] if models else None
-    proj = [pp for pp in m.projected] if m else []
-    years = sorted({y for v in f.values.values() for y in v})
-    rows = []
-    for measure, keys_ in (("Revenue", ("revenue",)), ("EBITDA", ("adj_ebitda", "ebitda")), ("EBIT", ())):
-        cons = f.values.get(measure)
-        if not cons:
-            continue
-        key = next((k for k in keys_ if m and m.lines.get(k)), None)
-        ours = {pp.year: m.value(key, pp.key) / 1000.0 for pp in proj if key and m.value(key, pp.key) is not None}
-        n = max((c.analysts or 0) for c in cons.values())
-        rows.append(R(f"{measure}: consensus (median)", [C(f"${cons[y].median:,.0f}mm" if y in cons else "n.a.",
-                                                            hover=(f"{cons[y].analysts or '?'} analysts, as of "
-                                                                   f"{cons[y].as_of}; range ${cons[y].low or 0:,.0f}"
-                                                                   f"-{cons[y].high or 0:,.0f}mm") if y in cons
-                                                            else "") for y in years],
-                      hover=f"Up to {n} analysts."))
-        if ours:
-            label = {"adj_ebitda": "Adjusted EBITDA", "ebitda": "EBITDA", "revenue": "Revenue"}[key]
-            rows.append(R(f"{measure}: your base case ({label})",
-                          [C(f"${ours[y]:,.0f}mm" if y in ours else "n.a.") for y in years]))
-            rows.append(R("Difference", [C("n.a." if y not in ours or y not in cons or not cons[y].median else
-                                           f"{(ours[y] / cons[y].median - 1) * 100:+.1f}%",
-                                           flags.RED if y in ours and y in cons and cons[y].median and
-                                           abs(ours[y] / cons[y].median - 1) > 0.10 else "") for y in years],
-                          cls="total"))
-    if not rows:
-        st.warning("The file has no revenue or EBITDA forecasts for these years.")
-        return
-    table([str(y) for y in years], rows, first="Fiscal year")
-    big = [r for r in rows if r["label"] == "Difference" and any(c.get("color") for c in r["cells"])]
-    note(("Red: more than 10% away from the consensus. Check the assumptions behind those years." if big else
-          "Your base case is within 10% of the consensus in every year shown.") +
-         " IBES EBITDA follows each analyst's own definition, closer to reported than adjusted EBITDA.", small=True)
-    st.caption(f"Source: IBES Summary History via WRDS ({name}){', ' + f.company if f.company else ''}.")
 
 
 MARKIT_HOW = ("**Where:** WRDS → Markit → CDS → CDS Composites (daily). Company: its Markit ticker or RED code. "
@@ -7065,8 +7193,7 @@ DETAIL_HELP = ("Full detail: the tables and number cards as on the Results tab. 
                "of each line, with its main number (LTM where there is one).")
 
 
-SLIDE_FORMATS = {"Format 1: the XPO deck": "1", "Format 2: the SM Energy deck": "2",
-                 "My own format (upload a .pptx)": None}
+SLIDE_FORMATS = {"Format 1: the XPO deck": "1", "Format 2: the SM Energy deck": "2"}
 SLIDE_CHOICES = ["Only the Credit Wizard slides", "The full presentation"]
 
 SLIDE_STEPS = """**How to make the slides**
@@ -7075,7 +7202,7 @@ SLIDE_STEPS = """**How to make the slides**
    deck, in its order, with the Credit Wizard slides put where they belong).
 2. **Choose the format**: Format 1 is CREDIT's XPO deck, Format 2 its SM Energy deck. The slides are copies of that
    deck's own slides, so the fonts, colours, tables, boxes and spacing are the same (Format 1 uses the full width of
-   the slide). The full presentation is made in Format 1 or 2 only.
+   the slide).
 3. **Add the company's documents**: its 10-Ks and, if you have them, management's guidance (earnings call, investor
    presentation, 10-Q). They give the Revenue and Cost build slides (each 10-K is read once through your AI chat and
    saved; the same readings are used in the "Analyze and improve the model" function) and, for the full
@@ -7099,9 +7226,8 @@ SLIDE_STEPS = """**How to make the slides**
 
 
 def slide_format(full: bool = False) -> tuple:
-    """(format "1" or "2", None, label) for CREDIT's formats, or (None, template bytes, label) for an uploaded one;
-    (None, None, "") when nothing can be used. full: the full presentation, which needs Format 1 or 2."""
-    options = [k for k, v in SLIDE_FORMATS.items() if v or not full]
+    """(format "1" or "2", None, label): CREDIT's two formats (the team's own decks only)."""
+    options = list(SLIDE_FORMATS)
     if ss.get("slide_fmt") not in options:
         ss.slide_fmt = options[0]
     choice = st.radio("Slide format", options, key="slide_fmt", horizontal=True)
@@ -7111,15 +7237,7 @@ def slide_format(full: bool = False) -> tuple:
         st.caption(f"Made from copies of {deck_name}'s own slides"
                    + (", spread to the full width of the slide." if deck_fmt.FORMATS[fmt].widen else "."))
         return fmt, None, choice
-    up = st.file_uploader("Your slide format (.pptx)", type=["pptx"], key="slide_tpl",
-                          help="Any deck in your format, ideally with a few normal content slides and a table. A "
-                               ".potx template: open it in PowerPoint and save it as .pptx first.")
-    st.caption("The app copies the format's logo, lines, background, fonts, colours, title, subtitle, 'Source:' "
-               "footer, page numbers, table style and chart colours, and reuses its title slide.")
-    if up is not None:
-        return None, up.getvalue(), up.name
-    st.info("Upload a .pptx to use your own format.")
-    return None, None, ""
+    return "1", None, choice
 
 
 SLIDE_BUILD_HELP = ("The Revenue build and Cost build slides come from the 10-Ks (five years of segment numbers) and, "
@@ -7260,6 +7378,10 @@ def slide_build_sections() -> list:
             c_ed = ss.get(f"cost_edits_{case}_{int(rsimple)}{int(csimple)}", {})
             if c.segments:
                 cbuild.compute(c, a, c_ed)
+            if case == "base":                 # the two-half Segment Analysis (the standard credit approach)
+                sa = deck_cw.segment_analysis(a, c if c.segments else None, r_ed)
+                if sa:
+                    out.append(sa)
             out += deck_cw.segment_sections(a, c if c.segments else None, r_ed, c_ed, case)
         st.caption(f"{len(out)} build slides added to the list below ({sum(s.default for s in out)} ticked: the "
                    "downside versions and the cost of each segment are there to tick).")
@@ -7418,9 +7540,10 @@ def slide_documents() -> list:
 
 
 @st.cache_data(show_spinner=False, max_entries=4)
-def deck_slots(fmt: str, key: tuple, _requests: list) -> list:
+def deck_slots(fmt: str, key: tuple, _requests: list, standard: bool = False, fair: bool = False) -> list:
     """The boxes of the full presentation (key: the format and the Credit Wizard slides placed in it)."""
-    return deck_full.build(fmt, _requests, {}, "Company", "", "", {}).slots
+    return deck_full.build(fmt, _requests, {}, "Company", "", "", {"fair_value": "x"} if fair else {},
+                           standard=standard).slots
 
 
 @st.cache_data(show_spinner=False, max_entries=40)
@@ -7487,7 +7610,7 @@ def deck_writing_box(fmt: str, reqs: list, company: str, bond: str, secs: list, 
     sig_story = (call, lead)
     sig = (fmt, tuple(r.section.title for r in reqs), sig_story)
     with st.spinner("Listing the boxes to write: about 5 seconds..."):
-        slots = deck_slots(fmt, sig[:2], reqs)
+        slots = deck_slots(fmt, sig[:2], reqs, bool(ss.get("slide_standard")), bool(facts.get("fair_value")))
     ps = deck_writer.parts(slots)
     lb = edgar_state("slide").get("lookback")
     file_text = deck_writer.writing_file(fmt, slots, company, bond, docs, secs, facts, call=call,
@@ -8078,7 +8201,46 @@ STANDARD_HELP = ("Ticks the team's standard set of slides, each with its key tak
                  "price with the bond's terms, EBITDA issuer vs. yours, the covenant key findings and the tests and "
                  "headroom, and four combined slides: free cash flow (Base and Downside), debt maturities and "
                  "liquidity with the refinancing rate, debt capacity and recovery, and the Altman Z-score with loan "
-                 "to value. In the full presentation each goes where the XPO deck has that subject.")
+                 "to value, plus the Segment Analysis (one segment each side) and the Revenue and Cost build "
+                 "appendices. In the full presentation: capital structure, then maturities and liquidity, then "
+                 "debt capacity and recovery; output downside, then free cash flow, then the covenants; Expected "
+                 "Loss + Altman Z as the format has it; Mispricing only when there is a fair value.")
+
+
+STANDARD_WARNING = "Do not check any additional boxes if you only want the standard credit approach."
+
+# what the standard tick adds: (section key or None for the title slide, name, what it shows, what it needs)
+STANDARD_LIST = [
+    (None, "Title slide", "the company, the bond and your call", ""),
+    ("Standard | fair price and bond terms", "Fair price and bond terms",
+     "the bond's terms and fair value, in the Executive Summary", "the bond's terms on the Home tab"),
+    ("EBITDA | EBITDA: issuer vs. yours", "EBITDA: issuer vs. yours",
+     "management's EBITDA against ours, and what the add-backs do to leverage", "the EBITDA tab"),
+    ("Revenue build | analysis", "Segment Analysis",
+     "one segment each side: its lines to 2030, how they are built, and where they go and why",
+     "the company's 10-Ks in step 3"),
+    ("Standard | free cash flow", "Free Cash Flow: Base and Downside",
+     "cash left after payouts and leverage in both cases", "the Cash flow tab"),
+    ("Covenant terms | Covenants: key findings", "Covenants: key findings",
+     "the looser terms and what each could cost us", "the covenant terms"),
+    ("Covenant terms | Covenant tests and headroom", "Covenant tests and headroom",
+     "every test's headroom in the Base and Downside, and the risk in the room", "the covenant terms"),
+    ("Standard | debt maturities and liquidity", "Debt Maturities and Liquidity",
+     "the maturity walls, liquidity against them and the refinancing rate", "the debt table on the Home tab"),
+    ("Standard | debt capacity and recovery", "Debt Capacity and Recovery",
+     "how much debt could be added ahead of us and our recovery", "the Debt capacity and Recovery tabs"),
+    ("Standard | altman z-score and loan to value", "Altman Z-Score and Loan to Value",
+     "default risk and loan to value, on the Expected Loss + Altman Z slide", "the Default risk tab"),
+    ("Revenue build | all", "Revenue build (appendix)", "every segment's revenue to the bond's maturity",
+     "the company's 10-Ks in step 3"),
+    ("Cost build | all", "Cost build (appendix)", "costs, EBITDA and margin by segment",
+     "the company's 10-Ks in step 3"),
+]
+
+
+def _standard_ticked() -> None:
+    if ss.get("slide_standard"):
+        ss.standard_just_ticked = True
 
 
 def _slide_row(n: int, level: int, name: str, key: str, default: bool, down: list, has_comm: bool,
@@ -8105,24 +8267,41 @@ def slide_picker(secs: list, company: str) -> list:
     """Step 4: every Credit Wizard slide under its tab's heading, subsections indented; a Downside tick on each
     slide that has a Downside version. Returns the slide requests in list order."""
     st.markdown(SLIDE_PICK_CSS, unsafe_allow_html=True)
-    std = st.checkbox("**Standard credit approach**", key="slide_standard", help=STANDARD_HELP)
+    std = st.checkbox("**Standard credit approach**", key="slide_standard", help=STANDARD_HELP,
+                      on_change=_standard_ticked)
+    if ss.pop("standard_just_ticked", False) and std:
+        st.toast(STANDARD_WARNING, icon="⚠️")
     combined = [x for x in secs if x.key.startswith(deck_standard.SHEET + " | ")]
     secs = [x for x in secs if x not in combined]          # made only by the tick: no rows of their own
+    standard = []                                          # the sections the tick adds, in its order
     if std:
-        st.caption(md("Adds the team's standard slides, each with its key takeaways, in this order: title, fair price "
-                      "and bond terms, EBITDA, covenant key findings, covenant tests and headroom, free cash flow "
-                      "(Base and Downside), debt maturities and liquidity, debt capacity and recovery, Altman "
-                      f"Z-score and loan to value ({len(combined)} of them combined from several results). Tick "
-                      "anything else below to add it too."))
+        st.warning(STANDARD_WARNING)
+        have = {x.key: x for x in combined + secs}
+        st.markdown("**The standard credit approach adds these slides from Credit Wizard, each with takeaways "
+                    "on what it means for the credit:**")
+        lines = []
+        for key, name, what, needs in STANDARD_LIST:
+            if key is None or key in have:
+                lines.append(f"- **{name}**: {what}")
+                if key is not None:
+                    standard.append(have[key])
+            else:
+                lines.append(f"- <span style='color:#9a9a9a'>{esc(name)}: not yet ({esc(needs)})</span>")
+        st.markdown("\n".join(lines), unsafe_allow_html=True)
+        secs = [x for x in secs if x.key not in deck_standard.STANDARD_KEYS]     # no second row for them
     hd = st.columns([5.4, 1.15, 1.7, 1.25])
     for col, t in zip(hd, ("Slide (tick to include)", "Downside too", "Detail", "Commentary")):
         col.markdown(f"<div class='sl-cols'>{t}</div>", unsafe_allow_html=True)
     requests, n = [], 0
-    inc, _, det, com = _slide_row(n, 0, deck.TITLE_SLIDE + f": {company}", "title", True, [], False, std)
     ranks = []                                  # each request's place in the standard order
-    if inc:
-        requests.append(deck.SlideRequest(None, det or deck.FULL, com))
+    if std:                                     # the title slide comes with the tick
+        requests.append(deck.SlideRequest(None, deck.FULL, True))
         ranks.append(-1)
+    else:
+        inc, _, det, com = _slide_row(n, 0, deck.TITLE_SLIDE + f": {company}", "title", True, [], False)
+        if inc:
+            requests.append(deck.SlideRequest(None, det or deck.FULL, com))
+            ranks.append(-1)
     for heading, subs in slide_rows(secs):
         st.markdown(f"<div class='sl-head'>{esc(heading)}</div>", unsafe_allow_html=True)
         for sub, items in subs:
@@ -8135,8 +8314,8 @@ def slide_picker(secs: list, company: str) -> list:
                 k = f"{zlib.crc32(sec.key.encode()):08x}"
                 name = re.sub(r"\s*\((Base case|base case|Base)\)$", "", sec.name) if down else sec.name
                 has_c = bool(sec.commentary or sec.row_commentary)
-                on = (sec.key in deck_standard.STANDARD_KEYS) if std else sec.default
-                inc, dn, det, com = _slide_row(n, level, name, k, on, down, has_c, std)
+                on = False if std else sec.default           # the tick adds its own slides: nothing ticked
+                inc, dn, det, com = _slide_row(n, level, name, k, on, down, has_c and not std, std)
                 if inc:
                     requests.append(deck.SlideRequest(sec, det or deck.FULL, com))
                     ranks.append(deck_standard.rank(sec.key))
@@ -8145,8 +8324,8 @@ def slide_picker(secs: list, company: str) -> list:
                     ranks += [deck_standard.rank(sec.key)] * len(down)
     st.caption("Tick a slide to include it. \"Downside too\" adds the same slide for the Downside case right "
                "after it. " + DETAIL_HELP)
-    if std:                                     # the combined slides join; the standard set in its own order
-        for x in combined:
+    if std:                                     # the standard slides join, with commentary, in their own order
+        for x in standard:
             requests.append(deck.SlideRequest(x, deck.FULL, True))
             ranks.append(deck_standard.rank(x.key))
         order = sorted(range(len(requests)), key=lambda i: ranks[i])
@@ -8164,24 +8343,12 @@ def show_slides_tab(tables: list, notes: dict, charts: dict, company: str, bond:
                               "ready for this one, with the Credit Wizard slides you tick put in their place."])
     full = what == SLIDE_CHOICES[1]
     st.markdown("**2. The format**")
-    fmt, own, label = slide_format(full)
-    style = None
-    if fmt is None:
-        if own is None:
-            return
-        try:
-            style = deck.read_template(own)
-        except Exception as e:                   # a damaged or unusual file: say so and stop here
-            st.error(md(f"Could not read '{label}' as a PowerPoint file ({type(e).__name__}). "
-                        "Try saving it again from PowerPoint as .pptx."))
-            return
-        with st.expander(f"What the app took from '{label}'"):
-            bullets(style.found)
+    fmt, _, label = slide_format(full)
     premade, premade_texts = [], {}
     if full:
         premade, premade_texts = premake_box(company, fmt)
 
-    secs = deck.sections(tables, notes, charts) + slide_build_sections() + premade
+    secs = interpret.apply(deck.sections(tables, notes, charts) + slide_build_sections() + premade)
     secs = deck_standard.sections(secs, deck_facts(terms or {}, cap or {}, ss.get("our_ytw"))) + secs
     st.markdown("**4. The Credit Wizard slides**" + (" to put in the presentation" if full else ""))
     requests = slide_picker(secs, company)
@@ -8219,12 +8386,11 @@ def show_slides_tab(tables: list, notes: dict, charts: dict, company: str, bond:
                     facts = deck_facts(terms or {}, cap or {}, ss.get("our_ytw"))
                     built = deck_full.build(fmt, cw_reqs, palette, company, bond, when, facts, texts=texts,
                                             progress=progress, extra=extra, story=story,
-                                            call=deck_call(), sources=sources, charts=DECK_CHARTS)
+                                            call=deck_call(), sources=sources, charts=DECK_CHARTS,
+                                            standard=bool(ss.get("slide_standard")))
                     ss.slides_bytes, report, verify = built.data, built.report, built.verify
-                elif fmt:
-                    ss.slides_bytes = deck_cw.build(fmt, requests, palette, company, bond, when, progress, report)
                 else:
-                    ss.slides_bytes = deck.build_deck(own, style, requests, palette, company, bond, when, report)
+                    ss.slides_bytes = deck_cw.build(fmt, requests, palette, company, bond, when, progress, report)
             ss.slides_name = (f"{slug(company)}_" + ("presentation" if full else "slides")
                               + (f"_format{fmt}" if fmt else "") + ".pptx")
             ss.slides_report = report

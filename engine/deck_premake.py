@@ -155,19 +155,28 @@ def statement_sections(b: mb.Build) -> list:
         old.Section(f"{SHEET} | {INCOME}", INCOME, INCOME, "", [_table(INCOME, heads, inc)],
                     commentary=[x for x in (
                         f"Revenue went from ${_money(rev[first])}mm in {yf} to ${_money(rev[last])}mm in {yl}"
-                        + (f", ${_money(rev[mb.LTM])}mm over the last twelve months." if rev.get(mb.LTM) else "."),
+                        + (f", ${_money(rev[mb.LTM])}mm over the last twelve months" if rev.get(mb.LTM) else "")
+                        + (": a growing business carries its debt more easily." if (rev[last] or 0) > (rev[first] or 0)
+                           else ": a shrinking top line makes the same debt heavier."),
                         f"EBITDA margin {_pct(_ratio(eb[first], rev[first]))} in {yf}, "
-                        f"{_pct(_ratio(eb[last], rev[last]))} in {yl}." if eb[first] and eb[last] else "",
+                        f"{_pct(_ratio(eb[last], rev[last]))} in {yl}: "
+                        + ("wider margins mean more cash to cover interest." if _ratio(eb[last], rev[last]) >
+                           _ratio(eb[first], rev[first]) else "thinner margins leave less cash to cover interest.")
+                        if eb[first] and eb[last] and rev[first] and rev[last] else "",
                         src) if x]),
         old.Section(f"{SHEET} | {BALANCE}", BALANCE, BALANCE, "", [_table(BALANCE, heads, bal)],
                     commentary=[f"Total debt ${_money(debt(b, last))}mm and cash ${_money(_get(b, 'cash', last))}mm "
-                                f"at the end of {yl}.", src]),
+                                f"at the end of {yl}: the cash is the first cushion for maturities, the debt is "
+                                "what ranks with or ahead of us.", src]),
         old.Section(f"{SHEET} | {SNAPSHOT}", SNAPSHOT + ": Leverage, Coverage and Cash Flow",
                     SNAPSHOT + ": Leverage, Coverage and Cash Flow", "", [_table(SNAPSHOT, heads, snap)],
                     commentary=[x for x in (
-                        f"Total debt / EBITDA went from {_times(lev[0])} in {yf} to {_times(lev[1])} in {yl}."
+                        f"Total debt / EBITDA went from {_times(lev[0])} in {yf} to {_times(lev[1])} in {yl}: "
+                        + ("deleveraging, good for us." if lev[1] < lev[0] else "more leverage, worse for us.")
                         if None not in lev else "",
-                        f"Free cash flow (cash from operations less capex) of ${_money(fcf[last])}mm in {yl}."
+                        f"Free cash flow (cash from operations less capex) of ${_money(fcf[last])}mm in {yl}: "
+                        + ("cash the company can use to pay down debt, or send to shareholders instead."
+                           if (fcf[last] or 0) > 0 else "the company burns cash, so it needs funding to meet debt.")
                         if fcf[last] is not None else "", src) if x]),
     ]
     return out

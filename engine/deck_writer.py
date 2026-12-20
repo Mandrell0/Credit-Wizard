@@ -337,6 +337,11 @@ it, and what does a bondholder get back if it cannot? A slide that would read th
 - Name the risk honestly. If a fact hurts the credit (rising leverage, debt-funded buybacks, a covenant that is loose,
   secured debt ahead of us), say so plainly and say what offsets it, if anything.
 - Use the same figure for the same thing on every slide (one LTM EBITDA, one leverage number, one liquidity figure).
+- INTERPRET, never describe. No "this slide shows" or "the table lists". Every bullet and takeaway answers: is this
+  good or bad for our bond, does it add risk and why, does it help or hurt leverage, coverage, liquidity or
+  recovery, and does it support the team's story? "Liens are looser than typical" is not done; "XPO can add about
+  $1.4bn of secured debt ahead of us, which could take our recovery from 24% to 0%: a real risk, limited while
+  leverage stays near 2x" is.
 
 THE STORY FIRST. In part 1, before the slides, add a "storyline" to your JSON (see the format below):
 - "driver": ONE sentence (at most 40 words) naming what really drives this credit. Most bonds have one or two
@@ -369,6 +374,13 @@ How to write:
 - In an example, a line starting "[1] ", "[2] "... has a different look from the others (a sub-heading, a calculation
   line). Start your line with the same marker to give it that look; lines without a marker take the normal look
   (the first line takes the look of the example's first line).
+- Charts by year: start at least the year before the event the slide is about (an event in 2023: start in 2022)
+  and run to the bond's maturity year, using the Credit Wizard projections (the P and E years) after the last
+  actual year. The Credit Wizard results have history back to 2021 (financial snapshot, segment build): use it.
+  Give each series a short, plain name (it is the chart's legend).
+- Every box you are given gets written. A caption or label with no number needs no quote. If the pages truly do
+  not support a box, write what the team should put there, in brackets, e.g. "[Largest holders and % owned:
+  Bloomberg HDS]", and say so in "to_verify".
 - Tables: fill every row you can support, in the example's order and style. Keep (fixed) cells as they are unless
   they name the other company. Leave rows out that you cannot fill rather than guess.
 - The key event: pick the event that matters most for this bond (an acquisition, merger, spin-off, a competitor's
@@ -377,10 +389,10 @@ How to write:
 - If a slide's topic does not fit {company} (e.g. commodity hedging for a company with no commodity exposure),
   write that slide about the nearest topic that does matter for this company (for hedging: interest rate exposure
   on floating-rate debt, fuel or currency), give it a fitting title, and say so in "to_verify".
-- Do not make the buy / sell / hold call: the team makes it. Leave out the box that holds the recommendation or the
-  fair value (e.g. "Recommendation: Buy") and put "Recommendation and fair value: the team's call" in "to_verify".
+- Do not make the buy / sell / hold call: the team makes it, and the app fills the box that holds the
+  recommendation, the fair value and the yield (e.g. "Recommendation: Buy"). Leave that box out.
   Everywhere else, state the facts and what they mean for bondholders.
-- Leave a box out when the pages do not support it, and say what is missing in "to_verify". Never guess or invent.
+- Never guess or invent: when the pages do not support a box, use the bracketed "what to put here" above.
   Market data you do not have (bond price, spread, share price, peers' numbers, ratings history not in the pages)
   is for the team: leave it out and list it in "to_verify".
 
@@ -397,7 +409,8 @@ Sources (the rule for every fact):
   in it must be in the box's quotes or in the Credit Wizard results (and that source must be listed), or be the
   result of an earlier calc in the same box. Constants such as 1, 100 or 1000 are fine. The app does the sum again;
   a result that does not match, after rounding to the decimals you wrote, is left out.
-- The app checks every quote, every number and every calc. Boxes that fail are left empty for the team to check.
+- The app checks every quote, every number and every calc. A sentence with a figure that fails is dropped (the
+  rest of the box stays) and listed for the team to check.
 
 Before you send each part, check it:
 1. Every number in every box is in its quotes, in the Credit Wizard results, or in a calc.
@@ -813,6 +826,8 @@ def _judge(text: str, sources, docs: dict, allowed: tuple, short_ok: bool, calcs
     """'' when the box can go on the slide, else why not. allowed: (Credit Wizard numbers, which count only when
     the box names Credit Wizard as a source; the bond's terms, which always count). calcs: the AI's own sums, each
     redone here; a result that checks out counts as supported."""
+    if re.fullmatch(r"\s*\[[^\[\]]+\]\s*", str(text)) and not numbers_in(text):
+        return ""                                      # "[what the team should put here]": no fact to check
     nums, found, problems = _check_sources(sources, docs)
     cw, terms = allowed
     pool_ = nums | terms | (cw if _cw_only(sources) else set())
@@ -827,10 +842,31 @@ def _judge(text: str, sources, docs: dict, allowed: tuple, short_ok: bool, calcs
         return f"{shown} not in its quotes or the Credit Wizard results" + (f"; {problems[0]}" if problems else "")
     if problems and not found:
         return problems[0]
-    has_fact = bool(stated) or len(str(text).split()) > SHORT_LABEL_WORDS
+    has_fact = bool(stated) or len(str(text).split()) > LABEL_WORDS   # a caption with no figure needs no quote
     if has_fact and not short_ok and not found and not (_cw_only(sources) and not problems):
         return "no quote given"
     return ""
+
+
+LABEL_WORDS = 16
+SENTENCE = re.compile(r"(?<=[.;])\s+(?=[A-Z])|\s*\n+\s*")
+
+
+def _trimmed(text: str, why: str, judge) -> tuple:
+    """When a figure in the box is not supported, drop only the sentences (or bullet lines) that state it and keep
+    the rest if what is left checks out: (kept text, [dropped sentences]) or ("", []) when nothing can be kept."""
+    if "not in its quotes" not in why:
+        return "", []
+    parts = [p for p in SENTENCE.split(text) if p and p.strip()]
+    if len(parts) < 2:
+        return "", []
+    keep, drop = [], []
+    for p in parts:
+        (drop if judge(p) else keep).append(p)
+    if not keep or not drop:
+        return "", []
+    joined = "\n".join(keep) if "\n" in text else " ".join(keep)
+    return (joined, drop) if not judge(joined) else ("", [])
 
 
 def _cw_only(sources) -> bool:
@@ -887,8 +923,15 @@ def read_part(reply: str, slots: list, docs: list, allowed: tuple) -> Writing:
                 w.left_out.append((s.slide, text, f"too long for its box ({len(text)} characters, room for "
                                                   f"{_limit(s)})"))
                 continue
-            why = _judge(text, t.get("sources"), by_name, allowed, short_ok=s.kind == "title",
-                         calcs=t.get("calcs"))
+            def judge(x, t=t, s=s):
+                return _judge(x, t.get("sources"), by_name, allowed, short_ok=s.kind == "title", calcs=t.get("calcs"))
+            why = judge(text)
+            if why and s.kind == "text":
+                kept, dropped = _trimmed(text, why, judge)
+                if kept:
+                    for d in dropped:
+                        w.left_out.append((s.slide, d, judge(d) + "; the rest of the box is kept"))
+                    text, why = kept, ""
             if why:
                 w.left_out.append((s.slide, text, why))
             else:
@@ -1100,7 +1143,7 @@ def combine(writings: list) -> tuple:
             extra.setdefault(k, []).extend(f"The AI says: {n}" for n in notes)
         for k, text, why in w.left_out:
             short = text if len(text) <= 160 else text[:157] + "..."
-            extra.setdefault(k, []).append(f"Left empty ({why}): \"{short}\"")
+            extra.setdefault(k, []).append(f"Left out ({why}): \"{short}\"")
     return texts, extra
 
 

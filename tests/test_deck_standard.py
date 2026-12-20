@@ -30,11 +30,16 @@ def test_the_standard_tick_makes_the_teams_slides_in_order():
     at = run_app()
     at.checkbox(key="slide_standard").check().run()
     assert not at.exception, at.exception
-    ticked = [c.label for c in at.checkbox if (c.key or "").startswith("sl_inc_") and c.value]
-    assert set(ticked) == {"Title slide: XPO, Inc.", "EBITDA: issuer vs. yours", "Covenants: key findings",
-                           "Covenant tests and headroom"}         # the combined slides come with the tick itself
+    ticked = [c.label for c in at.checkbox if (c.key or "").startswith(("sl_inc_", "sl_com_", "sl_dn_")) and c.value]
+    assert ticked == []                                  # the tick adds its own slides: nothing below is ticked
     labels = [c.label for c in at.checkbox]
-    assert "Fair price and bond terms" not in labels and "Debt capacity and recovery" not in labels
+    assert "Fair price and bond terms" not in labels and "EBITDA: issuer vs. yours" not in labels  # no second row
+    assert any(w.value == "Do not check any additional boxes if you only want the standard credit approach."
+               for w in at.warning)
+    assert any("Do not check any additional boxes" in str(t.value) for t in at.toast)      # the pop-up
+    listed = " ".join(str(m.value) for m in at.markdown)
+    assert "**EBITDA: issuer vs. yours**" in listed and "**Covenant tests and headroom**" in listed
+    assert "Segment Analysis: not yet (the company&#x27;s 10-Ks in step 3)" in listed
     next(b for b in at.button if b.key == "make_slides").click().run()
     assert not at.exception, at.exception
     slides = _texts(Presentation(io.BytesIO(at.session_state["slides_bytes"])))
@@ -55,7 +60,7 @@ def test_the_standard_tick_makes_the_teams_slides_in_order():
     assert "5.59%" in slides[6][0] and any("Interest change a year" in t for t in slides[6][0])
     cap = slides[7]
     assert cap[1][1][0] == "Total new debt capacity: Base" and "24.3%" in cap[0] and "S&P published" in cap[0]
-    assert any("lowest, $7,353mm in 2028P" in t for t in cap[0])
+    assert any("bottoms at $7,353mm (2028P)" in t for t in cap[0])
     alt = slides[8]
     assert "12%" in alt[0] and "$194.10" in alt[0] and alt[1][1][0] == "Base case"
 
@@ -73,13 +78,18 @@ def test_the_full_presentation_follows_the_xpo_order_with_the_fair_value():
     assert not at.exception, at.exception
     slides = _texts(Presentation(io.BytesIO(at.session_state["slides_bytes"])))
     titles = [t[0].split("\n")[0] if t else "" for t, _ in slides]
-    order = ["Executive Summary", "Capital Structure", "Covenants: key findings", "Covenant tests and headroom",
-             "EBITDA: issuer vs. yours", "Free Cash Flow: Base and Downside", "Debt Maturities and Liquidity",
-             "Debt Capacity and Recovery", "Altman Z-Score and Loan to Value", "Scorecard"]
+    order = ["Executive Summary", "Capital Structure", "Debt Maturities and Liquidity", "Debt Capacity and Recovery",
+             "Key Management", "EBITDA: issuer vs. yours", "Output Downside", "Free Cash Flow: Base and Downside",
+             "Covenants: key findings", "Covenant tests and headroom", "Mispricing and Fair Spread",
+             "Expected Loss + Altman Z", "Scorecard"]
     at_ = [titles.index(t) for t in order]
-    assert at_ == sorted(at_)                                    # the XPO deck's order
+    assert at_ == sorted(at_)                                    # the team's standard order
+    assert at_[1:4] == [at_[1], at_[1] + 1, at_[1] + 2]          # capital structure, maturities, capacity in a row
+    assert titles.index("Covenants: key findings") == titles.index("Free Cash Flow: Base and Downside") + 1
+    assert "Altman Z-Score and Loan to Value" not in titles      # Expected Loss + Altman Z keeps it
+    assert "Liquidity" not in titles and "Key Covenants" not in titles      # their slides moved
     assert "Fair Price and Bond Terms" not in titles             # folded into the Executive Summary
     ex = slides[titles.index("Executive Summary")]
-    assert any("Fair value 101.34 vs 101.10 today" in t for t in ex[0])
+    assert any("BUY   Fair value 101.34 vs 101.10 today   YTW [fill in from Bloomberg]" in t for t in ex[0])
     terms = {r[0]: r[1] for r in ex[1] if len(r) > 1}
     assert terms["Dirty Price / Clean Price"] == "103.47 / 101.10" and terms["Mod. duration (to worst)"] == "1.52"

@@ -173,7 +173,11 @@ def _colour_runs(el, rgb: str) -> None:
 
 
 def _lead_runs(line: str) -> list:
-    """'Lead: the rest' -> a bold lead-in and plain text, as the formats write their takeaways."""
+    """'Lead: the rest' -> a bold lead-in and plain text, as the formats write their takeaways. Text marked
+    '**bold**' keeps exactly that bold instead."""
+    if "**" in line:
+        parts = line.strip().split("**")
+        return [F.Run(p, i % 2 == 1) for i, p in enumerate(parts) if p]
     m = re.match(r"^([^:]{2,55}?):\s+(.*)$", line.strip(), re.S)
     if m and not re.search(r"\d{3,}", m.group(1)):
         return [F.Run(m.group(1) + ": ", True), F.Run(m.group(2), False)]
@@ -572,6 +576,37 @@ def _bullet_list(m: Made, slide, items: list, x: float, y: float, w: float, h: f
 
 # ------------------------------------------------------------------------------------------------ one section
 
+def _halves(m: Made, slide, halves: list, top: float, start_pt: float) -> None:
+    """Two tables side by side (left, right), each with its own notes under it: the Segment Analysis slide."""
+    hw = (RIGHT - LEFT - GAP) / 2
+    room = BOTTOM - top
+    def fit(b):
+        for p in [None] + [q / 2 for q in range(int(start_pt * 2) - 1, 15, -1)]:     # down to 8pt
+            lay = table_layout(b, hw, start_pt, p)
+            if lay and lay[4] + sum(lay[3]) <= room * 0.56:
+                return lay
+        return table_layout(b, hw, start_pt, 8.0)
+    pt = min(fit(b)[0] for b in halves)                       # both halves in the same size of type
+    for b in sorted(halves, key=lambda b: b.data["half"] != "left"):
+        x = LEFT if b.data["half"] == "left" else LEFT + hw + GAP
+        lay = table_layout(b, hw, start_pt, pt) or fit(b)
+        h = put_table(m.prs, slide, m.kit, m.rows, b, list(range(len(b.data["rows"]))), x, top, hw, lay,
+                      m.palette)
+        notes = b.data.get("notes") or []
+        y = top + h + 0.15
+        if not notes or BOTTOM - y < 0.5:
+            continue
+        if m.kit.bar:                                            # Format 2: takeaway boxes
+            _boxes(m, slide, notes, x + 0.1, y, hw - 0.2, BOTTOM - y, cols=1)
+            continue
+        no, sid = m.kit.below
+        sh = _add(slide, F.shape_by_id(m.src[no - 1], sid)._element)
+        pt = _fit_pt(notes, hw - 0.3, BOTTOM - y, min(_run_size(sh, 14.0), 12.0), 8.0)
+        _write(sh, notes, pt)
+        sh.name = "Commentary"
+        _place(sh._element, x, y, hw, BOTTOM - y)
+
+
 def _headline_title(m: Made, sec: old.Section) -> str:
     """The slide's title: its headline where the format has no bar under the title for it (Format 2)."""
     return sec.headline if sec.headline and not m.kit.kicker else sec.title
@@ -612,6 +647,11 @@ def _section(m: Made, sec: old.Section, detail: str, with_commentary: bool) -> N
     new_slide()
     first = state["slide"]
     top = state["y"]
+
+    halves = [b for b in blocks if b.kind == "table" and b.data.get("half")]
+    if len(halves) == 2 and detail == old.FULL:
+        _halves(m, first, halves, top, start_pt)
+        return
 
     if not blocks:
         _bullet_list(m, first, [("Nothing to show for this section", "")], LEFT, top, width, 1.0)
@@ -920,6 +960,29 @@ def _first_sentence(text: str, most: int = 170) -> str:
     return t if len(t) <= most else t[:most - 1].rstrip() + "…"
 
 
+def _all_segments(rev) -> list:
+    """The whole-company revenue slide: each segment's share and where it goes, and what the mix means for us."""
+    out = []
+    first, last = rev.actual[-1], ([y for y in rev.projected if y <= 2030] or rev.projected or rev.actual)[-1]
+    tot0, tot1 = rev.total.get(first), rev.total.get(last)
+    for s in rev.segments[:4]:
+        a, b = s.revenue.get(first), s.revenue.get(last)
+        if not a or b is None or not tot0:
+            out.append(f"{s.name}: {_first_sentence(s.how, 140)}")
+            continue
+        cagr = (b / a) ** (1 / max(1, last - first)) - 1
+        out.append(f"{s.name}: {a / tot0:.0%} of revenue in {first}; we expect it to "
+                   f"{'grow' if cagr > 0.005 else 'shrink' if cagr < -0.005 else 'hold'} about {cagr:+.1%} a year "
+                   f"to {last}. {_first_sentence(s.how, 110)}")
+    if tot0 and tot1:
+        g = (tot1 / tot0) ** (1 / max(1, last - first)) - 1
+        out.append(f"For the credit: total revenue {'grows' if g > 0 else 'falls'} {g:+.1%} a year to {last}, "
+                   + ("so earnings rise to carry the debt." if g > 0 else "so the same debt weighs more each year.")
+                   + (" One segment is most of revenue, so its cycle is the credit's cycle." if
+                      max((s.revenue.get(first) or 0) / tot0 for s in rev.segments) > 0.6 else ""))
+    return out[:5]
+
+
 def _reasons(seg, edits: dict) -> list:
     """One line per input of a segment: its first projected years and why (the "Why these numbers" reasons)."""
     from . import segment_build as sb
@@ -930,8 +993,26 @@ def _reasons(seg, edits: dict) -> list:
             continue
         ys, v, why = groups[0]
         more = f"; then {groups[1][1]} from {groups[1][0]}" if len(groups) > 1 else ""
-        out.append(f"{i.name}: {v} in {ys}{more}. {_first_sentence(why)}")
+        line = f"{i.name}: {v} in {ys}{more}. {_first_sentence(why)}"
+        verb = _direction(i, 2030)
+        if verb:
+            line += f" {_credit_meaning(i.name, verb)}"
+        out.append(line)
     return out
+
+
+COST_WORDS = re.compile(r"cost|expense|salar|wage|fuel|rent|purchased|transport|maint|depreciation|insurance|"
+                        r"operating ratio|capex", re.I)
+
+
+def _credit_meaning(name: str, verb: str) -> str:
+    """What a driver's direction means for bondholders: rising revenue drivers and falling costs help."""
+    if verb == "hold steady":
+        return "Steady: little change to the cash that covers our interest."
+    cost = bool(COST_WORDS.search(name))
+    good = (verb in ("grow", "rise")) != cost
+    return ("Good for the credit: more cash to cover interest and pay down debt." if good else
+            "A drag on the credit: less cash to cover interest, so leverage falls more slowly.")
 
 
 def segment_sections(rev, cost=None, rev_edits: Optional[dict] = None, cost_edits: Optional[dict] = None,
@@ -952,7 +1033,7 @@ def segment_sections(rev, cost=None, rev_edits: Optional[dict] = None, cost_edit
     title = "Revenue Build: All Segments"
     out.append(old.Section(f"{sheet} | all", title + tag, title + tag, "",
                            [_build_table(rev, tot, title, sheet)], default=not tag,
-                           commentary=[f"{s.name}: {s.how}" for s in rev.segments][:5]))
+                           commentary=_all_segments(rev)))
     for s in rev.segments:
         title = f"Revenue Build: {s.name}"
         out.append(old.Section(f"{sheet} | {s.name}", title + tag, title + tag, "",
@@ -969,10 +1050,23 @@ def segment_sections(rev, cost=None, rev_edits: Optional[dict] = None, cost_edit
     rows.append(sb.Row("Adjusted EBITDA margin", "%", {y: ebitda[y] / rev.total[y] for y in ebitda
                                                        if rev.total.get(y)}, "calc"))
     title = "Cost Build: All Segments"
-    notes = [f"{s.name}: {_first_sentence(s.how)}" for s in cost.segments][:4]
+    notes = []
+    for s in cost.segments[:4]:
+        ys = sorted(y for y in s.margin if y <= 2030)
+        a, b = (s.margin.get(cost.actual[-1]), s.margin.get(ys[-1])) if ys else (None, None)
+        if a is None or b is None:
+            notes.append(f"{s.name}: {_first_sentence(s.how)}")
+            continue
+        verb = "widens" if b > a + 0.005 else "narrows" if b < a - 0.005 else "holds"
+        notes.append(f"{s.name}: adjusted EBITDA margin {verb}, {a:.1%} to {b:.1%} by {ys[-1]}: "
+                     + ("more of each dollar of revenue is left to cover interest, good for us." if verb == "widens"
+                        else "less is left to cover interest, a drag on the credit." if verb == "narrows" else
+                        "earnings move with revenue."))
     for what, v, unit, met, src in (cost.checks or [])[:2]:
         notes.append(f"Guidance, {what}: the build gives {v:,.1f}{unit}, which "
-                     f"{'meets' if met else 'misses'} it.")
+                     f"{'meets' if met else 'misses'} it: "
+                     + ("our projection is no more hopeful than management's." if met else
+                        "we are off management's own number, so check that line before relying on it."))
     out.append(old.Section(f"{sheet} | all", title + tag, title + tag, "",
                            [_build_table(cost, rows, title, sheet)], default=not tag, commentary=notes))
     for s in cost.segments:
@@ -981,3 +1075,98 @@ def segment_sections(rev, cost=None, rev_edits: Optional[dict] = None, cost_edit
                                [_build_table(cost, s.rows, title, sheet)], default=False,
                                commentary=_reasons(s, cost_edits)))
     return out
+
+
+# ------------------------------------------------------------------------------------------------ segment analysis
+
+SEGMENT_ANALYSIS = "Segment Analysis"
+
+
+def _direction(i, upto: int) -> str:
+    """'grow' / 'fall' / 'hold steady' / 'rise' for an input over its projected years up to upto."""
+    from . import segment_build as sb
+    ys = sorted(y for y in i.values if y <= upto)
+    if not ys:
+        return ""
+    if i.mode == sb.GROWTH:
+        avg = sum(i.values[y] for y in ys) / len(ys)
+        return "grow" if avg > 0.005 else "fall" if avg < -0.005 else "hold steady"
+    last_h = i.history.get(max(i.history)) if i.history else None
+    end = i.values[ys[-1]]
+    if last_h in (None, 0):
+        return ""
+    ch = end / last_h - 1
+    return "rise" if ch > 0.01 else "fall" if ch < -0.01 else "hold steady"
+
+
+def _expect(i, upto: int, edits: dict) -> str:
+    verb = _direction(i, upto)
+    if not verb:
+        return ""
+    from . import segment_build as sb
+    groups = [(ys, why) for ys, _, why in sb.explain(i, edits) if int(str(ys)[:4]) <= upto]
+    bits = []
+    for ys, why in groups[:2]:
+        w = _first_sentence(str(why or "").strip(), 110).rstrip(".")
+        if w and not any(w == b[1] for b in bits):
+            bits.append((ys, w))
+    if len(bits) == 1:
+        why = bits[0][1]
+        why = ": " + why[0].lower() + why[1:]
+    elif bits:
+        why = ". " + "; ".join(f"{ys}: {w[0].lower() + w[1:]}" for ys, w in bits)
+    else:
+        why = ""
+    return f"**{i.name}:** we expect it to {verb} through {upto}{why}."
+
+
+def segment_analysis(rev, cost=None, rev_edits: Optional[dict] = None, upto: int = 2030,
+                     case: str = "base") -> Optional[old.Section]:
+    """The Segment Analysis slide: one segment on the left, the other on the right. Each side has its main lines
+    (the revenue build's drivers, revenue, and adjusted EBITDA and margin from the cost build) from the last actual
+    year to upto, how the build works, and what we expect each driver to do through upto and why."""
+    from . import segment_build as sb
+    if rev is None or not rev.segments:
+        return None
+    segs = sorted(rev.segments, key=lambda s: -(s.revenue.get(rev.actual[-1]) or 0))[:2]
+    years = rev.actual[-1:] + [y for y in rev.projected if y <= upto]
+    cols = [str(y) for y in rev.actual[-1:]] + [f"{y}E" for y in years[1:]]
+    by_cost = {c.name: c for c in (cost.segments if cost else [])}
+    tables = []
+    for side, s in zip(("left", "right"), segs):
+        rows = list(s.rows)
+        c = by_cost.get(s.name)
+        if c and c.ebitda:
+            rows.append(sb.Row("Adjusted EBITDA", rev.units, c.ebitda, "total"))
+            if c.margin:
+                rows.append(sb.Row("Adjusted EBITDA margin", "%", c.margin, "calc"))
+        out = []
+        for r in rows:
+            if r.kind == "growth" and r.name != "Growth":
+                continue
+            cells = [{"text": sb.cell_text(r.values.get(y), r.unit, r.kind, rev.units), "color": "", "under": ""}
+                     for y in years]
+            out.append({"label": r.name + sb.unit_label(r, rev.units), "formula": "",
+                        "cls": "total" if r.kind == "total" else "", "cells": cells})
+        notes = [f"**How it is built:** {_first_sentence(s.how, 200)}"]
+        notes += [e for e in (_expect(i, upto, (rev_edits or {})) for i in s.inputs[:5]) if e]
+        if c and c.margin:
+            m0 = c.margin.get(rev.actual[-1])
+            m1 = c.margin.get(max(y for y in c.margin if y <= upto))
+            if m0 is not None and m1 is not None:
+                verb = "widen" if m1 > m0 + 0.005 else "narrow" if m1 < m0 - 0.005 else "hold"
+                notes.append(f"**Adjusted EBITDA margin:** we expect it to {verb} through {upto}, "
+                             f"{m0:.1%} to {m1:.1%}: {_first_sentence(c.how, 140).rstrip('.')}.")
+        tables.append({"sheet": "Revenue build", "title": SEGMENT_ANALYSIS, "first": s.name, "columns": cols,
+                       "rows": out, "half": side, "notes": notes})
+    others = [s.name for s in rev.segments if s not in segs]
+    comm = []
+    if others:
+        tables[-1]["notes"].append(f"Other segments ({', '.join(others)}) are in the Revenue build appendix.")
+    if len(tables) == 1:                       # one segment: the whole slide, its notes beside the table
+        t = tables[0]
+        comm = t.pop("notes")
+        t.pop("half")
+    tag = "" if case == "base" else " (downside)"
+    return old.Section(f"Revenue build{tag} | analysis", SEGMENT_ANALYSIS + tag, SEGMENT_ANALYSIS + tag, "",
+                       tables, default=False, commentary=comm)

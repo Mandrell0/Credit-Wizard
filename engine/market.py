@@ -205,6 +205,11 @@ def load_estimates(cik: Optional[str], fetch: bool = False, cache: Optional[Path
                 raise RuntimeError("no estimates for this ticker")
             _count_use(usage)
             hit = {"ticker": ticker, "fetched": _today_utc(), "raw": got}
+            try:                                     # for the net income the EPS implies (SEC, no Alpha Vantage use)
+                shares, sdate, form = _shares(cik, timeout)
+                hit.update(shares=shares, shares_date=sdate, shares_form=form)
+            except Exception:
+                pass
             saved[str(int(cik))] = hit
             try:
                 cache.parent.mkdir(parents=True, exist_ok=True)
@@ -219,3 +224,24 @@ def load_estimates(cik: Optional[str], fetch: bool = False, cache: Optional[Path
                             "forecasts." if not key else "No forecasts saved yet for this company: press the button "
                                                         "to get them.")
     return parse_estimates(hit["raw"]), hit["ticker"], hit["fetched"], ""
+
+
+def saved_estimates(cik: Optional[str], cache: Optional[Path] = None, market_cache: Optional[Path] = None) -> dict:
+    """The saved analysts' reply for a company ({"raw", "ticker", "fetched", "shares", "shares_date", ...}), or
+    {}. The shares come from the market value's saved copy when the estimates were saved without them."""
+    if not cik:
+        return {}
+    cache, market_cache = cache or ESTIMATES_CACHE, market_cache or CACHE
+    try:
+        hit = dict(json.loads(cache.read_text(encoding="utf-8")).get(str(int(cik))) or {})
+    except (OSError, ValueError):
+        return {}
+    if hit and not hit.get("shares"):
+        try:
+            mv = json.loads(market_cache.read_text(encoding="utf-8")).get(str(int(cik))) or {}
+            if mv.get("shares"):
+                hit.update(shares=mv["shares"], shares_date=mv.get("shares_date", ""),
+                           shares_form=mv.get("shares_form", ""))
+        except (OSError, ValueError):
+            pass
+    return hit

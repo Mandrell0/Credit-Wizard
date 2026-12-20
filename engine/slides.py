@@ -625,7 +625,8 @@ def _slide_table(t: dict) -> dict:
             rr["label"] = f"{r['label']}\n{r['formula']}"
         rows.append(rr)
     return {"first": t.get("first", ""), "columns": [t["columns"][j] for j in keep], "rows": rows,
-            "per_slide": t.get("rows_per_slide"), "left": bool(t.get("slide_left"))}
+            "per_slide": t.get("rows_per_slide"), "left": bool(t.get("slide_left")),
+            "half": t.get("half", ""), "notes": list(t.get("notes") or [])}      # a two-half slide (segments)
 
 
 def blocks_for(sec: Section, detail: str) -> list:

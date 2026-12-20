@@ -184,8 +184,12 @@ def test_the_call_fills_the_cover_and_the_recommendation():
         words = _words(Presentation(io.BytesIO(b.data)))
         assert "Recommendation: Buy" in words or "BUY" in words
     assert deck_full.rec_text("BUY   Fair value 101.77 vs 101.10 today", "Hold") == \
-        "HOLD   Fair value: " + deck_full.PLACEHOLDER
-    assert deck_full.rec_text("Recommendation: Buy", "Sell") == "Recommendation: Sell"
+        "HOLD   Fair value: " + deck_full.PLACEHOLDER + "   YTW [fill in from Bloomberg]"
+    assert deck_full.rec_text("BUY   Fair value 101.77", "Buy", "101.34 vs 101.10 today", "6.850%") == \
+        "BUY   Fair value 101.34 vs 101.10 today   YTW 6.850%"
+    assert deck_full.rec_text("BUY   Fair value 101.77", "").startswith(deck_full.NO_CALL_YET)
+    assert deck_full.rec_text("Recommendation: Buy", "Sell") == "Recommendation: Sell   |   YTW [fill in from Bloomberg]"
+    assert deck_full.rec_text("Recommendation: Buy", "Buy", "101.3", "6.2%") == "Recommendation: Buy   |   Fair value 101.3   |   YTW 6.2%"
 
 
 def test_the_story_goes_in_the_notes():

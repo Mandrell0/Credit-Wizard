@@ -128,7 +128,7 @@ def test_only_checked_boxes_go_on_the_slides(built, docs, secs):
     assert runs[0].font.bold and not runs[-1].font.bold                  # the bold lead-in, then plain text
     checks = " ".join(what for _, what in b.verify)
     assert "The AI says: The documents give no peer spread." in checks
-    assert "Left empty (18 not in its quotes" in checks
+    assert "Left out (18 not in its quotes" in checks
     # every accepted fact keeps where it came from (the page its quote is really on: the AI said p.9, it is p.6):
     # a source line on the slide, the pages in its notes
     assert w.sources == {"thesis": [("Credit Wizard", None), (TENK, 6)], "risks": [(TENK, 8)]}

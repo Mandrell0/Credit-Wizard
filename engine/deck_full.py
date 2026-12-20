@@ -143,6 +143,7 @@ PLACE = [
     ("Debt maturities", {"1": "liquidity", "2": "liquidity"}, "replace"),
     ("Altman", {"1": "expected_loss", "2": "expected_loss"}, "after"),
     ("Recovery", {"1": "expected_loss", "2": "expected_loss"}, "after"),
+    ("Segment Analysis", {"1": "segments", "2": "segment_revenue"}, "replace"),
     ("Revenue Build: All Segments", {"1": "segments", "2": "segment_revenue"}, "replace"),
     ("Revenue Build", {"1": "appendix_segment_build", "2": "segment_revenue"}, "replace"),
     ("Cost Build", {"1": "appendix_segment_build", "2": "segment_revenue"}, "replace"),
@@ -152,6 +153,25 @@ PLACE = [
     ("Financial Snapshot", {"1": "appendix_snapshot", "2": "ratios"}, "replace"),
     ("Peer Comparison", {"1": "peers", "2": "peers"}, "replace"),
 ]
+# the standard credit approach's order (the team's feedback on the XPO deck), checked before PLACE: capital
+# structure, then maturities and liquidity, then debt capacity and recovery; output downside, then free cash flow,
+# then the covenant slides; Expected Loss + Altman Z stays the format's own (no separate Altman slide)
+STANDARD_PLACE = [
+    ("Debt Maturities and Liquidity", {"1": "capital_structure", "2": "capital_structure"}, "after"),
+    ("Debt Capacity and Recovery", {"1": "capital_structure", "2": "capital_structure"}, "after"),
+    ("Free Cash Flow: Base and Downside", {"1": "output_downside", "2": "output_downside"}, "after"),
+    ("Covenants: key findings", {"1": "output_downside", "2": "output_downside"}, "after"),
+    ("Covenant", {"1": "output_downside", "2": "output_downside"}, "after"),
+    ("What the bond lets", {"1": "output_downside", "2": "output_downside"}, "after"),
+    ("Altman Z-Score and Loan to Value", {"1": "expected_loss", "2": "expected_loss"}, "fold"),
+    ("Segment Analysis", {"1": "segments", "2": "segment_revenue"}, "replace"),
+    ("Revenue Build: All Segments", {"1": "appendix_segment_build", "2": "appendix"}, {"1": "replace", "2": "after"}),
+    ("Cost Build: All Segments", {"1": "appendix_segment_build", "2": "appendix"}, {"1": "replace", "2": "after"}),
+]
+# the format's slides the standard deck leaves out when their Credit Wizard slides moved elsewhere ({slide: the
+# titles that stand in for it}); "mispricing" goes when there is no fair value to show
+STANDARD_DROP = {"liquidity": ("Debt Maturities and Liquidity",), "covenants": ("Covenant",)}
+
 # slides covered by another one's Credit Wizard slides (dropped when that one has any)
 COVERED = {"1": {"appendix_segment_build_2": "appendix_segment_build",
                  "appendix_cost_build": "appendix_segment_build"},
@@ -193,20 +213,29 @@ class Built:
 
 # ------------------------------------------------------------------------------------------------ placing
 
-def place(fmt: str, requests: list) -> tuple:
-    """({slide key: {"replace": [requests], "after": [requests]}}, [requests with no place])."""
+def place(fmt: str, requests: list, standard: bool = False) -> tuple:
+    """({slide key: {"replace": [requests], "after": [requests]}}, [requests with no place]). standard: the
+    standard credit approach's order first (STANDARD_PLACE), its slides in that list's order."""
     out, rest = {}, []
+    rules = (STANDARD_PLACE if standard else []) + PLACE
     for r in requests:
         if r.section is None:
             continue
         t = r.section.title
-        hit = next(((k[fmt], how) for start, k, how in PLACE if t.startswith(start)), None)
+        hit = next(((k[fmt], how.get(fmt) if isinstance(how, dict) else how) for start, k, how in rules
+                    if t.startswith(start) and fmt in k), None)
         if hit is None:
             rest.append(r)
             continue
         if hit[1] == "fold":                 # its content goes into the slide's own boxes (key terms, fair value)
             continue
         out.setdefault(hit[0], {"replace": [], "after": []})[hit[1]].append(r)
+    if standard:
+        def rank(r):
+            return next((i for i, (start, _, _) in enumerate(STANDARD_PLACE) if r.section.title.startswith(start)),
+                        len(STANDARD_PLACE))
+        for v in out.values():
+            v["after"].sort(key=rank)                    # stable: slides of one kind keep their order
     return out, rest
 
 
@@ -300,6 +329,23 @@ def _placeholder(example: str) -> str:
     return PLACEHOLDER if len(example.strip()) > 8 else SHORT
 
 
+def _what_to_write(example: str, fmt: str = "1") -> str:
+    """A box nobody wrote: what goes in it, from the format's own example: its lead-in ("Ownership: ...") when that
+    names no company and holds no figure, so no old company's words stay on the slide; never a bare
+    '[to write]'."""
+    ph = _placeholder(example)
+    if ph != PLACEHOLDER:
+        return ph
+    first = " ".join(example.strip().split("\n")[0].split())
+    m = re.match(r"^([^:]{3,40}):", first)
+    lead = m.group(1).strip() if m else ""
+    if lead and not (re.search(OLD_NAMES[fmt], lead) or re.search(OWN_NAME[fmt], lead) or re.search(r"\d", lead)
+                     or re.search(r"\b[A-Z]{2,5}\b", lead)):
+        return f"[to write: {lead}: ... (the format's box here; no source found)]"
+    words = len(example.split())
+    return f"[to write: about {max(5, round(words, -1) or words)} words, as the format has here (no source found)]"
+
+
 def _set_cell(cell, text: str) -> None:
     F._cell_set(cell, _paras_like(text, cell._tc.txBody))
 
@@ -374,15 +420,22 @@ def _drop_chart_notes(s, boxes: list) -> None:
 REC_BOX = re.compile(r"\s*(?:Recommendation:\s*)?(BUY|HOLD|SELL)\b", re.I)
 
 
-def rec_text(example: str, call: str, fair: str = "") -> str:
-    """The recommendation box with the team's call: Format 1's "BUY   Fair value ..." keeps its layout, with the fair
-    value left for the team; Format 2's "Recommendation: Buy" takes the call."""
+NO_CALL_YET = "[BUY / HOLD / SELL: pick it on the Slides tab]"
+
+
+def rec_text(example: str, call: str, fair: str = "", ytw: str = "") -> str:
+    """The recommendation box with the team's call and the bond's yield: Format 1's "BUY   Fair value ..." keeps its
+    layout; Format 2's "Recommendation: Buy" takes the call. No call yet: it says where to pick it."""
     m = REC_BOX.match(example)
     word = m.group(1)
-    said = call.upper() if word.isupper() else call.capitalize()
+    said = (call.upper() if word.isupper() else call.capitalize()) if call else NO_CALL_YET
     rest = example[m.end(1):]
     if re.search(r"fair value", rest, re.I):
         rest = "   Fair value" + (" " + fair if fair else ": " + PLACEHOLDER)
+        rest += "   YTW " + (ytw or "[fill in from Bloomberg]")
+    elif not rest.strip():                          # Format 2's "Recommendation: Buy": the yield joins it
+        rest = ("   |   Fair value " + (fair or "[fill in]") if fair else "") \
+            + "   |   YTW " + (ytw or "[fill in from Bloomberg]")
     return example[:m.start(1)] + said + rest
 
 
@@ -405,6 +458,7 @@ def _cover_call(slide, call: str) -> None:
 CHART_COLOURS = {"1": ("861F41", "E5751F", "7F7F7F", "F4B183"), "2": ("7B2841", "D97D3A", "7F7F7F", "C9A3AE")}
 SHADE = {"1": "E3B8C5", "2": "DDBFC7"}             # a projection's bar
 GREY, INK, AXIS = "C8C8C8", "404040", "BFBFBF"
+LINE_ON_BARS, AXIS_TEXT = "EFEAE4", "7F7F7F"         # an off-white line: seen on maroon bars and (dark-rimmed) on white
 CHART_FONT = "Georgia"
 RATE = re.compile(r"%|margin|growth|yoy|\bOR\b|operating ratio|yield", re.I)
 TIMES = re.compile(r"\(x\)|/\s*(adj\.?\s*)?ebitda|/\s*interest|leverage|coverage|multiple", re.I)
@@ -484,6 +538,13 @@ def _axes_look(chart, show_values: bool = False) -> None:
     va.has_minor_gridlines = False
     va.visible = show_values
     va.major_tick_mark = XL_TICK_MARK.NONE
+    if show_values:
+        va.tick_labels.number_format = "#,##0"
+        va.tick_labels.number_format_is_linked = False
+        va.tick_labels.font.size = Pt(9)
+        va.tick_labels.font.name = CHART_FONT
+        va.tick_labels.font.color.rgb = W.RGBColor.from_string(AXIS_TEXT)
+        va.format.line.color.rgb = W.RGBColor.from_string(AXIS)
 
 
 def _legend(chart, n: int, height: float = 3.0) -> None:
@@ -491,15 +552,15 @@ def _legend(chart, n: int, height: float = 3.0) -> None:
     from pptx.enum.chart import XL_LEGEND_POSITION
     chart.has_legend = n > 1
     if n > 1:
-        chart.legend.position = XL_LEGEND_POSITION.TOP
+        chart.legend.position = XL_LEGEND_POSITION.BOTTOM      # below the chart, never on the bars
         chart.legend.include_in_layout = False
-        _plot_room(chart, min(0.3, max(0.12, 0.32 / height)))   # the plot starts under the legend
+        _plot_room(chart, 0.06, bottom=min(0.34, max(0.22, 0.75 / height)))   # the year labels, then the legend
         chart.legend.font.size = Pt(10)
         chart.legend.font.name = CHART_FONT
         chart.legend.font.color.rgb = W.RGBColor.from_string(INK)
 
 
-def _plot_room(chart, top: float) -> None:
+def _plot_room(chart, top: float, bottom: float = 0.14) -> None:
     """Fix the plot area's place (a share of the chart from the top), so the legend never sits on the plot."""
     from lxml import etree
     ns = W.C_NS
@@ -509,7 +570,7 @@ def _plot_room(chart, top: float) -> None:
         plot.remove(old)
     lay = etree.fromstring(
         f'<c:layout xmlns:c="{ns[1:-1]}"><c:manualLayout><c:layoutTarget val="inner"/><c:xMode val="edge"/>'
-        f'<c:yMode val="edge"/><c:x val="0.03"/><c:y val="{top:g}"/><c:w val="0.94"/><c:h val="{0.86 - top:g}"/>'
+        f'<c:yMode val="edge"/><c:x val="0.03"/><c:y val="{top:g}"/><c:w val="0.94"/><c:h val="{1 - bottom - top:g}"/>'
         f'</c:manualLayout></c:layout>')
     plot.insert(0, lay)
 
@@ -599,19 +660,27 @@ def new_chart(fmt: str, slide, box: tuple, data: dict, what: str = ""):
                 if PROJECTED.search(c):
                     _fill(sr.points[i].format, SHADE.get(fmt, SHADE["1"]) if k == 0 else GREY)
         inside = yearly and len(bars.series) == 1
-        _labels(sr, _number_format(name, vals), "FFFFFF" if inside else INK,
-                XL_LABEL_POSITION.INSIDE_END if inside else XL_LABEL_POSITION.OUTSIDE_END, size=10 if inside else 9)
+        crowded = len(cats) > 7 or len(bars.series) > 1          # narrow bars: smaller labels, no "$", so they fit
+        code = _number_format(name, vals)
+        if crowded:
+            code = code.replace('"$"', "").replace("$", "")
+        _labels(sr, code, "FFFFFF" if inside else INK,
+                XL_LABEL_POSITION.INSIDE_END if inside else XL_LABEL_POSITION.OUTSIDE_END,
+                size=(8 if crowded else 10) if inside else (8 if crowded else 9))
     if not yearly:
         ch.category_axis.reverse_order = True               # the first category on top
     if combo:
         line = ch.plots[1]
         sr = line.series[0]
         sr.smooth = False
-        sr.format.line.color.rgb = W.RGBColor.from_string(INK)
-        sr.format.line.width = Pt(2.25)
+        sr.format.line.color.rgb = W.RGBColor.from_string(LINE_ON_BARS)   # shows on maroon bars and on white
+        sr.format.line.width = Pt(2.5)
         sr.marker.style = 8                                  # circle
-        sr.marker.size = 7
-        _fill(sr.marker.format, INK)
+        sr.marker.size = 8
+        sr.marker.format.fill.solid()
+        sr.marker.format.fill.fore_color.rgb = W.RGBColor.from_string(LINE_ON_BARS)
+        sr.marker.format.line.color.rgb = W.RGBColor.from_string(INK)    # a dark rim: the points read on white
+        sr.marker.format.line.width = Pt(1.25)
         _labels(sr, _number_format(sr.name, dict(series)[sr.name]), INK, XL_LABEL_POSITION.ABOVE, size=10)
         _stack_line_above(ch, [v for v in dict(series)[bars.series[0].name] if v is not None],
                           [v for v in dict(series)[sr.name] if v is not None])
@@ -620,7 +689,7 @@ def new_chart(fmt: str, slide, box: tuple, data: dict, what: str = ""):
         if tops and max(tops) > 0:
             ax = ch._chartSpace.findall(f".//{W.C_NS}valAx")[0]
             _scale(ax, min(0.0, min(tops)), max(tops) * (1.12 if len(series) == 1 else 1.3))
-    _axes_look(ch)
+    _axes_look(ch, show_values=yearly)                   # a y-axis on charts by year
     _legend(ch, len(series), h)
     return gf
 
@@ -689,7 +758,8 @@ def _stack_line_above(chart, bars: list, line: list) -> None:
 
 
 def _blank_slide(fmt: str, spec: C.SlideSpec, s, texts: dict, slots: list, verify: list, title: str,
-                 company: str, call: str = "", charts: Optional[dict] = None, fair: str = "") -> None:
+                 company: str, call: str = "", charts: Optional[dict] = None, fair: str = "",
+                 ytw: str = "") -> None:
     """Turn a copy of the format's slide into its slots, paste boxes and emptied tables."""
     owner = "user" if spec.fill in (C.USER,) else "ai"
     roles = F.slide_roles(s, fixes={k[2]: v for k, v in F.ROLE_FIXES.items() if k[:2] == (fmt, spec.no)})
@@ -736,8 +806,8 @@ def _blank_slide(fmt: str, spec: C.SlideSpec, s, texts: dict, slots: list, verif
             sid_ = f"{spec.key}.{sid}"
             slots.append(Slot(sid_, spec.key, "text", example, owner, look=_marked(sh)))
             given = texts.get(sid_)
-            if given is None and call and spec.key == "exec_summary" and REC_BOX.match(example):
-                given = rec_text(example, call, fair)
+            if given is None and spec.key == "exec_summary" and REC_BOX.match(example):
+                given = rec_text(example, call, fair, ytw)
             if given is not None:
                 _write(sh, given, False)
             elif owner == "user":
@@ -751,7 +821,7 @@ def _blank_slide(fmt: str, spec: C.SlideSpec, s, texts: dict, slots: list, verif
                                 other.fill.solid()
                                 other.fill.fore_color.rgb = W.RGBColor.from_string("D9D9D9")
             else:
-                _write(sh, _placeholder(example), True)
+                _write(sh, _what_to_write(example, fmt), True)
         elif role == F.TABLE:
             _blank_table(fmt, spec, sh, texts, slots, owner, company)
         elif role == F.CHART:
@@ -936,7 +1006,7 @@ def _source_line(fmt: str, slide, items: list) -> None:
 def build(fmt: str, requests: list, palette: dict, company: str, bond: str, when: str, facts: dict,
           texts: Optional[dict] = None, progress: Optional[Callable[[int, int], None]] = None,
           extra: Optional[dict] = None, story: str = "", call: str = "",
-          sources: Optional[dict] = None, charts: Optional[dict] = None) -> Built:
+          sources: Optional[dict] = None, charts: Optional[dict] = None, standard: bool = False) -> Built:
     """The full deck in Format 1 or 2. requests: the Credit Wizard slides ticked (slides.SlideRequest; the title
     slide is always made). facts: the bond's terms for the key terms table. texts: {slot id: text, or for a chart
     {"categories": [...], "series": {name: [values]}}}, and "cw:" + a Credit Wizard slide's title: its headline
@@ -952,7 +1022,12 @@ def build(fmt: str, requests: list, palette: dict, company: str, bond: str, when
         F.widen(prs)
     kit = W.KITS[fmt]
     m = W.Made(prs, kit, list(prs.slides), W._row_kit(prs, kit), palette)
-    placed, rest = place(fmt, requests)
+    placed, rest = place(fmt, requests, standard)
+    moved = {r.section.title for v in placed.values() for r in v["after"]}
+    drop = {k for k, titles in STANDARD_DROP.items()
+            if standard and any(t.startswith(titles) for t in moved)}
+    if standard and not facts.get("fair_value"):
+        drop.add("mispricing")                                   # only when there is a fair value to show
     slots, verify = [], []
     copies = set()                                               # the format's own slides, as copied
     specs = C.CATALOG[fmt]
@@ -975,6 +1050,8 @@ def build(fmt: str, requests: list, palette: dict, company: str, bond: str, when
         covered_by = COVERED[fmt].get(spec.key)
         if covered_by and placed.get(covered_by, {}).get("replace"):
             pass                                                 # its slides came with the slide it belongs to
+        elif spec.key in drop and not here["replace"]:
+            pass                                                 # the standard deck shows it elsewhere, or not
         elif spec.fill == C.TITLE:
             W._title_slide(m, company, bond, when)
             if call:
@@ -995,7 +1072,7 @@ def build(fmt: str, requests: list, palette: dict, company: str, bond: str, when
             origins.append((spec.no, "copy"))
             title = texts.get(f"{spec.key}.title") or topics.get(spec.key, spec.title)
             _blank_slide(fmt, spec, s, texts, slots, verify, title, short_name(company), call, charts,
-                         facts.get("fair_value", ""))
+                         facts.get("fair_value", ""), facts.get("ytw", ""))
             verify.extend((title, what) for what in extra.get(spec.key, []))
             if spec.key == "exec_summary":
                 _fill_terms(s, facts, verify, title)

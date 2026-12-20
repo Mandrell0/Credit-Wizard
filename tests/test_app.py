@@ -727,7 +727,7 @@ def test_full_presentation_takes_the_ais_writing():
     assert "Why the 2031 Notes Work" in words and "Room to grow:" in words and "18 billion" not in words
     assert "Sources: XPO 2025 10-K, p. 7." in words                     # where the fact came from, on the slide
     assert "What the documents cover" in " ".join(str(m.value) for m in at.markdown)
-    assert any("Left empty (18 not in its quotes" in what for _, what in at.session_state["slides_verify"])
+    assert any("Left out (18 not in its quotes" in what for _, what in at.session_state["slides_verify"])
 
 
 def test_slides_tab_pulls_the_filings_from_sec_edgar(monkeypatch, tmp_path):
@@ -1247,10 +1247,19 @@ def test_wrds_sections_hidden_and_free_forecasts_shown(tmp_path, monkeypatch):
     at = run_app()
     assert not at.exception, at.exception
     text = " ".join(str(m.value) for m in at.markdown)
-    assert "Revenue: consensus (average)" in text and "9,000mm" in text and "9,500mm" in text
-    assert "Revenue: your base case" in text and "+1.7%" in text and "earnings-per-share forecasts, not" in text
+    assert "Revenue: consensus (average)" not in text                 # moved to the model's Projections tab
+    assert "see the Projections tab of *Analyze and improve the model*" in text
     assert "IBES consensus" not in text and "Credit default swap spread" not in text
     assert "Upload the IBES consensus file" not in [u.label for u in at.get("file_uploader")]
+    at.radio(key="function").set_value("Analyze and improve the model").run()
+    at.checkbox(key="review_sample").check().run()
+    assert not at.exception, at.exception
+    proj = " ".join(str(m.value) for m in at.tabs[1].markdown)
+    assert "Revenue: consensus (average)" in proj and "9,000mm" in proj and "9,500mm" in proj
+    assert "Revenue: your model" in proj, proj[:3000]
+    assert "EPS: consensus (average)" in proj and "&#36;5.00" in proj
+    assert "Revenue growth: consensus" in proj and "+5.6%" in proj              # 9,500 / 9,000
+    assert "earnings-per-share forecasts, not" in proj and "capex or cash flow" in proj
 
 
 def test_ibes_and_markit_files_add_their_sections(monkeypatch):
@@ -1264,8 +1273,12 @@ def test_ibes_and_markit_files_add_their_sections(monkeypatch):
     at.run()
     assert not at.exception, at.exception
     text = " ".join(str(m.value) for m in at.markdown)
-    assert "Revenue: consensus (median)" in text and "8,900mm" in text and "Revenue: your base case" in text
     assert "5-year CDS spread" in text and "185bp" in text and "3.08% a year" in text
+    at.radio(key="function").set_value("Analyze and improve the model").run()        # IBES sits with the analysts
+    at.checkbox(key="review_sample").check().run()
+    assert not at.exception, at.exception
+    proj = " ".join(str(m.value) for m in at.tabs[1].markdown)
+    assert "Revenue: consensus (median)" in proj and "8,900mm" in proj and "Revenue: your base case" in proj
 
 
 def test_without_an_sp_report_the_app_estimates_the_recovery_assumptions():
