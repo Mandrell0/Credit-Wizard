@@ -279,3 +279,50 @@ def test_the_check_button_shows_its_lines_under_saved_companies(monkeypatch):
     assert not at.exception, at.exception
     text = "\n".join(str(m.value) for m in at.sidebar.markdown)
     assert "SAVED_DOCS_REPO" in text and "SAVED_DOCS_TOKEN" in text and "CREDIT_SAVED_DIR is set" in text
+
+
+def test_the_repository_address_has_no_trailing_slash_and_a_good_token_lists(monkeypatch):
+    """The live bug (Dec 2026): GET .../repos/owner/name/ (slash at the end) is 'not found' on GitHub, so a good
+    token showed 'could not open the repository'. A fake GitHub that, like the real one, refuses the slash."""
+    import io
+    import json as js
+    import urllib.error
+    import urllib.request
+    from engine import saved_docs as S
+    seen = []
+
+    class R(io.BytesIO):
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def github(req, *a, **k):
+        url = req.full_url.split("?")[0]
+        seen.append((req.get_method(), url))
+        base = "https://api.github.com/repos/Owner/saved"
+        if url.endswith("/"):
+            raise urllib.error.HTTPError(req.full_url, 404, "x", {}, io.BytesIO(b""))
+        if url == base:
+            return R(js.dumps({"default_branch": "main", "private": True}).encode())
+        if url == base + "/git/trees/main":
+            return R(js.dumps({"tree": []}).encode())
+        if url == base + "/git/blobs":
+            return R(js.dumps({"sha": "abc"}).encode())
+        if url == "https://api.github.com/user":
+            return R(js.dumps({"login": "Owner"}).encode())
+        raise urllib.error.HTTPError(req.full_url, 404, "x", {}, io.BytesIO(b""))
+    monkeypatch.setattr(urllib.request, "urlopen", github)
+    g = S.GitHubStore("Owner/saved", "github_pat_x")
+    assert g.check() == "" and g.listing() == {}
+    assert ("GET", "https://api.github.com/repos/Owner/saved") in seen
+    monkeypatch.delenv("CREDIT_SAVED_DIR", raising=False)
+    monkeypatch.setattr(S, "_streamlit_secret", lambda name: ("", ""))
+    monkeypatch.setenv("SAVED_DOCS_TOKEN", "github_pat_x")
+    monkeypatch.setenv("SAVED_DOCS_REPO", "Owner/saved")
+    text = "\n".join(S.diagnose())
+    assert "Reading and a test write (nothing is committed): works." in text
+    assert "Listing the saved companies: works (0 saved so far)." in text

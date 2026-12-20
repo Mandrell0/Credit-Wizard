@@ -59,6 +59,13 @@ def folder_name(company: str) -> str:
     return name[:80]
 
 
+def file_name(name: str) -> str:
+    """An uploaded file's name as a single path part: no folders hidden in it (a slash would bury the file where the
+    list can't see it), and never "." or ".."."""
+    n = re.sub(r"[/\\]+", "_", str(name or "")).strip()
+    return n if n.strip(".") else "file"
+
+
 def _streamlit_secret(name: str) -> tuple:
     """(value, where) from the Streamlit secrets: a top-level line, else inside any [section] (e.g. [github])."""
     try:
@@ -153,6 +160,16 @@ def diagnose(timeout: int = 20) -> list:
         if code == 200 else
         "not found for this token (404): the name is wrong, or the token was not given this repository." if code == 404
         else f"GitHub answered {code}."))
+    if code != 200:
+        return lines
+    g = GitHubStore(repo, token)                         # the same calls the app makes, step by step
+    for label, step in (("Reading and a test write (nothing is committed)", g.check),
+                        ("Listing the saved companies", lambda: f"{len(g.listing())} saved so far")):
+        try:
+            out = step()
+            lines.append(f"{label}: works" + (f" ({out})." if out else "."))
+        except Exception as e:                            # noqa: BLE001
+            lines.append(f"{label}: failed: {e}")
     return lines
 
 
@@ -181,7 +198,7 @@ class LocalStore:
     def save(self, company: str, items: list) -> None:
         """items: [(kind, file name, bytes)]."""
         for kind, name, data in items:
-            p = self.folder / company / kind / name
+            p = self.folder / company / kind / file_name(name)
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_bytes(data)
 
@@ -202,9 +219,15 @@ class GitHubStore:
         self.repo, self._token = _clean("SAVED_DOCS_REPO", repo), _clean("SAVED_DOCS_TOKEN", token)
         self.branch = branch
 
+    def url(self, path: str) -> str:
+        """The API address. The repository itself has no slash after its name: GitHub answers "not found" for
+        .../repos/owner/name/ (the bug behind "could not open the repository" with a good token, Dec 2026)."""
+        base = f"{self.API}/repos/{self.repo}"
+        return f"{base}/{path}" if path else base
+
     def _call(self, method: str, path: str, body: Optional[dict] = None, raw: bool = False):
         req = urllib.request.Request(
-            f"{self.API}/repos/{self.repo}/{path}", method=method,
+            self.url(path), method=method,
             data=json.dumps(body).encode("utf-8") if body is not None else None,
             headers={"Authorization": f"Bearer {self._token}", "User-Agent": "CreditWizard",
                      "Accept": "application/vnd.github.raw" if raw else "application/vnd.github+json",
@@ -223,7 +246,10 @@ class GitHubStore:
                 raise SaveError("GitHub accepts the token but won't let it do this: in the token's settings on "
                                 "GitHub, Contents must be 'Read and write' for this repository. " + FIX_TOKEN
                                 ) from None
-            if e.code == 404 and path not in ("", "git/blobs"):
+            if e.code == 404 and path == "git/blobs":
+                raise SaveError("The token can read the repository but not write to it: Contents must be 'Read and "
+                                "write'. " + FIX_TOKEN) from None
+            if e.code == 404 and path != "":
                 raise SaveError(f"GitHub answered 'not found' for {path.split('?')[0]} in {self.repo} (the "
                                 "repository itself opens).") from None
             if e.code == 404:
@@ -235,7 +261,13 @@ class GitHubStore:
             if e.code == 409:
                 raise SaveError(f"The repository {self.repo} is empty: add a README file to it on GitHub "
                                 "once, then try again.") from None
-            raise SaveError(f"GitHub answered {e.code}.") from None
+            try:
+                why = str(json.loads(e.read() or b"{}").get("message") or "")
+            except Exception:                            # noqa: BLE001
+                why = ""
+            err = SaveError(f"GitHub answered {e.code}" + (f": {why}" if why else "") + ".")
+            err.code = e.code
+            raise err from None
         except urllib.error.URLError:
             raise SaveError("Could not reach GitHub.") from None
         return data if raw else (json.loads(data) if data else {})
@@ -273,9 +305,18 @@ class GitHubStore:
         return self._call("GET", f"contents/{path}?ref={self._branch()}", raw=True)
 
     def save(self, company: str, items: list) -> None:
-        """Every file in one commit (git blobs and a tree: files up to 100MB)."""
+        """Every file in one commit (git blobs and a tree: files up to 100MB). If someone else saved in between
+        (GitHub refuses the update: 422), it is made again on top of theirs, once."""
         if not items:
             return
+        try:
+            self._save(company, items)
+        except SaveError as e:
+            if getattr(e, "code", None) != 422:
+                raise
+            self._save(company, items)
+
+    def _save(self, company: str, items: list) -> None:
         b = self._branch()
         head = self._call("GET", f"git/ref/heads/{b}")["object"]["sha"]
         base = self._call("GET", f"git/commits/{head}")["tree"]["sha"]
@@ -283,7 +324,8 @@ class GitHubStore:
         for kind, name, data in items:
             blob = self._call("POST", "git/blobs", {"content": base64.b64encode(data).decode("ascii"),
                                                     "encoding": "base64"})["sha"]
-            entries.append({"path": f"{company}/{kind}/{name}", "mode": "100644", "type": "blob", "sha": blob})
+            entries.append({"path": f"{company}/{kind}/{file_name(name)}", "mode": "100644", "type": "blob",
+                            "sha": blob})
         tree = self._call("POST", "git/trees", {"base_tree": base, "tree": entries})["sha"]
         commit = self._call("POST", "git/commits", {"message": f"Saved documents: {company}", "tree": tree,
                                                     "parents": [head]})["sha"]
