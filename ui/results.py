@@ -1680,6 +1680,9 @@ def show_pricing(terms) -> None:
          "This ignores convexity, so it is best for small spread moves.", small=True)
 
 
+SP_RECOVERY, HIST_RECOVERY, SP_PUBLISHED = "sp", "historical", "sp_published"
+
+
 def published_recovery(sp: dict) -> tuple | None:
     """(recovery %, where it comes from) for S&P's published recovery on our bond: the % typed in, else the middle
     of the grade's band; None when neither is entered."""

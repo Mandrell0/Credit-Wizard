@@ -27,6 +27,8 @@ def agent() -> dict:
     return keys.agent("https://www.sec.gov/")
 CACHE = Path(__file__).resolve().parent.parent / "data" / "sec_facts"
 FORMS = ("10-K", "10-K/A", "10-KT", "10-Q", "10-Q/A", "20-F", "40-F")
+STANDARD = ("us-gaap", "ifrs-full", "dei")
+OWN = "(company's own tags)"      # in keep: also save the tags of the company's own namespace (e.g. xpo:)
 
 
 @dataclass
@@ -54,11 +56,17 @@ class Facts:
         self.cik = raw.get("cik")
         self.fetched = fetched
         self._f = {}
-        for ns in ("us-gaap", "ifrs-full", "dei"):
-            for tag, v in (raw.get("facts", {}).get(ns) or {}).items():
+        for ns, tags in (raw.get("facts") or {}).items():
+            for tag, v in (tags or {}).items():
+                name = tag if ns in STANDARD else f"{ns}:{tag}"     # a company's own tag keeps its namespace
                 for unit, xs in (v.get("units") or {}).items():
                     if unit in ("USD", "shares", "USD/shares"):
-                        self._f.setdefault(tag, []).extend(x for x in xs if x.get("form") in FORMS)
+                        self._f.setdefault(name, []).extend(x for x in xs if x.get("form") in FORMS)
+
+    def own_tags(self) -> list:
+        """The tags of the company's own namespace (e.g. 'xpo:SalariesWagesAndEmployeeBenefits'), when the feed
+        has them."""
+        return sorted(t for t in self._f if ":" in t)
 
     def has(self, tag: str) -> bool:
         return bool(self._f.get(tag))
@@ -148,7 +156,8 @@ KEEP = None        # set by model_build: the tags worth saving (the full feed is
 def _trim(raw: dict, keep) -> dict:
     if not keep:
         return raw
-    facts = {ns: {t: v for t, v in tags.items() if t in keep} for ns, tags in raw.get("facts", {}).items()}
+    facts = {ns: {t: v for t, v in tags.items() if t in keep or (OWN in keep and ns not in STANDARD)}
+             for ns, tags in raw.get("facts", {}).items()}
     return {"cik": raw.get("cik"), "entityName": raw.get("entityName"), "facts": facts}
 
 

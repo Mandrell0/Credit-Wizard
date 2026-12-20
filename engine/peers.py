@@ -5,10 +5,16 @@ Two parts:
     XBRL-tagged 10-K and 10-Q numbers on SEC EDGAR (engine/model_build.gather): revenue, EBITDA, margins, free
     cash flow, debt, leverage, coverage and the team's FCCR, plus ratios for the industry that the statements
     give (e.g. the operating ratio for trucking);
+  * the industry's cost lines as a % of revenue (e.g. salaries and wages, fuel, insurance and claims for a trucker),
+    from the same tagged numbers, kept in their own saved copies;
   * the industry's operating KPIs (e.g. tonnage per day, yield per hundredweight, same-store sales), which are not
-    in the tagged numbers: the app takes each company's latest 10-Q (or 10-K) and earnings release from SEC EDGAR,
-    makes a file for the user's AI that names the KPIs to find, and checks every number the AI gives against a
-    word-for-word quote on its page. A number that cannot be checked is shown as "n/d", never guessed.
+    in the tagged numbers: the app takes each company's latest 10-Q (or 10-K) and earnings release from SEC EDGAR
+    and finds each KPI's words and number in the filings' own lines (no AI); for the KPIs it can't find it makes a
+    file for the user's AI that names them. Every number is checked against a word-for-word quote on its page; a
+    number that cannot be checked is shown as "n/d", never guessed.
+
+Each line has a hover (HOVER) saying what it is, its ratio and which way is better for a bondholder; each company's
+column heading shows the start of "Item 1. Business" in its latest 10-K.
 
 Adj. EBITDA is worked out the same way for every company, as in the model the app builds: EBIT + D&A + one-off
 charges + stock pay. It can differ from each company's own "adjusted EBITDA".
@@ -17,6 +23,7 @@ Bond yields, spreads and ratings are not on SEC EDGAR: they stay with Bloomberg 
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 import math
 import re
@@ -26,6 +33,7 @@ from typing import Optional
 
 from . import documents as D
 from . import model_build as mb
+from . import sec_facts as sf
 from . import segments as S
 from .default_research import to_pages
 from .guidance import _in
@@ -41,22 +49,29 @@ LISTS = Path(__file__).resolve().parent.parent / "data" / "peer_lists.json"
 
 # ------------------------------------------------------------------------------------------------ the metrics
 # (key, label, kind, better): kind says how it is shown; better says which way ranks first ("" = not ranked)
-MONEY, PCT, TIMES, LEV = "money", "pct", "times", "lev"
+MONEY, PCT, TIMES, LEV, DAYS = "money", "pct", "times", "lev", "days"
 CREDIT = [
     ("revenue", "Revenue ($mm)", MONEY, ""),
     ("revenue_growth", "Revenue growth, last fiscal year", PCT, "high"),
-    ("ebitda", "EBITDA ($mm)", MONEY, ""),
+    ("revenue_cagr3", "Revenue growth a year, last 3 fiscal years", PCT, "high"),
     ("adj_ebitda", "Adj. EBITDA ($mm)", MONEY, ""),
     ("adj_margin", "Adj. EBITDA margin", PCT, "high"),
     ("fcf", "Free cash flow ($mm)", MONEY, ""),
     ("fcf_margin", "Free cash flow % of revenue", PCT, "high"),
-    ("debt", "Total debt, excl. leases ($mm)", MONEY, ""),
-    ("cash", "Cash ($mm)", MONEY, ""),
-    ("gross_lev", "Debt / Adj. EBITDA", LEV, "low"),
+    ("payout_fcf", "Dividends and buybacks % of free cash flow", PCT, "low"),
+    ("net_debt", "Net debt, excl. leases ($mm)", MONEY, ""),
     ("net_lev", "Net debt / Adj. EBITDA", LEV, "low"),
     ("coverage", "Adj. EBITDA / interest", TIMES, "high"),
     ("fccr", "FCCR: (Adj. EBITDA - capex) / interest", TIMES, "high"),
+    ("int_rate", "Interest rate paid (interest / debt)", PCT, "low"),
+    ("roc", "Return on capital: EBIT / (debt + equity)", PCT, "high"),
+    ("capex_dna", "Capex / D&A", TIMES, ""),
+    ("dso", "Days to collect (receivables / revenue x 365)", DAYS, "low"),
 ]
+
+# a line shown indented under the line it belongs to (metric key -> its parent's key)
+PARENT = {"revenue_growth": "revenue", "revenue_cagr3": "revenue", "adj_margin": "adj_ebitda",
+          "fcf_margin": "fcf", "payout_fcf": "fcf", "net_lev": "net_debt"}
 
 # ratios the financial statements give for each industry (default_history.SIC_GROUPS names)
 STATEMENT_KPIS = {
@@ -94,6 +109,29 @@ INDUSTRY_STATEMENT = {
     "Business services": ["gross_margin", "sga_pct", "sbc_pct"],
 }
 DEFAULT_STATEMENT = ["gross_margin", "sga_pct", "capex_pct"]
+PARENT.update({k: "revenue" for k in ("operating_ratio", "capex_pct", "dna_pct", "gross_margin", "sga_pct", "rnd_pct",
+                                      "sbc_pct")})
+PARENT["capex_pct_ebitda"] = "adj_ebitda"
+
+# industry cost lines as a % of revenue, from SEC's tagged numbers: (label, standard tags, words that find a company's
+# own tag for the line, e.g. xpo:SalariesWagesAndEmployeeBenefits). Fetched into their own saved copies
+# (COST_CACHE), so the model's saved numbers are not fetched again.
+COST_LINES = {
+    "labor": ("Salaries, wages and benefits % of revenue",
+              ["LaborAndRelatedExpense", "SalariesWagesAndOfficersCompensation", "SalariesAndWages"],
+              r"salar|wage|labor|employeebenefit|compensationandbenefit"),
+    "fuel": ("Fuel % of revenue", ["FuelCosts", "AircraftFuelAndRelatedTaxes"], r"fuel"),
+    "insurance": ("Insurance and claims % of revenue",
+                  ["OperatingInsuranceAndClaimsCostsProduction", "InsuranceAndClaims"], r"insurance.*claim|claim"),
+    "rent": ("Rent and leases % of revenue",
+             ["LeaseAndRentalExpense", "OperatingLeasesRentExpenseNet", "OperatingLeaseCost"],
+             r"rent|leaseexpense|equipmentrent"),
+}
+INDUSTRY_COSTS = {**{g: ["labor", "fuel", "insurance", "rent"] for g in TRANSPORT},
+                  "Airlines": ["labor", "fuel", "rent"], "Shipping": ["fuel", "labor"]}
+COST_KEEP = frozenset({t for _, tags, _ in COST_LINES.values() for t in tags} | {sf.OWN})
+COST_CACHE = CACHE.parent / "sec_costs"
+PARENT.update({f"cost_{k}": "revenue" for k in COST_LINES})
 
 # the operating KPIs the AI reads, by industry: (key, label, words that mark the pages that report it)
 OPERATING_KPIS = {
@@ -204,17 +242,69 @@ DEFAULT_OPERATING = [
 ]
 
 
-# what the app says under the table
-NOTES = [
-    "Credit numbers for the last 12 months, worked out the same way for every company from its own 10-K and 10-Q "
-    "numbers on SEC EDGAR, so they can differ from each company's own adjusted figures.",
-    "Adj. EBITDA = EBIT + D&A + one-off charges + stock pay, as in the model the app builds. FCCR is the team's: "
-    "(Adj. EBITDA - capex) / interest.",
-    "Capex is the cash paid for property and equipment: a company that finances its equipment with notes or leases "
-    "shows lower capex and higher free cash flow, and repays that debt instead.",
-    "Total debt excludes operating and finance leases. Bond yields, spreads and ratings are not on SEC EDGAR: take "
-    "them from Bloomberg.",
-]
+# what each line is, its ratio, and which way is better for a bondholder: shown when hovering over the line
+SAME_WAY = ("Worked out the same way for every company from its own 10-K and 10-Q numbers on SEC EDGAR, so it can "
+            "differ from each company's own adjusted figure.")
+HOVER = {
+    "period": "The 12 months the numbers cover: the latest fiscal year plus this year's quarters, less the same "
+              "quarters a year earlier (LTM). The fiscal year is shown when there is no 10-Q since the 10-K.",
+    "revenue": "Sales for the period ($ millions). Size is shown, not ranked: a bigger company is often steadier "
+               "and has more ways to raise money, which helps bondholders.",
+    "revenue_growth": "Revenue in the last fiscal year ÷ the year before, less 1. Higher is better for a bondholder: "
+                      "growth adds earnings to cover the interest.",
+    "revenue_cagr3": "Revenue growth a year over the last 3 fiscal years: (last year ÷ 3 years earlier) ^ (1/3), "
+                     "less 1. Higher is better: it shows growth that lasts, not one good year.",
+    "adj_ebitda": "Adj. EBITDA = EBIT + D&A + one-off charges + stock pay, as in the model the app builds ($ "
+                  "millions). " + SAME_WAY,
+    "adj_margin": "Adj. EBITDA ÷ revenue. Higher is better for a bondholder: more of each sale is left to pay "
+                  "interest, and there is more room before a downturn hurts.",
+    "fcf": "Free cash flow = cash from operations − capex ($ millions). Capex is the cash paid for property and "
+           "equipment: a company that finances its equipment with notes or leases shows lower capex and higher free "
+           "cash flow, and repays that debt instead.",
+    "fcf_margin": "Free cash flow ÷ revenue. Higher is better for a bondholder: this is the cash that can repay debt.",
+    "payout_fcf": "(Dividends + share buybacks) ÷ free cash flow. Lower is better for a bondholder: cash paid to "
+                  "shareholders is cash that doesn't repay debt. Over 100% means the payouts take more than the "
+                  "free cash flow. n/m when free cash flow is negative.",
+    "net_debt": "Total debt (excluding operating and finance leases) − cash ($ millions). Lower is better for a "
+                "bondholder.",
+    "net_lev": "Net debt ÷ Adj. EBITDA: years of earnings to repay the debt, net of cash. Lower is better for a "
+               "bondholder. Net cash is the best.",
+    "coverage": "Adj. EBITDA ÷ interest expense: how many times earnings cover the interest. Higher is better for a "
+                "bondholder.",
+    "fccr": "The team's FCCR: (Adj. EBITDA − capex) ÷ interest expense. Higher is better for a bondholder: earnings "
+            "cover the interest even after paying for equipment.",
+    "int_rate": "Interest expense ÷ total debt: the average rate the company pays. Lower is better for a bondholder "
+                "(cheaper debt, and the market already sees it as safer); a high rate can mean expensive or "
+                "floating-rate debt.",
+    "roc": "Return on capital: EBIT ÷ (total debt + shareholders' equity). Higher is better for a bondholder: the "
+           "business earns well on the money put into it. n/m when equity is negative.",
+    "capex_dna": "Capex ÷ D&A. Near 1x the company replaces what wears out; well above 1x it is investing to grow "
+                 "(cash that doesn't repay debt now); well below 1x it may be under-investing. Not ranked.",
+    "dso": "Days to collect: receivables ÷ revenue × 365. Lower is better for a bondholder: customers pay faster, so "
+           "less cash is tied up.",
+    "operating_ratio": "Operating costs ÷ revenue (1 − EBIT margin), whole company, GAAP. Lower is better for a "
+                       "bondholder.",
+    "capex_pct": "Capex ÷ revenue: how much of each sale goes back into equipment. Not ranked: needs differ by "
+                 "business.",
+    "dna_pct": "D&A ÷ revenue: how heavy the company's assets are. Not ranked.",
+    "gross_margin": "(Revenue − cost of sales) ÷ revenue. Higher is better for a bondholder.",
+    "sga_pct": "SG&A ÷ revenue: overhead. Lower is better for a bondholder.",
+    "inventory_turns": "Cost of sales ÷ inventory: how often stock sells through. Higher is better for a bondholder "
+                       "(less cash stuck in inventory, less risk of write-downs).",
+    "rnd_pct": "R&D ÷ revenue. Not ranked: it is spending for growth, but not cash for lenders.",
+    "sbc_pct": "Stock pay ÷ revenue. Lower is better for a bondholder: it is added back to Adj. EBITDA but is a real "
+               "cost to the company.",
+    "capex_pct_ebitda": "Capex ÷ Adj. EBITDA: how much of the earnings goes back into the assets. Lower is better for "
+                        "a bondholder.",
+    "cost_labor": "Salaries, wages and benefits ÷ revenue. Lower is better for a bondholder. From SEC's tagged "
+                  "numbers; n/m when the company doesn't tag this line.",
+    "cost_fuel": "Fuel ÷ revenue. Lower is better for a bondholder; fuel surcharges pass much of it on. n/m when the "
+                 "company doesn't tag this line.",
+    "cost_insurance": "Insurance and claims ÷ revenue. Lower is better for a bondholder (fewer accidents and claims). "
+                      "n/m when the company doesn't tag this line.",
+    "cost_rent": "Rent and lease costs ÷ revenue. Lower is better for a bondholder: leases are debt-like fixed costs. "
+                 "n/m when the company doesn't tag this line.",
+}
 
 
 TRANSPORT_SIC = [(4011, 4019, "Railroads"), (4100, 4199, "Ground transport services"),
@@ -246,6 +336,39 @@ def statement_kpis(industry: Optional[str]) -> list:
     return [(k, *STATEMENT_KPIS[k]) for k in INDUSTRY_STATEMENT.get(industry or "", DEFAULT_STATEMENT)]
 
 
+def cost_lines(industry: Optional[str]) -> list:
+    """[(key, label, kind, better)]: the industry's cost lines as a % of revenue (none for most industries)."""
+    return [(f"cost_{k}", COST_LINES[k][0], PCT, "low") for k in INDUSTRY_COSTS.get(industry or "", [])]
+
+
+def is_ltm(b: mb.Build) -> bool:
+    """True when the build has numbers for the last 12 months (a 10-Q newer than the 10-K)."""
+    return b.hist.get("revenue", {}).get(mb.LTM) is not None and b.ltm_end != b.years[-1]
+
+
+def cost_values(facts, years: list, ltm: bool, industry: Optional[str]) -> dict:
+    """{line key: $ millions} for the same period as figures(): the last 12 months when ltm, else the fiscal year
+    ending years[-1]. Each line comes from its standard tag, else from a tag of the company's own whose name matches
+    the line (only when SEC's feed carries the company's own tags); None when neither is there.
+    facts: sec_facts.Facts loaded with keep=COST_KEEP, or None."""
+    out = {}
+    if facts is None or not years:
+        return out
+    fy_end = years[-1]
+    fy_start = (dt.date.fromisoformat(fy_end) - dt.timedelta(days=364)).isoformat()
+    quarter = facts.latest_quarter(fy_end) if ltm else None
+    for key in INDUSTRY_COSTS.get(industry or "", []):
+        _, tags, words = COST_LINES[key]
+        own = [t for t in facts.own_tags() if re.search(words, t.split(":")[-1], re.I)]
+        got = None
+        for tag in tags + own:
+            got = facts.ltm(tag, fy_start, fy_end, quarter) if ltm else facts.annual(tag, fy_end)
+            if got is not None:
+                break
+        out[f"cost_{key}"] = abs(got.value) / 1e6 if got is not None else None
+    return out
+
+
 def operating_kpis(industry: Optional[str]) -> list:
     """[(key, label, words)]: the industry's operating KPIs for the AI to read."""
     return OPERATING_KPIS.get(industry or "", DEFAULT_OPERATING)
@@ -272,11 +395,12 @@ def _div(n: Optional[float], d: Optional[float]) -> Optional[float]:
     return n / d if n is not None and d not in (None, 0) else None
 
 
-def figures(b: mb.Build) -> Figures:
-    """The company's numbers for the last 12 months (the latest fiscal year when there are no 10-Q numbers)."""
+def figures(b: mb.Build, costs: Optional[dict] = None) -> Figures:
+    """The company's numbers for the last 12 months (the latest fiscal year when there are no 10-Q numbers).
+    costs: {cost line key: $ millions} from cost_values(), shown as a % of revenue."""
     cols = mb._cols(b.years)
     fy = cols[-1]
-    ltm = b.hist.get("revenue", {}).get(mb.LTM) is not None and b.ltm_end != b.years[-1]
+    ltm = is_ltm(b)
     c = mb.LTM if ltm else fy
     notes = [] if ltm else [f"No 10-Q numbers since the {b.years[-1][:4]} 10-K: the fiscal year is shown."]
     g = lambda k: _h(b, k, c)                                 # noqa: E731
@@ -294,6 +418,9 @@ def figures(b: mb.Build) -> Figures:
     cogs = -(g("cogs") or 0.0) or None
     prev = _h(b, "revenue", cols[-2]) if len(cols) > 1 else None
     last = _h(b, "revenue", fy)
+    first3 = _h(b, "revenue", cols[-4]) if len(cols) > 3 else None
+    ebit_debt = debt + (g("equity") or 0.0) if g("equity") is not None else None
+    payout = abs(g("dividends") or 0.0) + abs(g("buybacks") or 0.0)
     v = {
         "revenue": rev,
         "revenue_growth": _div(last, prev) - 1.0 if _div(last, prev) is not None else None,
@@ -304,6 +431,13 @@ def figures(b: mb.Build) -> Figures:
         "fcf_margin": _div(fcf, rev),
         "debt": debt,
         "cash": cash,
+        "net_debt": debt - (cash or 0.0),
+        "revenue_cagr3": (last / first3) ** (1 / 3) - 1.0 if last and first3 and last > 0 and first3 > 0 else None,
+        "payout_fcf": _div(payout, fcf) if fcf and fcf > 0 else None,
+        "int_rate": _div(interest, debt) if debt > 0 else None,
+        "roc": _div(ebit, ebit_debt) if ebit_debt and ebit_debt > 0 else None,
+        "capex_dna": _div(capex, dna) if dna and dna > 0 else None,
+        "dso": _div(g("receivables"), rev) * 365 if _div(g("receivables"), rev) is not None else None,
         "gross_lev": _div(debt, adj) if adj and adj > 0 else None,
         "net_lev": _div(debt - (cash or 0.0), adj) if adj and adj > 0 else None,
         "coverage": _div(adj, interest),
@@ -317,6 +451,7 @@ def figures(b: mb.Build) -> Figures:
         "rnd_pct": _div(-(g("rnd") or 0.0) or None, rev),
         "sbc_pct": _div(g("sbc"), rev),
         "capex_pct_ebitda": _div(capex, adj) if adj and adj > 0 else None,
+        **{k: _div(x, rev) for k, x in (costs or {}).items()},
     }
     if interest is None:
         notes.append("No interest expense in the period, so coverage and FCCR are not meaningful.")
@@ -344,6 +479,8 @@ def show(x: Optional[float], kind: str) -> str:
         return f"({abs(x):,.0f})" if x < 0 else f"{x:,.0f}"
     if kind == PCT:
         return f"{x * 100:.1f}%"
+    if kind == DAYS:
+        return f"{x:.0f} days"
     if kind == LEV and x < 0:
         return "Net cash"
     if x > 100:
@@ -372,14 +509,50 @@ def _ordinal(n: int) -> str:
     return f"{n}{'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
 
 
+@dataclass
+class Line:
+    key: str
+    label: str
+    cells: list                       # one shown value per company
+    rank: str                         # where the first company stands ("" when not ranked)
+    hover: str
+    indent: bool                      # shown under the line it belongs to (PARENT)
+
+
+def metrics(industry: Optional[str]) -> list:
+    """[(key, label, kind, better)] in the order shown: each sub-line (a margin, a growth rate, a % of revenue)
+    straight after the line it belongs to."""
+    tops = [m for m in CREDIT + statement_kpis(industry) + cost_lines(industry) if m[0] not in PARENT]
+    subs = [m for m in CREDIT + statement_kpis(industry) + cost_lines(industry) if m[0] in PARENT]
+    out = []
+    for m in tops:
+        out.append(m)
+        out += [x for x in subs if PARENT[x[0]] == m[0]]
+    out += [x for x in subs if x not in out]                  # a parent the industry doesn't show
+    return out
+
+
+def lines(rows: list, industry: Optional[str]) -> list:
+    """[Line]: the period, the credit numbers, the industry's statement ratios and cost lines, the company first."""
+    out = [Line("period", "Period", [r.period for r in rows], "", HOVER["period"], False)]
+    shown = metrics(industry)
+    keys = {m[0] for m in shown}
+    for key, label, kind, better in shown:
+        out.append(Line(key, label, [show(r.values.get(key), kind) for r in rows], rank(key, better, rows),
+                        HOVER.get(key, ""), PARENT.get(key) in keys))
+    return out
+
+
 def table(rows: list, industry: Optional[str]) -> tuple:
-    """(column heads, [(label, [cell per company], rank of the first company)]): the credit numbers and the
-    industry's statement ratios, the company first."""
+    """(column heads, [(label, [cell per company], rank of the first company)]): the lines of lines() as tuples."""
     heads = [f"{r.company} ({r.ticker})" if r.ticker else r.company for r in rows]
-    out = [("Period", [r.period for r in rows], "")]
-    for key, label, kind, better in CREDIT + statement_kpis(industry):
-        out.append((label, [show(r.values.get(key), kind) for r in rows], rank(key, better, rows)))
-    return heads, out
+    return heads, [(x.label, x.cells, x.rank) for x in lines(rows, industry)]
+
+
+def warnings(f: Figures) -> list:
+    """The notes about one company that are real warnings (incomplete revenue, missing capex, debt mismatch, no
+    10-Q, no interest, negative Adj. EBITDA): shown as a short list under the table."""
+    return list(f.notes)
 
 
 def closest(own: mb.Build, builds: list, n: int = PEERS) -> list:
@@ -469,6 +642,47 @@ def latest_filings(cik, fetch: bool = True, cache: Path = CACHE) -> list:
                 out.insert(0, Filing(f"earnings release filed {release['filed']}",
                                      ARCHIVE.format(cik=cik, acc=release["acc"], name=name), to_pages(raw)))
     return out
+
+
+def latest_10k_pages(cik, fetch: bool = True, cache: Path = CACHE) -> list:
+    """The plain-text pages of the company's latest 10-K, or [] (saved on disk: filings never change)."""
+    cik = int(cik)
+    tenk = next((f for f in _recent(cik, fetch, cache) if f["form"] == "10-K"), None)
+    if not tenk:
+        return []
+    raw = _get(ARCHIVE.format(cik=cik, acc=tenk["acc"], name=tenk["doc"]),
+               cache / str(cik) / tenk["acc"] / tenk["doc"], fetch)
+    return to_pages(raw) if raw else []
+
+
+_ITEM1 = re.compile(r"item\s*1\s*\.?\s*[-–—:]?\s*business\b", re.I)
+
+
+def business_summary(pages: list, most: int = 3, chars: int = 420) -> str:
+    """The first 2-3 sentences of the 10-K's "Item 1. Business": what the company does, in its own words (no AI).
+    The table of contents' "Item 1. Business" (followed straight away by Item 1A) is skipped."""
+    text = "\n".join(pages)
+    for m in _ITEM1.finditer(text):
+        after = text[m.end():m.end() + 6000]
+        stop = re.search(r"item\s*1a\b|item\s*2\b", after, re.I)
+        after = after[:stop.start()] if stop else after
+        if len(after.split()) < 20:
+            continue                                             # the table of contents: the next item follows
+        lines = [ln.strip() for ln in after.splitlines() if ln.strip()]
+        while lines and len(lines[0].split()) < 6:                # headings: "Overview", "Our Company", page numbers
+            lines.pop(0)
+        body = re.sub(r"\s+", " ", " ".join(lines))
+        body = re.sub(r"\s*\([^()]*[\"“”][^()]*\)", "", body)   # ("XPO," "we" or "our")
+        out = ""
+        for sent in re.split(r"(?<=[.!?])\s+(?=[A-Z])", body):
+            if len(sent.split()) < 6:
+                continue
+            if out and (len(out) + len(sent) > chars or out.count(". ") + 1 >= most):
+                break
+            out = f"{out} {sent}".strip()
+        if out:
+            return out
+    return ""
 
 
 # ------------------------------------------------------------------------------------------------ the AI's file
@@ -679,3 +893,103 @@ def forget_reading(folder: Path, fingerprint: str) -> None:
         (Path(folder) / f"kpis_{fingerprint}.json").unlink()
     except OSError:
         pass
+
+
+# ------------------------------------------------------------------------------------------------ reading without AI
+_NUM = re.compile(r"(?<![\w.])(\$\s*\|?\s*)?\(?(-?\d[\d,]*(?:\.\d+)?)\)?\s*(%|[KMB]\b|thousand\b|million\b|billion\b)?")
+_SCALE = {"k": 1e3, "thousand": 1e3, "m": 1e6, "million": 1e6, "b": 1e9, "billion": 1e9}
+_PERIOD = re.compile(r"\b(?:(first|second|third|fourth) quarter(?: of)? (20\d\d)|(Q[1-4]) (20\d\d)|(?:three|six|nine|"
+                     r"twelve) months ended [A-Z][a-z]+ \d{1,2}, (20\d\d))", re.I)
+
+
+def _first_number(text: str) -> Optional[tuple]:
+    """(value, unit) of the first number in the text that isn't a footnote mark or a year, or None."""
+    for m in _NUM.finditer(text):
+        raw = m.group(2)
+        if re.fullmatch(r"\d", raw) and text[max(m.start(2) - 1, 0)] == "(":
+            continue                                            # a footnote mark: (1)
+        if re.fullmatch(r"(?:19|20)\d\d", raw) and not m.group(1) and not m.group(3):
+            continue                                            # a year in a heading
+        try:
+            v = float(raw.replace(",", ""))
+        except ValueError:
+            continue
+        mark = (m.group(3) or "").lower()
+        if mark in _SCALE:
+            v *= _SCALE[mark]                                   # 52.2K shipments = 52,200
+        unit = "%" if mark == "%" else ("$" if m.group(1) else "")
+        return v, unit
+    return None
+
+
+def _alternatives(words: str) -> list:
+    """The KPI's words, most specific first (the order they are written in)."""
+    return [w for w in words.split("|") if w.strip()]
+
+
+def _period_of(text: str) -> str:
+    m = _PERIOD.search(text)
+    if not m:
+        return ""
+    if m.group(1):
+        return f"Q{['first', 'second', 'third', 'fourth'].index(m.group(1).lower()) + 1} {m.group(2)}"
+    if m.group(3):
+        return f"{m.group(3).upper()} {m.group(4)}"
+    return m.group(0)
+
+
+def read_automatically(doc: D.Document, kpis: list) -> dict:
+    """An answer in the AI's form ({"items": [...]}) for the KPIs found in the filings' own text: the first table row
+    or sentence holding a KPI's words and a number (on the same line, or the next line for a table read one cell a
+    line). The number is the first one after the words, which is the latest period in an earnings release table.
+    The line is kept as the quote, so check_reading() checks it like any other reading. KPIs not found are left
+    out: the user's AI reads those."""
+    items = []
+    for key, label, words in kpis:
+        found = None
+        for alt in _alternatives(words):
+            try:
+                pat = re.compile(alt, re.I)
+            except re.error:
+                continue
+            for page in doc.pages:
+                lines = [ln.strip() for ln in page.text.splitlines()]
+                for i, line in enumerate(lines):
+                    m = pat.search(line)
+                    if not m:
+                        continue
+                    got = _first_number(line[m.end():])
+                    quote = line
+                    if got is None:
+                        nxt = next((ln for ln in lines[i + 1:i + 3] if ln), "")
+                        got = _first_number(nxt) if nxt and re.match(r"^[\s$|(]*-?\d", nxt) else None
+                        quote = f"{line} {nxt}"
+                    if got is not None:
+                        found = (page, quote, got)
+                        break
+                if found:
+                    break
+            if found:
+                break
+        if not found:
+            continue
+        page, quote, (value, unit) = found
+        items.append({"kpi": key, "value": value, "unit": unit, "period": _period_of(page.text),
+                      "sources": [{"page": page.number, "quote": quote}], "found_by": "the app"})
+    return {"items": items}
+
+
+def kpi_tips(companies: list, readings: dict, kpis: list) -> list:
+    """[[hover per company] per KPI]: the quote each number was read from, and where."""
+    out = []
+    for key, _, _ in kpis:
+        row = []
+        for c in companies:
+            k = next((x for x in readings.get(c, []) if x.key == key), None)
+            if k and k.ok and k.sources:
+                s = k.sources[0]
+                row.append(f"\u201c{s['quote']}\u201d ({s.get('from') or 'filing'}, page {s['page']})")
+            else:
+                row.append("")
+        out.append(row)
+    return out

@@ -486,12 +486,17 @@ def record(columns: list, rows: list, first: str, **slide) -> None:
                  for r in rows], **slide})
 
 
-def table(columns: list, rows: list, first: str = "", col_cls: list = None, **slide) -> None:
-    """Draw an HTML table. Hover tips work on row names (the ▸ arrow) and on cells."""
+def table(columns: list, rows: list, first: str = "", col_cls: list = None, col_tips: list = None, **slide) -> None:
+    """Draw an HTML table. Hover tips work on row names (the ▸ arrow), on cells and on column headings
+    (col_tips: one tip per column, "" for none)."""
     flush_cards()
     record(columns, rows, first, **slide)
     col_cls = col_cls or [""] * len(columns)
-    head = f"<th>{esc(first)}</th>" + "".join(f"<th class='{c}'>{esc(h)}</th>" for h, c in zip(columns, col_cls))
+    col_tips = col_tips or [""] * len(columns)
+    n_cols = len(columns)
+    head = f"<th>{esc(first)}</th>" + "".join(
+        f"<th class='{c}'>{tip(esc(h), t, right=j >= n_cols - 3) if t else esc(h)}</th>"
+        for j, (h, c, t) in enumerate(zip(columns, col_cls, col_tips)))
     body = []
     n = len(columns)
     for r in rows:

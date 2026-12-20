@@ -210,3 +210,127 @@ def test_the_release_is_found_whatever_the_company_calls_it():
                         (["xpo-ex99_2.htm", "xpo-ex99_1.htm"], "xpo-ex99_1.htm")):
         found = [n for n in names if re.search(r"(?i)ex(?:hibit)?[-_]?99", n)]
         assert sorted(found, key=lambda n: (not re.search(r"(?i)99[-_.]?0?1", n), n))[0] == want
+
+
+# ------------------------------------------------------------------------------------------------ Milestone 18
+
+def test_the_new_credit_numbers(xpo):
+    v = P.figures(xpo).values
+    assert v["net_debt"] == pytest.approx(2995 - 260, abs=1)
+    assert v["int_rate"] == pytest.approx(208 / 2995, abs=0.002)            # interest ÷ debt
+    assert v["roc"] == pytest.approx(876 / (2995 + xpo.hist["equity"][mb.LTM] / 1000), abs=0.002)
+    assert v["capex_dna"] == pytest.approx(475 / 531, abs=0.01)
+    paid = (abs(xpo.hist["dividends"][mb.LTM]) + abs(xpo.hist["buybacks"][mb.LTM])) / 1000
+    assert v["payout_fcf"] == pytest.approx(paid / 657, abs=0.005)
+    cols = mb._cols(xpo.years)
+    first, last = xpo.hist["revenue"][cols[-4]], xpo.hist["revenue"][cols[-1]]
+    assert v["revenue_cagr3"] == pytest.approx((last / first) ** (1 / 3) - 1, abs=1e-6)
+    assert v["dso"] == pytest.approx(xpo.hist["receivables"][mb.LTM] / 1000 / 8834 * 365, abs=0.5)
+    assert P.show(41.4, P.DAYS) == "41 days"
+
+
+def test_no_free_cash_flow_means_payouts_are_not_meaningful(xpo):
+    b = copy.deepcopy(xpo)
+    b.hist["cfo"][mb.LTM] = 100_000.0                        # $100mm of cash from operations - $475mm of capex
+    assert P.figures(b).values["payout_fcf"] is None
+
+
+def test_one_line_each_for_ebitda_net_debt_and_leverage(xpo):
+    rows = [P.figures(xpo), P.figures(_scaled(xpo, "Bigger Co", "BIG", 2.0))]
+    labels = [x.label for x in P.lines(rows, "Trucking and logistics")]
+    assert "Adj. EBITDA ($mm)" in labels and "EBITDA ($mm)" not in labels
+    assert "Net debt, excl. leases ($mm)" in labels
+    assert not any(lab.startswith(("Total debt", "Cash (")) for lab in labels)
+    assert "Net debt / Adj. EBITDA" in labels and "Debt / Adj. EBITDA" not in labels
+
+
+def test_sub_lines_sit_indented_under_their_line(xpo):
+    got = P.lines([P.figures(xpo)], "Trucking and logistics")
+    keys = [x.key for x in got]
+    indent = {x.key: x.indent for x in got}
+    assert keys.index("adj_margin") == keys.index("adj_ebitda") + 1 and indent["adj_margin"]
+    assert keys.index("fcf_margin") == keys.index("fcf") + 1 and indent["fcf_margin"]
+    assert keys.index("revenue_growth") == keys.index("revenue") + 1 and indent["revenue_growth"]
+    assert indent["operating_ratio"] and keys.index("operating_ratio") < keys.index("adj_ebitda")   # under revenue
+    assert indent["cost_labor"] and keys.index("cost_labor") < keys.index("adj_ebitda")
+    assert not indent["revenue"] and not indent["net_debt"] and indent["net_lev"]
+
+
+def test_every_line_has_a_hover_saying_which_way_is_better(xpo):
+    for industry in ("Trucking and logistics", "Retail and restaurants", "Oil and gas", None):
+        for x in P.lines([P.figures(xpo)], industry):
+            assert x.hover, x.label
+            if x.rank or x.key in ("net_lev", "int_rate", "dso"):
+                assert "better" in x.hover.lower(), x.label
+    assert not hasattr(P, "NOTES")                            # the notes under the table moved into the hovers
+
+
+def _cost_facts():
+    """Saved SEC numbers with the trucking cost lines (one standard tag, one company's own tag)."""
+    raw = json.loads((DATA / "sec_xpo_facts.json").read_text(encoding="utf-8"))["raw"]
+    raw = copy.deepcopy(raw)
+    def fy(val):
+        return {"units": {"USD": [{"val": val, "start": "2025-01-01", "end": "2025-12-31", "fy": 2025, "fp": "FY",
+                                   "form": "10-K", "filed": "2026-02-10", "accn": "x"}]}}
+    raw["facts"]["us-gaap"]["LaborAndRelatedExpense"] = fy(3_800_000_000)
+    raw["facts"]["xpo"] = {"FuelAndFuelRelatedTaxes": fy(500_000_000)}
+    return sf.Facts(raw)
+
+
+def test_industry_cost_lines_come_from_standard_and_own_tags(xpo):
+    facts = _cost_facts()
+    assert "xpo:FuelAndFuelRelatedTaxes" in facts.own_tags()
+    years = xpo.years[:-1] + ["2025-12-31"] if xpo.years[-1] != "2025-12-31" else xpo.years
+    costs = P.cost_values(facts, years, False, "Trucking and logistics")
+    assert costs["cost_labor"] == pytest.approx(3800) and costs["cost_fuel"] == pytest.approx(500)
+    assert costs["cost_insurance"] is None                   # not tagged: n/m
+    assert P.cost_values(facts, years, False, "Technology") == {}
+    b = copy.deepcopy(xpo)
+    b.ltm_end = b.years[-1]
+    v = P.figures(b, costs).values
+    assert v["cost_labor"] == pytest.approx(3800 / v["revenue"])
+    assert P.show(v["cost_insurance"], P.PCT) == "n/m"
+
+
+def test_the_cost_lines_have_their_own_saved_copies():
+    assert P.COST_CACHE != sf.CACHE and sf.OWN in P.COST_KEEP
+    assert "LaborAndRelatedExpense" not in mb.KEEP_TAGS       # the model's saved numbers are left alone
+    trimmed = sf._trim({"facts": {"us-gaap": {"LaborAndRelatedExpense": 1, "Revenues": 2}, "xpo": {"Fuel": 3}}},
+                       P.COST_KEEP)
+    assert trimmed["facts"] == {"us-gaap": {"LaborAndRelatedExpense": 1}, "xpo": {"Fuel": 3}}
+
+
+def test_kpis_are_read_from_the_release_without_ai(cache):
+    doc, kpis = _reading(cache)
+    answer = P.read_automatically(doc, kpis)
+    got = {k.key: k for k in P.check_reading(answer, doc, kpis)}
+    assert got["tonnage_per_day"].ok and got["tonnage_per_day"].value == 34212
+    assert got["shipments_per_day"].ok and got["shipments_per_day"].value == 52200   # 52.2K
+    assert got["yield"].ok and got["yield"].value == pytest.approx(26.09)
+    assert got["adj_operating_ratio"].ok and got["adj_operating_ratio"].value == pytest.approx(79.9)
+    assert got["tonnage_per_day"].period == "Q3 2026"
+    assert "claims_ratio" not in got                         # not in the filings: left for the AI
+    tips = P.kpi_tips(["XPO"], {"XPO": list(got.values())}, kpis)
+    assert "Tonnage per day" in tips[[k for k, *_ in kpis].index("tonnage_per_day")][0]
+
+
+def test_a_table_read_one_cell_a_line_is_read_too():
+    release = ("XPO Reports Third Quarter 2026 Results\nShipments per day\n52,988\nPounds per day (thousands)\n"
+               "68,494\nGross revenue per hundredweight (excluding fuel surcharges)\n$ | 26.70")
+    kpis = P.operating_kpis("Trucking and logistics")
+    doc = P.document("XPO", [P.Filing("earnings release filed 2026-10-30", "https://x", [release])], kpis)
+    got = {k.key: k for k in P.check_reading(P.read_automatically(doc, kpis), doc, kpis) if k.ok}
+    assert got["shipments_per_day"].value == 52988 and got["tonnage_per_day"].value == 68494
+    assert got["yield"].text() == "$26.7"
+
+
+def test_the_company_hover_is_the_start_of_item_1():
+    pages = ["Table of Contents\nItem 1. Business 3\nItem 1A. Risk Factors 12",
+             "PART I\nITEM 1. BUSINESS\nOverview\nXPO, Inc., together with its subsidiaries (\u201cXPO\u201d or "
+             "\u201cwe\u201d), is a leading provider of freight transportation services in North America. We move "
+             "goods for about 55,000 customers from 300 terminals. Our company has two reportable segments. We were "
+             "incorporated in Delaware in 2011.\nItem 1A. Risk Factors\nOur business is risky."]
+    got = P.business_summary(pages)
+    assert got.startswith("XPO, Inc., together with its subsidiaries, is a leading provider")
+    assert got.count(". ") <= 2 and "Delaware" not in got and "Risk" not in got
+    assert P.business_summary(["No business section here."]) == ""
