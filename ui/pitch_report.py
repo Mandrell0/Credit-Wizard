@@ -67,11 +67,11 @@ def show_pitch_report_tab(company: str, bond: str, terms: dict, cap: dict, read_
     facts = deck_facts(terms or {}, cap or {}, ss.get("our_ytw"))
     allowed = deck_writer.allowed_numbers(secs, facts)
     story = ss.get("credit_story_obj")
-    source = st.radio("Build the report from", [REPORT_FROM_APP, REPORT_FROM_DECK], key="report_source",
-                      horizontal=True, captions=["The numbers from the other tabs, the story from the Credit Story "
-                                                 "tab, the paragraphs from your AI.",
-                                                 "Upload the deck the team already made; the app's results fill "
-                                                 "what the deck leaves out."])
+    source = st.radio("Build the report from", [REPORT_FROM_DECK, REPORT_FROM_APP], key="report_source",
+                      horizontal=True, captions=["Upload the deck the team already made; the app's results fill "
+                                                 "what the deck leaves out.",
+                                                 "The numbers from the other tabs, the story from the Credit Story "
+                                                 "tab, the paragraphs from your AI."])
     if source == REPORT_FROM_DECK:
         show_deck_report(company, bond, dict(EXPORT), story, facts)
         return

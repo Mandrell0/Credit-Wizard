@@ -22,7 +22,13 @@ Citations never sit on the numbers: each section has a "Sources" box in its corn
 Tables are drawn as HTML so that row names and cells can show hover tips.
 """
 
+import importlib
+
 import ui as _ui
+
+# A running server keeps the ui package it imported first, with its list of screen files. After a git push adds a
+# screen file, that old list would skip it (and the screens that use it fail with a NameError), so read it again.
+_ui = importlib.reload(_ui)
 
 for _part in _ui.PARTS:
     _ui.run(_part, globals())

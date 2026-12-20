@@ -81,15 +81,57 @@ def test_the_pitch_report_tab_builds_from_a_deck_with_the_apps_results():
     at = AppTest.from_file(APP, default_timeout=300)
     at.session_state["function"] = "Interpret the Results"
     at.session_state["use_samples"] = True
-    at.session_state["report_source"] = "Your own slide deck"
-    at.run()
+    at.run()                                                 # nothing picked: the deck is the default
     assert not at.exception
+    assert at.radio(key="report_source").value == "Your own slide deck"
+    assert at.radio(key="report_source").options[0] == "Your own slide deck"
+    assert not [w for w in at.warning if "could not be shown" in str(w.value)]
     at.file_uploader(key="deck_file").set_value(("acme_pitch.pptx", make_pptx(), PPTX))
     run_with_dump(at, out)
     assert not at.exception
     assert not [w for w in at.warning if "Pitch report" in str(w.value)]
+    labels = [str(b.proto.label) for b in at.get("download_button")]
+    assert "Download as Word (.docx)" in labels
     text, pages = report_text(out)
     assert pages == 2
     assert "Acme Freight" in text and "Strong free cash flow" in text      # the deck's
     assert "24.3%" in text                                                 # the app's own recovery comes first
     assert "the team's estimate, from its deck" not in text
+
+
+def test_the_apps_own_results_still_build_the_report_when_picked():
+    out = Path(tempfile.mkdtemp()) / "report.pdf"
+    at = AppTest.from_file(APP, default_timeout=300)
+    at.session_state["function"] = "Interpret the Results"
+    at.session_state["use_samples"] = True
+    at.run()
+    at.radio(key="report_source").set_value("The app's results (steps below)")
+    run_with_dump(at, out)
+    assert not at.exception
+    assert "The team's part" in " ".join(str(m.value) for m in at.markdown)
+    text, pages = report_text(out)
+    assert pages == 2 and "What drives this credit" in text and "Acme" not in text
+
+
+def test_a_server_that_imported_the_old_screen_list_still_shows_the_deck_option(monkeypatch):
+    """The live app crashed (NameError: show_deck_report) after the push: the running server kept the ui package it
+    had imported before, whose list of screen files had no deck_report. app.py now reads the list again each run."""
+    import ui
+    old = [p for p in ui.PARTS if p != "deck_report"]
+    monkeypatch.setattr(ui, "PARTS", old)                  # as a server started before the push holds it
+    out = Path(tempfile.mkdtemp()) / "report.pdf"
+    at = AppTest.from_file(APP, default_timeout=300)
+    at.session_state["function"] = "Interpret the Results"
+    at.session_state["use_samples"] = True
+    at.session_state["report_source"] = "Your own slide deck"
+    at.run()
+    assert not at.exception
+    assert not [w for w in at.warning if "could not be shown" in str(w.value)]
+    at.file_uploader(key="deck_file").set_value(("acme_pitch.pptx", make_pptx(), PPTX))
+    run_with_dump(at, out)
+    assert not at.exception
+    assert not [w for w in at.warning if "could not be shown" in str(w.value)]
+    text, pages = report_text(out)
+    assert pages == 2 and "Acme Freight" in text
+    labels = [str(b.proto.label) for b in at.get("download_button")]
+    assert "Download as Word (.docx)" in labels and any(x.startswith("Download the pitch report (PDF") for x in labels)

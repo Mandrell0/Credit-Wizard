@@ -19,6 +19,7 @@ def test_the_pitch_report_tab_makes_a_two_page_pdf():
         at.session_state["function"] = "Interpret the Results"
         at.session_state["use_samples"] = True
         at.session_state["team_call"] = "Buy"
+        at.session_state["report_source"] = "The app's results (steps below)"   # the deck is the default
         at.session_state["report_analysts"] = "A. Analyst"
         at.session_state["report_scorecard"] = "Ba1"
         at.run()
@@ -42,6 +43,7 @@ def test_the_pitch_report_tab_also_offers_a_word_copy():
     at.session_state["function"] = "Interpret the Results"
     at.session_state["use_samples"] = True
     at.session_state["team_call"] = "Buy"
+    at.session_state["report_source"] = "The app's results (steps below)"
     at.session_state["report_analysts"] = "A. Analyst"
     at.run()
     assert not at.exception
