@@ -18,10 +18,16 @@ PF_MAROON, PF_ORANGE, PF_GREY = "#861F41", "#E5751F", "#75787B"
 PF_COLOURS = [PF_MAROON, PF_ORANGE, PF_GREY, "#3D0E21", "#F7B37D", "#A7A9AC"]
 
 PORTFOLIO_INTRO = (
-    "The whole portfolio in one place. Upload the **holdings sheet** (one row per bond: company, ticker, CUSIP, coupon, "
-    "maturity, par held, purchase price and date, and optionally today's price, rating, industry, analyst, call "
-    "schedule and the company's announced earnings date). Add a **price file** with dates (Bloomberg, TRACE through "
-    "WRDS, or a broker sheet) to see returns over time.")
+    "The whole portfolio in one place. Everything goes in the column on the left: the **holdings sheet** (one row per "
+    "bond: company, ticker, CUSIP, coupon, maturity, par held, purchase price and date, and optionally today's price, "
+    "rating, industry, analyst, call schedule and the company's announced earnings date), a **price file** with dates "
+    "(Bloomberg, TRACE through WRDS, or a broker sheet) to see returns over time, and for the quarterly report your "
+    "**pitch deck and report** and the **new quarter's documents**.")
+
+PF_QUARTER_HELP = ("The earnings call transcript, the investor presentation and the 10-Q (or the 10-K when the quarter "
+                   "ends the fiscal year). Used by the Build Quarterly Portfolio Management Report tab: the transcript "
+                   "goes to the AI, an uploaded 10-Q or 10-K stands in when it isn't pulled from SEC EDGAR, and the "
+                   "presentation is read with them.")
 
 KEY_NOTES = {
     "FRED_API_KEY": "free at fred.stlouisfed.org (My Account, API Keys): spreads by rating, benchmarks, industry "
@@ -33,12 +39,11 @@ KEY_NOTES = {
 
 # ----------------------------------------------------------------------------------------------- inputs
 def pf_holdings() -> list:
-    """The holdings sheet upload (kept in the session): [Position]."""
-    c1, c2 = st.columns([3, 1], vertical_alignment="bottom")
-    up = c1.file_uploader("Holdings sheet (.csv or .xlsx)", type=["csv", "xlsx"], key="pf_sheet",
+    """The holdings sheet upload (kept in the session): [Position]. Drawn in the left column."""
+    up = st.file_uploader("Upload the holdings sheet (.csv or .xlsx)", type=["csv", "xlsx"], key="pf_sheet",
                           help="One row per bond. Download the template to see the columns; headers with similar "
                                "words (Issuer, Face amount, Cost...) work too.")
-    c2.download_button("Download the template", pf.template_csv(), file_name="credit_holdings_template.csv",
+    st.download_button("Download the template", pf.template_csv(), file_name="credit_holdings_template.csv",
                        mime="text/csv", key="pf_template", width="stretch")
     if up is not None:
         data = up.getvalue()
@@ -55,7 +60,7 @@ def pf_holdings() -> list:
 
 def pf_price_points(positions: list) -> list:
     """Prices from the price file (every CUSIP and date in it) and, when FINRA keys are set, FINRA trades."""
-    up = st.file_uploader("Price file with dates (.csv or .xlsx: CUSIP, date, price; optional)",
+    up = st.file_uploader("Upload a price file with dates (.csv or .xlsx: CUSIP, date, price; optional)",
                           type=["csv", "xlsx", "xls"], key="pf_prices",
                           help="The latest price of each CUSIP is used where the sheet has no price now; all the "
                                "dates draw the returns over time.")
@@ -103,6 +108,97 @@ def pf_fred(ids) -> dict:
 
 def pf_key_note(name: str) -> None:
     st.caption(md(f"Add **{name}** to the app's secrets to switch this on: {KEY_NOTES.get(name, '')}."))
+
+
+def pf_pitch_uploads() -> list:
+    """3. Your Pitch: the team's pitch deck (.pptx) and pitch report (.pdf), read. A saved company's pitch fills in
+    when nothing is uploaded."""
+    deck_up = st.file_uploader("Upload your pitch deck (.pptx)", type=["pptx"], key="pu_deck")
+    rep_up = st.file_uploader("Upload your pitch report (.pdf)", type=["pdf"], key="pu_report")
+    if deck_up is None and saved("pitch_deck"):
+        deck_up = saved("pitch_deck")[0]
+        using_saved([deck_up])
+    if rep_up is None and saved("pitch_report"):
+        rep_up = saved("pitch_report")[0]
+        using_saved([rep_up])
+    out = []
+    for up, read in ((deck_up, lambda u: pu_read_deck(u.getvalue(), u.name)),
+                     (rep_up, lambda u: pu_read_pdf(u.getvalue(), u.name, "pitch_report"))):
+        if up is None:
+            continue
+        try:
+            d = read(up)
+        except docs_engine.DocumentError as e:
+            st.error(md(str(e)))
+            continue
+        out.append(d)
+        st.caption(md(f"✓ {d.name} ({d.page_count} {'slides' if d.doc_type == 'pitch_deck' else 'pages'})"))
+        if d.empty_pages and len(d.empty_pages) == d.page_count:
+            st.warning("No text could be read from it (a scanned file or slides saved as pictures): the AI will not "
+                       "see it.")
+    st.caption("For the quarterly report. Save them under the company's name (Saved Companies, below) to load them "
+               "next quarter.")
+    return out
+
+
+PF_FILING_TYPES = ("10q", "10k")
+
+
+def pf_sort_quarter(docs: list) -> dict:
+    """The new quarter's documents sorted for the quarterly report: {"filings": 10-Qs and 10-Ks, newest first,
+    "transcript": the earnings call or None, "extra": the rest (presentation, earnings release), "docs": all}."""
+    filings = sorted([d for d in docs if d.doc_type in PF_FILING_TYPES], key=lambda d: d.date or "", reverse=True)
+    rest = [d for d in docs if d.doc_type not in PF_FILING_TYPES]
+
+    def call_like(d) -> bool:
+        head = " ".join(p.text for p in d.pages[:2])[:6000].lower()
+        return "transcript" in d.name.lower() or "operator" in head or "conference call" in head
+    calls = [d for d in rest if d.doc_type == "earnings" and d.reader == docs_engine.PASTED] or \
+        [d for d in rest if d.doc_type in ("earnings", "other") and call_like(d)]
+    transcript = calls[0] if calls else None
+    return {"filings": filings, "transcript": transcript, "extra": [d for d in rest if d is not transcript],
+            "docs": list(docs)}
+
+
+def pf_quarter_uploads() -> dict:
+    """4. The New Quarter: transcript, presentation and 10-Q/10-K, uploaded or pasted (the other functions' guidance
+    box, saved as the same kind)."""
+    ups = st.file_uploader("Upload the earnings call transcript, investor presentation and 10-Q or 10-K (.pdf)",
+                           type=["pdf"], accept_multiple_files=True, key="pf_guides", help=PF_QUARTER_HELP)
+    if not ups:
+        ups = saved("guidance")
+        using_saved(ups)
+    docs = []
+    for u in ups or []:
+        try:
+            docs.append(read_any(u))
+        except docs_engine.DocumentError as e:
+            st.error(md(f"{u.name}: {e}"))
+    docs += paste_box("pf", st)
+    got = pf_sort_quarter(docs)
+    names = {"10q": "10-Q", "10k": "10-K", "earnings": "earnings", "presentation": "presentation"}
+    for d in docs:
+        what = "transcript" if d is got["transcript"] else names.get(d.doc_type, "other")
+        st.caption(md(f"✓ {d.name} ({what}, {d.page_count} pages)"))
+    st.caption("The most recent quarter: the report compares it with your pitch.")
+    return got
+
+
+def pf_sidebar() -> tuple:
+    """The left column, laid out as in the other two functions: numbered uploads, then Saved Companies.
+    Returns (positions, price points, pitch documents, the new quarter's documents)."""
+    prepare_saved()
+    with st.sidebar:
+        st.header("1. Your Holdings")
+        positions = pf_holdings()
+        st.header("2. Bond Prices")
+        points = pf_price_points(positions)
+        st.header("3. Your Pitch")
+        pitch = pf_pitch_uploads()
+        st.header("4. The New Quarter")
+        quarter = pf_quarter_uploads()
+        saved_companies_box()
+    return positions, points, pitch, quarter
 
 
 # ----------------------------------------------------------------------------------------------- charts
@@ -466,26 +562,26 @@ def pf_schedule(positions: list) -> None:
 
 # ----------------------------------------------------------------------------------------------- the function
 def show_portfolio_function() -> None:
+    positions, points, pitch, quarter = pf_sidebar()
     st.markdown(md(PORTFOLIO_INTRO))
-    positions = pf_holdings()
-    points = pf_price_points(positions)
     tabs = st.tabs(PORTFOLIO_TABS)
     with tabs[0]:
         if positions:
             pf_manage(positions, points)
         else:
-            st.info("Upload the holdings sheet above to see the portfolio (download the template for the columns).")
+            st.info("Upload the holdings sheet on the left to see the portfolio (download the template there for "
+                    "the columns).")
             with st.expander("Check each holding against its pitch (holdings files from \"Save as a holding\")"):
                 show_positions()
     with tabs[1]:
         if positions:
             pf_improve(positions, points)
         else:
-            st.info("Upload the holdings sheet above first.")
+            st.info("Upload the holdings sheet on the left first.")
     with tabs[2]:
         if positions:
             pf_schedule(positions)
         else:
-            st.info("Upload the holdings sheet above first.")
+            st.info("Upload the holdings sheet on the left first.")
     with tabs[3]:
-        show_pitch_update(positions)
+        show_pitch_update(positions, pitch, quarter)

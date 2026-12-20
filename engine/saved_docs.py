@@ -24,6 +24,7 @@ from typing import Optional
 
 KINDS = {"bond_models": "Models (bond function)", "bond_documents": "Indenture, credit agreements and 10-Q",
          "model": "Model (model function)", "tenks": "10-Ks", "guidance": "Guidance documents",
+         "pitch_deck": "Pitch deck", "pitch_report": "Pitch report",
          "sec_documents": "Pulled from SEC (pulled again when loaded)"}
 READINGS = "readings"
 SEC_KIND = "sec_documents"         # holds one small file: the company's SEC number and which filings were pulled

@@ -265,3 +265,13 @@ def test_the_update_pdf_fits_two_pages():
                        for i in range(8)]
     made = P.render(h, long)
     assert made.pages <= 2                                     # the extra sections were shortened, then dropped
+
+
+def test_the_reading_file_adds_the_quarters_other_uploaded_documents():
+    deck, tenk, m, before, after = _setup()
+    nums = U.numbers_block("7.125% notes due 2031", m, before, after)
+    deckp = _doc("Q4 investor presentation.pdf", ["Investor presentation. Net leverage 1.9x at year end."],
+                 "presentation")
+    text = U.reading_file([deck], tenk, None, None, [], [], nums, extra=[deckp])
+    assert '<document file="Q4 investor presentation.pdf"' in text and "Net leverage 1.9x" in text
+    assert text.index("Net leverage 1.9x") < text.index("=== EVENTS SINCE THE PITCH ===")

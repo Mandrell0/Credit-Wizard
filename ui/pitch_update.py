@@ -14,9 +14,10 @@ from engine import pitch_update_pdf as pupdf
 PITCH_UPDATE_PURPOSE = """**Quarterly Portfolio Management Report**
 
 After the company reports a new quarter, see how your pitch's argument has changed. Upload your pitch deck and
-pitch report, and the app gets the new quarter's 10-Q (or the 10-K when the quarter ends the fiscal year), its
-earnings release and the 8-Ks filed since the pitch from SEC EDGAR. Add the earnings call transcript (it is not
-filed with SEC).
+pitch report on the left (3. Your Pitch), and the app gets the new quarter's 10-Q (or the 10-K when the quarter ends
+the fiscal year), its earnings release and the 8-Ks filed since the pitch from SEC EDGAR. Add the earnings call
+transcript on the left (4. The New Quarter: it is not filed with SEC), with the investor presentation or the 10-Q
+itself if you have them.
 
 - **Price, yield and call likelihood** since the pitch, worked out by the app from the prices you give it.
 - **One file for your AI chat** (free): it compares the pitch with the new quarter and says which reasons got
@@ -72,27 +73,14 @@ def pu_fill_from_holding(p) -> None:
     ss["pu_price_now"] = p.price
 
 
-def pu_pitch_documents(holdings: list) -> list:
-    """Step 1: the team's own pitch deck and report."""
+def pu_pitch_documents(holdings: list, pitch_docs: list) -> list:
+    """Step 1: the team's own pitch deck and report, uploaded in the left column (3. Your Pitch)."""
     st.markdown("**Step 1. Your pitch**")
-    c1, c2 = st.columns(2)
-    deck_up = c1.file_uploader("Your pitch deck (.pptx)", type=["pptx"], key="pu_deck")
-    rep_up = c2.file_uploader("Your pitch report (.pdf)", type=["pdf"], key="pu_report")
-    out = []
-    for up, read in ((deck_up, lambda u: pu_read_deck(u.getvalue(), u.name)),
-                     (rep_up, lambda u: pu_read_pdf(u.getvalue(), u.name, "pitch_report"))):
-        if up is None:
-            continue
-        try:
-            d = read(up)
-        except docs_engine.DocumentError as e:
-            st.error(md(str(e)))
-            continue
-        out.append(d)
-        st.markdown(md(f"✓ **{d.name}** ({d.page_count} {'slides' if d.doc_type == 'pitch_deck' else 'pages'})"))
-        if d.empty_pages and len(d.empty_pages) == d.page_count:
-            st.warning("No text could be read from it (a scanned file or slides saved as pictures): the AI will not "
-                       "see it.")
+    if pitch_docs:
+        st.markdown("\n".join(md(f"- ✓ **{d.name}** ({d.page_count} "
+                                  f"{'slides' if d.doc_type == 'pitch_deck' else 'pages'})") for d in pitch_docs))
+    else:
+        st.info("Upload your pitch deck (.pptx) and pitch report (.pdf) on the left, under 3. Your Pitch.")
     if holdings:
         labels = {i: h.label for i, h in enumerate(holdings)}
         pick = st.selectbox("Fill in from the holdings sheet (optional)", [None] + list(labels), key="pu_holding",
@@ -101,7 +89,7 @@ def pu_pitch_documents(holdings: list) -> list:
             st.button("Fill in", key="pu_fill", on_click=pu_fill_from_holding, args=(holdings[pick],),
                       help="Fills the company, bond terms, CUSIP and the purchase date and price (as the pitch's) "
                            "from the sheet.")
-    return out
+    return list(pitch_docs)
 
 
 def pu_bond_inputs(guess: str | None) -> dict:
@@ -287,39 +275,53 @@ def pu_sec(b: dict) -> dict:
     return got
 
 
-def pu_transcript():
-    """Step 4: the earnings call transcript, uploaded or pasted (it is not filed with SEC)."""
+def pu_transcript(quarter: dict):
+    """Step 4: the earnings call transcript and the quarter's other documents, from the left column (4. The New
+    Quarter). Returns (transcript or None, other documents for the AI)."""
     st.markdown("**Step 4. The earnings call transcript**")
-    st.caption("Earnings calls are not filed with SEC. Upload the transcript as a PDF or paste its text. Without "
-               "one, the AI file asks your AI to find it on the web (turn web search on).")
-    up = st.file_uploader("Earnings call transcript (.pdf)", type=["pdf"], key="pu_transcript")
-    if up is not None:
-        try:
-            return pu_read_pdf(up.getvalue(), up.name, "earnings")
-        except docs_engine.DocumentError as e:
-            st.error(md(str(e)))
-    text = st.text_area("Or paste the transcript's text", key="pu_transcript_text", height=80)
-    if len((text or "").strip()) > 1000:
-        return docs_engine.from_text(text, "Earnings call transcript (pasted)", "earnings")
-    if (text or "").strip():
-        st.caption("That is too short to be a transcript: paste the whole call.")
-    return None
+    t, extra = quarter.get("transcript"), list(quarter.get("extra") or [])
+    if t is not None:
+        st.markdown(md(f"✓ **{t.name}** ({t.page_count} {'parts' if t.reader == docs_engine.PASTED else 'pages'})"))
+    else:
+        st.caption("Earnings calls are not filed with SEC. Upload the transcript as a PDF or paste its text on the "
+                   "left, under 4. The New Quarter. Without one, the AI file asks your AI to find it on the web (turn "
+                   "web search on).")
+    if extra:
+        st.caption(md("Also read with them: " + ", ".join(d.name for d in extra) + "."))
+    return t, extra
 
 
-def pu_ai(pitch_docs: list, b: dict, mk, got: dict, transcript) -> None:
+def pu_filing(got: dict, quarter: dict):
+    """(the new quarter's 10-Q or 10-K, its label): pulled from SEC EDGAR in Step 3, else the newest one uploaded on
+    the left."""
+    if got.get("filing") is not None:
+        return got["filing"], got.get("filing_label", "")
+    ups = list(quarter.get("filings") or [])
+    if ups:
+        f = ups[0]
+        return f, f"{'10-K' if f.doc_type == '10k' else '10-Q'} {f.date or ''} (uploaded)".replace("  ", " ")
+    return None, ""
+
+
+def pu_ai(pitch_docs: list, b: dict, mk, got: dict, transcript, quarter: dict = None, extra: list = ()) -> None:
     """Step 5: the AI file, the reply box and the update."""
     st.markdown("**Step 5. Ask your AI what changed**")
-    missing = [w for w, ok in (("your pitch deck or report", pitch_docs), ("the price at the pitch and the bond's "
-                                                                          "terms (Step 2)", mk),
-                               ("the new quarter's filing (Step 3)", got.get("filing"))) if not ok]
+    filing, filing_label = pu_filing(got, quarter or {})
+    if filing is not None and got.get("filing") is None:
+        st.caption(md(f"Using the {filing.name} uploaded on the left as the new quarter's filing (pull it from SEC "
+                      "EDGAR in Step 3 to use SEC's copy and the 8-Ks since the pitch)."))
+    missing = [w for w, ok in (("your pitch deck or report (on the left)", pitch_docs),
+                               ("the price at the pitch and the bond's terms (Step 2)", mk),
+                               ("the new quarter's filing (Step 3, or a 10-Q or 10-K on the left)", filing))
+               if not ok]
     if missing:
         st.caption(md("Still needed: " + "; ".join(missing) + "."))
         return
     m, before, after = mk
     bond = b["bond"] or f"{b['coupon']:.3f}% notes due {b['maturity'].year}"
     numbers = pupdate.numbers_block(bond, m, before, after)
-    text = pupdate.reading_file(pitch_docs, got["filing"], got.get("release"), transcript, got.get("events") or [],
-                                got.get("event_docs") or [], numbers)
+    text = pupdate.reading_file(pitch_docs, filing, got.get("release"), transcript, got.get("events") or [],
+                                got.get("event_docs") or [], numbers, extra=list(extra))
     who = re.sub(r"[^A-Za-z0-9]+", "_", b["ticker"] or b["name"] or "company").strip("_")
     st.download_button("Download the file for your AI (.txt)", text, file_name=f"{who}_pitch_update.txt",
                        mime="text/plain", key="pu_file_dl", type="primary")
@@ -329,14 +331,14 @@ def pu_ai(pitch_docs: list, b: dict, mk, got: dict, transcript) -> None:
     reply = st.text_area("Paste the AI's reply here", key="pu_reply", height=120)
     if not (reply or "").strip():
         return
-    docs_given = pitch_docs + [d for d in [got.get("filing"), got.get("release"), transcript] if d is not None] \
-        + list(got.get("event_docs") or [])
+    docs_given = pitch_docs + [d for d in [filing, got.get("release"), transcript] if d is not None] \
+        + list(got.get("event_docs") or []) + list(extra)
     try:
         u = pupdate.read_reply(reply, docs_given)
     except pupdate.ReplyError as e:
         st.error(md(str(e)))
         return
-    pu_show_update(u, m, before, after, b, bond, got.get("filing_label", ""))
+    pu_show_update(u, m, before, after, b, bond, filing_label)
 
 
 def _pu_cell(status) -> dict:
@@ -433,11 +435,14 @@ def pu_pdf(header, sections):
     return made
 
 
-def show_pitch_update(holdings: list = ()) -> None:
+def show_pitch_update(holdings: list = (), pitch_docs: list = (), quarter: dict = None) -> None:
+    """The tab. pitch_docs and quarter come from the left column (ui/portfolio.py: 3. Your Pitch, 4. The New
+    Quarter)."""
+    quarter = quarter or {}
     st.markdown(PITCH_UPDATE_PURPOSE)
-    pitch_docs = pu_pitch_documents(list(holdings))
+    pitch_docs = pu_pitch_documents(list(holdings), list(pitch_docs or []))
     b = pu_bond_inputs(pupdate.pitch_date_guess(pitch_docs))
     mk = pu_market(b)
     got = pu_sec(b)
-    transcript = pu_transcript()
-    pu_ai(pitch_docs, b, mk, got, transcript)
+    transcript, extra = pu_transcript(quarter)
+    pu_ai(pitch_docs, b, mk, got, transcript, quarter, extra)

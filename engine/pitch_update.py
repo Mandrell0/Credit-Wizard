@@ -459,8 +459,10 @@ def numbers_block(bond: str, market: Market, before: CallOdds, after: CallOdds) 
 
 
 def reading_file(pitch_docs: list, filing: Optional[D.Document], release: Optional[D.Document],
-                 transcript: Optional[D.Document], events: list, event_docs: list, numbers: str) -> str:
-    """The one file for the team's AI chat."""
+                 transcript: Optional[D.Document], events: list, event_docs: list, numbers: str,
+                 extra: list = ()) -> str:
+    """The one file for the team's AI chat. extra: the new quarter's other documents the team uploaded (an investor
+    presentation, an earnings release), read after the transcript."""
     parts = [INSTRUCTIONS, "\n=== OUR PITCH ===\n"]
     parts += [_block(d) for d in pitch_docs]
     parts.append("\n=== THE NEW QUARTER ===\n")
@@ -473,6 +475,7 @@ def reading_file(pitch_docs: list, filing: Optional[D.Document], release: Option
     else:
         parts.append("(No earnings call transcript was provided: search the web for it if you can, as the "
                      "instructions say.)\n")
+    parts += [_block(d) for d in extra]
     parts.append("\n=== EVENTS SINCE THE PITCH ===\n")
     parts.append("8-Ks filed since the pitch: " + ("; ".join(f.label() for f in events) if events else "none") + "\n")
     parts += [_block(d, cap=30_000) for d in event_docs]

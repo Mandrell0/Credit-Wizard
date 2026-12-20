@@ -599,7 +599,8 @@ NONE_SAVED = "None: upload above"
 # each upload box and the kind of document it holds (what gets saved, and what a saved company fills)
 UPLOAD_KINDS = [("review_upload", "model"), ("model_uploads", "bond_models"), ("doc_uploads", "bond_documents"),
                 ("seg_upload", "tenks"), ("slide_seg_upload", "tenks"), ("gd_upload", "guidance"),
-                ("slide_gd_upload", "guidance")]
+                ("slide_gd_upload", "guidance"), ("pf_guides", "guidance"), ("pu_deck", "pitch_deck"),
+                ("pu_report", "pitch_report")]
 
 
 @st.cache_resource(show_spinner=False)
@@ -796,7 +797,8 @@ def saved_companies_box() -> None:
     if ss.get("saved_company") not in [NONE_SAVED] + names:
         ss["saved_company"] = NONE_SAVED
     st.selectbox("Load a company's saved documents", [NONE_SAVED] + names, key="saved_company",
-                 help="Documents uploaded earlier for this company fill every upload box below, in both functions, "
+                 help="Documents uploaded earlier for this company fill every upload box below, in all three "
+                      "functions, "
                       "with what the app has already read from them. A file you upload yourself is used instead "
                       "of the saved one.")
     c = ss.get("saved_company")
