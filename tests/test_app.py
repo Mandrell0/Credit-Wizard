@@ -620,7 +620,8 @@ def test_slides_tab_makes_a_deck():
     assert fmt.value == "Format 1: the XPO deck" and "Format 2: the SM Energy deck" in fmt.options
     assert at.radio(key="slide_what").value == "Only the Credit Wizard slides"
     text = all_text(at)
-    assert "How to make the slides" in text and "Finish them in PowerPoint" in text      # numbered directions
+    assert "How to make the slides" in text and 'Press "Make the slides"' in text      # numbered directions
+    assert "A link can't do this" not in text and "uses the full width" not in text
     captions = " ".join(str(c.value) for c in at.caption)
     assert "Headings only" in captions and "Full detail" in captions
     for choice, name in (("Format 1: the XPO deck", "format1"), ("Format 2: the SM Energy deck", "format2")):
