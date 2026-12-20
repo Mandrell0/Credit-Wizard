@@ -473,13 +473,18 @@ with st.container(key="cw_head"):
         head_l.image(str(LOGO), width=110)
     head_r.title("Credit Wizard")
 ss.setdefault("function", MODEL_FUNCTION)
-FUNCTION = st.radio("Which function do you want to use?", [MODEL_FUNCTION, BOND_FUNCTION], key="function",
+FUNCTION = st.radio("Which function do you want to use?", [MODEL_FUNCTION, BOND_FUNCTION, POSITION_FUNCTION],
+                    key="function",
                     horizontal=True, captions=["Checks your model against the filings, or builds a full model "
                                                "from them.",
                                                "Covenants, debt capacity, recovery and value, from your model (or "
-                                               "one the app builds) and the company's documents."])
+                                               "one the app builds) and the company's documents.",
+                                               POSITION_CAPTION])
 if FUNCTION == MODEL_FUNCTION:
     show_modeling_function()
+    st.stop()
+if FUNCTION == POSITION_FUNCTION:
+    show_positions()
     st.stop()
 st.divider()
 
