@@ -12,11 +12,19 @@ from engine import fred
 from engine import portfolio as pf
 from engine import portfolio_example as pf_ex
 from engine import portfolio_perf as perf
+from engine import rate_scenario as pf_rs
+from engine import timeframe as pf_tf
 
 QUARTERLY_TAB = "Quarterly Review: Check Holdings and Build the Report"
 PORTFOLIO_TABS = ["Manage the Portfolio", "Where Can We Improve", "Schedule of Quarterly Releases", QUARTERLY_TAB]
-PF_MAROON, PF_ORANGE, PF_GREY = "#861F41", "#E5751F", "#75787B"
-PF_COLOURS = [PF_MAROON, PF_ORANGE, PF_GREY, "#3D0E21", "#F7B37D", "#A7A9AC"]
+# Chart colours: a colourblind-safe set, checked for contrast and for telling neighbours apart in both the light and
+# the dark theme (each theme gets its own shade of the same eight hues). Used in this order, never cycled; a line
+# beyond the eighth isn't drawn in a new colour (the charts here have at most eight).
+PF_SERIES = {
+    "light": ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"],
+    "dark": ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"],
+}
+PF_DASHED = ("Average of our bonds",)      # lines drawn dashed, so they never depend on colour alone
 
 PORTFOLIO_INTRO = (
     "The whole portfolio in one place. Everything goes in the column on the left: the **holdings sheet** (one row per "
@@ -39,6 +47,9 @@ PF_EXAMPLE_NOTE = ("Example: real bonds, coupons, maturities, CUSIPs and ratings
 MADE_UP_MARK = "†"
 MADE_UP_NOTE = (f"{MADE_UP_MARK} Example price, made up (not a real trade): FINRA had no trades for this bond here. "
                 "Only the example portfolio ever gets made-up prices; your own holdings never do.")
+
+ETF_NOTE = ("A stand-in: a fund that holds a sample of the index, so its line follows the index closely but not "
+            "exactly, after the fund's fee. The index itself isn't free to use.")
 
 NO_PRICE = "has no price now: valued at its purchase price."     # engine/portfolio.summary's flag ending
 
@@ -274,13 +285,18 @@ CHART_HELP = {
         "coupons already received) against what they cost, as an index that starts at 100.\n\n"
         "**How to read it:** 104 means the bonds held are worth 4% more than they cost, coupons included. A bond "
         "joins the line on its purchase date, so jumps can come from new purchases as well as price moves.\n\n"
-        "**The benchmark:** an ICE BofA total return index from FRED (for example US High Yield), also started at "
-        "100 on the portfolio's first day. If the portfolio's line sits above it, the fund's picks beat simply "
-        "owning the market; below it, the market did better."),
+        "**The benchmark:** an ICE BofA total return index from FRED (for example US High Yield; FRED shows about "
+        "the last 3 years), or a fund that stands in for an index that isn't free: BKLN for leveraged loans (it "
+        "follows the Morningstar LSTA US Leveraged Loan 100) and HYG for high yield bonds with a longer history. "
+        "The funds' lines include their monthly payouts. Every line starts at 100 on the first day of the time "
+        "frame that all of them cover. If the portfolio's line sits above the benchmark, the fund's picks beat "
+        "simply owning the market; below it, the market did better.\n\n"
+        "**The time frame:** pick 3M to 5Y, Max or your own dates. The lines restart at 100 on the first day "
+        "shown, so the chart compares returns over just that stretch."),
     "by_industry": (
         "The same return, split by industry: each line is only our bonds in that industry, in % since their cost.",
         "**What it shows:** for each industry the fund holds, the cumulative total return (price, accrued interest "
-        "and coupons) of our bonds in it, in %.\n\n"
+        "and coupons) of our bonds in it, in %, restarted at 0% on the first day of the time frame.\n\n"
         "**How to read it:** 0% is break-even. A line below 0 means that industry's bonds are worth less than they "
         "cost, even after coupons. A line that rises steadily at about the coupon rate means the prices held and "
         "the fund is earning its carry. Compare the lines to see which sector is dragging the portfolio."),
@@ -290,7 +306,7 @@ CHART_HELP = {
                  "is growing, which supports the companies' earnings and their bonds.", ""),
     "bonds": (
         "Our own bonds in this industry: each line is the bond's price change in % since its first price in the "
-        "last year, with the average of our bonds when there are two or more.",
+        "time frame, with the average of our bonds (dashed) when there are two or more.",
         "**What it shows:** the bond market's view of the industry, built from the bonds the fund holds in it. Each "
         "line is one bond's clean price, as a % change from its first price in the window (from your price file, "
         "FINRA's trades or, for the example portfolio only, made-up example prices).\n\n"
@@ -326,31 +342,72 @@ def pf_explain(key: str) -> None:
         with st.expander("What this chart shows"):
             st.markdown(md(long))
 
-def pf_line(lines: dict, y_title: str, fmt: str = ".1f", height: int = 260) -> None:
-    """Lines over time: {name: [(date, value)]}."""
+def pf_palette() -> list:
+    """The chart colours for the theme the viewer has on (light unless Streamlit says dark)."""
+    try:
+        kind = st.context.theme.type
+    except Exception:                                    # noqa: BLE001  (older Streamlit, or no browser in tests)
+        kind = None
+    return PF_SERIES["dark" if kind == "dark" else "light"]
+
+
+def pf_timeframe(key: str, default: str = pf_tf.MAX) -> tuple:
+    """The time frame picker above a chart: (choice, start or None, end). Custom shows two date boxes."""
+    choice = st.radio("Time frame", pf_tf.OPTIONS, index=pf_tf.OPTIONS.index(default), horizontal=True,
+                      key=f"{key}_tf", help="Pick how far back the chart goes, or Custom to type your own dates.")
+    custom = None
+    if choice == pf_tf.CUSTOM:
+        today = dt.date.today()
+        c1, c2 = st.columns(2)
+        a = c1.date_input("From", value=today - dt.timedelta(days=365), max_value=today, key=f"{key}_from")
+        b = c2.date_input("To", value=today, max_value=today, key=f"{key}_to")
+        custom = (a, b)
+    start, end = pf_tf.bounds(choice, custom=custom)
+    return choice, start, end
+
+
+def pf_short_note(full: dict, choice: str, start, end) -> None:
+    """A caption for each series with less history than the time frame asks for. full: the lines before clipping."""
+    if start is None:
+        return
+    shown = {k: v for k, v in full.items() if v}
+    late = pf_tf.short_of(shown, start)
+    if late:
+        bits = "; ".join(f"{k} from {d.isoformat()}" for k, d in late.items())
+        st.caption(md(f"You asked for {pf_tf.describe(choice, start, end)}, but the data starts later: {bits}."))
+
+
+def pf_line(lines: dict, y_title: str, fmt: str = ".1f", height: int = 260, bold: str = "") -> None:
+    """Lines over time: {name: [(date, value)]}. bold: one series drawn thicker (the portfolio); the series in
+    PF_DASHED are dashed."""
     rows = [{"Date": d, "Series": name, "Value": v} for name, pts in lines.items() for d, v in pts if v is not None]
     if not rows:
         return
     df = pd.DataFrame(rows)
-    names = list(lines)
-    ch = alt.Chart(df).mark_line(strokeWidth=2).encode(
+    names = list(lines)[:len(PF_SERIES["light"])]
+    df = df[df["Series"].isin(names)]
+    ch = alt.Chart(df).mark_line(interpolate="linear").encode(
         x=alt.X("Date:T", title=None),
         y=alt.Y("Value:Q", title=y_title, scale=alt.Scale(zero=False)),
-        color=alt.Color("Series:N", scale=alt.Scale(domain=names, range=PF_COLOURS[:len(names)]),
-                        legend=alt.Legend(orient="top", title=None)),
+        color=alt.Color("Series:N", scale=alt.Scale(domain=names, range=pf_palette()[:len(names)]),
+                        legend=alt.Legend(orient="top", title=None, labelLimit=320)),
+        strokeDash=alt.StrokeDash("Series:N", scale=alt.Scale(
+            domain=names, range=[[6, 4] if n in PF_DASHED else [1, 0] for n in names]), legend=None),
+        strokeWidth=alt.StrokeWidth("Series:N", scale=alt.Scale(
+            domain=names, range=[3.5 if n == bold else 2 for n in names]), legend=None),
         tooltip=["Series", alt.Tooltip("Date:T"), alt.Tooltip("Value:Q", format=fmt)])
-    st.altair_chart(ch.properties(height=height), use_container_width=True)
+    st.altair_chart(ch.properties(height=height), width="stretch")
 
 
 def pf_bars(values: dict, title: str, fmt: str = ".0%", height: int = 200) -> None:
     if not values:
         return
     df = pd.DataFrame([{"Name": str(k), "Value": v} for k, v in values.items()])
-    ch = alt.Chart(df).mark_bar(color=PF_MAROON, cornerRadiusEnd=3).encode(
+    ch = alt.Chart(df).mark_bar(color=pf_palette()[0], cornerRadiusEnd=3).encode(
         x=alt.X("Value:Q", title=None, axis=alt.Axis(format=fmt)), y=alt.Y("Name:N", sort="-x", title=None),
         tooltip=["Name", alt.Tooltip("Value:Q", format=fmt)])
     st.markdown(f"**{title}**")
-    st.altair_chart(ch.properties(height=max(height, 28 * len(values))), use_container_width=True)
+    st.altair_chart(ch.properties(height=max(height, 28 * len(values))), width="stretch")
 
 
 # ----------------------------------------------------------------------------------------------- Manage the Portfolio
@@ -428,27 +485,58 @@ def pf_performance(valued: list, perfs: list, positions: list, points: list) -> 
         st.caption("Upload a price file with dates (CUSIP, date, price) to draw the returns over time. Until then, "
                    "the returns above run from each purchase to today.")
     else:
-        bench_name = st.selectbox("Benchmark", ["None"] + list(perf.BENCHMARKS), key="pf_benchmark",
-                                  help="ICE BofA total return indexes from FRED, started at 100 on the portfolio's "
-                                       "first day, like the portfolio.")
-        lines = {"Portfolio": perf.as_return(hist["Portfolio"])}
-        if bench_name != "None":
+        bench_name = st.selectbox("Benchmark", ["None"] + list(perf.BENCHMARKS) + list(perf.ETF_BENCHMARKS),
+                                  key="pf_benchmark",
+                                  help="ICE BofA total return indexes from FRED (about the last 3 years), or bond "
+                                       "funds that stand in for indexes that aren't free (Alpha Vantage, adjusted for "
+                                       "their payouts). Started at 100 on the same day as the portfolio.")
+        choice, start, end = pf_timeframe("pf_returns")
+        full = {"Portfolio": perf.as_return(hist["Portfolio"])}
+        if bench_name in perf.BENCHMARKS:
             sid = perf.BENCHMARKS[bench_name]
             got = pf_fred([sid]).get(sid)
             if got and got.obs:
-                lines[bench_name] = perf.rebased(got.obs, hist["Portfolio"][0][0])
-                if lines[bench_name]:
-                    gap = lines["Portfolio"][-1][1] - lines[bench_name][-1][1]
-                    st.caption(md(f"Since {hist['Portfolio'][0][0]}: the portfolio is "
-                                  f"{'ahead of' if gap >= 0 else 'behind'} the {bench_name} by {abs(gap):.1f} points."))
+                full[bench_name] = perf.rebased(got.obs, hist["Portfolio"][0][0])
             else:
                 pf_key_note("FRED_API_KEY")
-        pf_line(lines, "Value (start = 100)")
+        elif bench_name in perf.ETF_BENCHMARKS:
+            closes, msg = perf.etf_benchmark(bench_name)
+            if closes:
+                full[bench_name] = perf.rebased(closes, hist["Portfolio"][0][0])
+                if msg:
+                    st.caption(md(msg))
+            else:
+                st.caption(md(msg or "No prices for this fund yet."))
+                if "ALPHAVANTAGE" in (msg or ""):
+                    pf_key_note("ALPHAVANTAGE_API_KEY")
+            st.caption(md(ETF_NOTE))
+        lines = pf_tf.clip_lines(full, start, end)
+        if lines:                                        # every line starts at 100 on the first day they all have
+            common = max(v[0][0] for v in lines.values())
+            lines = {k: pf_tf.reindex(pf_tf.clip(v, common, end)) for k, v in lines.items()}
+            lines = {k: v for k, v in lines.items() if v}
+        pf_short_note(full, choice, start, end)
+        if len(lines) > 1 and "Portfolio" in lines:
+            other = next(k for k in lines if k != "Portfolio")
+            gap = lines["Portfolio"][-1][1] - lines[other][-1][1]
+            st.caption(md(f"From {lines['Portfolio'][0][0]} to {lines['Portfolio'][-1][0]}: the portfolio is "
+                          f"{'ahead of' if gap >= 0 else 'behind'} the {other} by {abs(gap):.1f} points."))
+        if lines:
+            pf_line(lines, "Value (start = 100)", bold="Portfolio")
+        else:
+            st.caption("No data in this time frame: pick a longer one.")
         pf_explain("returns")
         inds = [k for k in hist if k != "Portfolio"]
         if inds:
             st.markdown("#### Returns by Industry (Our Bonds)")
-            pf_line({k: hist[k] for k in inds}, "Cumulative return (%)")
+            choice, start, end = pf_timeframe("pf_by_industry")
+            full = {k: hist[k] for k in inds}
+            lines = {k: pf_tf.rezero(v) for k, v in pf_tf.clip_lines(full, start, end).items()}
+            pf_short_note(full, choice, start, end)
+            if lines:
+                pf_line(lines, "Cumulative return in the time frame (%)")
+            else:
+                st.caption("No data in this time frame: pick a longer one.")
             pf_explain("by_industry")
 
 
@@ -463,9 +551,15 @@ def pf_market(positions: list, points: list) -> None:
         if hit:
             closes, msg = perf.sector_prices(hit[0])
             if closes:
-                start = dt.date.fromisoformat(min(closes))
                 st.markdown(md(f"**Stock market view:** {hit[1]} ({hit[0]}), weekly, start = 100"))
-                pf_line({hit[0]: perf.rebased(closes, start)}, "Index (start = 100)", height=220)
+                choice, start, end = pf_timeframe("pf_stock", "5Y")
+                full = {hit[0]: perf.rebased(closes, dt.date.fromisoformat(min(closes)))}
+                line = pf_tf.reindex(pf_tf.clip(full[hit[0]], start, end))
+                pf_short_note(full, choice, start, end)
+                if line:
+                    pf_line({hit[0]: line}, "Index (start = 100)", height=220)
+                else:
+                    st.caption("No data in this time frame: pick a longer one.")
                 pf_explain("stock")
             else:
                 st.caption(md(msg or "No prices yet."))
@@ -479,17 +573,27 @@ def pf_market(positions: list, points: list) -> None:
             got = pf_fred([act[0]]).get(act[0])
             if got and got.obs:
                 st.markdown(md(f"**Business activity:** {act[1]} (FRED {act[0]})"))
-                recent = {k: v for k, v in got.obs.items() if k >= (dt.date.today() - dt.timedelta(days=5 * 366))
-                          .isoformat()}
-                pf_line({act[1][:40]: [(dt.date.fromisoformat(k), v) for k, v in sorted(recent.items())]},
-                        got.units or "Level", height=220)
+                choice, start, end = pf_timeframe("pf_activity", "5Y")
+                full = {act[1][:40]: [(dt.date.fromisoformat(k), v) for k, v in sorted(got.obs.items())]}
+                lines = pf_tf.clip_lines(full, start, end)
+                pf_short_note(full, choice, start, end)
+                if lines:
+                    pf_line(lines, got.units or "Level", height=220)
+                else:
+                    st.caption("No data in this time frame: pick a longer one.")
                 pf_explain("activity")
             else:
                 pf_key_note("FRED_API_KEY")
         else:
             st.caption("No activity series matched to this industry.")
     st.markdown(md(f"**Bond market view:** our bonds in {ind}, % price change"))
-    lines = perf.industry_bonds(positions, points, ind)
+    choice, start, end = pf_timeframe("pf_bond_view", "1Y")
+    lines = perf.industry_bonds(positions, points, ind, today=end, days=36500, start=start)
+    if lines and start is not None:
+        first = min(v[0][0] for v in lines.values() if v)
+        if first > start + dt.timedelta(days=pf_tf.SLACK_DAYS):
+            st.caption(md(f"You asked for {pf_tf.describe(choice, start, end)}, but our first price for these bonds "
+                          f"is {first.isoformat()}."))
     if lines:
         pf_line(lines, "Price change (%)", height=240)
         last = {k: v[-1][1] for k, v in lines.items() if v}
@@ -509,11 +613,17 @@ def pf_market(positions: list, points: list) -> None:
     sid = perf.TRANCHE_SPREAD[tranche]
     got = pf_fred([sid]).get(sid)
     if got and got.obs:
-        pts = [(dt.date.fromisoformat(k), v * 100) for k, v in sorted(got.obs.items())]
+        choice, start, end = pf_timeframe("pf_spreads")
+        full = {f"{tranche} spread": [(dt.date.fromisoformat(k), v * 100) for k, v in sorted(got.obs.items())]}
+        pf_short_note(full, choice, start, end)
+        pts = pf_tf.clip(full[f"{tranche} spread"], start, end)
+        if not pts:
+            st.caption("No data in this time frame: pick a longer one.")
+            return
         last = pts[-1]
-        pct_rank = got.percentile(last[1] / 100, pts[0][0])
-        st.caption(md(f"{tranche}: {last[1]:,.0f} bp on {last[0]}, tighter than "
-                      f"{100 - pct_rank:.0f}% of the readings since {pts[0][0]}." if pct_rank is not None else ""))
+        wider = sum(1 for _, v in pts if v > last[1]) / len(pts) * 100
+        st.caption(md(f"{tranche}: {last[1]:,.0f} bp on {last[0]}, tighter than {wider:.0f}% of the readings from "
+                      f"{pts[0][0]} to {last[0]}."))
         pf_line({f"{tranche} spread": pts}, "Spread (bp)", fmt=",.0f")
         pf_explain("spreads")
     else:
@@ -538,9 +648,11 @@ def pf_mix(s, div) -> None:
         total = sum(s.ladder.values()) or 1
         pf_bars({str(y): v / total for y, v in s.ladder.items()}, "Maturity ladder (share of value)")
         pf_explain("ladder")
+    st.caption("These three show the holdings as they are today, so they have no time frame.")
     if s.shock_up:
         st.caption(md(f"Rate risk: if yields rose 1% across the board, the portfolio would lose about "
-                      f"{_money(-s.shock_up)} ({-s.shock_up / s.market_value:.1%}), from its duration."))
+                      f"{_money(-s.shock_up)} ({-s.shock_up / s.market_value:.1%}), from its duration. Try other "
+                      "moves in the Rate Scenario Test below."))
     unpriced = [f for f in s.flags if f.endswith(NO_PRICE)]
     for f in s.flags:
         if f not in unpriced or len(unpriced) <= 3:
@@ -548,6 +660,88 @@ def pf_mix(s, div) -> None:
     if len(unpriced) > 3:                                # one line, not a warning per bond
         st.warning(md(f"{len(unpriced)} bonds have no price now, so they are valued at their purchase price. Add a "
                       "price file or get FINRA's trades in the left column (Bond Prices)."))
+
+
+RATE_METHOD = (
+    "**How it's worked out:** a bond's yield is the Treasury rate plus its spread, so a rate move and a spread move "
+    "add up to one move in its yield. Each bond is then repriced exactly at its new yield: to maturity and to each "
+    "call date still ahead (from the call schedule in your sheet), each at the yield today's price gives to that "
+    "date plus the move. The lowest of those prices counts (the price to worst), the way the market prices a "
+    "callable bond. So when yields fall, a bond already priced to an early call gains little, because the issuer "
+    "would call it.\n\n"
+    "**Duration and convexity:** the table shows each bond's modified duration (the % price change for a 1% move in "
+    "yield) and convexity (how much that changes as yields move), to today's worst date. Together they give the "
+    "textbook estimate: % change = -duration x move + convexity x move squared / 2. It matches the exact repricing "
+    "for small moves and drifts for big ones, and for callable bonds whose worst date changes; the line under the "
+    "table compares the two.\n\n"
+    "**Limits:** the whole Treasury curve moves by the same amount (no steepening or flattening); every bond's "
+    "spread moves by the same amount; nothing changes in a company's own credit; accrued interest stays the same. "
+    "High yield bonds usually move less than one for one with Treasuries: in a scare, rates fall while spreads "
+    "widen, and in a strong economy rates rise while spreads tighten. Use the spread box to test that (for "
+    "example rates -50 bp with spreads +150 bp). Prices come from the sheet, the price file or FINRA, or the "
+    "purchase price where there's no price now.")
+
+
+def pf_rates(valued: list) -> None:
+    """The rate scenario test: pick a move in rates (and spreads), see each bond's and the portfolio's change, with
+    the market's odds of the next Fed move one click away."""
+    st.markdown("#### Rate Scenario Test")
+    st.caption("Pick a move in interest rates, and if you like in high yield spreads, to see what each bond and the "
+               "whole portfolio would gain or lose today.")
+    c1, c2 = st.columns([3, 2])
+    with c1:
+        options = [f"{p:+d} bp" for p in pf_rs.PRESETS] + ["Custom"]
+        pick = st.radio("Rate change", options, index=options.index("+50 bp"), horizontal=True, key="pf_rate_pick",
+                        help="A move in Treasury yields, in basis points (100 bp = 1%). Applied to every bond.")
+        if pick == "Custom":
+            rate = st.number_input("Custom rate change (bp)", min_value=-500, max_value=500, value=75, step=5,
+                                   key="pf_rate_custom")
+        else:
+            rate = int(pick.split()[0])
+        spread = st.number_input("High yield spread change (bp, optional)", min_value=-500, max_value=1500, value=0,
+                                 step=25, key="pf_spread_shock",
+                                 help="Leave at 0 to move rates only. Positive = spreads widen (bond prices fall).")
+    with c2:
+        st.markdown("**Will the Fed move at its next meeting?**")
+        st.caption("The market's odds of each outcome at the next FOMC meeting, worked out from fed funds futures.")
+        st.link_button("CME FedWatch: odds of a rate change (outside site)", pf_rs.FEDWATCH_URL)
+        st.caption(md(f"Opens CME Group's free FedWatch page, an outside site, in a new tab. Meeting dates are on the "
+                      f"[Federal Reserve's FOMC calendar]({pf_rs.FOMC_CALENDAR_URL}). Bloomberg's version (WIRP) "
+                      "needs a terminal."))
+    sc = pf_rs.run(valued, rate, spread)
+    if not sc.moves:
+        st.info("No bond has a price, coupon, maturity and par held, so nothing can be repriced yet.")
+        return
+    words = pf_rs.shift_words(rate, spread)
+    m = st.columns(3)
+    m[0].metric("Portfolio value now", _money(sc.value_now))
+    m[1].metric(f"Change if {words}", _money(sc.change), delta=f"{sc.change_pct:+.2f}%")
+    m[2].metric("Value after", _money(sc.value_after))
+    rows = []
+    for mv in sorted(sc.moves, key=lambda x: x.change):
+        tone = "green" if mv.change > 0.5 else "red" if mv.change < -0.5 else ""
+        rows.append(R(mv.label, [
+            C(f"{mv.price:.2f}"), C(f"{mv.new_price:.2f}"),
+            C(f"{mv.change_pct:+.2f}%", tone), C(_money(mv.change), tone),
+            C(f"{mv.duration:.2f}"), C(f"{mv.convexity:.1f}"),
+            C(mv.worst_after.split(" at ")[0], hover=f"Now priced to {mv.worst_now}; after the move, to "
+                                                     f"{mv.worst_after}" + (f". {mv.note}" if mv.note else ""))]))
+    table(["Price now", "Price after", "Change (%)", "Change ($)", "Duration", "Convexity", "Priced to"], rows,
+          first="Bond", col_cls=["", "", "", "", "", "", "left"], slide=False)
+    gap = sc.estimate - sc.change
+    st.caption(md(f"Duration and convexity alone estimate {_money(sc.estimate)}, {_money(abs(gap))} "
+                  f"{'more' if gap > 0 else 'less'} than the exact repricing above"
+                  + (" (mostly the call dates)." if abs(gap) > 0.05 * abs(sc.change) + 1 else ".")))
+    lad = pf_rs.ladder(valued, spread_bp=spread)
+    table([f"{k:+d} bp" for k in lad], [R("Portfolio change", [
+        C(_money(v), "green" if v > 0.5 else "red" if v < -0.5 else "") for v in lad.values()])],
+          first="Rate change" + (f" (spreads {spread:+d} bp)" if spread else ""), slide=False)
+    for x in sc.left_out:
+        st.caption(md(f"Left out: {x}."))
+    if any(mv.note for mv in sc.moves):
+        st.caption("Bonds with no price now are repriced from their purchase price.")
+    with st.expander("How this is worked out, and its limits"):
+        st.markdown(md(RATE_METHOD))
 
 
 def pf_what_if(positions: list, prices: dict) -> None:
@@ -609,6 +803,7 @@ def pf_manage(positions: list, points: list) -> None:
         st.caption(md(f"Left out of the averages: {m}."))
     pf_performance(valued, perfs, positions, points)
     pf_mix(s, div)
+    pf_rates(valued)
     pf_market(positions, points)
     pf_what_if(positions, prices)
     st.caption(md(f"To check each holding against its pitch, or write a bond's quarterly report, open the "

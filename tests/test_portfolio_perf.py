@@ -172,3 +172,39 @@ def test_industry_bonds_draw_our_bonds_and_their_average():
     assert abs(lines["Acme Freight"][-1][1] + 10.0) < 1e-9 and abs(lines["Echo Rail"][-1][1] - 2.0) < 1e-9
     assert abs(lines["Average of our bonds"][-1][1] + 4.0) < 1e-9
     assert F.industry_bonds(book, pts[:1], "Transport", TODAY) == {}           # one price is not a line
+
+
+# ----------------------------------------------------------------------------------------------- time frames, funds
+def test_weekly_closes_prefer_the_adjusted_close_and_say_when_it_is_missing():
+    raw = {"Meta Data": {}, "Weekly Adjusted Time Series": {
+        "2026-12-18": {"1. open": "21.0", "4. close": "21.10", "5. adjusted close": "21.10", "7. dividend amount": "0"},
+        "2026-12-11": {"4. close": "21.00", "5. adjusted close": "20.90", "7. dividend amount": "0.11"},
+        "2010-01-01": {"4. close": "18.0", "5. adjusted close": "9.0"}}}
+    closes, plain = F.weekly_closes(raw, True, TODAY)
+    assert closes == {"2026-12-18": 21.10, "2026-12-11": 20.90} and not plain
+    plain_raw = {"Weekly Time Series": {"2026-12-18": {"4. close": "21.10"}}}
+    assert F.weekly_closes(plain_raw, True, TODAY) == ({"2026-12-18": 21.10}, True)
+    assert F.weekly_closes(plain_raw, False, TODAY) == ({"2026-12-18": 21.10}, False)
+
+
+def test_fund_benchmarks_are_saved_apart_from_the_plain_closes(tmp_path):
+    cache = tmp_path / "sector.json"
+    cache.write_text(json.dumps({"BKLN": {"fetched": "2026-12-19", "closes": {"2026-12-18": 1.0}},
+                                 "BKLN:adjusted": {"fetched": "2026-12-19", "closes": {"2026-12-18": 2.0},
+                                                   "plain": False}}))
+    name = next(k for k, t in F.ETF_BENCHMARKS.items() if t == "BKLN")
+    assert "Morningstar LSTA" in name
+    assert F.etf_benchmark(name, TODAY, cache, fetch=False) == ({"2026-12-18": 2.0}, "")
+    assert F.sector_prices("BKLN", TODAY, cache, fetch=False)[0] == {"2026-12-18": 1.0}
+    assert F.sector_prices("HYG", TODAY, cache, fetch=False, adjusted=True) == ({}, "Not saved yet.")
+
+
+def test_the_bond_market_view_follows_the_time_frame():
+    book = _book()
+    pts = [bm.PricePoint("2025-06-01", 100.0, "00000AAA1"), bm.PricePoint("2026-06-01", 95.0, "00000AAA1"),
+           bm.PricePoint("2026-12-01", 97.0, "00000AAA1")]
+    year = F.industry_bonds(book, pts, "Transport", TODAY)
+    assert year["Acme Freight"][0] == (dt.date(2026, 6, 1), 0.0)
+    longer = F.industry_bonds(book, pts, "Transport", TODAY, start=dt.date(2025, 1, 1))
+    assert longer["Acme Freight"][0][0] == dt.date(2025, 6, 1)
+    assert longer["Acme Freight"][-1][1] == pytest.approx(-3.0)

@@ -126,6 +126,17 @@ def mod_duration(y: float, coupon_pct: float, maturity: dt.date, settle: dt.date
     return (dn - up) / (2 * h * p0)
 
 
+def convexity(y: float, coupon_pct: float, maturity: dt.date, settle: dt.date, redeem: float = 100.0,
+              end: Optional[dt.date] = None) -> float:
+    """Convexity: how much the duration itself changes as yields move, from a small move each way. With modified
+    duration D and convexity C, a yield change dy (decimal) moves the price by about -D*dy + C*dy^2/2."""
+    h = 0.001
+    p0 = _price_at(y, coupon_pct, maturity, settle, redeem, end)
+    up, dn = (_price_at(y + h, coupon_pct, maturity, settle, redeem, end),
+              _price_at(y - h, coupon_pct, maturity, settle, redeem, end))
+    return (up + dn - 2 * p0) / (h * h * p0)
+
+
 CALL_LINE = re.compile(r"((?:19|20)\d\d)[^0-9%]{0,40}?(1\d\d(?:\.\d+)?|100(?:\.0+)?)\s*%")
 
 

@@ -55,6 +55,15 @@ SECTOR_ETF = [(r"transport|freight|truck|airline|rail|shipping|logistic", "IYT",
               (r"industr|aerospace|defense|machinery|manufactur|building|construction|services", "XLI",
                "Industrial Select Sector SPDR")]
 WEEKLY = "https://www.alphavantage.co/query?function=TIME_SERIES_WEEKLY&symbol={t}&apikey={k}"
+# weekly closes adjusted for distributions (a bond fund's monthly interest payouts), so the line is a total return
+WEEKLY_ADJUSTED = "https://www.alphavantage.co/query?function=TIME_SERIES_WEEKLY_ADJUSTED&symbol={t}&apikey={k}"
+HISTORY_YEARS = 10           # weekly closes kept per fund (the charts' Max)
+# Benchmarks from exchange-traded funds (Alpha Vantage's free key), stand-ins for indexes that aren't free. Their
+# returns are after the fund's fee, and the fund holds a sample of the index, so they track it closely, not exactly.
+ETF_BENCHMARKS = {
+    "Leveraged loans: BKLN ETF (Morningstar LSTA US Leveraged Loan 100 stand-in)": "BKLN",
+    "US High Yield: HYG ETF (iBoxx USD Liquid High Yield stand-in, longer history)": "HYG",
+}
 SECTOR_CACHE = Path(__file__).resolve().parent.parent / "data" / "sector_cache.json"
 SECTOR_REFRESH_DAYS = 7
 
@@ -229,13 +238,13 @@ def as_return(line: list) -> list:
 
 
 def industry_bonds(positions: list, points: list, industry: str, today: Optional[dt.date] = None,
-                   days: int = 365, step_days: int = 7) -> dict:
+                   days: int = 365, step_days: int = 7, start: Optional[dt.date] = None) -> dict:
     """A bond-market view of one industry from the bonds the fund holds in it: {company: [(date, % price change)]}
     plus "Average of our bonds" when there are two or more. Each line starts at 0 on its first price in the last
-    `days` days (price file, FINRA trades or, for the example only, its made-up path). Bonds with fewer than two
-    prices are left out."""
+    `days` days, or since `start` when given (price file, FINRA trades or, for the example only, its made-up path).
+    Bonds with fewer than two prices are left out. `today` is also the window's end."""
     today = today or dt.date.today()
-    since = (today - dt.timedelta(days=days)).isoformat()
+    since = (start or (today - dt.timedelta(days=days))).isoformat()
     prices = _by_cusip(points)
     out = {}
     for p in positions:
@@ -296,16 +305,19 @@ def activity_for(industry: str) -> Optional[tuple]:
 
 
 def sector_prices(etf: str, today: Optional[dt.date] = None, cache: Path = SECTOR_CACHE,
-                  fetch: bool = True) -> tuple:
+                  fetch: bool = True, adjusted: bool = False) -> tuple:
     """({date text: weekly close}, message). Alpha Vantage's free key (ALPHAVANTAGE_API_KEY), shared with the rest of
-    the app's 25 requests a day; each fund is saved and refreshed once a week."""
+    the app's 25 requests a day; each fund is saved and refreshed once a week, up to HISTORY_YEARS back.
+    adjusted: closes adjusted for distributions (a total return line, for the bond fund benchmarks); when the answer
+    has no adjusted close, the plain close is used and the message says so."""
     from . import market
     today = today or dt.date.today()
     saved = json.loads(cache.read_text(encoding="utf-8")) if cache.exists() else {}
-    got = saved.get(etf)
+    name = f"{etf}:adjusted" if adjusted else etf
+    got = saved.get(name)
     fresh = got and (today - dt.date.fromisoformat(got["fetched"])).days < SECTOR_REFRESH_DAYS
     if fresh or not fetch:
-        return (got or {}).get("closes", {}), "" if got else "Not saved yet."
+        return (got or {}).get("closes", {}), (PLAIN_NOTE if got.get("plain") else "") if got else "Not saved yet."
     key = keys.secret(keys.ALPHA_VANTAGE)
     if not key:
         return (got or {}).get("closes", {}), "Add a free Alpha Vantage key (ALPHAVANTAGE_API_KEY) to see the " \
@@ -313,23 +325,49 @@ def sector_prices(etf: str, today: Optional[dt.date] = None, cache: Path = SECTO
     if market.uses_left() <= 0:
         return (got or {}).get("closes", {}), "Alpha Vantage's 25 free requests for today are used up."
     try:
-        req = urllib.request.Request(WEEKLY.format(t=etf, k=key))
+        req = urllib.request.Request((WEEKLY_ADJUSTED if adjusted else WEEKLY).format(t=etf, k=key))
         raw = json.loads(urllib.request.urlopen(req, timeout=15).read())
         market._count_use(market.USAGE)
-        weekly = raw.get("Weekly Time Series") or {}
-        closes = {d: float(v["4. close"]) for d, v in weekly.items() if d >= (today - dt.timedelta(days=5 * 366))
-                  .isoformat()}
+        closes, plain = weekly_closes(raw, adjusted, today)
         if not closes:
             raise ValueError(raw.get("Note") or raw.get("Information") or "no prices in the answer")
     except Exception as e:                                   # noqa: BLE001
         return (got or {}).get("closes", {}), f"Alpha Vantage could not be read ({type(e).__name__})."
-    saved[etf] = {"fetched": today.isoformat(), "closes": closes}
+    saved[name] = {"fetched": today.isoformat(), "closes": closes, "plain": plain}
     try:
         cache.parent.mkdir(parents=True, exist_ok=True)
         cache.write_text(json.dumps(saved), encoding="utf-8")
     except OSError:
         pass
-    return closes, ""
+    return closes, PLAIN_NOTE if plain else ""
+
+
+PLAIN_NOTE = "Alpha Vantage gave prices without distributions here, so this line leaves out the fund's payouts."
+
+
+def weekly_closes(raw: dict, adjusted: bool, today: dt.date) -> tuple:
+    """({date text: close}, plain) from an Alpha Vantage weekly answer, HISTORY_YEARS back. plain is True when an
+    adjusted close was wanted but missing, so the plain close was used."""
+    weekly = next((v for k, v in raw.items() if "time series" in k.lower() and isinstance(v, dict)), {})
+    since = (today - dt.timedelta(days=round(HISTORY_YEARS * 365.25))).isoformat()
+    out, plain = {}, False
+    for d, v in weekly.items():
+        if d < since or not isinstance(v, dict):
+            continue
+        adj = next((x for k, x in v.items() if "adjusted close" in k), None) if adjusted else None
+        if adjusted and adj is None:
+            plain = True
+        close = adj if adj is not None else next((x for k, x in v.items() if k.endswith(" close")
+                                                  and "adjusted" not in k), None)
+        if close is not None:
+            out[d] = float(close)
+    return out, plain
+
+
+def etf_benchmark(name: str, today: Optional[dt.date] = None, cache: Path = SECTOR_CACHE,
+                  fetch: bool = True) -> tuple:
+    """({date text: weekly close adjusted for distributions}, message) for one of ETF_BENCHMARKS."""
+    return sector_prices(ETF_BENCHMARKS[name], today, cache, fetch, adjusted=True)
 
 
 # ----------------------------------------------------------------------------------------------- diversification

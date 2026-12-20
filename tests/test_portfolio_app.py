@@ -75,3 +75,55 @@ def test_the_report_tab_fills_from_the_sheet(monkeypatch):
     assert not at.exception, at.exception
     assert at.session_state["pu_coupon"] == 7.125 and at.session_state["pu_pitch_price"] == 101
     assert "Price, yield and call likelihood" in page(at)
+
+
+def test_the_rate_scenario_test_and_the_fedwatch_link(monkeypatch):
+    at = open_portfolio(monkeypatch)
+    assert not at.exception, at.exception
+    text = page(at)
+    for bit in ("Rate Scenario Test", "Will the Fed move at its next meeting?", "Price after",
+                "Convexity", "Duration and convexity alone estimate"):
+        assert bit in text, bit
+    assert "Change if rates +50 bp" in [m.label for m in at.metric]
+    assert any(e.label == "How this is worked out, and its limits" for e in at.expander)
+    assert at.radio(key="pf_rate_pick").value == "+50 bp"
+    at.radio(key="pf_rate_pick").set_value("-100 bp").run()
+    assert not at.exception, at.exception
+    assert "Change if rates -100 bp" in [m.label for m in at.metric]
+    at.radio(key="pf_rate_pick").set_value("Custom").run()
+    at.number_input(key="pf_rate_custom").set_value(-75).run()
+    at.number_input(key="pf_spread_shock").set_value(150).run()
+    assert not at.exception, at.exception
+    assert "Change if rates -75 bp and spreads +150 bp" in [m.label for m in at.metric]
+
+
+def test_every_line_chart_has_a_time_frame(monkeypatch):
+    at = open_portfolio(monkeypatch)
+    keys = {r.key for r in at.radio}
+    for k in ("pf_returns_tf", "pf_by_industry_tf", "pf_bond_view_tf"):
+        assert k in keys, k
+    assert at.radio(key="pf_returns_tf").options == ["3M", "6M", "1Y", "3Y", "5Y", "Max", "Custom"]
+    at.radio(key="pf_returns_tf").set_value("3M").run()
+    at.radio(key="pf_bond_view_tf").set_value("5Y").run()
+    assert not at.exception, at.exception
+    at.radio(key="pf_by_industry_tf").set_value("Custom").run()
+    at.date_input(key="pf_by_industry_from").set_value(dt.date(2026, 11, 1)).run()
+    assert not at.exception, at.exception
+    if "pf_spreads_tf" in {r.key for r in at.radio}:            # only when FRED's saved spreads are there
+        at.radio(key="pf_spreads_tf").set_value("5Y").run()
+        assert not at.exception, at.exception
+        assert "but the data starts later" in page(at)
+
+
+def test_a_fund_benchmark_stands_in_for_the_loan_index(monkeypatch):
+    from engine import portfolio_perf as perf
+    today = dt.date.today()
+    closes = {(today - dt.timedelta(days=7 * i)).isoformat(): 20 + i * 0.01 for i in range(0, 200)}
+    monkeypatch.setattr(perf, "etf_benchmark", lambda name, *a, **k: (closes, ""))
+    at = open_portfolio(monkeypatch)
+    name = next(k for k in perf.ETF_BENCHMARKS if "BKLN" in k)
+    assert name in at.selectbox(key="pf_benchmark").options
+    at.selectbox(key="pf_benchmark").set_value(name).run()
+    assert not at.exception, at.exception
+    text = page(at)
+    assert "A stand-in" in text and "the portfolio is" in text
