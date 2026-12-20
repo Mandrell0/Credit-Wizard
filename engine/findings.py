@@ -15,7 +15,7 @@ RULES = [
 
 
 def findings_file(company: str, bond: str, secs: list, facts: dict, call: str = "", story: str = "",
-                  events: str = "", sheet_skip: str = "Standard", lessons=()) -> str:
+                  events: str = "", sheet_skip: str = "Standard", lessons=(), agree: str = "") -> str:
     """The file: what it is, the rules, the team's call and story, then every result (tables row by row and their
     commentary). The standard approach's combined slides are left out: they repeat results already here."""
     secs = [s for s in secs if not s.key.startswith(sheet_skip + " | ")]
@@ -24,6 +24,8 @@ def findings_file(company: str, bond: str, secs: list, facts: dict, call: str = 
             "Tech's student-managed high-yield bond fund).", "",
             "HOW TO USE THESE FINDINGS:"] + [f"{i}. {r}" for i, r in enumerate(RULES, 1)]
     body = ["", "=" * 80, "THE TEAM'S CALL: " + (call or "not made yet"), "=" * 80]
+    if agree:
+        body += ["", agree]
     if story:
         body += ["", "THE CREDIT STORY (written in the Credit story tab):", story]
     if events:
@@ -32,6 +34,18 @@ def findings_file(company: str, bond: str, secs: list, facts: dict, call: str = 
         body += ["", deck_writer.lessons_block(lessons)]
     body += ["", "=" * 80, f"THE RESULTS ({len(secs)} sections)", "=" * 80, deck_writer.cw_results(secs, facts)]
     return "\n".join(head + body) + "\n"
+
+
+def agree_block(check) -> str:
+    """Milestone 19 part C: the deck-vs-call check (engine.call_check.CallCheck) as a short block."""
+    lines = ["DOES THE DECK AGREE WITH THE CALL?", "Score: " + check.score]
+    if check.warnings:
+        lines += ["Warnings:"] + [f"- {w}" for w in check.warnings]
+    elif check.call in ("BUY", "SELL"):
+        lines.append("No warnings: the deck's takeaways fit the call.")
+    for s in check.slides:
+        lines.append(f"- {s.title}: {s.for_} for, {s.against} against")
+    return "\n".join(lines)
 
 
 def first_message(company: str, bond: str) -> str:

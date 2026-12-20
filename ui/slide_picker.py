@@ -4,6 +4,8 @@ Run by app.py in its own namespace, in order (see ui/__init__.py): names from th
 available here as they were when this was one file."""
 from __future__ import annotations
 
+from engine import call_check
+
 # ------------------------------------------------------------------- step 4: the slide list, by heading
 SLIDE_HEADING_ORDER = ("Standard credit approach", "Home", "EBITDA and covenants", "Cash flow, debt capacity and liquidity",
                        "Loss, recovery and value", "Defaults", "Revenue and cost builds",
@@ -217,6 +219,32 @@ def slide_picker(secs: list, company: str) -> list:
     return requests
 
 
+def deck_call_check(requests: list, facts: dict):
+    """Milestone 19 part C: do the takeaways of the slides going into the deck agree with the team's call? Only the
+    bullets that will be on the slides count (a slide made without its notes adds none). Never changes anything."""
+    secs = [r.section for r in requests if r.section is not None and r.commentary]
+    ytw = ss.get("our_ytw")
+    return call_check.check(secs, deck_call(), fair_clean=facts.get("fair_clean"),
+                            clean_price=facts.get("clean_price"), ytw=ytw)
+
+
+def call_check_box(r) -> None:
+    """The score, warnings naming the slides that pull the other way, and each slide's for / against."""
+    with st.container(border=True, key="call_check_box"):
+        st.markdown("**Does the deck agree with the call?**")
+        st.markdown(md(f"**{r.score}**"))
+        if r.warnings:
+            st.warning(md("\n\n".join(r.warnings)))
+        elif r.call in ("BUY", "SELL"):
+            st.caption("The takeaways fit the call.")
+        st.caption("This only reads the takeaways: it never changes your call or the slides.")
+        if r.slides:
+            with st.expander("Each slide's takeaways for and against the bond", expanded=False):
+                st.dataframe(pd.DataFrame([(s.title, s.for_, s.against, s.net) for s in r.slides],
+                                          columns=["Slide", "For", "Against", "Net"]),
+                             hide_index=True, width="stretch")
+
+
 def show_slides_tab(tables: list, notes: dict, charts: dict, company: str, bond: str,
                     terms: dict | None = None, cap: dict | None = None) -> None:
     st.subheader("Make slides from the results")
@@ -245,7 +273,9 @@ def show_slides_tab(tables: list, notes: dict, charts: dict, company: str, bond:
         st.caption(f"{len(requests)} slide{'s' if len(requests) != 1 else ''} ticked "
                    "(long sections may add a continuation slide).")
     call_and_storyline_box()
-    findings_box(secs, deck_facts(terms or {}, cap or {}, ss.get("our_ytw")), company, bond)
+    facts_ = deck_facts(terms or {}, cap or {}, ss.get("our_ytw"))
+    agree = deck_call_check(requests, facts_)
+    findings_box(secs, facts_, company, bond, agree=agree)
     texts, extra, story, sources = {}, {}, "", {}
     if full:
         cw_reqs = [r for r in requests if r.section is not None]          # the title slide is the format's own
@@ -284,6 +314,8 @@ def show_slides_tab(tables: list, notes: dict, charts: dict, company: str, bond:
                 ss.pop(k, None)
             st.error(md(f"The slides could not be made ({type(e).__name__}: {e})."))
         bar.empty()
+    if requests:
+        call_check_box(agree)
     if ss.get("slides_bytes"):
         st.download_button("Download the slides (.pptx)", data=ss.slides_bytes, key="slides_download",
                            file_name=ss.get("slides_name", "slides.pptx"),

@@ -251,7 +251,7 @@ def slide_wishes_box(secs: list, company: str, bond: str):
         return plan if plan.requests else None
 
 
-def findings_box(secs: list, facts: dict, company: str, bond: str) -> None:
+def findings_box(secs: list, facts: dict, company: str, bond: str, agree=None) -> None:
     """Every finding in one file for the user's AI chat, with a first message: to work on the deck or the story
     with Claude (both kinds of slides; the full presentation's step 5 also writes the boxes)."""
     with st.container(border=True):
@@ -264,7 +264,8 @@ def findings_box(secs: list, facts: dict, company: str, bond: str) -> None:
         text = findings_file.findings_file(company, bond, secs, facts, call=deck_call(),
                                            story=story_for_deck(),
                                            events=lookback.for_the_writer(lb) if lb else "",
-                                           lessons=ss.get("default_lessons") or ())
+                                           lessons=ss.get("default_lessons") or (),
+                                           agree=findings_file.agree_block(agree) if agree else "")
         ss["findings_text"] = text
         c1, c2 = st.columns([1, 2])
         c1.download_button("Download the findings (.txt)", data=text.encode("utf-8"), key="findings_dl",
