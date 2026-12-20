@@ -133,6 +133,8 @@ PLACE = [
     ("Free Cash Flow: Base and Downside", {"1": "downside", "2": "output_downside"}, "after"),
     ("Debt Maturities and Liquidity", {"1": "liquidity", "2": "liquidity"}, "replace"),
     ("Debt Capacity and Recovery", {"1": "liquidity", "2": "liquidity"}, "after"),
+    # the fair price sits with the spread slides (Format 1's mispricing slide, Format 2's relative value)
+    ("Fair price", {"1": "mispricing", "2": "relative_value"}, "after"),
     ("EBITDA", {"1": "ebitda", "2": "ebitda"}, "replace"),
     ("Covenant", {"1": "covenants", "2": "covenants"}, "replace"),
     ("What the bond lets", {"1": "covenants", "2": "covenants"}, "replace"),
@@ -1043,9 +1045,13 @@ def build(fmt: str, requests: list, palette: dict, company: str, bond: str, when
             if isinstance(head, str) and head.strip():
                 r = dataclasses.replace(r, section=dataclasses.replace(r.section, headline=head.strip()))
             r = _retitle(fmt, key, r)
+            r = dataclasses.replace(r, section=dataclasses.replace(r.section, title=W.title_case(r.section.title)))
             n0 = len(m.slides)
             W._section(m, r.section, r.detail, r.commentary)
             origins.extend([(no, "cw") if no else None] * (len(m.slides) - n0))
+            if r.section.key != "to verify":                     # the app's numbers: say so, as the other slides do
+                for s in m.slides[n0:]:
+                    _source_line(fmt, s, [("Credit Wizard", None)])
 
     for i, spec in enumerate(specs):
         here = placed.get(spec.key, {"replace": [], "after": []})
@@ -1096,6 +1102,7 @@ def build(fmt: str, requests: list, palette: dict, company: str, bond: str, when
         cw([old.SlideRequest(_verify_section(verify), old.FULL, False)], "")
     for s in m.src:
         F.delete_slide(prs, s)
+    W.even_fonts(prs, fmt)
     slides = list(prs.slides)
     _letters(slides)
     _pages(slides)

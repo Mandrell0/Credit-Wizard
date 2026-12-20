@@ -1,4 +1,4 @@
-"""Credit Wizard screens: "Monitor a position" (Milestone 19 part B), and the "Save as a holding" box on Home.
+"""Credit Wizard screens: "Monitor a Position" (Milestone 19 part B), and the "Save as a holding" box on Home.
 
 Run by app.py in its own namespace, in order (see ui/__init__.py): names from the earlier parts are available here,
 and the table helpers (table, R, C, colour_css) from display.py exist by the time these functions are called. This
@@ -11,7 +11,7 @@ from __future__ import annotations
 from engine import bond_math
 from engine import positions
 
-POSITION_FUNCTION = "Monitor a position"
+POSITION_FUNCTION = "Monitor a Position"
 POSITION_CAPTION = "Bonds the fund owns: new SEC filings, what changed since the pitch, alerts and the thesis check."
 HOLDINGS = "holdings"                 # session: the holdings on screen (a list of positions.Holding)
 HOLDING_CHECKS = "holding_checks"     # session: file name -> (Check, problems, price line)
@@ -188,7 +188,7 @@ def _holding_box(i: int, h, points: list, check_all: bool) -> None:
 
 
 def show_positions() -> None:
-    """The "Monitor a position" function."""
+    """The "Monitor a Position" function."""
     st.markdown(md(POSITION_INTRO))
     _holdings_upload()
     points = _price_file()
@@ -298,7 +298,7 @@ def make_holding(result, base_terms: dict, edited_cap: dict) -> positions.Holdin
 
 
 def holding_box(result, base_terms: dict, edited_cap: dict) -> None:
-    """Home tab: save this bond as a holding, as a file to download (and upload in "Monitor a position")."""
+    """Home tab: save this bond as a holding, as a file to download (and upload in "Monitor a Position")."""
     with st.expander("Save as a holding (to monitor the bond after the fund buys it)"):
         st.caption("Keeps the call, its top reasons, the price paid and this run's figures (covenant headroom, FCCR, "
                    "leverage, debt room, liquidity, recovery, secured debt, rating). Upload the file in \"Monitor a "
@@ -338,4 +338,4 @@ def holding_box(result, base_terms: dict, edited_cap: dict) -> None:
         ss["hold_new_bytes"] = data = positions.to_bytes(h)
         st.download_button("Save as a holding (download)", data=data, file_name=h.file_name,
                            mime="application/json", key="hold_new_download",
-                           help="The holding file: keep it, and upload it in \"Monitor a position\".")
+                           help="The holding file: keep it, and upload it in \"Monitor a Position\".")

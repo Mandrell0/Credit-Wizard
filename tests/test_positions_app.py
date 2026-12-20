@@ -1,4 +1,4 @@
-"""The "Monitor a position" function and the Home tab's "Save as a holding" box (Milestone 19 part B).
+"""The "Monitor a Position" function and the Home tab's "Save as a holding" box (Milestone 19 part B).
 No network: SEC's numbers come from the saved XPO test file and the filings list is written here."""
 import json
 from pathlib import Path
@@ -12,7 +12,7 @@ from test_app import APP, all_text, run_app
 from test_positions import holding, no_network, write_submissions
 
 DATA = Path(__file__).parent / "data"
-POSITION = "Monitor a position"
+POSITION = "Monitor a Position"
 
 
 def open_positions():

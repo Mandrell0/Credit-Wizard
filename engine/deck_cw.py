@@ -68,7 +68,7 @@ class Kit:
 KITS = {
     "1": Kit("1", frame=34, title=2, page=15, keep=(3, 4, 11), table=(16, 5),
              rows={"header": (16, 5, 0), "body": [(16, 5, 2), (16, 5, 3)], "total": (16, 5, 10)},
-             top=1.05, kicker=(34, 5),
+             top=1.05, kicker=(3, 5),            # the banner the format's own slides carry (Georgia)
              side={"slide": 34, "box": 7, "head": 8, "body": 9, "inset": (0.14, 0.51)},
              tile={"slide": 16, "box": 8, "label": 9, "value": 10, "note": 11},
              chart=(19, 50, 43), below=(34, 9), bullets=(15, 11)),
@@ -86,6 +86,56 @@ SIDE_SHARE = 0.64                            # the table or chart's share of the
 GAP = 0.25
 MIN_TABLE_PT = 9.0
 SIDE_HEAD = "Key Takeaways"
+
+
+# one look across the deck: the format's own fonts and chart colours (Format 1's slide 34, where the kit's side panel
+# and commentary come from, is set in EB Garamond, which most machines lack, so it shows as a sans serif)
+BODY_FONT = {"1": "Georgia", "2": "Georgia"}
+ODD_FONTS = {"1": ("EB Garamond", "Roboto"), "2": ()}
+CHART_COLOURS = {"1": ("861F41", "E5751F", "A6A6A6"), "2": ("7B2841", "D97D3A", "7F7F7F")}   # maroon, orange, grey
+SMALL_WORDS = {"a", "an", "and", "as", "at", "but", "by", "for", "from", "in", "into", "of", "on", "or", "per",
+               "the", "to", "vs", "vs.", "with"}
+
+
+def even_fonts(prs, fmt: str) -> int:
+    """Every run in the format's odd fonts set in its body font, so the slides read as one deck. Returns how many."""
+    odd = set(ODD_FONTS.get(fmt, ()))
+    n = 0
+    if not odd:
+        return n
+    for slide in prs.slides:
+        for el in slide.shapes._spTree.iter():
+            if el.tag in (A + "latin", A + "ea", A + "cs") and el.get("typeface") in odd:
+                el.set("typeface", BODY_FONT[fmt])
+                n += 1
+    return n
+
+
+def title_case(t: str) -> str:
+    """'Liquidity vs. maturities' -> 'Liquidity vs. Maturities', as the formats' own titles are written. Words that
+    already have a capital (S&P, FCCR, EBITDA) stay as they are; small words stay small unless they open the title or
+    follow a colon or a bar."""
+    out, start = [], True
+    for w in t.split(" "):
+        core = w.lstrip("(\"'\u201c")
+        lead = w[:len(w) - len(core)]
+        if core and core[0].isalpha() and (start or core.lower() not in SMALL_WORDS):
+            core = "-".join(p if any(c.isupper() for c in p) or (k and p in SMALL_WORDS) else p[:1].upper() + p[1:]
+                            for k, p in enumerate(core.split("-")))
+        out.append(lead + core)
+        start = w.endswith(":") or w in ("|", "\u2013", "-")
+    return " ".join(out)
+
+
+def stack_colours(fmt: str, kinds: list) -> list:
+    """The debt maturity chart's colours from the format's own chart colours: our bond picked out in the accent."""
+    from . import maturities as MT
+    maroon, accent, grey = CHART_COLOURS[fmt]
+    mix = lambda a, k: "".join(f"{round(int(a[i:i + 2], 16) * (1 - k) + 255 * k):02X}" for i in (0, 2, 4))  # noqa
+    by = {MT.OUR_BOND: accent, MT.SECURED_BONDS: maroon, MT.TERM_LOANS: mix(maroon, 0.45),
+          MT.UNSECURED_BONDS: grey, MT.OTHER_DEBT: mix(grey, 0.5), MT.REVOLVER_DRAWN: "595959",
+          MT.REVOLVER_UNDRAWN: mix(grey, 0.75)}
+    return [by.get(k, grey) for k in kinds]
 
 
 # ------------------------------------------------------------------------------------------------ shape helpers
@@ -294,9 +344,18 @@ def put_table(prs, slide, kit: Kit, rows_kit: dict, block: old.Block, rows_idx: 
             if bg:
                 _fill_cell(tcs[j], bg.lstrip("#"))
                 _colour_runs(tcs[j], fg.lstrip("#"))
-    # a column of words (not figures) reads from the left, its heading too
+    # a column of words (not figures) reads from the left, its heading too. A table by year that mixes words and
+    # figures ("nothing due" beside "$830mm") is centred throughout instead, so its years line up as one row
+    wordy = [_wordy([texts[i][j] for i in rows_idx if j < len(texts[i])]) for j in range(len(header))]
+    if (not block.data.get("left") and len(header) > 2 and all(PERIOD.match(str(c).strip()) for c in header[1:])
+            and any(wordy[1:])):
+        for tr in tbl.findall(A + "tr"):
+            for tc in tr.findall(A + "tc")[1:]:
+                for ppr in tc.iter(A + "pPr"):
+                    ppr.set("algn", "ctr")
+        wordy = [False] * len(header)
     for j in range(1, len(header)):
-        if block.data.get("left") or _wordy([texts[i][j] for i in rows_idx if j < len(texts[i])]):
+        if block.data.get("left") or wordy[j]:
             for tr in tbl.findall(A + "tr"):
                 tcs = tr.findall(A + "tc")
                 if j < len(tcs):
@@ -308,6 +367,9 @@ def put_table(prs, slide, kit: Kit, rows_kit: dict, block: old.Block, rows_idx: 
     h = head_h + sum(heights[i] for i in rows_idx)
     _place(gf._element, x, y, sum(widths), h)
     return h
+
+
+PERIOD = re.compile(r"^(?:(?:19|20)\d\d[APE]?|LTM|FY\s?\d{2,4}[APE]?|Q[1-4]\W?\d{2,4}[APE]?)$", re.I)
 
 
 def _wordy(cells: list) -> bool:
@@ -437,6 +499,7 @@ def _chart(m: Made, slide, data: dict, x: float, y: float, w: float, h: float, c
         _place(c._element, x, y, w, 0.25)
         top += 0.27
     if data.get("kind") == "stacked":                # bars by kind (the debt maturity chart): drawn fresh
+        data = dict(data, colours=stack_colours(m.kit.fmt, [k for k, _ in data.get("series", [])]))
         old.add_stacked_chart(slide, data, x, top, w, h - (top - y))
         return
     ch = _add_chart(m.prs, slide, src, F.shape_by_id(src, cid)._element)
@@ -904,6 +967,7 @@ def build(fmt: str, requests: list, palette: dict, company: str, bond: str, when
             progress(i + 1, len(requests))
     for s in m.src:
         F.delete_slide(prs, s)
+    even_fonts(prs, fmt)
     problems = check(prs)
     if report is not None:
         report.append(f"{len(prs.slides)} slide{'s' if len(prs.slides) != 1 else ''} in {F.FORMATS[fmt].name}.")

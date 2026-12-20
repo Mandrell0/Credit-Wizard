@@ -82,13 +82,13 @@ def test_the_full_presentation_follows_the_xpo_order_with_the_fair_value():
     slides = _texts(Presentation(io.BytesIO(at.session_state["slides_bytes"])))
     titles = [t[0].split("\n")[0] if t else "" for t, _ in slides]
     order = ["Executive Summary", "Capital Structure", "Debt Maturities and Liquidity", "Debt Capacity and Recovery",
-             "Key Management", "EBITDA: issuer vs. yours", "Output Downside", "Free Cash Flow: Base and Downside",
-             "Covenants: key findings", "Covenant tests and headroom", "Mispricing and Fair Spread",
+             "Key Management", "EBITDA: Issuer vs. Yours", "Output Downside", "Free Cash Flow: Base and Downside",
+             "Covenants: Key Findings", "Covenant Tests and Headroom", "Mispricing and Fair Spread",
              "Expected Loss + Altman Z", "Scorecard"]
     at_ = [titles.index(t) for t in order]
     assert at_ == sorted(at_)                                    # the team's standard order
     assert at_[1:4] == [at_[1], at_[1] + 1, at_[1] + 2]          # capital structure, maturities, capacity in a row
-    assert titles.index("Covenants: key findings") == titles.index("Free Cash Flow: Base and Downside") + 1
+    assert titles.index("Covenants: Key Findings") == titles.index("Free Cash Flow: Base and Downside") + 1
     assert "Altman Z-Score and Loan to Value" not in titles      # Expected Loss + Altman Z keeps it
     assert "Liquidity" not in titles and "Key Covenants" not in titles      # their slides moved
     assert "Fair Price and Bond Terms" not in titles             # folded into the Executive Summary
