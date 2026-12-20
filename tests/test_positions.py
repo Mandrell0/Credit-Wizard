@@ -158,3 +158,19 @@ def test_serious_8k_suggests_selling(tmp_path):
     f = P.NewFiling("8-K", "2026-12-01", "", ["2.04"], [("2.04", P.WATCH_ITEMS["2.04"])], "link", "8-K")
     check = P.compare(holding(), pitch(), [f])
     assert check.action == "consider selling" and any(a.key == "filing" for a in check.alerts)
+
+
+def test_download_file_round_trip():
+    a = holding()
+    b = holding(company="Beta Corp", ticker="BETA", cusip="11111CD34", call="HOLD", purchase_price=None)
+    raw = P.to_bytes([a, b])
+    doc = json.loads(raw)
+    assert doc["kind"] == P.FILE_KIND and doc["version"] == P.FILE_VERSION and len(doc["holdings"]) == 2
+    assert P.from_bytes(raw) == [a, b]
+    assert P.from_bytes(P.to_bytes(a)) == [a]                         # one holding on its own
+    assert P.from_bytes(a.to_json()) == [a]                           # a file from save()
+    newer = json.dumps({**doc, "version": P.FILE_VERSION + 1})
+    with pytest.raises(ValueError, match="newer version"):
+        P.from_bytes(newer)
+    with pytest.raises(ValueError, match="not a holdings file"):
+        P.from_bytes(b"hello")

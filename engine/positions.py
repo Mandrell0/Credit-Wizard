@@ -5,7 +5,8 @@ at the pitch. Later, one check compares those numbers with the latest quarter on
 since the last check (flagging the 8-K items that matter for bondholders), and says whether the thesis still holds.
 
     Holding, Snapshot, Reason               the saved position (one JSON file per holding in data/positions/)
-    save(holding, folder) / load_all(folder) / from_json(text)
+    to_bytes(holdings) / from_bytes(raw)    the download/upload file (several holdings, versioned): the copy to keep
+    save(holding, folder) / load_all(folder) / from_json(text)   local convenience only
     load_facts(cik, fetch)                  SEC company facts with the secured-debt tags kept (own cache folder)
     snapshot_from_sec(facts, ...)           the latest quarter's figures SEC's tagged numbers can give
     new_filings(cik, since)                 10-Q, 10-K and 8-K filed after `since`, 8-K items flagged
@@ -129,7 +130,46 @@ def from_json(text) -> Holding:
     return Holding(**{k: v for k, v in d.items() if k in known})
 
 
+FILE_KIND = "credit-wizard-holdings"
+FILE_VERSION = 1
+
+
+def to_bytes(holdings) -> bytes:
+    """The download file: one holding or a list of them, as JSON with a version number. This file is the main
+    way to keep holdings (Streamlit Cloud forgets saved files when it restarts): the team downloads it, passes it
+    around and uploads it again."""
+    hs = [holdings] if isinstance(holdings, Holding) else list(holdings)
+    doc = {"kind": FILE_KIND, "version": FILE_VERSION, "holdings": [asdict(h) for h in hs]}
+    return json.dumps(doc, indent=2).encode("utf-8")
+
+
+def from_bytes(raw) -> list:
+    """The holdings in an uploaded file (bytes or text). Also reads a single holding saved on its own.
+    Raises ValueError, in plain English, when the file is not a holdings file or is from a newer app."""
+    try:
+        d = json.loads(raw.decode("utf-8-sig") if isinstance(raw, bytes) else raw)
+    except ValueError as e:
+        raise ValueError("This is not a holdings file (it isn't readable JSON).") from e
+    if isinstance(d, dict) and "holdings" in d:
+        if int(d.get("version", 1)) > FILE_VERSION:
+            raise ValueError("This holdings file was made by a newer version of the app: update the app first.")
+        items = d["holdings"]
+    elif isinstance(d, dict) and "company" in d:
+        items = [d]                                      # one holding saved on its own (save() / to_json())
+    elif isinstance(d, list):
+        items = d
+    else:
+        raise ValueError("This is not a holdings file.")
+    known = {f.name for f in fields(Holding)}
+    try:
+        return [Holding(**{k: v for k, v in x.items() if k in known}) for x in items]
+    except (TypeError, AttributeError) as e:
+        raise ValueError("A holding in this file is missing its company, ticker, CIK, CUSIP, bond or call.") from e
+
+
 def save(holding: Holding, folder: Path = FOLDER) -> Path:
+    """Local convenience only (a teammate's own computer): Streamlit Cloud forgets these files on restart, so the
+    download file (to_bytes) is the copy to keep."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / holding.file_name
