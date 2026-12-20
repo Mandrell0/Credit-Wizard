@@ -254,10 +254,10 @@ def _nice(lo: float, hi: float) -> tuple:
     return math.floor(lo / step) * step, math.ceil(hi / step) * step, step
 
 
-def chart_drawing(c: Chart, width: float, look: Look = LOOK) -> Drawing:
-    """The chart as a reportlab Drawing, width points wide."""
+def chart_drawing(c: Chart, width: float, look: Look = LOOK, k: float = 1.0) -> Drawing:
+    """The chart as a reportlab Drawing, width points wide (k: a share of its height, to fit the page)."""
     pal = list(c.colours) or [look.maroon, look.orange, look.grey, "#C9879D", "#F4B183"]
-    h = c.height
+    h = c.height * k
     d = Drawing(width, h)
     names = [n for n, _ in c.series]
     legend_rows = _legend_rows(names, width - 30, look) if len(names) > 1 else []
@@ -369,6 +369,9 @@ def _legend_rows(names: list, width: float, look: Look) -> list:
 
 # ------------------------------------------------------------------------------------------------ figures
 
+_CHART_K = [1.0]                     # charts' share of their height, for this build (see build)
+
+
 def _figure_flowables(f, width: float, st: _Styles, look: Look) -> list:
     out = []
     title = Paragraph(f"<b>{markup(f.title, look)}</b>", replace_style(st.small, "ft", textColor=hexc(look.maroon)))
@@ -376,7 +379,7 @@ def _figure_flowables(f, width: float, st: _Styles, look: Look) -> list:
     out.append(Spacer(1, 2))
     if isinstance(f, Chart):
         if f.has_data():
-            out.append(_DrawingFlowable(chart_drawing(f, width, look)))
+            out.append(_DrawingFlowable(chart_drawing(f, width, look, _CHART_K[0])))
         else:
             out.append(Paragraph(markup(missing(), look), st.caption))
     elif isinstance(f, SmallTable):
@@ -424,7 +427,7 @@ def _small_table(t: SmallTable, width: float, st: _Styles, look: Look) -> Table:
     if not data:
         data = [[Paragraph(markup(missing(), look), st.caption)]]
         cw = [width]
-    tab = Table(data, colWidths=cw, hAlign="LEFT")
+    tab = Table(data, colWidths=cw, hAlign="LEFT", repeatRows=1 if t.header else 0)
     cmds = [("VALIGN", (0, 0), (-1, -1), "TOP"),
             ("LEFTPADDING", (0, 0), (-1, -1), 2.5), ("RIGHTPADDING", (0, 0), (-1, -1), 2.5),
             ("TOPPADDING", (0, 0), (-1, -1), 1.3), ("BOTTOMPADDING", (0, 0), (-1, -1), 1.3),
@@ -624,11 +627,15 @@ def _section(sec: Section, width: float, st: _Styles, look: Look) -> list:
     out = [Spacer(1, look.section_gap), _heading(sec.title, width, st, look), Spacer(1, 2.5)]
     if not figs:
         return [KeepTogether(out[:3] + paras[:1])] + paras[1:]
-    if sec.wide:
+    if sec.wide:                                     # writing, then the figures across the page
         body = paras + ([Spacer(1, 2)] if paras else [])
         for f in figs:
-            body += _figure_flowables(f, width, st, look) + [Spacer(1, 3)]
-        return [KeepTogether(out + body[:2])] + body[2:]
+            parts = _figure_flowables(f, width, st, look)
+            if not getattr(f, "title", ""):
+                parts = parts[2:]                    # no empty title line
+            body += parts + [Spacer(1, 3)]
+        # the heading never ends a page alone, but a long table may carry on to the next page (its header repeats)
+        return [_Headed(out, body)]
     if not paras:
         paras = [Spacer(1, 1)]
     left_w = width * look.text_share - look.gutter / 2
@@ -646,6 +653,77 @@ def _section(sec: Section, width: float, st: _Styles, look: Look) -> list:
                              ("RIGHTPADDING", (1, 0), (1, -1), 0),
                              ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0)]))
     return [KeepTogether(out + [tab])]          # the heading, the writing and the figure stay on one page
+
+
+class _Headed(Flowable):
+    """A heading and what follows it: kept together when it fits, otherwise split inside the body (a table breaks
+    between rows) as long as the heading and the first part of the body fit on this page."""
+
+    def __init__(self, head: list, body: list):
+        super().__init__()
+        self.head, self.body = head, body
+        self._sizes = []
+
+    def wrap(self, aw, ah):
+        self._sizes = [f.wrap(aw, ah) for f in self.head + self.body]
+        self.width = aw
+        self.height = sum(h for _, h in self._sizes)
+        return aw, self.height
+
+    def drawOn(self, canv, x, y, _sW=0):
+        top = y + self.height
+        for f, (_, h) in zip(self.head + self.body, self._sizes):
+            top -= h
+            f.drawOn(canv, x, top, _sW)
+
+    def split(self, aw, ah):
+        used = sum(f.wrap(aw, ah)[1] for f in self.head)
+        room = ah - used
+        out = list(self.head)
+        for i, f in enumerate(self.body):
+            h = f.wrap(aw, room)[1]
+            if h <= room:
+                out.append(f)
+                room -= h
+                continue
+            parts = f.split(aw, room)
+            if len(parts) < 2 or (i == 0 and not parts):
+                break
+            first_h = parts[0].wrap(aw, room)[1]
+            if first_h > room:
+                break
+            return out + [parts[0], _Rest(parts[1:] + self.body[i + 1:])]
+        return []                                   # nothing useful fits here: the whole section moves on
+
+
+class _Rest(Flowable):
+    """What is left of a split section, placed as ordinary flowables."""
+
+    def __init__(self, items: list):
+        super().__init__()
+        self.items = items
+
+    def wrap(self, aw, ah):
+        self._sizes = [f.wrap(aw, ah) for f in self.items]
+        self.width, self.height = aw, sum(h for _, h in self._sizes)
+        return aw, self.height
+
+    def drawOn(self, canv, x, y, _sW=0):
+        top = y + self.height
+        for f, (_, h) in zip(self.items, self._sizes):
+            top -= h
+            f.drawOn(canv, x, top, _sW)
+
+    def split(self, aw, ah):
+        if not self.items:
+            return []
+        first = self.items[0]
+        if first.wrap(aw, ah)[1] <= ah:
+            return list(self.items)
+        parts = first.split(aw, ah)
+        if len(parts) >= 2 and parts[0].wrap(aw, ah)[1] <= ah:
+            return [parts[0], _Rest(parts[1:] + self.items[1:])]
+        return []                                   # nothing fits here: carry on at the top of the next page
 
 
 class _Doc(BaseDocTemplate):
@@ -678,15 +756,20 @@ def _build(header: Header, sections: list, look: Look, size: float, total: Union
 
 
 def build(header: Header, sections: list, max_pages: int = 2, look: Look = LOOK) -> Made:
-    """The report as PDF bytes. Shrinks the text step by step until it fits max_pages."""
-    size = look.body_size
-    best = None
+    """The report as PDF bytes. Shrinks the text step by step until it fits max_pages; if the smallest text still
+    runs over, the charts get a little shorter too (down to 75% of their height)."""
+    size, k = look.body_size, 1.0
     while True:
+        _CHART_K[0] = k
         pdf, pages = _build(header, sections, look, size, "?")
-        best = (pdf, pages, size)
-        if pages <= max_pages or size - look.step < look.smallest - 1e-9:
+        if pages <= max_pages:
             break
-        size = round(size - look.step, 2)
-    pdf, pages, size = best
+        if size - look.step >= look.smallest - 1e-9:
+            size = round(size - look.step, 2)
+        elif k > 0.76:
+            k = round(k - 0.08, 2)
+        else:
+            break
     pdf, pages = _build(header, sections, look, size, pages)       # again, now that "Page n of N" knows N
+    _CHART_K[0] = 1.0
     return Made(pdf, pages, size, pages <= max_pages)

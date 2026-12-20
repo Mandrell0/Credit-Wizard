@@ -90,10 +90,10 @@ def test_the_full_xpo_report_is_two_pages_with_every_section(export, story, writ
     made = P.build(export, FACTS, story, writing, team)
     assert made.fits and made.pages == 2
     text = text_of(made.pdf)
-    for title in ("Recommendation and Investment Thesis", "Company Overview and Revenue", "Bond Terms and Covenants",
-                  "FCCR, Key Ratios and the Downside", "Major Risks and Mitigants", "Debt Maturities and Liquidity",
-                  "Recovery and Expected Loss", "Industry and Peers", "Management and Capital Allocation",
-                  "Until Maturity", "Scorecard Rating"):
+    for title in ("Recommendation, Thesis and Scorecard", "Company Overview and Revenue", "Recent Events",
+                  "Bond Terms and Covenants", "FCCR, Key Ratios and the Downside", "Major Risks and Mitigants",
+                  "Debt Maturities and Liquidity", "Recovery and Expected Loss", "Fair Price and Relative Value",
+                  "Industry and Peers", "Management and Capital Allocation", "Until Maturity"):
         assert title in text
     assert "Page 1 of 2" in text and "Page 2 of 2" in text
     assert "Virginia Tech CREDIT" in text
@@ -101,6 +101,8 @@ def test_the_full_xpo_report_is_two_pages_with_every_section(export, story, writ
     assert "FCCR test (passes)" in text and "1.50x" in text
     assert "24.3%" in text                                  # recovery, from the app's results
     assert "Ba1" in text and "high yield" in text           # the scorecard and what it means
+    assert "Yellow" in text                                 # a recent event, from the credit story
+    assert "183bp" in text and "94th percentile" in text    # fair price: the BB+ benchmark and its 3 years
 
 
 def test_the_buy_test_uses_the_lowest_fccr_ahead_in_each_case(export):
@@ -114,9 +116,10 @@ def test_what_is_missing_says_missing_info(export):
     secs = P.sections(export, {}, None, None, P.Team())
     gaps = P.gaps(secs)
     where = {g[0] for g in gaps}
-    assert "Recommendation and Investment Thesis" in where   # no story, no AI reply
+    assert "Recommendation, Thesis and Scorecard" in where   # no story, no AI reply, no scorecard
     assert "Company Overview and Revenue" in where
-    assert "Scorecard Rating" in where
+    assert "Recent Events" in where                          # no credit story
+    assert "Fair Price and Relative Value" in where          # no OAS or Bloomberg inputs typed
     made = P.build(export, {}, None, None, P.Team())
     assert made.fits
     assert "Missing info" in text_of(made.pdf)
@@ -170,3 +173,21 @@ def test_the_ai_file_carries_the_instructions_results_and_documents(docs, story,
     assert "THE CREDIT WIZARD RESULTS" in text and "<document name=" in text
     assert "THE TEAM'S CREDIT STORY" in text
     assert "THE CREDIT STORY FOR" not in text                # the story's own instructions are not repeated
+
+
+def test_fair_price_uses_the_teams_bloomberg_inputs_when_typed(export):
+    facts = dict(FACTS, spread="+215 bp OAS", clean_price=98.5)
+    sec = P.fair_price_section(P.Results(export), facts)
+    text = " ".join(sec.paragraphs)
+    assert "+215 bp OAS against 183bp" in text and "32bp wider" in text
+    rows = dict((r[0], r[1]) for r in sec.figure.rows)
+    assert rows["Our bond's spread"] == "+215 bp OAS"
+    assert "Missing info" in rows["Fair vs. today's clean price"]      # the five inputs not all typed
+
+
+def test_a_long_report_makes_the_charts_shorter_before_giving_up():
+    secs = [R.Section(f"S{i}", ["words " * 70], R.Chart("C", ["a", "b"], [("x", [1, 2])], height=2.0 * R.inch))
+            for i in range(9)]
+    made = R.build(R.Header("T"), secs)
+    assert made.body_size < R.LOOK.smallest + R.LOOK.step      # the text went as small as it goes first
+    assert R._CHART_K[0] == 1.0                                  # and the charts are back to full size after

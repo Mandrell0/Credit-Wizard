@@ -387,32 +387,38 @@ def sections(export: Optional[dict], facts: Optional[dict] = None, story=None, w
          f"{down['when']} (buy needs > {BUY_FCCR:.2f}x)" if down["when"] else ""),
         ("Recovery", f"{rec_pct:.1f}%" if rec_pct is not None else missing(), "S&P method"),
     ])
-    out.append(Section("Recommendation and Investment Thesis", paras, tiles))
+    paras += scorecard_text(res, facts, team)
+    out.append(Section("Recommendation, Thesis and Scorecard", paras, tiles))
 
     # ---- 2. the company and its revenue
     cols, rep = res.series("EBITDA: issuer vs. yours", "Reported EBITDA", column="LTM")
     _, ours = res.series("EBITDA: issuer vs. yours", "Your Adj. EBITDA", column="LTM")
     ebitda = Chart("EBITDA ($mm)", cols, [("Reported", rep), ("Our Adj. EBITDA", ours)], fmt="${:,.0f}",
-                   kind="bar", height=1.15 * R.inch, note="Source: company filings, CREDIT model.") if cols else None
+                   kind="bar", height=1.0 * R.inch, note="Source: company filings, CREDIT model.") if cols else None
     adds = res.note("EBITDA | EBITDA: issuer vs. yours")
     paras = [f"**What it is:** {_text(writing, 'company', 'what the company does')}",
              f"**Where revenue comes from:** {_text(writing, 'revenue', 'revenue by segment')}"]
-    if adds:
-        paras.append(f"**EBITDA quality:** {adds[0]}")
     out.append(Section("Company Overview and Revenue", paras, ebitda))
+
+    # ---- 2b. recent events (from the credit story)
+    events = list(getattr(story, "events", None) or [])[:3]
+    if events:
+        tab = SmallTable("", ["When", "What happened", "What it means for bondholders"],
+                         [[e.when or missing(), cstory.plain(e.event.text), cstory.plain(e.meaning) or missing()]
+                          for e in events], widths=[0.1, 0.45, 0.45])
+        out.append(Section("Recent Events", [], tab, wide=True))
+    else:
+        out.append(Section("Recent Events", [missing("recent events: from the Credit Story tab")]))
 
     # ---- 3. bond terms and covenants
     term = lambda label: res.cell("Every term, with its page and quote", label, 1)
     call_sched = term("No-call period and call prices")
-    rows = [["Issuer", facts.get("issuer") or missing()],
-            ["Ranking", facts.get("security") or missing()],
+    rows = [["Ranking", facts.get("security") or missing()],
             ["Coupon", facts.get("coupon") or missing()],
             ["Amount", facts.get("amount") or missing()],
             ["Maturity", facts.get("maturity") or missing()],
-            ["Call schedule", (call_sched[:90] + ("..." if len(call_sched) > 90 else "")) or missing()],
-            ["Price / YTW", " / ".join([facts.get("price") or missing(), facts.get("ytw") or missing()])],
-            ["Spread", facts.get("spread") or missing()],
-            ["Ratings", facts.get("ratings") or missing()]]
+            ["Call schedule", (call_sched[:62] + ("..." if len(call_sched) > 62 else "")) or missing()],
+            ["Price / YTW", " / ".join([facts.get("price") or missing(), facts.get("ytw") or missing()])]]
     terms_tab = SmallTable("Bond terms", [], rows, widths=[0.32, 0.68])
     card = res.table("Covenant scorecard")
     verdicts = [(r.get("label"), (Results.cells(r) or [""])[0]) for r in (card or {}).get("rows", [])]
@@ -435,8 +441,8 @@ def sections(export: Optional[dict], facts: Optional[dict] = None, story=None, w
     heads = res.table("Covenant tests and headroom")
     maint = [r.get("label") for r in (heads or {}).get("rows", []) if (Results.cells(r) or [""])[0] == "Banks"]
     if maint:
-        paras.append(f"**Maintenance tests:** the bank loans test {', '.join(m.lower() for m in maint)} every "
-                     "quarter; our bond has incurrence tests only, so the banks' tests are the early warning.")
+        paras.append(f"**Maintenance tests:** the banks test {', '.join(m.lower() for m in maint)} quarterly; "
+                     "our bond has incurrence tests only.")
     out.append(Section("Bond Terms and Covenants", paras, terms_tab))
 
     # ---- 4. ratios, FCCR and the downside
@@ -474,7 +480,7 @@ def sections(export: Optional[dict], facts: Optional[dict] = None, story=None, w
         paras.append(f"**What a downside looks like:** {missing('downside case')}")
     chart = Chart("Our FCCR: base vs. downside", base["cols"] or down["cols"],
                   [("Base", base["vals"]), ("Downside", down["vals"])], fmt="{:.1f}x",
-                  refs=[(BUY_FCCR, f"{BUY_FCCR:.2f}x buy floor")], kind="bar", height=1.35 * R.inch,
+                  refs=[(BUY_FCCR, f"{BUY_FCCR:.2f}x buy floor")], kind="bar", height=1.2 * R.inch,
                   note="(EBITDA - capex) / interest expense, CREDIT model.")
     out.append(Section("FCCR, Key Ratios and the Downside", paras, chart))
 
@@ -500,7 +506,7 @@ def sections(export: Optional[dict], facts: Optional[dict] = None, story=None, w
     if ch and ch.get("categories"):
         ser = [(n, [v or None for v in vs]) for n, vs in ch.get("series", [])]
         mat = Chart("Debt maturities ($mm)", ch["categories"], ser, fmt="${:,.0f}", kind="stacked",
-                    colours=list(ch.get("colours") or []), height=1.3 * R.inch,
+                    colours=list(ch.get("colours") or []), height=1.15 * R.inch,
                     note="Our bond in gold. Source: 10-Q debt table.")
     paras = []
     nxt = res.row(res.table("Refinancing the next large maturity", column="Note"), "Next large maturity")
@@ -546,7 +552,7 @@ def sections(export: Optional[dict], facts: Optional[dict] = None, story=None, w
         paras.append(f"**Recovery:** {missing('recovery')}")
     paras.append(f"**Expected loss:** {el} a year ({pd_} chance of default x {lgd} loss)." if el else
                  f"**Expected loss:** chance of default x loss if it defaults ({lgd or missing()}). "
-                 f"{missing('default probability from Bloomberg DRSK, entered on the Loss, Recovery and Value tab')}")
+                 f"{missing('default chance from Bloomberg DRSK')}")
     z_cols, z = res.series("Altman Z-score", "Base case")
     if z:
         zc = res.table("Altman Z-score")
@@ -559,6 +565,9 @@ def sections(export: Optional[dict], facts: Optional[dict] = None, story=None, w
                                           ("Default chance (1 yr)", pd_ or missing(), "Bloomberg DRSK"),
                                           ("Expected loss", el or missing(), "a year")])
     out.append(Section("Recovery and Expected Loss", paras, tiles))
+
+    # ---- 7b. fair price and relative value
+    out.append(fair_price_section(res, facts))
 
     # ---- 8. industry and peers
     peers = res.table("Closest competitors")
@@ -573,7 +582,7 @@ def sections(export: Optional[dict], facts: Optional[dict] = None, story=None, w
             fig = SmallTable("Industry defaults most like this bond", ["Company", "Year", "Main reason", "Lev.",
                                                                         "FCCR"],
                              [[_short(r.get("label", ""))] + [_short(c) for c in Results.cells(r)[:4]]
-                              for r in dh["rows"][:5] + [x for x in dh["rows"][5:] if x.get("label") == "Our bond"]],
+                              for r in dh["rows"][:4] + [x for x in dh["rows"][4:] if x.get("label") == "Our bond"]],
                              widths=[0.3, 0.12, 0.32, 0.13, 0.13],
                              note="Peers' table: tick Closest competitors on the Loss, Recovery and Value tab.")
     paras = [f"**Industry:** {_text(writing, 'industry', 'industry')}",
@@ -591,7 +600,7 @@ def sections(export: Optional[dict], facts: Optional[dict] = None, story=None, w
                           [("Free cash flow", [fcf_b[i] if i < len(fcf_b) else None for i in p_yrs]),
                            ("Paid to shareholders", [buy[i] for i in p_yrs]),
                            ("Debt paid down", [paid[i] if i < len(paid) else None for i in p_yrs])],
-                          fmt="${:,.0f}", kind="bar", height=1.1 * R.inch, labels=False,
+                          fmt="${:,.0f}", kind="bar", height=1.0 * R.inch, labels=False,
                           note="CREDIT model, base case.")
     paras = [f"**Management:** {_text(writing, 'management', 'management')}",
              f"**Capital allocation:** {_text(writing, 'capital_allocation', 'capital allocation')}"]
@@ -605,7 +614,7 @@ def sections(export: Optional[dict], facts: Optional[dict] = None, story=None, w
 
     # ---- 10. outlook to maturity
     paras = [f"**Our view:** {_text(writing, 'outlook', 'outlook to maturity')}"]
-    if lev:
+    if lev and not (writing and writing.texts.get("outlook")):
         p = [i for i, c in enumerate(lev_cols) if str(c).endswith("P")]
         if p:
             paras.append(f"**By maturity:** net leverage goes from {_x(lev[p[0]])} in {lev_cols[p[0]]} to "
@@ -614,26 +623,82 @@ def sections(export: Optional[dict], facts: Optional[dict] = None, story=None, w
     lev_chart = None
     if lev:
         lev_chart = Chart("Net leverage to maturity", lev_cols, [("Base", lev), ("Downside", lev_d)],
-                          fmt="{:.1f}x", kind="line", height=1.1 * R.inch, note="(Total debt - cash) / EBITDA.")
+                          fmt="{:.1f}x", kind="line", height=0.9 * R.inch, note="(Total debt - cash) / EBITDA.")
     out.append(Section("How We Expect It to Perform Until Maturity", paras, lev_chart))
 
-    # ---- 11. scorecard
+    return out
+
+
+def scorecard_text(res: Results, facts: dict, team: Team) -> list:
+    """Our scorecard rating, what it means, and the other views of the credit (agencies, Altman Z)."""
     meaning = rating_meaning(team.scorecard)
-    paras = [f"**Our scorecard:** {team.scorecard or missing('scorecard rating')}"
-             + (f", which means {meaning}." if meaning else ".")]
-    if team.scorecard and facts.get("ratings"):
-        paras.append(f"**Against the market:** the agencies rate the company {facts['ratings']}; where our score "
-                     "sits above or below that is where we think the market misjudges the credit.")
-    if team.scorecard_note:
-        paras.append(team.scorecard_note)
     z_tab = res.table("Altman Z-score")
     z_under = [c.get("under", "") for c in (Results.row(z_tab, "Base case") or {}).get("cells", [])]
-    z_ltm = z_under[(z_tab.get("columns") or []).index("LTM")] if z_tab and "LTM" in (z_tab.get("columns") or []) \
-        else ""
-    paras.append(f"**Other views:** agency rating {facts.get('ratings') or missing()}; the Altman Z-score points to "
-                 f"{z_ltm or missing()} (LTM).")
-    out.append(Section("Scorecard Rating", paras))
+    cols = (z_tab or {}).get("columns") or []
+    z_ltm = z_under[cols.index("LTM")] if "LTM" in cols and cols.index("LTM") < len(z_under) else ""
+    out = [f"**Our scorecard:** {team.scorecard or missing('scorecard rating')}"
+           + (f", which means {meaning}" if meaning else "")
+           + f". The agencies rate the company {facts.get('ratings') or missing()} and the Altman Z-score points to "
+             f"{z_ltm or missing()} (LTM)"
+           + ("; where our score differs is where we think the market misjudges the credit." if team.scorecard
+              else ".")]
+    if team.scorecard_note:
+        out.append(team.scorecard_note)
     return out
+
+
+def fair_price_section(res: Results, facts: dict) -> Section:
+    """Is the bond cheap or expensive: our bond's spread against the rating-matched benchmark and its last three
+    years (the Fair price section of the Loss, Recovery and Value tab), and the fair price if the team typed the
+    Bloomberg inputs."""
+    bench = res.table("Fair price (hold to maturity)", column="Note")
+    steps = res.table("Fair price (hold to maturity)", column="Result")
+    rows, paras = [], []
+    today = next((r for r in (bench or {}).get("rows", []) if "spread today" in (r.get("label") or "")), None)
+    rng = Results.row(bench, "Last 3 years")
+    pct = Results.row(bench, "Today in that range")
+    oas = facts.get("spread")
+    rows.append(["Our bond's spread", oas or missing("OAS")])
+    if today:
+        rows.append([today["label"], Results.cells(today)[0]])
+    idx = [(r["label"].replace(" index today", ""), Results.cells(r)[0]) for r in (bench or {}).get("rows", [])
+           if (r.get("label") or "").endswith("index today")]
+    if idx:
+        rows.append([" / ".join(n for n, _ in idx) + " index today", " / ".join(v for _, v in idx)])
+    if rng:
+        c = Results.cells(rng)
+        rows.append(["Last 3 years", f"{c[0]} ({c[1]})" if len(c) > 1 and c[1] else c[0]])
+    if pct:
+        rows.append(["Today in that range", Results.cells(pct)[0]])
+    fair = Results.cells(Results.row(steps, "5. Fair clean price"))
+    mis = Results.cells(Results.row(steps, "6. Mispricing"))
+    price = facts.get("clean_price")
+    now = f"{price:.2f}" if isinstance(price, (int, float)) else (facts.get("price") or missing())
+    rows.append(["Fair vs. today's clean price", f"{fair[-1]} vs. {now}" if fair else missing()])
+    if today and pct:
+        level = Results.cells(pct)
+        paras.append(f"**Where spreads sit:** the {today['label'].replace(' today', '')} is "
+                     f"**{Results.cells(today)[0]}**, the {level[0]} of the last three years"
+                     + (f" ({level[1].split(':')[0]})" if len(level) > 1 and level[1] else "")
+                     + ": a wide market pays more for the same risk, a tight one pays less.")
+    else:
+        paras.append(f"**Where spreads sit:** {missing('spread benchmark')}")
+    if oas and today:
+        a, b = number(str(oas).replace("+", "")), number(Results.cells(today)[0])
+        if a is not None and b is not None:
+            paras.append(f"**Our bond vs. the benchmark:** {oas} against {Results.cells(today)[0]}, "
+                         f"{abs(a - b):.0f}bp {'wider' if a > b else 'tighter'}"
+                         + (": we are paid extra for the risk." if a > b else
+                            ": we are paid less than the rating would suggest."))
+    else:
+        paras.append(f"**Our bond vs. the benchmark:** {missing('OAS from Bloomberg YAS')}")
+    if fair and mis:
+        paras.append(f"**Fair price:** {fair[-1]} against today's price, a mispricing of {mis[-1]} if the spread "
+                     "moves to the team's fair spread.")
+    else:
+        paras.append(f"**Fair price:** {missing('the five Bloomberg inputs in Fair price')}")
+    return Section("Fair Price and Relative Value", paras, SmallTable("Spreads and price", [], rows,
+                                                                    widths=[0.5, 0.5]))
 
 
 def build(export: Optional[dict], facts: Optional[dict] = None, story=None, writing: Optional[Writing] = None,
