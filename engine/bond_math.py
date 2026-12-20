@@ -273,11 +273,12 @@ class PriceFileProblem(ValueError):
 
 # Column names in priority order: the first word that matches any column wins, so "PX_LAST" beats "PX_BID" and
 # "Trade Date" beats "Maturity Date".
-DATE_WORDS = ("trd_exctn_dt", "trade date", "trade dt", "trade_date", "tradedate", "date", "day")
+DATE_WORDS = ("trd_exctn_dt", "executiondate", "execution date", "trade date", "trade dt", "trade_date", "tradedate",
+              "date", "day")
 PRICE_WORDS = ("rptd_pr", "px_last", "last price", "close", "price", "px_mid", "mid", "px", "last")
 CUSIP_WORDS = ("cusip",)
 SIZE_WORDS = ("entrd_vol_qt", "entrd_vol", "size", "volume", "quantity", "qty", "amount")
-NOT_DATE = ("maturity", "settle")
+NOT_DATE = ("maturity", "settle", "issue", "call")
 NOT_PRICE = ("yield", "yld", "spread", "date", "time", "change", "chg")
 
 
