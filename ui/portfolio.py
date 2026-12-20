@@ -453,12 +453,12 @@ def pf_calls(valued: list) -> None:
         if cs.callable_now:
             status = C("Callable now", "yellow" if above else "")
             when = C(cs.since.isoformat(), under="callable since")
-            px = C(f"{cs.price:.3f}", under="today")
+            px = C(f"{cs.price:.3f}", under="today") if cs.price is not None else C("Not given")
             nxt = C(f"{cs.next_date.isoformat()} at {cs.next_price:.3f}" if cs.next_date else "No further step")
         else:
             status = C("Not yet", "")
             when = C(cs.next_date.isoformat(), under="first call")
-            px = C(f"{cs.price:.3f}", under="at first call")
+            px = C(f"{cs.price:.3f}", under="at first call") if cs.price is not None else C("Not given")
             nxt = C("n.a.")
         note = ("Trading at or above the call price: likely to be called" if above and cs.callable_now else
                 "Trading above its first call price" if above else "")

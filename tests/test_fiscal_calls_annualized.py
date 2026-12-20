@@ -241,10 +241,28 @@ def test_no_call_schedule_is_not_guessed():
 def test_every_example_bond_has_a_call_schedule_with_a_source():
     held, problems = P.read_sheet(P.example_sheet(), "example_holdings.csv")
     sources = (P.EXAMPLE_SHEET.parent / "SOURCES.md").read_text(encoding="utf-8")
+    full = [h for h in held if bm.parse_calls(h.calls, h.maturity)]
+    first = [h for h in held if h.calls and not bm.parse_calls(h.calls, h.maturity)]
+    empty = [h for h in held if not h.calls]
+    assert len(full) == 6 and len(first) == 8 and len(empty) == 6
+    for h in first:
+        cs = P.call_status(h, D(2026, 12, 20))
+        assert cs.given and cs.price is None and (cs.next_date or cs.since), h.company
+    for h in full + first:
+        assert h.company.split()[0].split("(")[0] in sources, h.company
+    xpo = next(h for h in held if h.ticker == "XPO")
+    assert P.call_status(xpo, D(2026, 12, 20)).price == 103.563          # from the indenture in this repository
     for h in held:
-        if h.calls:
-            assert bm.parse_calls(h.calls, h.maturity), h.company
         assert h.cusip in sources
+
+
+def test_a_source_with_only_the_first_call_date_shows_the_price_as_not_given():
+    cs = P.call_status(_bond("Make-whole until 2029-03-01; first call 2029-03-01 (prices in the indenture)"),
+                       D(2026, 12, 20))
+    assert not cs.callable_now and cs.next_date == D(2029, 3, 1) and cs.price is None
+    assert "price not given" in cs.text
+    past = P.call_status(_bond("first call 2025-06-15 (prices in the indenture)"), D(2026, 12, 20))
+    assert past.callable_now and past.since == D(2025, 6, 15) and past.price is None
 
 
 # ------------------------------------------------------------------ annualized returns

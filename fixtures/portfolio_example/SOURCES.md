@@ -16,7 +16,8 @@
 | Purchase price | **Example** | Made up (94 to 106). When the app gets FINRA trades for the bond, it uses FINRA's price within 10 days of the purchase date instead |
 | Price now | Left empty | FINRA's trades when the app can get them (asked automatically for the example). Otherwise the bond follows a **made-up example price path** (`example_price_paths.csv`: the made-up price it ends at today, with a repeatable weekly wiggle from the purchase price). Made-up prices are marked † on screen and are used only for this example, never for the team's own holdings |
 | Analyst | Placeholder | Firstname Lastname |
-| Call schedule, Confirmed earnings date | Left empty | Fill from each indenture and the company's announcements |
+| Call schedule | Real where a public filing gives it | The issuer's 8-K describing the notes, or the indenture (see "Call schedules" below). Where the filing gives only the first call date, the sheet says "first call <date> (prices in the indenture)" and the app shows the price as not given. Six bonds have no call schedule found in a public filing that could be read: left empty, nothing guessed |
+| Confirmed earnings date | Left empty | The schedule finds announced dates itself (SEC 8-Ks, Alpha Vantage); type one in when the company announces it only on its own site |
 
 No Bloomberg data and nothing copied from licensed sources. No real prices are stored here: `example_price_paths.csv` holds made-up end prices only.
 
@@ -62,5 +63,25 @@ Each is a Rule 144A offering (with a Regulation S line), issued by a company who
 - Transocean pricing release, Apr 2024: https://www.sec.gov/Archives/edgar/data/1451505/000145150524000039/rig-20240411xex99d1.htm
 - Kinetik offering, Jun 2022: https://www.lw.com/en/news/2022/06/latham-advises-the-initial-purchasers-in-kinetik-sustainability-linked-senior-notes-offering
 - XPO ratings, Nov 2026 (Fitch BBB-, S&P BB+, Moody's Ba1 on the company): https://www.freightwaves.com/news/one-of-3-ratings-agencies-now-has-xpo-as-investment-grade
+
+## Call schedules
+
+| Bond | In the sheet | Source |
+|---|---|---|
+| XPO 7.125% 2031 | 2026-06-01 103.563%, 2027 101.781%, 2028 100% | The indenture in this repository (`XPO - 7.125% Bond Indenture.pdf`, as read into `fixtures/xpo_terms.json`) |
+| United Rentals 6.000% 2029 | 2025-12-15 103.000%, 2026 101.500%, 2027 100% | URI 8-K, Nov 30 2022: https://www.sec.gov/Archives/edgar/data/1067701/000110465922123250/tm2231588d1_8k.htm |
+| Caesars 6.500% 2032 | 2027-02-15 103.250%, 2028 101.625%, 2029 100% | Caesars 8-K, Feb 2024: https://www.sec.gov/Archives/edgar/data/1590895/000119312524026847/d739529d8k.htm |
+| Performance Food Group 6.125% 2032 | 2027-09-15 103.063%, 2028 101.531%, 2029 100% | PFG 8-K, Sep 2024: https://www.sec.gov/Archives/edgar/data/1618673/000119312524217992/d893270d8k.htm |
+| Transocean 8.250% 2029 | 2026-05-15 104.125%, 2027 102.063%, 2028 100% | Indenture, Exhibit 4.1 to the Apr 2024 8-K: https://www.sec.gov/Archives/edgar/data/1451505/000145150524000047/rig-20240418xex4d1.htm |
+| Post Holdings 6.250% 2034 | 2029-10-15 103.125%, 2030 102.083%, 2031 101.042%, 2032 100% | Post 8-K, Oct 2024: https://www.sec.gov/Archives/edgar/data/1530950/000153095024000310/post-20241009.htm |
+| Builders FirstSource 6.375% 2034 | First call 2029-03-01, prices not given | BLDR 8-K, Feb 2024: https://www.sec.gov/Archives/edgar/data/1316835/000119312524053452/d771661d8k.htm |
+| DaVita 6.875% 2032 | First call 2027-09-01, prices not given | DaVita 8-K, Aug 2024: https://sec.gov/Archives/edgar/data/927066/000120677424000784/dva4366031-8k.htm |
+| Antero Midstream 6.625% 2032 | First call 2027-02-01, prices not given | AM 8-K, Jan 2024: https://www.sec.gov/Archives/edgar/data/1623925/000110465924004113/tm243358d1_8k.htm |
+| CCO Holdings 7.000% 2033 | First call 2029-02-01, prices not given | Charter 8-K, Jan 14 2026 (as shown on boardroomalpha.com's copy of the filing) |
+| Tenet 5.500% 2032 | First call 2028-11-15, prices not given | Tenet 8-K, Nov 2025: https://www.sec.gov/Archives/edgar/data/70318/000119312525286146/d845102d8k.htm |
+| US Foods 5.750% 2033 | First call 2027-10-15, prices not given | US Foods 8-K, Sep 2024: https://www.sec.gov/Archives/edgar/data/1665918/000110465924105938/tm2425409d1_8k.htm |
+| Gen Digital 6.250% 2033 | First call 2028-04-01, prices not given | Gen 8-K, Feb 2025: https://www.sec.gov/Archives/edgar/data/849399/000114036125006519/ny20039778x10_8k.htm |
+| Kinetik 5.875% 2030 | First call 2025-06-15, prices not given | Kinetik 8-K, Jun 2022: https://www.sec.gov/Archives/edgar/data/1692787/000119312522173139/d259336d8k.htm |
+| TransDigm, Venture Global Plaquemines, Acadia, Charles River, Sirius XM, CoreWeave | Left empty | Not found in a public filing that could be read here: fill from each indenture |
 
 Checked on Dec 20, 2026. Bonds are called, ratings move: refresh the sheet each term.

@@ -653,6 +653,9 @@ def value(positions: list, prices: Optional[dict] = None, today: Optional[dt.dat
 
 
 # ----------------------------------------------------------------------------------------------- calls
+FIRST_CALL = re.compile(r"first call\s+((?:19|20)\d\d-\d\d-\d\d)", re.I)
+
+
 @dataclass
 class CallStatus:
     callable_now: bool
@@ -669,6 +672,14 @@ def call_status(p: "Position", today: Optional[dt.date] = None) -> CallStatus:
     price, from the call schedule in the sheet. Nothing is guessed: no schedule reads "Not given"."""
     today = today or dt.date.today()
     calls = bm.parse_calls(p.calls, p.maturity) if p.calls and p.maturity else []
+    first_only = FIRST_CALL.search(p.calls or "") if not calls else None
+    if first_only:                                   # the source gives the first call date but not the prices
+        d = dt.date.fromisoformat(first_only.group(1))
+        if d <= today:
+            return CallStatus(True, d, None, None, None, f"Callable now (callable since {d.isoformat()}); the "
+                              "call prices are not given in the sheet's source: see the indenture")
+        return CallStatus(False, None, None, d, None, f"Not callable yet: first call {d.isoformat()}, price not "
+                          "given in the sheet's source (see the indenture); before then only a make-whole call")
     if not calls:
         why = "Not given: add the call schedule from the indenture (e.g. 2028-06-01 103.563%)" if not p.calls \
             else "Not given: the call schedule text could not be read (write e.g. 2028-06-01 103.563%)"
