@@ -4,29 +4,57 @@ Run by app.py in its own namespace, in order (see ui/__init__.py): names from th
 available here as they were when this was one file."""
 from __future__ import annotations
 
+from engine import company_profile, peer_kpis
+
 # ----------------------------------------------------------------------------------------- closest competitors
 PEER_TICKERS_HELP = ("Tickers of the competitors to compare, separated by commas. The app suggests listed companies "
                      "with the same SEC industry code and the closest revenue; SEC's codes are broad, so swap in the "
                      "real competitors (for example from Bloomberg's peer list). The list is remembered for this "
                      "company.")
-KPI_STEPS = """Operating KPIs (volumes, prices per unit, same-store sales...) are not in SEC's tagged numbers, so your
-AI reads them from each company's latest **earnings release** and **10-Q** (taken from SEC EDGAR here). **All the
-files go in one chat:**
+KPI_AUTO = ("Operating KPIs (volumes, prices per unit, same-store sales...) are not in SEC's tagged numbers. The app "
+            "reads them itself from each company's latest **earnings release** and **10-Q** (taken from SEC EDGAR "
+            "here): it finds the KPI's name in a table or sentence and takes the number beside it. Hover a number "
+            "to see the line it came from. Only the KPIs it can't find go to your AI, below the table.")
+KPI_STEPS = """**All the files go in one chat:**
 
-1. **Download each company's file** below (the pages most likely to report the KPIs, with instructions for the AI).
+1. **Download each company's file** below (the pages most likely to report the KPIs not found, with instructions for
+   the AI).
 2. **Start one new conversation** with your AI (Claude preferred), **attach all the files**, and send the message below.
 3. The AI answers **one file at a time**. Copy each answer into that company's box and press **Check the reply**.
    Then type **next** in the chat for the next file.
 
 Every number must be in its quote and every quote on its page; anything that can't be checked shows as **n/d**,
 never a guess. Each company keeps its own units (e.g. pounds per day vs. tons per workday)."""
+KPI_REST = "Not found automatically: read the rest with your AI"
 
 
 @st.cache_data(ttl=86400, show_spinner=False, max_entries=24)
 def competitor_filings(cik: int, label: str, industry: str):
-    """The pages of the company's latest earnings release and 10-Q (or 10-K) for the AI, or None."""
-    return peers_engine.document(label, peers_engine.latest_filings(cik),
-                                 peers_engine.operating_kpis(industry or None))
+    """(the AI's file for the KPIs not found automatically, or None when all were found; [Kpi] found
+    automatically; [(key, label, words)] not found), or None when SEC has no filings for the company."""
+    filings = peers_engine.latest_filings(cik)
+    if not filings:
+        return None
+    found, rest = peer_kpis.auto_readings(filings, industry or None)
+    return (peers_engine.document(label, filings, rest) if rest else None), found, rest
+
+
+@st.cache_data(ttl=86400, show_spinner=False, max_entries=32)
+def competitor_profile(cik: int) -> str:
+    """2-3 sentences on what the company does, from its latest 10-K ("" if SEC can't be reached)."""
+    try:
+        return company_profile.describe(int(cik))
+    except Exception:                                    # noqa: BLE001  (a hover is a nicety: never stop the page)
+        return ""
+
+
+@st.cache_data(ttl=86400, show_spinner=False, max_entries=32)
+def competitor_costs(cik: int):
+    """The company's SEC numbers for the industry cost lines (None if SEC can't be reached: the lines show n/m)."""
+    try:
+        return peer_kpis.load_facts(int(cik))[0]
+    except Exception:                                    # noqa: BLE001
+        return None
 
 
 def check_kpi_reply(doc, label: str, tag: str) -> None:
@@ -45,42 +73,85 @@ def forget_kpi_reply(doc, tag: str) -> None:
 
 
 def competitor_kpis(companies: list, heads: list, industry, short: list = None) -> None:
-    """The industry's operating KPIs for each company, read by the user's AI and checked against the filings.
+    """The industry's operating KPIs for each company: read by the app itself from the latest earnings release and
+    10-Q where it finds them, the rest by the user's AI; every number keeps its quote.
     short: the tickers for the table's column headings (full names stay in the AI's files)."""
     kpis = peers_engine.operating_kpis(industry)
-    st.markdown(md(KPI_STEPS))
+    st.markdown(md(KPI_AUTO))
     st.caption("KPIs looked for: " + "; ".join(label for _, label, _ in kpis) + ".")
     if not st.checkbox("Get each company's latest earnings release and 10-Q from SEC EDGAR", key="peer_kpi_on"):
         return
+    got = {}                                             # label -> (AI's file or None, [Kpi] found, [KPIs left])
+    for (t, name, cik), label in zip(companies, heads):
+        with st.spinner(f"Reading {name}'s latest earnings release and 10-Q from SEC EDGAR..."):
+            try:
+                got[label] = competitor_filings(int(cik), label, industry or "")
+            except Exception:                            # noqa: BLE001  (SEC unreachable: say so, carry on)
+                got[label] = None
+    readings, problems = {}, []
+    for label, g in got.items():
+        if g is None:
+            continue
+        doc, found, rest = g
+        readings[label] = list(found)
+        saved = peers_engine.load_reading(SEG_CACHE, doc.fingerprint) if doc is not None else None
+        if saved is not None:
+            ai = peers_engine.check_reading(saved, doc, rest)
+            have = {k.key for k in found}                # a KPI found automatically is kept over the AI's
+            readings[label] += [k for k in ai if k.ok and k.key not in have]
+            problems += [f"{label}: {k.label} is not shown ({k.problem})." for k in ai if not k.ok]
+    if any(readings.values()):
+        cols, rows = peers_engine.kpi_table(heads, readings, kpis)
+
+        def hover(label: str, key: str) -> str:
+            k = next((x for x in readings.get(label, []) if x.key == key and x.ok), None)
+            if k is None or not k.sources:
+                return ""
+            s = k.sources[0]
+            how = ("found automatically" if s.get("check") == "found automatically"
+                   else "read by your AI and checked on its page")
+            return f"\u201c{s.get('quote', '')}\u201d ({s.get('from') or 'filing'}, page {s.get('page')}; {how})"
+
+        cols = [dict(zip(heads, short or heads)).get(c, c) for c in cols]
+        table(cols, [R(label, [C(v, hover=hover(h, key)) for v, h in zip(cells, heads)])
+                     for (key, _, _), (label, cells) in zip(kpis, rows)], first="Operating KPI (latest period)")
+        st.caption("Hover a number to see the line it was read from. n/d: not found in the pages read, not read "
+                   "yet, or the AI's number could not be found in its quote. Each number is for the period in "
+                   "brackets, in the company's own units.")
+        for p in problems:
+            st.caption(p)
+    for label, g in got.items():
+        if g is None:
+            st.caption(f"{label}: no 10-Q, 10-K or earnings release could be found on SEC EDGAR.")
+        elif g[0] is None and g[2]:                      # KPIs left, but no page of the filings mentions them
+            st.caption(f"{label}: " + "; ".join(lab for _, lab, _ in g[2]) + " not mentioned in its latest "
+                       "earnings release or 10-Q (n/d).")
+    todo = [(label, g) for label, g in got.items() if g is not None and g[0] is not None]
+    if not todo:
+        if got and all(g is not None and not g[2] for g in got.values()):
+            st.caption("Every KPI was found automatically: nothing to read with your AI.")
+        return
+    st.markdown(f"**{KPI_REST}**")
+    st.markdown(md(KPI_STEPS))
     st.markdown("**The message to send once, with all the files attached**")
     st.code(guide_engine.PASTE_MESSAGE, language=None, wrap_lines=True)
     st.caption("Then, for each next file, just type: next")
-    readings, problems = {}, []
-    for (t, name, cik), label in zip(companies, heads):
-        with st.spinner(f"Getting {name}'s latest earnings release and 10-Q from SEC EDGAR..."):
-            try:
-                doc = competitor_filings(int(cik), label, industry or "")
-            except Exception:                            # noqa: BLE001  (SEC unreachable: say so, carry on)
-                doc = None
+    for label, (doc, found, rest) in todo:
         with st.container(border=True):
             st.markdown(f"**{esc(label)}**")
-            if doc is None:
-                st.caption("No 10-Q, 10-K or earnings release could be found on SEC EDGAR for this company.")
-                continue
+            st.caption(f"Found automatically: {len(found)} of {len(kpis)}. Left for your AI: "
+                       + "; ".join(lab for _, lab, _ in rest) + ".")
             tag = doc.fingerprint[:12]
             saved = peers_engine.load_reading(SEG_CACHE, doc.fingerprint)
             if saved is not None:
-                got = peers_engine.check_reading(saved, doc, kpis)
-                readings[label] = got
-                ok = sum(1 for k in got if k.ok)
+                ai = peers_engine.check_reading(saved, doc, rest)
                 c1, c2 = st.columns([3, 1])
-                c1.caption(f"✓ Read: {ok} of {len(kpis)} KPIs checked against the filings "
+                c1.caption(f"✓ Read: {sum(1 for k in ai if k.ok)} of {len(rest)} KPIs checked against the filings "
                            f"({', '.join(sorted(set(doc.sources.values())))}).")
                 c2.button("Read again", key=f"kpi_forget_{tag}", on_click=forget_kpi_reply, args=(doc, tag))
-                problems += [f"{label}: {k.label} is not shown ({k.problem})." for k in got if not k.ok]
                 continue
             c1, c2 = st.columns([1, 2])
-            text = peers_engine.reading_file(label, doc, kpis)
+            text = peers_engine.reading_file(label, doc, rest)
             c1.download_button("(1) Download this company's file", text, key=f"kpi_dl_{tag}", mime="text/plain",
                                file_name=peers_engine.file_name(label))
             c1.caption(f"{len(doc.pages)} pages from {', '.join(sorted(set(doc.sources.values())))}, about "
@@ -93,14 +164,6 @@ def competitor_kpis(companies: list, heads: list, industry, short: list = None) 
                 c2.error(md("The reply could not be used yet:\n\n" + "\n".join(f"- {x}" for x in errs)))
                 c2.caption("Send this in the same chat, then paste the new answer:")
                 c2.code(fix, language=None, wrap_lines=True)
-    if readings:
-        cols, rows = peers_engine.kpi_table(heads, readings, kpis)
-        cols = [dict(zip(heads, short or heads)).get(c, c) for c in cols]
-        table(cols, [R(label, cells) for label, cells in rows], first="Operating KPI (latest period)")
-        st.caption("n/d: not reported in the pages read, not read yet, or the AI's number could not be found in "
-                   "its quote. Each number is for the period in brackets, in the company's own units.")
-        for p in problems:
-            st.caption(p)
 
 
 @st.cache_data(ttl=86400, show_spinner=False, max_entries=16)
@@ -125,8 +188,10 @@ def peer_name(name: str) -> str:
 def show_competitors(terms) -> None:
     section("Closest competitors", [],
             intro="The company next to its closest competitors over the last 12 months, worked out the same way "
-                  "for every company from its own SEC filings, with where the company ranks. The industry's "
-                  "operating KPIs are read by your AI below. Bond yields, spreads and ratings stay with Bloomberg.")
+                  "for every company from its own SEC filings, with where the company ranks. Hover a line's ▸ for "
+                  "what it is and which way is better, a number for what it is made of, and a ticker for what the "
+                  "company does. The industry's operating KPIs are read from each company's filings below. Bond "
+                  "yields, spreads and ratings stay with Bloomberg.")
     rows = sec_company_list()
     found = sec_facts.find(terms.company, rows) if rows and terms.company else []
     if not found:
@@ -170,29 +235,37 @@ def show_competitors(terms) -> None:
     for p in problems:
         st.warning(md(p))
     industry = peers_engine.industry_of(deck_premake.sic_of(cik))
+    cik_of = {str(c[0]).upper(): c[2] for c in chosen}
+    ciks = [int(cik)] + [int(cik_of.get(str(b.ticker).upper()) or b.cik) for b in builds]
     figs = [peers_engine.figures(own)] + [peers_engine.figures(b) for b in builds]
-    heads, out = peers_engine.table(figs, industry)
+    with st.spinner("Getting each company's cost lines and business description from SEC EDGAR..."):
+        for f, b, c in zip(figs, [own] + list(builds), ciks):
+            peer_kpis.add_costs(f, b, competitor_costs(c), industry)
+        profiles = [competitor_profile(c) for c in ciks]
+    out = peers_engine.table_rows(figs, industry)
     with st.expander("Add ratings (typed in from Bloomberg)"):
         rcols = st.columns(len(figs))
         ratings = [c.text_input(f.ticker or f.company, key=f"peer_rating_{f.ticker or f.company}",
                                 placeholder="e.g. Ba1/BB+") for c, f in zip(rcols, figs)]
-    lines = [R(label, cells + [C(rank)]) for label, cells, rank in out]
+    lines = [R(r["label"], [C(v, hover=d) for v, d in zip(r["cells"], r["details"])] + [C(r["rank"])],
+               hover=r["hover"], cls="indent" if r["parent"] else "") for r in out]
     if any(r.strip() for r in ratings):
         lines.insert(1, R("Ratings (Moody's / S&P), typed in", [r.strip() or "n.a." for r in ratings] + [""]))
     short = [f.ticker or f.company for f in figs]            # tickers as headings, so the table fits its box
-    table(short + [f"Where {figs[0].ticker or 'it'} ranks"], lines, first="")
-    names = "; ".join(f"{t}: {peer_name(f.company)}" for t, f in zip(short, figs) if t != f.company)
-    if names:
-        st.caption(names if names.endswith(".") else names + ".")
-    for f in figs:
-        for n in f.notes:
-            st.caption(f"{f.company}: {n}")
-    st.caption(" ".join(peers_engine.NOTES))
-    lev = next((rank for label, _, rank in out if label.startswith("Net debt")), "")
-    comment(([f"{figs[0].company} is {lev} on net leverage among the {len(figs)} companies compared."] if lev
-             else []) + [peers_engine.NOTES[0]])
-    companies = [(ticker, name, cik)] + [c for c in chosen if any(b.ticker == c[0] for b in builds)]
-    with st.expander(f"Industry KPIs ({industry or 'general'}): read by your AI from each company's latest filings"):
+    heads = [f"{f.company} ({f.ticker})" if f.ticker else f.company for f in figs]   # names in the AI's files
+    tips = [(f"{peer_name(f.company)}" + (f" ({f.ticker})." if f.ticker else ".") + f" {p}").strip()
+            for f, p in zip(figs, profiles)] + [""]           # the full name and what the company does
+    table(short + [f"Where {figs[0].ticker or 'it'} ranks"], lines, first="", col_tips=tips)
+    warns = [f"{f.ticker or f.company}: {w}" for f in figs for w in peers_engine.warnings(f)]
+    if warns:
+        st.caption(md("**Warnings:** " + " ".join(w if w.endswith(".") else w + "." for w in warns)))
+    lev = next((r["rank"] for r in out if r["key"] == "net_lev"), "")
+    comment([f"{figs[0].company} is {lev} on net leverage among the {len(figs)} companies compared."] if lev
+            else [])
+    chosen_by = {str(c[0]).upper(): c for c in chosen}
+    companies = [(ticker, name, cik)] + [chosen_by.get(str(b.ticker).upper(), (b.ticker, b.company, c))
+                                         for b, c in zip(builds, ciks[1:])]          # in the table's order
+    with st.expander(f"Industry KPIs ({industry or 'general'}): read from each company's latest filings"):
         competitor_kpis(companies, heads, industry, short)
 
 

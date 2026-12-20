@@ -342,6 +342,7 @@ a.more {font-size:.85rem; white-space:nowrap}
 [data-testid="stVerticalBlock"] > :has(.tip:hover), [data-testid="stLayoutWrapper"]:has(.tip:hover),
 .card:has(.tip:hover) {position:relative; z-index:1000}
 .tip.r .tt {left:auto; right:0}
+.ct th .tip.hd {border-bottom:1px dotted rgba(128,128,128,.7)}   /* a heading with a hover */
 .arw {display:inline-block; font-size:.85rem; opacity:.55; padding:0 6px; margin-left:2px; color:#4a6fa5}
 .g {border-bottom:1px dotted currentColor}
 .note {font-size:.9rem; line-height:1.5; margin:0 0 8px 0}
