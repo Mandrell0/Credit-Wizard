@@ -292,6 +292,8 @@ def show_story_tab(company: str, bond: str, terms: dict, cap: dict, read_docs: l
             st.markdown("**Step 2.** Attach it in your AI of choice (Claude preferred) with this message (the copy "
                         "button is at its top right). Allow a few minutes for each part.")
             st.code(cstory.first_message(), language=None, wrap_lines=True)
+            st.caption("Or ask for the story and the slides together, in one AI file: Slides and downloads tab, the "
+                       "full presentation's step 5.")
         for i in range(1, cstory.N_PARTS + 1):
             what = "the story, events, risks and BUY" if i == 1 else "HOLD and SELL"
             reply = st.text_area(f"**Step {i + 2}.** Paste the AI's reply to part {i} ({what}) here",
