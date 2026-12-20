@@ -1643,11 +1643,223 @@ def show_cds(terms) -> None:
     st.caption(f"Source: Markit CDS Composites via WRDS ({name}).")
 
 
+# ------------------------------------------------ fill the price boxes from a price (Milestone 19 part D)
+from engine import bond_math, finra  # noqa: E402
+
+# The boxes a price can fill, and their names on screen. our_ytw is the yield box in "Expected loss" above.
+PRICE_FILL = {"px_clean": "Clean price", "px_accrued": "Accrued interest", "px_duration": "Modified duration",
+              "px_oas": "Spread (bp)", "our_ytw": "Our bond's yield to worst (Expected loss)"}
+PRICE_FILE_HOW = ("**Where:** Bloomberg (the bond → HP, export, save as CSV), TRACE through WRDS (Bond Trades: "
+                  "trade date, price, size, CUSIP) or a broker's sheet. Needs a date column and a price column; a "
+                  "CUSIP column and a trade size column are optional (the size gives the 5-day size-weighted "
+                  "price). Save it as CSV.")
+USE_LAST, USE_VWAP = "Last trade", "5-day size-weighted price"
+STALE_DAYS = 7          # a price older than this is flagged
+
+
+def pricing_bond(terms):
+    """{coupon_pct, maturity, name} for our bond, or None when its coupon or maturity is missing."""
+    b = getattr(terms, "our_bond", None) or {}
+    try:
+        return {"coupon_pct": float(b["coupon"]) * 100, "maturity": dt.date.fromisoformat(str(b["maturity_date"])),
+                "name": terms.bond_short_name}
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def call_text_of(terms, maturity) -> str:
+    """The call schedule as read from the indenture: the quoted language when call dates can be read from it
+    (indenture tables look like "2027 101.781%"), else the reader's summary."""
+    h = next((x for x in getattr(terms, "handbook_terms", []) or [] if x.id == "call_schedule"), None)
+    if h is None:
+        o = (getattr(terms, "other_terms", {}) or {}).get("call_schedule")
+        return getattr(o, "text", "") or ""
+    quote = getattr(h.source, "quote", "") or ""
+    return quote if bond_math.parse_calls(quote, maturity) else (h.text or quote)
+
+
+def treasury_curve(day: dt.date) -> dict:
+    """{years: Treasury yield %} on the trade date (or the last day before it), from FRED's DGS series."""
+    got = fred_series(tuple(fred.TREASURY.values()), dt.date.today().isoformat())
+    out = {}
+    for years, sid in fred.TREASURY.items():
+        x = got[sid].on_or_before(day) if sid in got else None
+        if x and x[1] is not None:
+            out[years] = x[1]
+    return out
+
+
+def price_file_points():
+    """(PricePoints, file name, problem) for the uploaded price file; ([], None, None) when none is uploaded."""
+    up = ss.get("px_price_file")
+    data, name = (up.getvalue(), up.name) if up is not None else (ss.get("px_price_file_given") or (None, None))
+    if data is None:                    # px_price_file_given: a (bytes, name) pair set by the tests
+        return [], None, None
+    try:
+        return bond_math.read_price_file(data, name, ss.get("px_cusip") or ""), name, None
+    except bond_math.PriceFileProblem as e:
+        return [], name, str(e)
+
+
+def chosen_price(last: float, vwap) -> tuple:
+    """(price, which) following the 'Which price' choice; the last trade when there is no size-weighted price."""
+    if ss.get("px_fill_which") == USE_VWAP and vwap is not None:
+        return vwap, USE_VWAP.lower()
+    return last, USE_LAST.lower()
+
+
+def fill_price_boxes(how: str, bond: dict) -> None:
+    """Button callback (runs before the page is drawn, so it may set the boxes' values, including the yield box
+    drawn earlier in "Expected loss"). Works the pricing numbers out from one price and fills ONLY the boxes that
+    are still empty: values typed in from Bloomberg always win."""
+    res = {"how": how, "price": None, "day": None, "which": "", "vwap": None, "trades": None, "filled": [],
+           "kept": [], "explain": [], "problem": None, "message": ""}
+    if how == "typed":
+        res["price"], res["day"], res["source"] = ss.get("px_fill_price"), dt.date.today().isoformat(), \
+            "the price you typed"
+        if res["price"] is None:
+            res["problem"] = "type a clean price first"
+    elif how == "file":
+        pts, name, problem = price_file_points()
+        res["source"] = f"the price file {name}" if name else "the price file"
+        if problem or not pts:
+            res["problem"] = f"could not read the price file: {problem}" if problem else "upload a price file first"
+        else:
+            last, vwap = bond_math.latest(pts)
+            res["price"], res["which"] = chosen_price(last.price, vwap)
+            res.update(day=last.day, vwap=vwap, last=last.price, trades=len(pts))
+    else:                                                   # FINRA TRACE
+        res["source"] = finra.SOURCE
+        got = finra.latest_price(ss.get("px_cusip") or "")
+        res["message"] = got.get("message") or ""
+        if got.get("price") is None:
+            res["problem"] = "FINRA gave no price" + (f": {res['message']}" if res["message"] else "")
+        else:
+            res["price"], res["which"] = chosen_price(got["price"], got.get("vwap_5d"))
+            res.update(day=got.get("day"), vwap=got.get("vwap_5d"), last=got["price"], trades=got.get("trades"))
+    if res["problem"] is None:
+        try:
+            trade = dt.date.fromisoformat(str(res["day"])[:10])
+        except ValueError:
+            trade = dt.date.today()
+        got = bond_math.fill_from_price(res["price"], bond["coupon_pct"], bond["maturity"],
+                                        ss.get("px_call_text") or "", trade, treasury_curve(trade))
+        res["problem"], res["explain"] = got["problem"], got["explain"]
+        if not got["problem"]:
+            ours = dict(ss.get("px_autofilled") or {})     # boxes this tool filled last time (not typed by you)
+            for k in PRICE_FILL:
+                v = got.get(k)
+                if v is None or (k == "our_ytw" and not 0 <= v <= 50):     # the yield box takes 0% to 50%
+                    continue
+                now = ss.get(k)
+                if now is None or (k in ours and now == ours[k]):        # empty, or our own earlier fill
+                    ss[k] = ours[k] = float(v)
+                    res["filled"].append(k)
+                else:
+                    res["kept"].append(k)
+                    ours.pop(k, None)
+            ss.px_autofilled = ours
+            res["typed_clean"] = ss.get("px_clean") if "px_clean" in res["kept"] else None
+    ss.px_fill_result = res
+
+
+def show_fill_result(res: dict) -> None:
+    """What the last fill did: the price and its trade date (flagged when old), the boxes filled and kept,
+    and how each number was worked out."""
+    if res.get("problem"):
+        st.warning(md(f"Nothing was filled: {res['problem']}."))
+        return
+    day = str(res.get("day") or "")[:10]
+    age = (dt.date.today() - dt.date.fromisoformat(day)).days if day else None
+    extra = ""
+    if res.get("vwap") is not None:
+        extra = f" (last trade {res['last']:.3f}; 5-day size-weighted {res['vwap']:.3f})"
+    if res.get("trades"):
+        extra += f", from {res['trades']} trades"
+    st.markdown(md(f"**Filled from {res['source']}:** price {res['price']:.3f}"
+                   + (f", the {res['which']}" if res.get("which") else "") + extra
+                   + f". Trade date **{day}**" + (f" ({age} days ago)." if age else " (today).")))
+    if age is not None and age > STALE_DAYS:
+        st.warning(md(f"This price is {age} days old. Bonds can move a lot in that time: check for a newer price "
+                      "before relying on the fair value."))
+    if res["filled"]:
+        note("Filled (empty, or filled here before): " + ", ".join(PRICE_FILL[k] for k in res["filled"]) + ".", small=True)
+    if res["kept"]:
+        note("Kept what you typed (typed Bloomberg values always win): " +
+             ", ".join(PRICE_FILL[k] for k in res["kept"]) + ".", small=True)
+    tc = res.get("typed_clean")
+    if tc is not None and abs(tc - res["price"]) > 0.0005:
+        note(f"Your typed clean price {tc:.3f} differs from the {res['price']:.3f} used here, so the filled boxes "
+             "belong to a different price. Clear the boxes and fill again, or type every box from Bloomberg.",
+             small=True)
+    if res.get("message"):
+        note(res["message"], small=True)
+    with st.expander("How these numbers were worked out"):
+        st.markdown(md("\n".join(f"- {x}" for x in res["explain"])))
+        st.caption("The spread is the yield to worst minus the Treasury yield for the same life: close to, but not "
+                   "the same as, Bloomberg's option-adjusted spread (OAS).")
+
+
+def show_fill_from_price(terms) -> None:
+    """No Bloomberg? Fill the empty pricing boxes from one price: typed, from a price file, or from FINRA TRACE."""
+    bond = pricing_bond(terms)
+    res = ss.get("px_fill_result")
+    with st.expander("No Bloomberg? Fill the boxes from a price", expanded=res is not None):
+        if bond is None:
+            note("Our bond's coupon or maturity is missing, so its yield cannot be worked out from a price.",
+                 small=True)
+            return
+        st.markdown(md(f"Works out the accrued interest, yield to worst, duration and spread of the "
+                       f"**{bond['name']}** ({bond['coupon_pct']:g}% coupon, due {bond['maturity']:%b %d, %Y}) "
+                       "from one price. Only **empty** boxes are filled; anything typed from Bloomberg stays."))
+        a, b = st.columns([1.4, 2.6])
+        a.text_input("Bond CUSIP (optional)", key="px_cusip", placeholder="e.g. 98379KAB8",
+                     help="Keeps only this bond's rows in a price file, and is needed for the FINRA lookup.")
+        b.text_input("Call schedule used (from the indenture; edit if needed)", key="px_call_text",
+                     value=call_text_of(terms, bond["maturity"]),
+                     help="Call years and prices, e.g. '2027 101.781% 2028 100.000%'. The yield to worst is the "
+                          "lowest of the yield to maturity and the yield to each call still to come.")
+        st.radio("For a price file or TRACE, use", [USE_LAST, USE_VWAP], key="px_fill_which", horizontal=True,
+                 help="The size-weighted price of the last 5 days is steadier than one trade, which may be small.")
+        st.markdown("**1. Type a clean price**")
+        c1, c2 = st.columns([1.4, 2.6], vertical_alignment="bottom")
+        c1.number_input("Clean price", value=None, min_value=1.0, max_value=300.0, format="%.3f",
+                        key="px_fill_price", placeholder="e.g. 94.00")
+        c2.button("Fill the empty boxes from this price", key="px_fill_typed", on_click=fill_price_boxes,
+                  args=("typed", bond))
+        st.markdown("**2. Upload a price file**")
+        st.file_uploader("Price file (CSV)", type=["csv"], key="px_price_file", help=PRICE_FILE_HOW)
+        st.caption(md(PRICE_FILE_HOW))
+        pts, name, problem = price_file_points()
+        if problem:
+            st.warning(md(f"Could not read the price file: {problem}."))
+        elif pts:
+            last, vwap = bond_math.latest(pts)
+            note(f"{name}: {len(pts)} prices. Last trade {last.price:.3f} on {last.day}" +
+                 (f"; 5-day size-weighted price {vwap:.3f}." if vwap is not None else
+                  "; no trade sizes, so no size-weighted price."), small=True)
+            st.button("Fill the empty boxes from the file", key="px_fill_file", on_click=fill_price_boxes,
+                      args=("file", bond))
+        st.markdown("**3. Latest TRACE price (FINRA)**")
+        if finra.enabled():
+            st.button("Get the latest TRACE price", key="px_fill_finra", on_click=fill_price_boxes,
+                      args=("finra", bond), disabled=not ss.get("px_cusip"),
+                      help="Asks FINRA for the bond's trades of the last 30 days (needs the CUSIP above).")
+        else:
+            note("FINRA's free key is not set up, so this is switched off. To switch it on (you make the account "
+                 "yourself; it is free):", small=True)
+            st.markdown(md("\n".join(f"{i}. {s}" for i, s in enumerate(finra.how_to_get_a_key(), 1))))
+        if res is not None:
+            st.divider()
+            show_fill_result(res)
+
+
 def show_pricing(terms) -> None:
     section("Fair price (hold to maturity)", [], estimate=True,
             intro="Is the bond cheap or expensive? Work out what the price would be if its spread moved to where "
                   "you think it should be (the fair spread), and compare that with today's price. Enter the inputs "
                   "below; where to find each one is written under its name.")
+    show_fill_from_price(terms)
     cols = st.columns(len(PRICE_INPUTS))
     for col, (key, label, where, fmt, ph) in zip(cols, PRICE_INPUTS):
         col.number_input(f"{label}", value=None, format=fmt, key=key, placeholder=ph, help=f"Where: {where}")
