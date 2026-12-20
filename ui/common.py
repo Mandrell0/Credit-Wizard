@@ -122,6 +122,7 @@ if ENGINE_VERSION:
 from engine import zscore as zs
 from engine import zscore_industry as zind
 from engine import default_history as dh, default_research as dres, default_lessons
+from engine import bloomberg
 from engine import recovery as rec
 from engine import breach
 from engine.refinancing import next_large_maturity

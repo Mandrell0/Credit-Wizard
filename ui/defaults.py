@@ -49,6 +49,12 @@ def show_default_history(terms, sp, result=None) -> None:
                  f"private, and leaves out {', '.join(parts[:-1])} and {parts[-1]}.")
     else:
         scope = " US companies, public and private, from the Bloomberg defaulted-bond sheet."
+    if bloomberg.hidden():
+        section("Why US companies in your industry defaulted", [],
+                intro="History, not a forecast: how often US companies at each S&P rating have defaulted.")
+        st.info(md(bloomberg.NOTE))
+        _sp_rate_table((sp.get("published") or {}).get("issuer_rating"))
+        return
     section("Why US companies in your industry defaulted", [],
             intro="History, not a forecast: how often US companies at each S&P rating have defaulted, and why US "
                   f"companies in this industry defaulted since {dh.START_YEAR}." + scope)
@@ -88,26 +94,8 @@ def show_default_history(terms, sp, result=None) -> None:
             break
 
     left, right = st.columns(2, gap="medium")
-    grade = dh.grade_of(rating)
-    notch = dh.notch_of(rating)
-    table_sp = dh.sp_table()
     with left:
-        st.markdown("**Share of US companies that defaulted, by S&P rating (1981–2024)**")
-        by_grade = st.toggle("Group by letter grade", key="sp_by_grade", value=False,
-                             help="Off: one row per notch (BB+, BB, BB-). On: one row per letter grade (BB), "
-                                  "which averages its three notches.")
-        rows = []
-        for r, rates in (dh.rate_rows(table_sp) if by_grade else dh.modifier_rows(table_sp)):
-            mine = (r == grade) if by_grade else (r == notch)
-            rows.append(R(r + ("  ◀ your bond" if mine else ""), [
-                C(f"{rates[y]:.2f}%", "yellow" if mine else "") for y in dh.HORIZONS],
-                cls=("total slim" if mine else "slim")))
-        table([f"{y}-year" for y in dh.HORIZONS], rows, first="Rating", slide=False)
-        st.caption(md(
-            "Company defaults from 1981 to 2024: the share of US companies with each rating that defaulted within "
-            "1, 3, 5 and 10 years. Source: S&P Global Ratings, *2024 Annual U.S. Corporate Default and Rating "
-            "Transition Study*, " + ("table 12." if by_grade else "table 13.") +
-            ("" if grade else " No S&P rating is on file for this company, so no row is highlighted.")))
+        _sp_rate_table(rating)
     mine = [d for d in defaults if d.industry == industry]
     with right:
         if not mine:
@@ -165,6 +153,29 @@ def show_default_history(terms, sp, result=None) -> None:
     show_similar_defaults(picks, defaults, industry, business, our_sic, rating, k, lev, fccr, cov, stage,
                           years_left)
     show_default_lessons(defaults, industry, picks, lev, fccr, result)
+
+
+def _sp_rate_table(rating) -> None:
+    """S&P's default rates by rating (a published study, not Bloomberg data), with our bond's row marked."""
+    grade = dh.grade_of(rating)
+    notch = dh.notch_of(rating)
+    table_sp = dh.sp_table()
+    st.markdown("**Share of US companies that defaulted, by S&P rating (1981–2024)**")
+    by_grade = st.toggle("Group by letter grade", key="sp_by_grade", value=False,
+                         help="Off: one row per notch (BB+, BB, BB-). On: one row per letter grade (BB), "
+                              "which averages its three notches.")
+    rows = []
+    for r, rates in (dh.rate_rows(table_sp) if by_grade else dh.modifier_rows(table_sp)):
+        mine = (r == grade) if by_grade else (r == notch)
+        rows.append(R(r + ("  ◀ your bond" if mine else ""), [
+            C(f"{rates[y]:.2f}%", "yellow" if mine else "") for y in dh.HORIZONS],
+            cls=("total slim" if mine else "slim")))
+    table([f"{y}-year" for y in dh.HORIZONS], rows, first="Rating", slide=False)
+    st.caption(md(
+        "Company defaults from 1981 to 2024: the share of US companies with each rating that defaulted within "
+        "1, 3, 5 and 10 years. Source: S&P Global Ratings, *2024 Annual U.S. Corporate Default and Rating "
+        "Transition Study*, " + ("table 12." if by_grade else "table 13.") +
+        ("" if grade else " No S&P rating is on file for this company, so no row is highlighted.")))
 
 
 def show_default_lessons(defaults, industry, picks, lev, fccr, result) -> None:

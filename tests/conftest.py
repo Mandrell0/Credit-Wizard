@@ -75,3 +75,10 @@ def find_cell(ws, text):
             if isinstance(c.value, str) and " ".join(c.value.split()).lower() == text.lower():
                 return c
     raise AssertionError(f"{text} not found")
+
+
+# Tests that read the Bloomberg default lists skip while that data is hidden (engine/bloomberg.py, RESTORE_BLOOMBERG.md).
+sys.path.insert(0, str(ROOT))
+from engine import bloomberg as _bloomberg  # noqa: E402
+
+needs_bloomberg = pytest.mark.skipif(_bloomberg.hidden(), reason="Bloomberg data is hidden for now")

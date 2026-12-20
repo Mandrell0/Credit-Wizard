@@ -7,6 +7,7 @@ import pytest
 
 from conftest import ROOT
 from engine import default_history as dh
+from conftest import needs_bloomberg
 
 DEFAULTS = dh.load_defaults()
 
@@ -39,6 +40,7 @@ def test_rating_marks_the_right_grade():
     assert dh.modifier_rates(dh.sp_table(), "BB+")[1] == 0.37       # table 13
 
 
+@needs_bloomberg
 def test_top_reasons_add_up_and_show_the_count():
     top, total = dh.top_reasons(DEFAULTS, "Transportation")
     assert total == len([d for d in DEFAULTS if d.industry == "Transportation" and d.main_reason]) == 9
@@ -50,6 +52,7 @@ def test_top_reasons_add_up_and_show_the_count():
     assert sum(counts) <= total
 
 
+@needs_bloomberg
 def test_recent_defaults_are_newest_first_and_in_the_industry():
     rec = dh.recent(DEFAULTS, "Transportation")
     assert len(rec) == 5
@@ -102,6 +105,7 @@ def _text(html):
     return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html))
 
 
+@needs_bloomberg
 def test_section_has_its_own_tab_with_xpo_rating_marked():
     at = _run()
     assert at.tabs[4].label == "Defaults"
@@ -124,6 +128,20 @@ def test_section_has_its_own_tab_with_xpo_rating_marked():
     assert any(str(r[0][0] or "").startswith("Spirit") for r in book["Default history"])
 
 
+@pytest.mark.skipif(not __import__("engine.bloomberg", fromlist=["hidden"]).hidden(), reason="Bloomberg data is on")
+def test_defaults_tab_says_bloomberg_is_hidden_and_keeps_the_sp_rates():
+    at = _run()
+    assert not at.exception
+    assert at.tabs[4].label == "Defaults"
+    assert [s.value for s in at.tabs[4].subheader][0] == "Why US companies in your industry defaulted"
+    assert any("Bloomberg data is hidden for now" in str(i.value) for i in at.info)
+    tables = [str(m.value) for m in at.markdown if str(m.value).startswith("<table class='ct'>")]
+    grade = next(t for t in tables if "◀ your bond" in t)
+    assert "BB+ ◀ your bond 0.37% 1.89% 3.77% 7.62%" in _text(grade)       # S&P's table still shows
+    assert not any("Main reason" in t for t in tables)                     # nothing from the Bloomberg list
+
+
+@needs_bloomberg
 def test_another_industry_shows_its_own_defaults():
     at = _run("Oil and gas")
     assert not at.exception
@@ -299,12 +317,14 @@ def test_saved_summary_replaces_the_key_sentences_and_survives_a_reread(tmp_path
     assert dres.research(d)["summary"]["main_reason"] == "Commodity price swing"    # ...and keeps the summary
 
 
+@needs_bloomberg
 def test_summary_steps_show_under_the_closest_defaults():
     at = _run()
     assert any(e.label == "Get a written summary of a default from your AI chat (free)" for e in at.expander)
     assert any(b.label.startswith("(1) Prepare the file") for b in at.button)
 
 
+@needs_bloomberg
 def test_pasting_a_checked_reply_saves_the_summary_on_the_page():
     from engine import default_research as dres
     at = _run()
@@ -336,6 +356,7 @@ def test_ratios_at_the_same_stage_come_from_the_year_that_many_years_before_defa
     assert dres.stage_ratios(d, 12, saved={}) == {}                       # nothing reported that far back
 
 
+@needs_bloomberg
 def test_page_shows_same_stage_ratios_with_coverage_and_more_recent_defaults():
     at = _run()
     radio = at.radio(key="default_ratio_when")
@@ -350,6 +371,7 @@ def test_page_shows_same_stage_ratios_with_coverage_and_more_recent_defaults():
     assert any("last annual report before the default" in str(c.value) for c in at.caption)
 
 
+@needs_bloomberg
 def test_chart_of_defaults_by_industry_highlights_ours():
     at = _run()
     assert not at.exception

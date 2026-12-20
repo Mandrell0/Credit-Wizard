@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import ROOT
+from conftest import ROOT, _bloomberg
 
 streamlit_testing = pytest.importorskip("streamlit.testing.v1")
 AppTest = streamlit_testing.AppTest
@@ -178,7 +178,7 @@ def test_dividends_table_and_zscore():
     z = find_table(at, "Base case")
     assert row_cells(z, "Base case")[3] == "4.79"                    # LTM Z" score
     assert "BB+" in z
-    assert len(at.get("vega_lite_chart")) == 3                   # + the rating index spread chart; Z-score chart hidden until asked for (the
+    assert len(at.get("vega_lite_chart")) == (2 if _bloomberg.hidden() else 3)   # industry chart needs Bloomberg data; + the rating index spread chart; Z-score chart hidden until asked for (the
                                                                   # other one is the debt maturity chart)
     at.toggle(key="graph_zscore").set_value(True).run()
     assert len(at.get("vega_lite_chart")) >= 2

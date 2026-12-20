@@ -6,6 +6,7 @@ from engine import commentary as cm
 from engine import credit_story, deck_full, deck_standard, deck_writer, findings
 from engine import default_history as dh, default_lessons as L
 from engine import default_research as dres
+from conftest import needs_bloomberg
 
 
 @pytest.fixture(scope="module")
@@ -18,18 +19,21 @@ def lessons(defaults, industry, business=None):
     return L.build(defaults, industry, picks, 2.1, 2.45, 24.3)
 
 
+@needs_bloomberg
 def test_fewest_defaults_is_a_mitigant(defaults):
     ls = lessons(defaults, "Aerospace and defense")
     first = ls.lessons[0]
     assert first.kind == L.MITIGANT and "the fewest of any industry" in first.text
 
 
+@needs_bloomberg
 def test_most_defaults_is_a_risk(defaults):
     ls = lessons(defaults, "Oil and gas")
     first = ls.lessons[0]
     assert first.kind == L.RISK and "number 1 of" in first.text
 
 
+@needs_bloomberg
 def test_look_alikes_set_against_our_numbers(defaults):
     ls = lessons(defaults, "Transportation", "Trucking and logistics")
     assert len(ls.lookalikes) == 5

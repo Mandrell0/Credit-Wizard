@@ -8,6 +8,7 @@ import pytest
 from conftest import ROOT
 from engine import breach, commentary as cm, default_history as dh
 from engine.recovery import loss_to_maturity
+from conftest import needs_bloomberg, _bloomberg
 
 
 def test_loss_to_maturity_compounds_instead_of_multiplying():
@@ -64,6 +65,7 @@ def test_capacity_reading_explains_this_case_without_a_label(result, terms):
     assert "could be secured" in text and "% of its cash" in text
 
 
+@needs_bloomberg
 def test_similar_defaults_rank_by_points():
     d = dh.load_defaults()
     picks = dh.similar(d, "Transportation", "Trucking and logistics", "BB+", 2.2, 4.5)
@@ -93,9 +95,10 @@ def test_results_order_maturity_cards_hidden_z_chart_and_similar_table():
     assert any(t.startswith("**Until maturity") for t in text)
     assert any("If broken:" in t and "p.133" in t for t in text)
     assert any("What this means for" in t for t in text)
-    assert any("Why similar" in t for t in text)
+    assert _bloomberg.hidden() or any("Why similar" in t for t in text)     # from the Bloomberg default list
     assert at.toggle(key="graph_zscore").value is False
-    assert len(at.get("vega_lite_chart")) == 3              # the industry, maturity and index spread charts until a graph is asked for
+    # the industry (Bloomberg default list), maturity and index spread charts until a graph is asked for
+    assert len(at.get("vega_lite_chart")) == (2 if _bloomberg.hidden() else 3)
     at.toggle(key="graph_zscore").set_value(True).run()
     assert len(at.get("vega_lite_chart")) >= 2
 
