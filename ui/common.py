@@ -121,7 +121,7 @@ if ENGINE_VERSION:
     _engine_pkg._cw_version = ENGINE_VERSION     # the engine loaded now is this version
 from engine import zscore as zs
 from engine import zscore_industry as zind
-from engine import default_history as dh, default_research as dres
+from engine import default_history as dh, default_research as dres, default_lessons
 from engine import recovery as rec
 from engine import breach
 from engine.refinancing import next_large_maturity

@@ -285,7 +285,7 @@ def show_story_tab(company: str, bond: str, terms: dict, cap: dict, read_docs: l
         else:
             st.markdown(md("**Step 1.** Download this file (the Credit Wizard results and the useful pages of: "
                            + ", ".join(d.name for d in docs) + ")."))
-            text = cstory.story_file(company, bond, docs, secs, facts)
+            text = cstory.story_file(company, bond, docs, secs, facts, lessons=ss.get("default_lessons") or ())
             st.download_button("Download the file for your AI (.txt)", data=text.encode("utf-8"),
                                file_name=f"{slug(company)}_credit_story_for_your_AI.txt", mime="text/plain",
                                key="story_file")

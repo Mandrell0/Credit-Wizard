@@ -114,7 +114,10 @@ def show_default_history(terms, sp, result=None) -> None:
             st.markdown(f"**{industry}**")
             st.info(md(f"No defaults in this industry since {dh.START_YEAR} in the Bloomberg list (US public "
                        "companies only)."))
-            return
+    if not mine:
+        show_default_lessons(defaults, industry, picks, lev, fccr, result)
+        return
+    with right:
         top, total = dh.top_reasons(defaults, industry)
         st.markdown(f"**Top reasons companies in {industry.lower()} defaulted**")
         st.caption(f"{len(mine)} defaults since {dh.START_YEAR}; reason found for {total} so far")
@@ -161,6 +164,34 @@ def show_default_history(terms, sp, result=None) -> None:
                   "closest defaults to a bond you analyze."))
     show_similar_defaults(picks, defaults, industry, business, our_sic, rating, k, lev, fccr, cov, stage,
                           years_left)
+    show_default_lessons(defaults, industry, picks, lev, fccr, result)
+
+
+def show_default_lessons(defaults, industry, picks, lev, fccr, result) -> None:
+    """Milestone 18: what the default history says about our bond, as Risk / Mitigant lessons. They become a slide,
+    and the AI files, the story and the commentary use them as arguments."""
+    our_rec = None
+    try:
+        r0 = result.scenarios[0].recovery
+        our_rec = r0[0].recovery_pct if r0 else None
+    except (AttributeError, IndexError, TypeError):
+        pass
+    ls = default_lessons.build(defaults, industry, picks, lev, fccr, our_rec)
+    ss["default_lessons"] = ls.lines()
+    ss["default_history_medians"] = default_lessons.medians(ls, fccr)
+    if not ls.lessons:
+        return
+    section(default_lessons.TITLE, [], intro="The default history above, turned into arguments for and against our "
+            "bond: each line is a Risk, a Mitigant or Context. Counts of past defaults, not default rates. These "
+            "go into the slides, the AI files and the credit story.")
+    if ls.lookalikes:
+        rows = [R(c, [C(y), C(why), C(_times_text(lv)), C(_times_text(fc)), C(_pct_text(rc))])
+                for c, y, why, lv, fc, rc in ls.lookalikes]
+        rows.append(R("Our bond", [C("today"), C(""), C(_times_text(lev)), C(_times_text(fccr)),
+                                   C(_pct_text(our_rec))], cls="total"))
+        table(["Defaulted", "Main reason", "Leverage", "FCCR", "Recovery"], rows, first="The defaults most like us",
+              col_cls=["", "left wrap", "", "", ""])
+    comment(default_lessons.slide_bullets(ls))
 
 
 def _industry_chart(defaults: list, industry: str) -> None:

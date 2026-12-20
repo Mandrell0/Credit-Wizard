@@ -1327,7 +1327,7 @@ def show_zscore(result, sp) -> None:
                        'liabilities (today\'s market cap for every year), X5 = sales ÷ total assets.')))
     table(ks, rows)
     z_explainer(first, formula, ks, lines_, safe, distress, auto, why, industry)
-    comment(cm.zscore(result, formula, safe, distress, sp, zone_of=zone_of))
+    comment(cm.zscore(result, formula, safe, distress, sp, zone_of=zone_of, history=ss.get("default_history_medians")))
     chips = " ".join(f"<span class='chip' style='{colour_css(ZONE_COLOUR[zn])}'>{lab}</span>" for zn, lab in
                      ((zs.SAFE, f"Safe: above {safe:.2f}"), (zs.GREY, f"Grey zone: {distress:.2f} to {safe:.2f}"),
                       (zs.DISTRESS, f"Distress: below {distress:.2f}")))
@@ -1403,7 +1403,7 @@ def show_recovery(result, sp, terms) -> None:
          f"is assumed {pct(a.get('revolver_draw_at_default', 0), 0)} drawn). Whatever is left is shared by "
          f"unsecured creditors like us.")
     show_sp_inputs(terms.company, sp)
-    comment(cm.recovery(result, sp))
+    comment(cm.recovery(result, sp, history=ss.get("default_history_medians")))
     items = []
     for r in s.recovery:
         today = r.case == "today"

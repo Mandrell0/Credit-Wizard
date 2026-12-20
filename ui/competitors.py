@@ -318,7 +318,7 @@ def show_expected_loss(result, terms, sp=None) -> None:
              small=True)
         return
     m = pricing.market_implied_pd(oas, el.recovery_pct, el.default_prob)
-    comment(cm.expected_loss(el, m, years_left))
+    comment(cm.expected_loss(el, m, years_left, history=ss.get("default_history_medians")))
     higher = m.implied_pd is not None and m.implied_pd > el.default_prob
     cards(card("Market-implied default", "n.a." if m.implied_pd is None else f"{m.implied_pd * 100:.2f}%",
                "OAS ÷ (1 − recovery)", "main",

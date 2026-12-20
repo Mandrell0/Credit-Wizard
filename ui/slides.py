@@ -263,7 +263,8 @@ def findings_box(secs: list, facts: dict, company: str, bond: str) -> None:
         lb = edgar_state("slide").get("lookback")
         text = findings_file.findings_file(company, bond, secs, facts, call=deck_call(),
                                            story=story_for_deck(),
-                                           events=lookback.for_the_writer(lb) if lb else "")
+                                           events=lookback.for_the_writer(lb) if lb else "",
+                                           lessons=ss.get("default_lessons") or ())
         ss["findings_text"] = text
         c1, c2 = st.columns([1, 2])
         c1.download_button("Download the findings (.txt)", data=text.encode("utf-8"), key="findings_dl",
@@ -433,7 +434,7 @@ def deck_writing_box(fmt: str, reqs: list, company: str, bond: str, secs: list, 
     file_text = deck_writer.writing_file(fmt, slots, company, bond, docs, secs, facts, call=call,
                                          headlines=tuple(r.section.title for r in reqs),
                                          events=lookback.for_the_writer(lb) if lb else "",
-                                         story=story_for_deck())
+                                         story=story_for_deck(), lessons=ss.get("default_lessons") or ())
     allowed = deck_writer.allowed_numbers(secs, facts)
     n_boxes = len(deck_writer.ai_slots(slots))
     used = ", ".join(d.name for d in deck_writer.pick_documents(docs))

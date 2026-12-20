@@ -24,7 +24,8 @@ CAPACITY = f"{SHEET} | debt capacity and recovery"
 ALTMAN = f"{SHEET} | altman z-score and loan to value"
 
 # the standard set, in its order (None = the title slide)
-STANDARD_KEYS = (None, FAIR, "EBITDA | EBITDA: issuer vs. yours", "Revenue build | analysis",
+DEFAULTS = "Default history | Default history: what it says about our bond"
+STANDARD_KEYS = (None, FAIR, "EBITDA | EBITDA: issuer vs. yours", DEFAULTS, "Revenue build | analysis",
                  "Covenant terms | Covenants: key findings", "Covenant terms | Covenant tests and headroom", FCF,
                  MATURITIES, CAPACITY, ALTMAN, "Revenue build | all", "Cost build | all")   # the last two: appendix
 

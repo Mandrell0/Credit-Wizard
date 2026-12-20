@@ -543,7 +543,7 @@ def zscore(result, formula, safe: float, distress: float, sp: Optional[dict] = N
             z = oz[ok_[-1]]
             out.append(f"{o.name}: {z.value:.2f} by {ok_[-1]} ({z.zone.lower()}, about {z.rating})"
                        + (": still out of distress." if z.zone != "Distress" else ": in distress."))
-    return _clip(out + _history_fccr(result, history))
+    return _clip(out) + _history_fccr(result, history)
 
 
 def recovery(result, sp: dict, history: Optional[dict] = None) -> list:
@@ -575,7 +575,7 @@ def recovery(result, sp: dict, history: Optional[dict] = None) -> list:
                       f", vs. our '{today.grade}'; debt may have changed since its report."))
     if today.issue_rating:
         out.append(f"The grade notches the issue rating to {today.issue_rating}.")
-    return _clip(out + history_recovery(today.recovery_pct, history))
+    return _clip(out) + history_recovery(today.recovery_pct, history)
 
 
 def pricing(f) -> list:
@@ -610,7 +610,7 @@ def expected_loss(el, market=None, years: Optional[float] = None, history: Optio
         out.append(f"The spread implies {pct(market.implied_pd, 2)} a year (OAS ÷ (1 − recovery)) vs. Bloomberg's "
                    f"{pct(el.default_prob, 2)}: " + ("the market may be overpricing the risk, which supports a buy."
                                                      if higher else "the spread does not overpay for the risk."))
-    return _clip(out + _history_fccr(None, history))
+    return _clip(out) + _history_fccr(None, history)
 
 
 # ------------------------------------------------------------------ Milestone 18: the default history's look-alikes
