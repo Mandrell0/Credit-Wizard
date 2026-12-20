@@ -34,3 +34,20 @@ def test_the_pitch_report_tab_makes_a_two_page_pdf():
     assert "A. Analyst" in text and "BUY" in text and "Ba1" in text
     assert "What drives this credit" in text                 # from the XPO example story
     assert "55,000" in text                                  # from the XPO example paragraphs
+
+
+def test_the_pitch_report_tab_also_offers_a_word_copy():
+    from engine import report_docx as RD
+    at = AppTest.from_file(APP, default_timeout=300)
+    at.session_state["function"] = "Interpret the Results"
+    at.session_state["use_samples"] = True
+    at.session_state["team_call"] = "Buy"
+    at.session_state["report_analysts"] = "A. Analyst"
+    at.run()
+    assert not at.exception
+    labels = [str(d.proto.label) for d in at.get("download_button")]
+    assert "Download as Word (.docx)" in labels, labels
+    data = at.session_state["report_docx_made"][1]
+    text = RD.text_of(data)
+    assert data[:2] == b"PK" and "A. Analyst" in text and "BUY" in text
+    assert "What drives this credit" in text and "55,000" in text

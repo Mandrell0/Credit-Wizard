@@ -6,6 +6,7 @@ writing on the left and a chart or small table on the right. Anything the app or
     report(update, market, before, after, ...) -> (Header, [Section])   what the update says, in reading order
     render(header, sections)                   -> report_pdf.Made       the PDF (the last sections are shortened,
                                                                          then dropped, if two pages overflow)
+    word(header, made)                         -> bytes                 the same update as a Word document
 
 The figures the app worked out (price, yields, call likelihood) come from the app; the reading of the filings
 comes from the AI's checked answer. Every paragraph says what the change means for us as bondholders.
@@ -238,3 +239,10 @@ def render(header: RP.Header, sections: list, max_pages: int = 2) -> RP.Made:
         trimmed = trimmed[:-1]
         made = RP.build(header, trimmed, max_pages=max_pages)
     return made
+
+
+def word(header: RP.Header, made: RP.Made) -> bytes:
+    """The update as a Word document (.docx), with the same sections the PDF ended up holding (render may shorten or
+    drop the last ones to fit two pages; the Word copy says exactly what the PDF says)."""
+    from . import report_docx
+    return report_docx.build(header, made.sections)

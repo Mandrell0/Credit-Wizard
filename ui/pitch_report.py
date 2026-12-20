@@ -1,10 +1,11 @@
-"""Credit Wizard screens: the Pitch Report tab (a standard two-page PDF of the whole pitch).
+"""Credit Wizard screens: the Pitch Report tab (a standard two-page PDF of the whole pitch, also as a Word file).
 
 Run by app.py in its own namespace, in order (see ui/__init__.py): names from the earlier parts are
 available here as they were when this was one file."""
 from __future__ import annotations
 
 from engine import pitch_report as preport
+from engine import report_docx
 
 REPORT_INTRO = """**The pitch report**: the whole pitch on two pages, in CREDIT's standard format and Virginia Tech
 colours: what the company is and where its revenue comes from, our thesis, the bond's terms, how strict the
@@ -39,6 +40,22 @@ def report_pages(pdf: bytes, scale: float = 1.4) -> list:
     import pypdfium2 as pdfium
     doc = pdfium.PdfDocument(pdf)
     return [doc[i].render(scale=scale).to_pil() for i in range(len(doc))]
+
+
+def report_word(header, sections):
+    """The report as a Word file, made once per content (a rerun that changes nothing reuses it); None if it fails,
+    so the PDF download still works."""
+    key = repr((header, [(s.title, s.paragraphs, repr(s.figure)) for s in sections]))
+    got = st.session_state.get("report_docx_made")
+    if got and got[0] == key:
+        return got[1]
+    try:
+        data = report_docx.build(header, sections)
+    except Exception as e:                          # noqa: BLE001  (no Word file: the PDF above still works)
+        st.caption(f"No Word copy here ({plain_reason(e)}); the PDF has the report.")
+        return None
+    st.session_state["report_docx_made"] = (key, data)
+    return data
 
 
 def show_pitch_report_tab(company: str, bond: str, terms: dict, cap: dict, read_docs: list) -> None:
@@ -128,9 +145,16 @@ def show_pitch_report_tab(company: str, bond: str, terms: dict, cap: dict, read_
         if not made.fits:
             st.warning(f"The report runs to {made.pages} pages even at the smallest text size: shorten the AI's "
                        "paragraphs or the scorecard note.")
-        st.download_button(f"Download the pitch report (PDF, {made.pages} pages)", data=made.pdf,
+        c1, c2 = st.columns(2)
+        c1.download_button(f"Download the pitch report (PDF, {made.pages} pages)", data=made.pdf,
                            file_name=f"{slug(company)}_pitch_report.pdf", mime="application/pdf",
-                           key="report_pdf", type="primary")
+                           key="report_pdf", type="primary", width="stretch")
+        word = report_word(preport.header(team, dict(facts or {})), parts)
+        if word is not None:
+            c2.download_button("Download as Word (.docx)", data=word, file_name=f"{slug(company)}_pitch_report.docx",
+                               mime=report_docx.MIME, key="report_docx", width="stretch",
+                               help="The same report as an editable Word document. Word does not squeeze it to "
+                                    "two pages, so it may run a little longer than the PDF.")
         gaps = preport.gaps(parts)
         if gaps:
             with st.expander(f"Missing info to fill ({len(gaps)})"):

@@ -9,6 +9,7 @@ from engine import bond_math
 from engine import finra
 from engine import pitch_update as pupdate
 from engine import pitch_update_pdf as pupdf
+from engine import report_docx
 
 
 PITCH_UPDATE_PURPOSE = """**Quarterly Portfolio Management Report**
@@ -26,7 +27,7 @@ itself if you have them.
   quote up.
 
 The update downloads as a 2-page PDF in the pitch report's format (Virginia Tech colours, two columns, page
-numbers) and as a plain-text memo. A suggestion only: the team decides."""
+numbers), as the same report in Word (.docx) to edit, and as a plain-text memo. A suggestion only: the team decides."""
 
 PU_SINCE_DAYS = 400               # how far before the pitch the SEC list reaches (to find the pitch's own filing)
 PU_STATUS_COLOR = {"stronger": "green", "holds": "green", "weaker": "yellow", "broken": "red",
@@ -414,11 +415,17 @@ def pu_show_update(u, m, before, after, b: dict, bond: str, filing_label: str) -
                                     filing_label, b["calls"], company_logo=logo.getvalue() if logo else None)
     made = pu_pdf(header, sections)
     who = re.sub(r"[^A-Za-z0-9]+", "_", b["ticker"] or b["name"] or "company").strip("_")
-    c1, c2 = st.columns(2)
+    c1, c2, c3 = st.columns(3)
     c1.download_button("Download the 2-page report (.pdf)", made.pdf, file_name=f"{who}_quarterly_update.pdf",
                        mime="application/pdf", key="pu_pdf_dl", type="primary", width="stretch")
+    word = pu_word(header, made)
+    if word is not None:
+        c2.download_button("Download as Word (.docx)", word, file_name=f"{who}_quarterly_update.docx",
+                           mime=report_docx.MIME, key="pu_docx_dl", width="stretch",
+                           help="The same report as an editable Word document. Word does not squeeze it to two "
+                                "pages, so it may run a little longer than the PDF.")
     memo = pupdate.memo(u, m, before, after, b["name"] or b["ticker"], bond, filing_label)
-    c2.download_button("Download the memo (.txt)", memo, file_name=f"{who}_quarterly_update.txt",
+    c3.download_button("Download the memo (.txt)", memo, file_name=f"{who}_quarterly_update.txt",
                        mime="text/plain", key="pu_memo_dl", width="stretch")
     if not made.fits:
         st.caption(f"The report needed {made.pages} pages even at the smallest type; the last sections were cut.")
@@ -433,6 +440,20 @@ def pu_pdf(header, sections):
     made = pupdf.render(header, sections)
     ss["pu_pdf_made"] = (key, made)
     return made
+
+
+def pu_word(header, made):
+    """The same update as a Word file, made once per PDF (None if it fails, so the PDF download still works)."""
+    got = ss.get("pu_docx_made")
+    if got and got[0] is made:
+        return got[1]
+    try:
+        data = pupdf.word(header, made)
+    except Exception as e:                          # noqa: BLE001  (no Word file: the PDF still works)
+        st.caption(f"No Word copy here ({plain_reason(e)}); the PDF has the report.")
+        return None
+    ss["pu_docx_made"] = (made, data)
+    return data
 
 
 def show_pitch_update(holdings: list = (), pitch_docs: list = (), quarter: dict = None) -> None:

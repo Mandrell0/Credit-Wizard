@@ -161,6 +161,7 @@ class Made:
     pages: int
     body_size: float
     fits: bool
+    sections: list = field(default_factory=list)   # the sections this PDF holds (a Word copy uses the same ones)
 
 
 # ------------------------------------------------------------------------------------------------ text
@@ -772,4 +773,4 @@ def build(header: Header, sections: list, max_pages: int = 2, look: Look = LOOK)
             break
     pdf, pages = _build(header, sections, look, size, pages)       # again, now that "Page n of N" knows N
     _CHART_K[0] = 1.0
-    return Made(pdf, pages, size, pages <= max_pages)
+    return Made(pdf, pages, size, pages <= max_pages, list(sections))

@@ -707,6 +707,14 @@ def build(export: Optional[dict], facts: Optional[dict] = None, story=None, writ
     return R.build(header(team, dict(facts or {})), sections(export, facts, story, writing, team), 2, look)
 
 
+def build_docx(export: Optional[dict], facts: Optional[dict] = None, story=None, writing: Optional[Writing] = None,
+               team: Optional[Team] = None, look: R.Look = R.LOOK) -> bytes:
+    """The same pitch report as a Word document (.docx): the same title, facts and sections as the PDF."""
+    from . import report_docx
+    team = team or Team()
+    return report_docx.build(header(team, dict(facts or {})), sections(export, facts, story, writing, team), look)
+
+
 def gaps(made_sections: list) -> list:
     """Every 'Missing info' in the report, by section, for the tab's to-do list."""
     out = []

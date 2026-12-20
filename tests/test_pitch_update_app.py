@@ -44,3 +44,8 @@ def test_the_report_tab_end_to_end(monkeypatch):
     assert pdf, [d.proto.label for d in at.get("download_button")]
     made = at.session_state["pu_pdf_made"][1]
     assert made.pdf.startswith(b"%PDF") and made.pages <= 2
+    word = [d for d in at.get("download_button") if "Word" in str(d.proto.label)]
+    assert word, [d.proto.label for d in at.get("download_button")]
+    from engine import report_docx as RD
+    text = RD.text_of(at.session_state["pu_docx_made"][1])
+    assert "Quarterly Pitch Update" in text and all(s.title in text for s in made.sections)
