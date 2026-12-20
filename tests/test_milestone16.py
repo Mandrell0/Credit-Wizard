@@ -76,8 +76,8 @@ def test_another_company_gets_the_same_standard_deck(fmt):
     reqs = [old.SlideRequest(s, old.FULL, True) for s in secs if s.key in deck_standard.STANDARD_KEYS]
     b = deck_full.build(fmt, reqs, {}, "Acme Holdings, Inc.", "Notes", "Dec 2026", facts, standard=True, call="HOLD")
     t = b.titles
-    assert "Covenants: key findings" in t and "Free Cash Flow: Base and Downside" in t
-    assert t.index("Covenants: key findings") == t.index("Free Cash Flow: Base and Downside") + 1
+    assert "Covenants: Key Findings" in t and "Free Cash Flow: Base and Downside" in t
+    assert t.index("Covenants: Key Findings") == t.index("Free Cash Flow: Base and Downside") + 1
     assert "Mispricing and Fair Spread" not in t                    # no fair value typed
     prs = Presentation(io.BytesIO(b.data))
     made = [s for s in prs.slides if any(sh.name == "Commentary" for sh in s.shapes)]
