@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from engine import deck_report as dreport
 from engine import pitch_report as preport
+from engine import report_docx
 
 DECK_INTRO = """Upload the pitch deck the team already made (**PowerPoint .pptx**, or a **PDF** of the slides; from
 Google Slides or Keynote, export one of those). The app reads every slide and pulls out what the two-page pitch
@@ -20,6 +21,21 @@ DECK_AI = """The app's own reading works best on slides with clear titles ("Inve
 (free, the same route as the credit story): download the file, attach it in your AI (Claude preferred) with the
 message below, and paste the reply back. Every quote and number it gives is checked against the slides."""
 LIKELIHOODS = ["", "Low", "Medium", "High"]
+
+
+def deck_word(header, sections):
+    """The deck's report as a Word file, made once per content; None if it fails (the PDF still works)."""
+    key = repr((header, [(s.title, s.paragraphs, repr(s.figure)) for s in sections]))
+    got = ss.get("deck_docx_made")
+    if got and got[0] == key:
+        return got[1]
+    try:
+        data = report_docx.build(header, sections)
+    except Exception as e:                          # noqa: BLE001  (no Word file: the PDF still works)
+        st.caption(f"No Word copy here ({plain_reason(e)}); the PDF has the report.")
+        return None
+    ss["deck_docx_made"] = (key, data)
+    return data
 
 
 def deck_read(data: bytes, name: str):
@@ -248,9 +264,17 @@ def show_deck_report(company: str = "", bond: str = "", app_export: dict | None 
         if not made.fits:
             st.warning(f"The report runs to {made.pages} pages even at the smallest text size: shorten the "
                        "paragraphs or the thesis.")
-        st.download_button(f"Download the pitch report (PDF, {made.pages} pages)", data=made.pdf,
-                           file_name=f"{slug(values.get('company') or company or 'company')}_pitch_report.pdf",
-                           mime="application/pdf", key="deck_report_pdf", type="primary")
+        name = slug(values.get("company") or company or "company")
+        c1, c2 = st.columns(2)
+        c1.download_button(f"Download the pitch report (PDF, {made.pages} pages)", data=made.pdf,
+                           file_name=f"{name}_pitch_report.pdf", mime="application/pdf", key="deck_report_pdf",
+                           type="primary", width="stretch")
+        word = deck_word(preport.header(team, facts), parts)
+        if word is not None:
+            c2.download_button("Download as Word (.docx)", data=word, file_name=f"{name}_pitch_report.docx",
+                               mime=report_docx.MIME, key="deck_report_docx", width="stretch",
+                               help="The same report as an editable Word document. Word does not squeeze it to "
+                                    "two pages, so it may run a little longer than the PDF.")
         gaps = preport.gaps(parts)
         if gaps:
             with st.expander(f"Missing info to fill ({len(gaps)})"):

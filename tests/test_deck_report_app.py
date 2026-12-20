@@ -45,6 +45,8 @@ def test_a_deck_alone_makes_the_report_from_the_start_page():
     assert pages == 2
     assert "Acme Freight, Inc. 6.875% Senior Notes due 2030" in text and "Jane Doe" in text
     assert "Strong free cash flow" in text and "Freight recession" in text and "1.80x" in text
+    labels = [b.proto.label for b in at.get("download_button")]
+    assert "Download as Word (.docx)" in labels                      # the Word copy, as on the rest of the tab
 
 
 def test_fixing_a_field_changes_the_report():
