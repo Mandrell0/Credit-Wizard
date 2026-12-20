@@ -1528,7 +1528,7 @@ def _way_cell(way: str, recommended: bool, why: str) -> str:
 BUILD_TABS = ("Revenue Build", "Cost Build")
 PB_TAB = "Projection Building"
 EXPORT_TAB = "Full Model Export"
-MODEL_TABS = ("Model Check and Consolidations", "Projections", *BUILD_TABS, PB_TAB, EXPORT_TAB)
+MODEL_TABS = ("Home", "Model Check and Consolidations", "Projections", *BUILD_TABS, PB_TAB, EXPORT_TAB)
 
 
 def tab_links(html_: str) -> str:
@@ -3275,17 +3275,19 @@ def show_modeling_function() -> None:
     else:
         data, name = None, None
     with st.container(key="model_tabs"):
-        check_tab, proj_tab, rev_tab, cost_tab, pb_tab, export_tab = st.tabs(list(MODEL_TABS))
+        home_tab, check_tab, proj_tab, rev_tab, cost_tab, pb_tab, export_tab = st.tabs(list(MODEL_TABS))
     with st.container(key="model_tab_script"):
         st.iframe(MODEL_TAB_SCRIPT, height=1)
+    with home_tab:                           # what the function does and how to start: there with or without uploads
+        st.markdown(MODEL_PURPOSE)
+        documents_needed()
+        st.divider()
+        st.markdown(MODEL_STEPS)
     if data is None and not tenks and not ss.get("seg_sample"):
         with check_tab:
-            st.markdown(MODEL_PURPOSE)
-            documents_needed()
-            st.divider()
-            st.markdown(MODEL_STEPS)
             st.info("Upload your model on the left to see the suggestions, or the company's 10-Ks for the segment "
-                    "analysis. No model yet? The Full model export tab builds a full one from the company's filings.")
+                    "analysis. No model yet? The Full model export tab builds a full one from the company's filings. "
+                    "The Home tab explains each tab and the steps.")
         for tab, k in ((proj_tab, "nomodel_proj"), (rev_tab, "nomodel_rev"), (cost_tab, "nomodel_cost")):
             with tab:
                 st.info("Upload your model or the company's 10-Ks on the left first.")
@@ -7028,8 +7030,11 @@ def review_box(top: bool = False) -> None:
 
 # =================================================================== slides
 
-DETAIL_HELP = ("Full detail: the tables and number cards as on the Results tab. Headings only: just the name "
-               "of each line, with its main number (LTM where there is one).")
+DETAIL_HELP = ("**Full detail** puts the slide's whole table on it, every row and every year, with the number "
+               "cards above it, exactly as that result shows in its tab (made smaller to fit, or carried onto a "
+               "second slide). **Headings only** shows a short list instead: the name of each line with one number "
+               "beside it, the last twelve months (LTM, from the latest 10-Q) where the table has that column, "
+               "otherwise its latest year.")
 
 
 SLIDE_FORMATS = {"Format 1: the XPO deck": "1", "Format 2: the SM Energy deck": "2",
@@ -7041,28 +7046,20 @@ SLIDE_STEPS = """**How to make the slides**
 1. **Choose what to make**: only the Credit Wizard slides, or the full presentation (every slide of the format's
    deck, in its order, with the Credit Wizard slides put where they belong).
 2. **Choose the format**: Format 1 is CREDIT's XPO deck, Format 2 its SM Energy deck. The slides are copies of that
-   deck's own slides, so the fonts, colours, tables, boxes and spacing are the same (Format 1 uses the full width of
-   the slide). The full presentation is made in Format 1 or 2 only.
-3. **Add the company's documents**: its 10-Ks and, if you have them, management's guidance (earnings call, investor
-   presentation, 10-Q). They give the Revenue and Cost build slides (each 10-K is read once through your AI chat and
-   saved; the same readings are used in the "Build and Improve the Model" function) and, for the full
-   presentation, the pages your AI writes the slides from.
-4. **Tick the Credit Wizard slides you want**: choose how much detail each one shows and whether it gets commentary.
+   deck's own slides, so the fonts, colours, tables, boxes and spacing are the same. The full presentation is made
+   in Format 1 or 2 only.
+3. **Add the company's documents**: its 10-Ks and management's guidance (earnings call, investor presentation,
+   10-Q).
+4. **Tick the Credit Wizard slides you want**: choose how much detail each one shows and whether it gets
+   commentary.
 5. **Full presentation only: have your AI write the slides.** Download the file the app makes, attach it in your
-   AI chat with the message shown and paste the reply back; then send the next message for each part and paste
-   each reply. The app checks every quote against its page and every number against the quotes and the Credit
-   Wizard results; anything that does not check out is left empty and listed in "To verify". You can skip this
-   step: the boxes then stay [to write].
-   **Pre-make the whole deck** (a tick box under the format) fills the slides the presentation used to leave
-   empty, with nothing to do: the income statement, balance sheet and financial snapshot from the company's
-   10-Ks and latest 10-Q on SEC EDGAR, a peer comparison (the peers' own SEC numbers; change the tickers if a
-   closer competitor is missing) and the industry charts from FRED. Your AI's file then has these numbers too.
-6. **Press "Make the slides"**: a wheel shows while they are made, with about how long it takes. Then download
-   them.
-7. **Finish them in PowerPoint**: fill in the boxes marked [fill in] on the title slide and paste the company's logo
-   where the dashed box says so. In the full presentation, the grey [to write] and [ ] boxes are what is left to
-   write, the empty tables and charts are for numbers, and each dashed box says what picture to paste; the
-   "To verify" slides at the end (and the list under the download button) say what is left to do and check."""
+   AI chat with the message shown, and paste the reply back here. Then send your AI the next message the app shows
+   for each part, and paste each reply back the same way. The app checks every quote against its page and every
+   number against the quotes and the Credit Wizard results; anything that does not check out is left empty and
+   listed in "To verify". You can skip this step: the boxes then stay [to write].
+   **Pre-make the whole deck** (a tick box under the format) also fills the slides the presentation would
+   otherwise leave empty.
+6. **Press "Make the slides"**, then download them."""
 
 
 def slide_format(full: bool = False) -> tuple:
@@ -7284,10 +7281,11 @@ def findings_box(secs: list, facts: dict, company: str, bond: str) -> None:
     with Claude (both kinds of slides; the full presentation's step 5 also writes the boxes)."""
     with st.container(border=True):
         st.markdown("**Send the findings to Claude**")
-        st.caption("Every table and note in Credit Wizard, your call and your credit story, in one small text file. "
-                   "Attach it in Claude (or your AI of choice) with the message below to brainstorm the deck, test "
-                   "the call or draft talking points. A link can't do this: Claude can't open the app, and your "
-                   "results are only in your session.")
+        st.markdown("Every table and note in Credit Wizard, your call and your credit story, in one small text "
+                    "file. **Download the file below and attach it in Claude (or your AI of choice), then send the "
+                    "message under it.** Use it to brainstorm the deck, to test the call (have the AI argue the "
+                    "other side of your Buy, Hold or Sell and see whether your case holds up), or to draft talking "
+                    "points (what to say about each slide when you present).")
         lb = edgar_state("slide").get("lookback")
         text = findings_file.findings_file(company, bond, secs, facts, call=deck_call(),
                                            story=story_for_deck(),
@@ -8138,8 +8136,7 @@ def slide_picker(secs: list, company: str) -> list:
                 if dn:
                     requests += [deck.SlideRequest(d, det or deck.FULL, com) for d in down]
                     ranks += [deck_standard.rank(sec.key)] * len(down)
-    st.caption("Tick a slide to include it. \"Downside too\" adds the same slide for the Downside case right "
-               "after it. " + DETAIL_HELP)
+    st.caption(md("\"Downside too\" adds the same slide for the Downside case right after it. " + DETAIL_HELP))
     if std:                                     # the combined slides join; the standard set in its own order
         for x in combined:
             requests.append(deck.SlideRequest(x, deck.FULL, True))
