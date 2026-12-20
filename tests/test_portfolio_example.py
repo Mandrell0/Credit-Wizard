@@ -106,6 +106,7 @@ def test_an_uploaded_sheet_wins_over_the_example(monkeypatch):
     assert not at.exception, at.exception
     assert at.checkbox(key="pf_example").disabled
     assert "00000AAA1" in page(at) and "U9840LAB1" not in page(at)
+    assert at.session_state["pf_sources"] == {} and "made-up example path" not in page(at)   # never made up
 
 
 def test_example_prices_are_made_up_only_for_example_bonds_and_real_trades_win():
