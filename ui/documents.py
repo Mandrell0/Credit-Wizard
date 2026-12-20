@@ -137,7 +137,7 @@ def fixture_for(company: str):
 # ---------------------------------------------------------------- sidebar 2: company documents
 
 def sidebar_documents() -> list:
-    st.header("2. Company documents")
+    st.header("2. Company Documents")
     st.file_uploader("Upload the indenture, credit agreements and latest 10-Q (.pdf)", type=["pdf"],
                      accept_multiple_files=True, key="doc_uploads",
                      help="Any number of files, for one or more companies. You can select every file in a folder "
@@ -163,7 +163,7 @@ def sidebar_documents() -> list:
 
 def sidebar_reading(docs: list) -> tuple:
     """(companies read so far, documents not read yet)."""
-    st.header("3. Read them with your AI chat (free)")
+    st.header("3. Read Them with Your AI Chat (Free)")
     companies, unread = ai.group_companies(docs, EXTRACT_CACHE, frozenset(ss.get("reread", ())))
     if unread:
         note(f"{len(unread)} document{'s' if len(unread) != 1 else ''} to read with your AI of choice "
@@ -625,8 +625,8 @@ with checklist_slot:
 
 
 review_open = rv.open_items(ss.review["items"], ss.review["decisions"]) if ss.get("review") else []
-TAB_NAMES = ["Home", "EBITDA and covenants", "Cash flow, debt capacity and liquidity", "Loss, recovery and value",
-             "Defaults", "Credit story", "Slides and downloads"]
+TAB_NAMES = ["Home", "EBITDA and Covenants", "Cash Flow, Debt Capacity and Liquidity", "Loss, Recovery and Value",
+             "Defaults", "Credit Story", "Slides and Downloads"]
 
 START_PURPOSE = """**Function's Purpose:**
 

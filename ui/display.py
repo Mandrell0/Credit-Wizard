@@ -302,7 +302,7 @@ def show_analysts(ours_rev: dict, ours_ni: dict, ours_label: str, models_for_ibe
 
 def show_consensus(models, terms) -> None:
     """The bond function points to the Projections tab, where the forecasts now sit."""
-    note("Analysts' forecasts: see the Projections tab of *Analyze and improve the model*, next to the "
+    note("Analysts' forecasts: see the Projections tab of *Build and Improve the Model*, next to the "
          "projections they check.", small=True)
 
 
@@ -359,14 +359,14 @@ def show_modeling_function() -> None:
     """The second function: checks on the team's model. Suggestions only; the model is never changed."""
     prepare_saved()
     with st.sidebar:
-        st.header("1. Your model")
+        st.header("1. Your Model")
         up = st.file_uploader("Upload your model (.xlsx)", type=["xlsx"], key="review_upload")
         if up is None and saved("model"):
             up = saved("model")[0]
             using_saved([up])
         st.checkbox("Use the XPO sample model", key="review_sample", disabled=up is not None,
                     help="To try the checks. Ignored when you upload your own file.")
-        st.header("2. The company's 10-Ks")
+        st.header("2. The Company's 10-Ks")
         tenks = st.file_uploader("Upload the 10-Ks (.pdf)", type=["pdf"], accept_multiple_files=True,
                                  key="seg_upload")
         pulled = edgar_box("mr", st)
@@ -378,7 +378,7 @@ def show_modeling_function() -> None:
         st.checkbox("Use the XPO sample 10-Ks (2025 and 2023)", key="seg_sample", disabled=bool(tenks),
                     help="Readings of XPO's 2025 and 2023 10-Ks, already checked, to try the comparison.")
         st.caption("The latest 10-K and the one from two years earlier give five years.")
-        st.header("3. Management's guidance")
+        st.header("3. Management's Guidance")
         guides = st.file_uploader("Upload the earnings call transcript, investor presentation and 10-Q (.pdf)",
                                   type=["pdf"], accept_multiple_files=True, key="gd_upload")
         if not guides:
@@ -397,17 +397,19 @@ def show_modeling_function() -> None:
     else:
         data, name = None, None
     with st.container(key="model_tabs"):
-        check_tab, proj_tab, rev_tab, cost_tab, pb_tab, export_tab = st.tabs(list(MODEL_TABS))
+        home_tab, check_tab, proj_tab, rev_tab, cost_tab, pb_tab, export_tab = st.tabs(list(MODEL_TABS))
     with st.container(key="model_tab_script"):
         st.iframe(MODEL_TAB_SCRIPT, height=1)
+    with home_tab:                           # what the function does and how to start: there with or without uploads
+        st.markdown(MODEL_PURPOSE)
+        documents_needed()
+        st.divider()
+        st.markdown(MODEL_STEPS)
     if data is None and not tenks and not ss.get("seg_sample"):
         with check_tab:
-            st.markdown(MODEL_PURPOSE)
-            documents_needed()
-            st.divider()
-            st.markdown(MODEL_STEPS)
             st.info("Upload your model on the left to see the suggestions, or the company's 10-Ks for the segment "
-                    "analysis. No model yet? The Full model export tab builds a full one from the company's filings.")
+                    "analysis. No model yet? The Full model export tab builds a full one from the company's filings. "
+                    "The Home tab explains each tab and the steps.")
         for tab, k in ((proj_tab, "nomodel_proj"), (rev_tab, "nomodel_rev"), (cost_tab, "nomodel_cost")):
             with tab:
                 st.info("Upload your model or the company's 10-Ks on the left first.")
@@ -495,7 +497,7 @@ st.divider()
 
 prepare_saved()
 with st.sidebar:
-    st.header("1. Your models")
+    st.header("1. Your Models")
     uploads = st.file_uploader("Upload your model files (.xlsx), one per scenario", type=["xlsx"],
                                accept_multiple_files=True, key="model_uploads")
     if not uploads:

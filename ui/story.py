@@ -233,10 +233,38 @@ def story_documents(read_docs: list) -> list:
     return cstory.story_documents(list(read_docs or []) + extra)
 
 
+EXAMPLE_STORY = ROOT / "fixtures" / "credit_story"      # the XPO story, written before from the sample documents
+EXAMPLE_DOCS = [ROOT / "fixtures" / "segments" / "docs", ROOT / "fixtures" / "guidance" / "docs"]
+
+
+@st.cache_resource(show_spinner=False)
+def example_story():
+    """The XPO example story (both parts, read and checked against the XPO sample documents), or None."""
+    try:
+        docs = [docs_engine.load(d, p.stem) for d in EXAMPLE_DOCS for p in sorted(d.glob("*.json"))]
+        parts = [cstory.read_part((EXAMPLE_STORY / f"xpo_part{n}.json").read_text(encoding="utf-8"), docs,
+                                  (set(), set())) for n in range(1, cstory.N_PARTS + 1)]
+        return cstory.combine(parts)
+    except Exception:                                # noqa: BLE001  (fixtures missing: no example)
+        return None
+
+
 def show_story_tab(company: str, bond: str, terms: dict, cap: dict, read_docs: list) -> None:
-    st.subheader("Credit story")
+    st.subheader("Credit Story")
     st.markdown(md(STORY_INTRO))
     call = call_radio("deck_call")
+    xpo = bool(globals().get("use_samples")) or company.upper().startswith("XPO")
+    example = example_story() if xpo else None       # only for XPO: another company's slides never take it
+    if example is not None:
+        ss.setdefault("story_example", bool(globals().get("use_samples")))
+        if st.checkbox("Show the XPO example story (BUY, HOLD and SELL)", key="story_example",
+                       help="The story the app's AI steps wrote for XPO from the sample documents. Untick it to "
+                            "write the story for your own company."):
+            st.caption("The XPO example, written before from the sample 10-Ks, 10-Q, earnings call and investor "
+                       "presentation. Each call has its own tab below.")
+            ss["credit_story_obj"] = example
+            show_credit_story(example, call)
+            return
     docs = story_documents(read_docs)
     secs = deck.sections(list(EXPORT["tables"]), dict(EXPORT["notes"]), dict(EXPORT["charts"]))
     facts = deck_facts(terms or {}, cap or {}, ss.get("our_ytw"))

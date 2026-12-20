@@ -1,4 +1,4 @@
-"""Credit Wizard screens: Analyze and improve the model (projections, analysts' forecasts).
+"""Credit Wizard screens: Build and Improve the Model (projections, analysts' forecasts).
 
 Run by app.py in its own namespace, in order (see ui/__init__.py): names from the earlier parts are
 available here as they were when this was one file."""
@@ -292,9 +292,8 @@ def show_pb_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -> 
     qs, evs = pb_core(key, h, guides, lists)
     with st.container(border=True):
         st.markdown(md(PB_BEFORE))
-        with st.expander("The full reading list"):
-            st.markdown(md("**The company**\n" + "\n".join(f"- {x}" for x in READ_COMPANY) +
-                           "\n\n**The industry**\n" + "\n".join(f"- {x}" for x in READ_INDUSTRY)))
+        with st.expander("The reading list"):
+            st.markdown(md("\n".join(f"- {x}" for x in READ_LIST)))
         if evs:
             st.markdown("**Deals and plans found in the documents** (each gets its own questions):")
             for e in evs:
@@ -340,7 +339,7 @@ def show_pb_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -> 
 
 
 def show_segment_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -> None:
-    st.subheader("Revenue build")
+    st.subheader(BUILD_TABS[0])
     got = build_inputs(tenks, sample, guide_ups, gd_sample, "revenue build")
     if got is None:
         return
@@ -477,7 +476,7 @@ def wage_check(company: str, c) -> None:
 
 
 def show_cost_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -> None:
-    st.subheader("Cost build")
+    st.subheader(BUILD_TABS[1])
     got = build_inputs(tenks, sample, guide_ups, gd_sample, "cost build")
     if got is None:
         return
@@ -790,7 +789,7 @@ def prepare_saved() -> None:
 def saved_companies_box() -> None:
     """End of the sidebar in both functions: pick a company to fill every upload box with its saved documents
     (the boxes above read the pick from the session, so they fill in the same run)."""
-    st.header("Saved companies")
+    st.header("Saved Companies")
     store_status()
     listing = saved_listing()
     names = list(listing)
@@ -818,22 +817,10 @@ def saved_companies_box() -> None:
         (st.success if msg[0] == "success" else st.error)(msg[1])
 
 
-EXPORT_INTRO = """Builds CREDIT's underwriting model (the August 2026 template) for any US-listed company, fitted to the
-company: its income statement and balance sheet use the company's own 10-K lines (split or combined as the Revenue and
-Cost build tabs recommend), the cash flow statement is worked out from those lines, and schedules are added or changed
-where the company needs them (a rental fleet, accumulated depreciation, intangibles, vehicle debt). Five years of 10-K
-numbers, the last twelve months from the latest 10-Q, and five projected years. Every projection's reason is on the
-Projection Explanations tab, and a cell note explains each line or schedule the template doesn't usually have. It is a
-full model: the bond function can use it in place of your own (choose **Build the model from the company's filings**
-there)."""
-
-EXPORT_SOURCES = ("Numbers: SEC EDGAR, the figures the company tags in its 10-Ks and 10-Qs (free, nothing read by "
-                  "AI); each bond's and loan's amount, rate and due year from the 10-K's tagged debt note. SOFR (actual, and "
-                  "the Fed's projections) and market yields by rating: FRED. Share price: the one saved in the bond function's Equity cushion, if any. The "
-                  "Segment analysis tab is replaced by the Revenue build and Cost build tabs (base case, with your "
-                  "changes) when the 10-Ks are loaded: the model's revenue and costs then follow them, so its Adj. "
-                  "EBITDA equals the builds' adjusted EBITDA every year. Otherwise it is the whole company on one "
-                  "line.")
+EXPORT_INTRO = """Builds CREDIT's underwriting model (the August 2026 template) for any US-listed company: five
+years of 10-K numbers, the last twelve months from the latest 10-Q, and five projected years. The reason for every
+projection is on the Projection Explanations tab, and a cell note explains any line or schedule the template
+doesn't usually have."""
 
 EXPORT_LEFT = ("**Worth checking against the documents you've read:** the 1st and 2nd lien leverage lines "
                "(Output: they follow the debt documents' liens), finance leases the debt lines may leave out (Output, "
@@ -947,50 +934,31 @@ def sec_pull_here(key: str, why: str) -> None:
             st.error(got["error"])
 
 
-READ_COMPANY = [
+READ_LIST = [
     "**The latest 10-K:** Business (what it sells, to whom, through which segments), Risk Factors, MD&A (what "
     "drove revenue and margins), the segment note, the debt note, and Liquidity and Capital Resources.",
-    "**The 10-K from two years before:** how the business, its segments and its debt have changed.",
-    "**Every 10-Q since the latest 10-K:** the newest quarters and any change in the outlook.",
-    "**The last 2–4 earnings call transcripts:** management's guidance, and what analysts keep asking about.",
-    "**The latest investor presentation** (and investor day, if recent): targets and what drives each segment.",
-    "**The bond indenture and the credit agreements** (revolver, term loan): covenants, baskets and how they "
-    "define EBITDA.",
-    "**8-Ks since the 10-K:** acquisitions, sales of businesses, refinancings and management changes.",
-    "**Rating agency reports** (S&P, Moody's): through Bloomberg or the VT library.",
-    "**The proxy statement (DEF 14A):** how management is paid, and so what it is pushed to deliver.",
-]
-READ_INDUSTRY = [
-    "**2–3 peers' latest 10-Ks** (Business and Risk Factors): how competitors describe demand, pricing and costs.",
-    "**The peers' latest earnings calls:** is the whole industry guiding up or down, or just this company?",
+    "**The latest 10-Q:** the newest quarter and any change in the outlook.",
+    "**The latest investor presentation:** management's targets and what drives each segment.",
+    "**The latest earnings call transcript:** management's guidance, and what analysts keep asking about.",
     "**An industry report:** the VT library's business databases (for example IBISWorld) cover market size, "
     "growth, the main costs and the biggest players.",
-    "**The rating agencies' sector outlooks:** S&P and Moody's each publish one per industry, with the risks "
-    "they watch.",
-    "**The industry's demand data:** the FRED series the app uses for the company's industry (named below once "
-    "you pick the company; also in the Revenue build's Industry demand check).",
-    "**The industry's trade association and trade press:** volumes, prices and capacity news between filings.",
 ]
 
 EXPORT_ADVICE = """**Recommended: build the model yourself.** This export is a strong starting point and a
 check on your work, but the credit call is only as good as your understanding of the company. Before you build:
 - **Learn every part of the Credit Wizard model function:** the Model Check and Consolidations, Projections, Revenue
-  build and Cost build tabs, and what each check means for the model.
-- **Read the documents below**, so you can build the projections properly, defend each one and know the industry
-  the company competes in. Tick each one off as you go."""
+  Build and Cost Build tabs, and what each check means for the model.
+- **Read the five documents below**, so you can build the projections properly, defend each one and know the
+  industry the company competes in. Tick each one off as you go."""
 
 
 def reading_lists() -> None:
     with st.container(border=True):
         st.markdown(md(EXPORT_ADVICE))
-        left, right = st.columns(2)
-        for col, title, items, key in ((left, "Read about the company", READ_COMPANY, "rc"),
-                                       (right, "Read about the industry", READ_INDUSTRY, "ri")):
-            with col:
-                done = sum(bool(ss.get(f"{key}_{i}")) for i in range(len(items)))
-                st.markdown(f"**{title}** ({done} of {len(items)} read)")
-                for i, t in enumerate(items):
-                    st.checkbox(md(t), key=f"{key}_{i}")
+        done = sum(bool(ss.get(f"rd_{i}")) for i in range(len(READ_LIST)))
+        st.markdown(f"**What to read** ({done} of {len(READ_LIST)} read)")
+        for i, t in enumerate(READ_LIST):
+            st.checkbox(md(t), key=f"rd_{i}")
 
 
 def industry_reading(cik) -> None:
@@ -1047,10 +1015,9 @@ def bond_build_box(have_uploads: bool) -> None:
 
 
 def show_export_tab(hint: str = "") -> None:
-    st.subheader("Full model export")
+    st.subheader(EXPORT_TAB)
     reading_lists()
     st.markdown(md(EXPORT_INTRO))
-    st.caption(EXPORT_SOURCES)
     pick = company_picker("mx", hint)
     if pick is None:
         return

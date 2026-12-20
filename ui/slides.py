@@ -6,8 +6,11 @@ from __future__ import annotations
 
 # =================================================================== slides
 
-DETAIL_HELP = ("Full detail: the tables and number cards as on the Results tab. Headings only: just the name "
-               "of each line, with its main number (LTM where there is one).")
+DETAIL_HELP = ("**Full detail** puts the slide's whole table on it, every row and every year, with the number "
+               "cards above it, exactly as that result shows in its tab (made smaller to fit, or carried onto a "
+               "second slide). **Headings only** shows a short list instead: the name of each line with one number "
+               "beside it, the last twelve months (LTM, from the latest 10-Q) where the table has that column, "
+               "otherwise its latest year.")
 
 
 SLIDE_FORMATS = {"Format 1: the XPO deck": "1", "Format 2: the SM Energy deck": "2"}
@@ -20,26 +23,18 @@ SLIDE_STEPS = """**How to make the slides**
 2. **Choose the format**: Format 1 is CREDIT's XPO deck, Format 2 its SM Energy deck. The slides are copies of that
    deck's own slides, so the fonts, colours, tables, boxes and spacing are the same (Format 1 uses the full width of
    the slide).
-3. **Add the company's documents**: its 10-Ks and, if you have them, management's guidance (earnings call, investor
-   presentation, 10-Q). They give the Revenue and Cost build slides (each 10-K is read once through your AI chat and
-   saved; the same readings are used in the "Analyze and improve the model" function) and, for the full
-   presentation, the pages your AI writes the slides from.
-4. **Tick the Credit Wizard slides you want**: choose how much detail each one shows and whether it gets commentary.
+3. **Add the company's documents**: its 10-Ks and management's guidance (earnings call, investor presentation,
+   10-Q).
+4. **Tick the Credit Wizard slides you want**: choose how much detail each one shows and whether it gets
+   commentary.
 5. **Full presentation only: have your AI write the slides.** Download the file the app makes, attach it in your
-   AI chat with the message shown and paste the reply back; then send the next message for each part and paste
-   each reply. The app checks every quote against its page and every number against the quotes and the Credit
-   Wizard results; anything that does not check out is left empty and listed in "To verify". You can skip this
-   step: the boxes then stay [to write].
-   **Pre-make the whole deck** (a tick box under the format) fills the slides the presentation used to leave
-   empty, with nothing to do: the income statement, balance sheet and financial snapshot from the company's
-   10-Ks and latest 10-Q on SEC EDGAR, a peer comparison (the peers' own SEC numbers; change the tickers if a
-   closer competitor is missing) and the industry charts from FRED. Your AI's file then has these numbers too.
-6. **Press "Make the slides"**: a wheel shows while they are made, with about how long it takes. Then download
-   them.
-7. **Finish them in PowerPoint**: fill in the boxes marked [fill in] on the title slide and paste the company's logo
-   where the dashed box says so. In the full presentation, the grey [to write] and [ ] boxes are what is left to
-   write, the empty tables and charts are for numbers, and each dashed box says what picture to paste; the
-   "To verify" slides at the end (and the list under the download button) say what is left to do and check."""
+   AI chat with the message shown, and paste the reply back here. Then send your AI the next message the app shows
+   for each part, and paste each reply back the same way. The app checks every quote against its page and every
+   number against the quotes and the Credit Wizard results; anything that does not check out is left empty and
+   listed in "To verify". You can skip this step: the boxes then stay [to write].
+   **Pre-make the whole deck** (a tick box under the format) also fills the slides the presentation would
+   otherwise leave empty.
+6. **Press "Make the slides"**, then download them."""
 
 
 def slide_format(full: bool = False) -> tuple:
@@ -58,7 +53,7 @@ def slide_format(full: bool = False) -> tuple:
 
 
 SLIDE_BUILD_HELP = ("The Revenue build and Cost build slides come from the 10-Ks (five years of segment numbers) and, "
-                    "when read, management's guidance, the same way as the build tabs of the \"Analyze and improve "
+                    "when read, management's guidance, the same way as the build tabs of the \"Build and Improve "
                     "the model\" function. Changes made in those tabs during this visit are used.")
 
 
@@ -256,10 +251,11 @@ def findings_box(secs: list, facts: dict, company: str, bond: str, agree=None) -
     with Claude (both kinds of slides; the full presentation's step 5 also writes the boxes)."""
     with st.container(border=True):
         st.markdown("**Send the findings to Claude**")
-        st.caption("Every table and note in Credit Wizard, your call and your credit story, in one small text file. "
-                   "Attach it in Claude (or your AI of choice) with the message below to brainstorm the deck, test "
-                   "the call or draft talking points. A link can't do this: Claude can't open the app, and your "
-                   "results are only in your session.")
+        st.markdown("Every table and note in Credit Wizard, your call and your credit story, in one small text "
+                    "file. **Download the file below and attach it in Claude (or your AI of choice), then send the "
+                    "message under it.** Use it to brainstorm the deck, to test the call (have the AI argue the "
+                    "other side of your Buy, Hold or Sell and see whether your case holds up), or to draft talking "
+                    "points (what to say about each slide when you present).")
         lb = edgar_state("slide").get("lookback")
         text = findings_file.findings_file(company, bond, secs, facts, call=deck_call(),
                                            story=story_for_deck(),

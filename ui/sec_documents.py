@@ -5,7 +5,7 @@ available here as they were when this was one file."""
 from __future__ import annotations
 
 # ============================================================ which function (Milestone 9)
-BOND_FUNCTION, MODEL_FUNCTION = "Interpret the results for the bond", "Analyze and improve the model"
+BOND_FUNCTION, MODEL_FUNCTION = "Interpret the Results", "Build and Improve the Model"
 SAMPLE_MODEL = ROOT / "XPO_CREDIT_Underwriting_Model Base.xlsx"
 
 MODEL_PURPOSE = """**Function's Purpose:**
@@ -57,7 +57,7 @@ company's filings, and the bond function can use it in place of yours.
   It's still recommended to build the model yourself: the tab lists what to read first."""
 
 
-DOCS_BOND = """**Interpret the results for the bond**
+DOCS_BOND = """**Interpret the Results**
 
 Needed:
 - **Your model** (.xlsx), one file per scenario, e.g. Base and Downside. No model yet? Choose **Build the model
@@ -71,7 +71,7 @@ Only for the full slide presentation (optional):
 - **The 10-Ks**: the latest and the one from two years before.
 - **Management's guidance**: the latest earnings call transcript, investor presentation and 10-Q."""
 
-DOCS_MODEL = """**Analyze and improve the model**
+DOCS_MODEL = """**Build and Improve the Model**
 
 Needed:
 - **Your model** (.xlsx), for the Model Check and Projections tabs. No model yet? The Revenue build, Cost build and
@@ -425,10 +425,6 @@ def edgar_box(prefix: str, where) -> dict:
     with where.container(border=True):
         st.markdown("**Or pull them from SEC EDGAR** (no download needed)")
         st.caption(EDGAR_HELP)
-        if not sec_filings.agent_is_set():
-            st.caption("SEC asks every app to give a name and an email: add SEC_USER_AGENT to the app's secrets "
-                       "(Manage app, Settings, Secrets), e.g. SEC_USER_AGENT = \"Credit Wizard Your Name "
-                       "you@school.edu\". Without it SEC may refuse.")
         sec_hint(f"{prefix}_edgar_q")
         q = st.text_input("Ticker or company name", key=f"{prefix}_edgar_q", placeholder="e.g. XPO")
         if q.strip():
@@ -572,9 +568,6 @@ def sec_debt_box() -> None:
     with st.container(border=True):
         st.markdown("**Or get them from SEC** (no download needed)")
         st.caption(SEC_DEBT_HELP)
-        if not sec_filings.agent_is_set():
-            st.caption("SEC asks every app to give a name and an email: add SEC_USER_AGENT to the app's secrets, "
-                       "e.g. SEC_USER_AGENT = \"Credit Wizard Your Name you@school.edu\". Without it SEC may refuse.")
         sec_hint("bd_sec_q", ss.get("bond_company_hint", ""))
         q = st.text_input("Ticker or company name", key="bd_sec_q", placeholder="e.g. XPO")
         if q.strip():
@@ -843,17 +836,17 @@ def _way_cell(way: str, recommended: bool, why: str) -> str:
     return f"<td class='way{' rec' if recommended else ''}'>{inner}<span class='wd'>{tab_links(esc(words))}</span></td>"
 
 
-BUILD_TABS = ("Revenue build", "Cost build")
-PB_TAB = "Projection building"
-EXPORT_TAB = "Full model export"
-MODEL_TABS = ("Model Check and Consolidations", "Projections", *BUILD_TABS, PB_TAB, EXPORT_TAB)
+BUILD_TABS = ("Revenue Build", "Cost Build")
+PB_TAB = "Projection Building"
+EXPORT_TAB = "Full Model Export"
+MODEL_TABS = ("Home", "Model Check and Consolidations", "Projections", *BUILD_TABS, PB_TAB, EXPORT_TAB)
 
 
 def tab_links(html_: str) -> str:
     """'the Revenue build tab' becomes a link that opens that tab (MODEL_TAB_SCRIPT), with no reload."""
     for t in MODEL_TABS:
-        html_ = html_.replace(f"the {t} tab", f"<a class='tablink' href='#tab-{t.replace(' ', '-')}' "
-                                              f"target='_self'>the {t} tab ↗</a>")
+        html_ = re.sub(rf"the {re.escape(t)} tab", f"<a class='tablink' href='#tab-{t.replace(' ', '-')}' "
+                                                   f"target='_self'>the {t} tab ↗</a>", html_, flags=re.I)
     return html_
 
 

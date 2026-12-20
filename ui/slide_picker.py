@@ -189,11 +189,11 @@ def slide_picker(secs: list, company: str) -> list:
             requests.append(deck.SlideRequest(None, det or deck.FULL, com))
             ranks.append(-1)
     for heading, subs in slide_rows(secs):
-        st.markdown(f"<div class='sl-head'>{esc(heading)}</div>", unsafe_allow_html=True)
+        st.markdown(f"<div class='sl-head'>{esc(deck_cw.title_case(heading))}</div>", unsafe_allow_html=True)
         for sub, items in subs:
             level = 0
             if sub:
-                st.markdown(f"<div class='sl-sub'>{esc(sub)}</div>", unsafe_allow_html=True)
+                st.markdown(f"<div class='sl-sub'>{esc(deck_cw.title_case(sub))}</div>", unsafe_allow_html=True)
                 level = 1
             for sec, down in items:
                 n += 1
@@ -208,8 +208,7 @@ def slide_picker(secs: list, company: str) -> list:
                 if dn:
                     requests += [deck.SlideRequest(d, det or deck.FULL, com) for d in down]
                     ranks += [deck_standard.rank(sec.key)] * len(down)
-    st.caption("Tick a slide to include it. \"Downside too\" adds the same slide for the Downside case right "
-               "after it. " + DETAIL_HELP)
+    st.caption(md("\"Downside too\" adds the same slide for the Downside case right after it. " + DETAIL_HELP))
     if std:                                     # the standard slides join, with commentary, in their own order
         for x in standard:
             requests.append(deck.SlideRequest(x, deck.FULL, True))
