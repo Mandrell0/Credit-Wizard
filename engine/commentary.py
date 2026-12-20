@@ -498,7 +498,8 @@ def refinancing(result) -> list:
 
 # ---------------------------------------------------------------- company-wide
 
-def zscore(result, formula, safe: float, distress: float, sp: Optional[dict] = None, zone_of=None) -> list:
+def zscore(result, formula, safe: float, distress: float, sp: Optional[dict] = None, zone_of=None,
+           lookalikes: Optional[list] = None, fccr: Optional[float] = None) -> list:
     from engine.recovery import RATING_LADDER
     base = result.scenarios[0]
     zs = base.zscores.get(formula, {})
@@ -514,6 +515,7 @@ def zscore(result, formula, safe: float, distress: float, sp: Optional[dict] = N
                + ("default risk looks low, good for us." if "safe" in zn.lower() else
                   "default risk is real, so the spread must pay us for it." if "distress" in zn.lower() else
                   "neither safe nor distressed, so the trend matters most."))
+    out.append(lookalike_fccr(lookalikes, fccr))             # the closest past defaults (Defaults tab)
     actual = ((sp or {}).get("published") or {}).get("issuer_rating")
     if actual and z0.rating in RATING_LADDER and actual in RATING_LADDER:
         gap = RATING_LADDER.index(z0.rating) - RATING_LADDER.index(actual)
@@ -545,7 +547,40 @@ def zscore(result, formula, safe: float, distress: float, sp: Optional[dict] = N
     return _clip(out)
 
 
-def recovery(result, sp: dict) -> list:
+def _median(xs: list) -> Optional[float]:
+    xs = sorted(x for x in xs if x is not None)
+    if not xs:
+        return None
+    n = len(xs)
+    return xs[n // 2] if n % 2 else (xs[n // 2 - 1] + xs[n // 2]) / 2
+
+
+def lookalike_fccr(lookalikes: Optional[list], fccr: Optional[float]) -> str:
+    """One line on the defaults most like our bond (the Defaults tab, Milestone 18): their FCCR before default
+    against ours. lookalikes: [{"company", "fccr", "recovery", ...}]."""
+    med = _median([x.get("fccr") for x in lookalikes or []])
+    if med is None or fccr is None:
+        return ""
+    n = len(lookalikes)
+    return (f"The {n} defaults most like our bond had FCCR of {med:.2f}x (median) before default; ours is "
+            f"{fccr:.2f}x: " + ("we cover our fixed charges far better than the companies that failed, which "
+                                 "supports a low default risk." if fccr > med * 1.3 else
+                                 "better than they did, but not by much: watch coverage." if fccr > med else
+                                 "no better than the companies that failed, a warning for the default risk."))
+
+
+def lookalike_recovery(lookalikes: Optional[list], ours: Optional[float]) -> str:
+    """One line: what bondholders of the defaults most like ours recovered, against our recovery estimate."""
+    med = _median([x.get("recovery") for x in lookalikes or []])
+    if med is None or ours is None:
+        return ""
+    n = len([x for x in lookalikes if x.get("recovery") is not None])
+    return (f"Bondholders of the {n} closest past defaults recovered {med:.0f}% (median) vs our {ours:.1f}% "
+            "estimate: " + ("our estimate is no more generous than history, a fair cushion." if ours <= med else
+                            "our estimate is above what they got, so treat it as optimistic."))
+
+
+def recovery(result, sp: dict, lookalikes: Optional[list] = None) -> list:
     rec = result.scenarios[0].recovery
     if not rec:
         return []
@@ -572,6 +607,7 @@ def recovery(result, sp: dict) -> list:
         out.append(f"S&P publishes grade '{g}'" + (f" ({p:.0f}%)" if p is not None else "")
                    + (", in line with our estimate." if g == today.grade else
                       f", vs. our '{today.grade}'; debt may have changed since its report."))
+    out.insert(2, lookalike_recovery(lookalikes, today.recovery_pct))
     if today.issue_rating:
         out.append(f"The grade notches the issue rating to {today.issue_rating}.")
     return _clip(out)
@@ -591,7 +627,8 @@ def pricing(f) -> list:
     ])
 
 
-def expected_loss(el, market=None, years: Optional[float] = None) -> list:
+def expected_loss(el, market=None, years: Optional[float] = None, lookalikes: Optional[list] = None,
+                  fccr: Optional[float] = None) -> list:
     if el is None:
         return []
     out = [f"Expected loss = chance of default × loss if default: {pct(el.default_prob, 2)} × "
@@ -599,7 +636,8 @@ def expected_loss(el, market=None, years: Optional[float] = None) -> list:
            f"Loss-adjusted yield = {el.yield_label} {pct(el.bond_yield, 2)} − expected loss = "
            f"{pct(el.expected_yield, 2)} (${el.expected_income_dollars:,.0f} a year on ${el.position:,.0f}): "
            + ("after losses the bond still pays well, which supports the credit." if el.expected_yield >= 0.05 else
-              "after losses little is left, so the price must be cheap to justify it.")]
+              "after losses little is left, so the price must be cheap to justify it."),
+           lookalike_fccr(lookalikes, fccr)]
     if years and years > 0:
         cum = 1 - (1 - el.default_prob) ** years
         out.append(f"Over the {years:.0f} years to maturity the cumulative default chance is {pct(cum, 1)} "

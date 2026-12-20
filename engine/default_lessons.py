@@ -13,6 +13,8 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 RISK, MITIGANT, CONTEXT = "Risk", "Mitigant", "Context"
+OURS, OTHERS = "Our industry", "Other industries"         # the chart's two series (ours in the deck's accent)
+CHART_INDUSTRIES = 8                                       # the industries with most defaults shown on the slide
 TITLE = "Default history: what it says about our bond"
 SHEET = "Default history"
 
@@ -183,3 +185,26 @@ def slide_bullets(ls: Lessons, most: int = 5) -> list:
     """The slide's takeaways: mitigants and risks first (the arguments), context last."""
     order = sorted(ls.lessons, key=lambda x: {RISK: 0, MITIGANT: 0, CONTEXT: 1}[x.kind])
     return [f"**{x.kind}:** {x.text[0].upper() + x.text[1:]}" for x in order][:most]
+
+
+def _ratio(v: Optional[float]) -> str:
+    return "n.a." if v is None else f"{v:.1f}x"
+
+
+def lookalike_rows(ls: Lessons, lev: Optional[float], fccr: Optional[float]) -> list:
+    """[(company, year, why, "their leverage vs ours", "their FCCR vs ours", recovery)] for the slide's table."""
+    return [(c, y, why, f"{_ratio(lv)} vs {_ratio(lev)}", f"{_ratio(fc)} vs {_ratio(fccr)}",
+             "n.a." if rec is None else f"{rec:.0f}%") for c, y, why, lv, fc, rec in ls.lookalikes]
+
+
+def chart(defaults: list, industry: str, most: int = CHART_INDUSTRIES) -> Optional[dict]:
+    """The industry rank chart for the slide: US defaults by industry (the most first, ours always shown), as
+    stacked bars with our industry in its own series so the deck colours it."""
+    counts = Counter(d.industry for d in defaults)
+    if not counts:
+        return None
+    order = [g for g, _ in counts.most_common()]
+    shown = order[:most] + ([industry] if industry in counts and industry not in order[:most] else [])
+    return {"kind": "stacked", "categories": shown, "unit": "defaults", "colours": ["861F41", "B9BCC2"],
+            "series": [(OURS, [counts[g] if g == industry else 0 for g in shown]),
+                       (OTHERS, [0 if g == industry else counts[g] for g in shown])]}

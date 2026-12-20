@@ -1164,7 +1164,7 @@ def stacked_bars(ch, data: dict, text_rgb: str, grid_rgb: str) -> None:
     for ax in (ch.category_axis, ch.value_axis):
         ax.tick_labels.font.size = Pt(10)
         ax.tick_labels.font.color.rgb = RGBColor.from_string(text_rgb)
-    ch.value_axis.tick_labels.number_format = '"$"#,##0"mm"'
+    ch.value_axis.tick_labels.number_format = '"$"#,##0"mm"' if data.get("unit", "$mm") == "$mm" else "#,##0"
     ch.value_axis.tick_labels.number_format_is_linked = False
     ch.value_axis.has_major_gridlines = True
     ch.value_axis.major_gridlines.format.line.color.rgb = RGBColor.from_string(grid_rgb)

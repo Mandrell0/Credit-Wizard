@@ -1333,7 +1333,8 @@ def show_zscore(result, sp) -> None:
                        'liabilities (today\'s market cap for every year), X5 = sales ÷ total assets.')))
     table(ks, rows)
     z_explainer(first, formula, ks, lines_, safe, distress, auto, why, industry)
-    comment(cm.zscore(result, formula, safe, distress, sp, zone_of=zone_of))
+    comment(cm.zscore(result, formula, safe, distress, sp, zone_of=zone_of, lookalikes=ss.get("default_lookalikes"),
+                      fccr=_latest_ratios(result)[2]))
     chips = " ".join(f"<span class='chip' style='{colour_css(ZONE_COLOUR[zn])}'>{lab}</span>" for zn, lab in
                      ((zs.SAFE, f"Safe: above {safe:.2f}"), (zs.GREY, f"Grey zone: {distress:.2f} to {safe:.2f}"),
                       (zs.DISTRESS, f"Distress: below {distress:.2f}")))
@@ -1409,7 +1410,7 @@ def show_recovery(result, sp, terms) -> None:
          f"is assumed {pct(a.get('revolver_draw_at_default', 0), 0)} drawn). Whatever is left is shared by "
          f"unsecured creditors like us.")
     show_sp_inputs(terms.company, sp)
-    comment(cm.recovery(result, sp))
+    comment(cm.recovery(result, sp, ss.get("default_lookalikes")))
     items = []
     for r in s.recovery:
         today = r.case == "today"
@@ -1751,7 +1752,7 @@ def show_expected_loss(result, terms, sp=None) -> None:
         return
     coupon = terms.our_bond.get("coupon") or 0.0
     years_left = max(0.0, (terms.bond_maturity - dt.date.today()).days / 365.25)
-    comment(cm.expected_loss(el, None, years_left))
+    comment(cm.expected_loss(el, None, years_left, ss.get("default_lookalikes"), _latest_ratios(result)[2]))
     cards(card("Chance of default (1 year)", f"{el.default_prob * 100:.2f}%", "Bloomberg DRSK", "plain",
                "Bloomberg's model of the chance the company defaults in the next 12 months."),
           card("Loss if it defaults", f"{el.loss_given_default * 100:.1f}%",
@@ -1802,7 +1803,7 @@ def show_expected_loss(result, terms, sp=None) -> None:
              small=True)
         return
     m = pricing.market_implied_pd(oas, el.recovery_pct, el.default_prob)
-    comment(cm.expected_loss(el, m, years_left))
+    comment(cm.expected_loss(el, m, years_left, ss.get("default_lookalikes"), _latest_ratios(result)[2]))
     higher = m.implied_pd is not None and m.implied_pd > el.default_prob
     cards(card("Market-implied default", "n.a." if m.implied_pd is None else f"{m.implied_pd * 100:.2f}%",
                "OAS ÷ (1 − recovery)", "main",

@@ -172,11 +172,22 @@ def story_documents(docs: list) -> list:
     return W.pick_documents(out)
 
 
-def story_file(company: str, bond: str, docs: list, secs: list, facts: dict, events: str = "") -> str:
-    """The whole file for the AI chat."""
+LESSONS_RULE = ("USE THE DEFAULT HISTORY: the last block of the results above is what the default history says about "
+                "this bond (Risk, Mitigant or Context). Use it in the story: the risks take its risks, each case's "
+                "arguments use its mitigants and risks where they apply (for example: \"an industry with few "
+                "defaults, and none of the 5 closest defaults had our coverage\"). Cite it as \"Credit Wizard: "
+                "Defaults tab\".")
+
+
+def story_file(company: str, bond: str, docs: list, secs: list, facts: dict, events: str = "",
+               lessons=()) -> str:
+    """The whole file for the AI chat. lessons: the default history's lessons (the Defaults tab, Milestone 18): the
+    story's risks and its BUY / HOLD / SELL cases use them, cited as "Credit Wizard: Defaults tab"."""
     body = [INSTRUCTIONS.format(company=company, bond=bond, n_parts=N_PARTS, topics=", ".join(TOPICS))]
     body.append("=" * 100 + "\n(1) THE CREDIT WIZARD RESULTS\n" + "=" * 100)
-    body.append(W.cw_results(secs, facts))
+    body.append(W.cw_results(secs, facts, lessons))
+    if W.lessons_text(lessons):
+        body.append(LESSONS_RULE)
     if events.strip():
         body.append("=" * 100 + "\n(1b) WHAT HAPPENED IN THE LAST FIVE YEARS (a web search's list: leads to look for in "
                     "the documents, not facts. Quote a filing for anything you use)\n" + "=" * 100 + "\n" +

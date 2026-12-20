@@ -129,12 +129,13 @@ def title_case(t: str) -> str:
 
 def stack_colours(fmt: str, kinds: list) -> list:
     """The debt maturity chart's colours from the format's own chart colours: our bond picked out in the accent."""
+    from . import default_lessons as DL
     from . import maturities as MT
     maroon, accent, grey = CHART_COLOURS[fmt]
     mix = lambda a, k: "".join(f"{round(int(a[i:i + 2], 16) * (1 - k) + 255 * k):02X}" for i in (0, 2, 4))  # noqa
     by = {MT.OUR_BOND: accent, MT.SECURED_BONDS: maroon, MT.TERM_LOANS: mix(maroon, 0.45),
           MT.UNSECURED_BONDS: grey, MT.OTHER_DEBT: mix(grey, 0.5), MT.REVOLVER_DRAWN: "595959",
-          MT.REVOLVER_UNDRAWN: mix(grey, 0.75)}
+          MT.REVOLVER_UNDRAWN: mix(grey, 0.75), DL.OURS: accent, DL.OTHERS: grey}
     return [by.get(k, grey) for k in kinds]
 
 

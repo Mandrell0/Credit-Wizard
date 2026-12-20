@@ -107,12 +107,14 @@ def show_default_history(terms, sp, result=None) -> None:
             "Transition Study*, " + ("table 12." if by_grade else "table 13.") +
             ("" if grade else " No S&P rating is on file for this company, so no row is highlighted.")))
     mine = [d for d in defaults if d.industry == industry]
-    with right:
-        if not mine:
+    if not mine:
+        with right:
             st.markdown(f"**{industry}**")
             st.info(md(f"No defaults in this industry since {dh.START_YEAR} in the Bloomberg list (US public "
                        "companies only)."))
-            return
+        show_default_lessons(defaults, industry, picks, lev, fccr, result)
+        return
+    with right:
         top, total = dh.top_reasons(defaults, industry)
         st.markdown(f"**Top reasons companies in {industry.lower()} defaulted**")
         st.caption(f"{len(mine)} defaults since {dh.START_YEAR}; reason found for {total} so far")
@@ -159,6 +161,38 @@ def show_default_history(terms, sp, result=None) -> None:
                   "closest defaults to a bond you analyze."))
     show_similar_defaults(picks, defaults, industry, business, our_sic, rating, k, lev, fccr, cov, stage,
                           years_left)
+    show_default_lessons(defaults, industry, picks, lev, fccr, result)
+
+
+def show_default_lessons(defaults, industry, picks, lev, fccr, result=None) -> None:
+    """Milestone 18: what the default history says about our bond, as Risk / Mitigant lessons. The same lines go on
+    their own slide (part of the standard credit approach), to the AI that writes the risks, mitigants and thesis,
+    into the credit story's inputs, the findings file and the app's own commentary (ss["default_lessons"])."""
+    rec = None
+    if result is not None and result.scenarios and result.scenarios[0].recovery:
+        rec = result.scenarios[0].recovery[0].recovery_pct
+    ls = default_lessons.build(defaults, industry, picks, lev, fccr, rec)
+    ss["default_lessons"] = ls.lines()
+    ss["default_lookalikes"] = [{"company": c, "year": y, "reason": why, "leverage": lv, "fccr": fc,
+                                 "recovery": r} for c, y, why, lv, fc, r in ls.lookalikes]
+    EXPORT["sheet"] = default_lessons.SHEET
+    section(default_lessons.TITLE, [],
+            intro="The default history above as arguments for or against our bond: each line is a Risk or a "
+                  "Mitigant (or Context), with its numbers. They go on their own slide and to the AI that writes the "
+                  "risks, mitigants and thesis. Counts, not default rates.")
+    bullets = default_lessons.slide_bullets(ls, most=len(ls.lessons))
+    if bullets:
+        st.markdown("\n".join(f"- {md(b)}" for b in bullets))
+    rows = [R(c, [C(y), C(why), C(lv), C(fc), C(rec_)])
+            for c, y, why, lv, fc, rec_ in default_lessons.lookalike_rows(ls, lev, fccr)]
+    if not rows:
+        rows = [R("No close defaults found", ["", "", "", "", ""])]
+    table(["Year", "Why it defaulted", "Their leverage vs ours", "Their FCCR vs ours", "Recovery"], rows,
+          first="Defaults most like our bond", col_cls=["", "left wrap", "", "", ""])
+    graph = default_lessons.chart(defaults, industry)
+    if graph:
+        EXPORT["charts"][default_lessons.TITLE] = graph
+    comment(default_lessons.slide_bullets(ls))
 
 
 def _industry_chart(defaults: list, industry: str) -> None:

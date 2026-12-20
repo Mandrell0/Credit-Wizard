@@ -337,6 +337,11 @@ it, and what does a bondholder get back if it cannot? A slide that would read th
 - Name the risk honestly. If a fact hurts the credit (rising leverage, debt-funded buybacks, a covenant that is loose,
   secured debt ahead of us), say so plainly and say what offsets it, if anything.
 - Use the same figure for the same thing on every slide (one LTM EBITDA, one leverage number, one liquidity figure).
+- USE THE DEFAULT HISTORY. The Credit Wizard results end with "What the default history says about our bond": facts
+  from the Defaults tab, each marked Risk, Mitigant or Context. Use them for the risks, the mitigants and the
+  thesis: each risk you write gets a mitigant from the default history where one exists (for example: "Mitigant:
+  the 5 defaults most like this bond had FCCR of 0.90x before default; ours is 2.45x"), and a default-history risk
+  that applies goes in the risks. Cite them as "Credit Wizard: Defaults tab".
 - INTERPRET, never describe. No "this slide shows" or "the table lists". Every bullet and takeaway answers: is this
   good or bad for our bond, does it add risk and why, does it help or hurt leverage, coverage, liquidity or
   recovery, and does it support the team's story? "Liens are looser than typical" is not done; "XPO can add about
@@ -473,7 +478,8 @@ BRIEFS = {
     "margin_drivers": "What moves the EBITDA margin: price, volume, mix, cost. Which part is structural and which is "
                       "the cycle. Use the company's own numbers for the bridge.",
     "risks": "The four or five things that could stop the company paying this bond, most serious first, each specific "
-             "to the company. Each mitigant is a fact, not a hope. Each stress test is a number from the Credit "
+             "to the company. Each mitigant is a fact, not a hope: take one from the default history (Credit Wizard: "
+             "Defaults tab) where one exists. Each stress test is a number from the Credit "
              "Wizard downside case (EBITDA fall, lowest FCCR, peak leverage, covenant headroom). Include shareholder "
              "payouts or M&A funded with debt, and refinancing of the next large maturity, where they apply.",
     "industry_structure": "Market size, the main competitors and their shares, barriers to entry, and the company's "
@@ -562,8 +568,19 @@ def headline_listing(fmt: str, titles: list) -> str:
     return "\n".join(lines)
 
 
-def cw_results(secs: list, facts: dict) -> str:
-    """The Credit Wizard results as plain text: each section's tables, row by row, and its commentary."""
+LESSONS_HEAD = "## What the default history says about our bond (cite as \"Credit Wizard: Defaults tab\")"
+
+
+def lessons_text(lessons) -> str:
+    """The default history's lessons (engine/default_lessons: "Risk: ...", "Mitigant: ...") as a block of the results,
+    or "" when there are none."""
+    lines = [str(x).strip() for x in (lessons or []) if str(x).strip()]
+    return "\n".join([LESSONS_HEAD] + [f"- {x}" for x in lines]) if lines else ""
+
+
+def cw_results(secs: list, facts: dict, lessons=()) -> str:
+    """The Credit Wizard results as plain text: each section's tables, row by row, and its commentary; then the
+    default history's lessons (Risk / Mitigant / Context) for the risks, mitigants and thesis."""
     out = ["THE BOND'S TERMS: " + "; ".join(f"{k}: {v}" for k, v in facts.items())]
     for sec in secs:
         out.append(f"\n## {sec.title}" + (f" ({sec.subtitle})" if sec.subtitle and sec.subtitle not in sec.title
@@ -578,20 +595,22 @@ def cw_results(secs: list, facts: dict) -> str:
                 out.append(f"- {r.get('label', '')}: " + "; ".join(pairs))
         for b in list(sec.commentary) + list(sec.row_commentary):
             out.append(f"* {b}")
+    if lessons_text(lessons):
+        out.append("\n" + lessons_text(lessons))
     return "\n".join(out)
 
 
 def writing_file(fmt: str, slots: list, company: str, bond: str, docs: list, secs: list, facts: dict,
-                 call: str = "", headlines: tuple = (), events: str = "", story: str = "") -> str:
+                 call: str = "", headlines: tuple = (), events: str = "", story: str = "", lessons=()) -> str:
     """The whole file for the AI chat. call: the team's Buy / Hold / Sell, if made (the AI argues all three
-    either way).
+    either way). lessons: the default history's lessons (the Defaults tab), facts the risks and mitigants use.
     headlines: the titles of the Credit Wizard slides in the deck (the AI writes a headline for each)."""
     ps = parts(slots)
     mine = ai_slots(slots)
     body = [INSTRUCTIONS.format(company=company, bond=bond, n_parts=len(ps), s="s" if len(ps) != 1 else "",
                                 call_rule=call_rule(call))]
     body.append("=" * 100 + "\n(1) THE CREDIT WIZARD RESULTS\n" + "=" * 100)
-    body.append(cw_results(secs, facts))
+    body.append(cw_results(secs, facts, lessons))
     if story.strip():                      # the Credit story tab: the storyline and the slides keep to it
         body.append("=" * 100 + "\n(1a) " + story.strip() + "\nYour storyline in part 1 restates this story "
                     "(same driver, same risks, the same arguments for Buy, Hold and Sell, shortened).\n" + "=" * 100)
@@ -720,6 +739,12 @@ def _doc(name: str, docs: dict):
     return None
 
 
+def is_cw(name) -> bool:
+    """A source that is the Credit Wizard results ("Credit Wizard", or a part of them such as "Credit Wizard:
+    Defaults tab"): checked against the results' numbers, not a document's pages."""
+    return str(name or "").strip().lower().startswith(CW_DOC.lower())
+
+
 def _check_sources(sources, docs: dict) -> tuple:
     """(numbers from the quotes found, quotes found, problems)."""
     nums, found, problems = set(), 0, []
@@ -727,7 +752,7 @@ def _check_sources(sources, docs: dict) -> tuple:
         if not isinstance(src, dict):
             continue
         name, q = str(src.get("document") or ""), str(src.get("quote") or "")
-        if name.strip().lower() == CW_DOC.lower():
+        if is_cw(name):
             continue                                       # Credit Wizard numbers are checked against the results
         try:
             page = int(src.get("page"))
@@ -870,8 +895,7 @@ def _trimmed(text: str, why: str, judge) -> tuple:
 
 
 def _cw_only(sources) -> bool:
-    return isinstance(sources, list) and any(isinstance(s, dict) and str(s.get("document") or "").strip().lower()
-                                             == CW_DOC.lower() for s in sources)
+    return isinstance(sources, list) and any(isinstance(s, dict) and is_cw(s.get("document")) for s in sources)
 
 
 def read_part(reply: str, slots: list, docs: list, allowed: tuple) -> Writing:
@@ -1000,7 +1024,7 @@ def _keep_sources(w: Writing, slide: str, sources, docs: dict) -> None:
         if not isinstance(src, dict):
             continue
         name = str(src.get("document") or "").strip()
-        if name.lower() == CW_DOC.lower():
+        if is_cw(name):
             item = (CW_DOC, None)
         else:
             d = _doc(name, docs)
@@ -1147,6 +1171,7 @@ def combine(writings: list) -> tuple:
     return texts, extra
 
 
-def allowed_numbers(secs: list, facts: dict) -> tuple:
-    """(every number in the Credit Wizard results, every number in the bond's terms)."""
-    return pool([cw_results(secs, facts)]), pool(list(facts.values()))
+def allowed_numbers(secs: list, facts: dict, lessons=()) -> tuple:
+    """(every number in the Credit Wizard results and the default history's lessons, every number in the bond's
+    terms)."""
+    return pool([cw_results(secs, facts, lessons)]), pool(list(facts.values()))

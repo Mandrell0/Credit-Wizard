@@ -273,7 +273,7 @@ def show_story_tab(company: str, bond: str, terms: dict, cap: dict, read_docs: l
     docs = story_documents(read_docs)
     secs = deck.sections(list(EXPORT["tables"]), dict(EXPORT["notes"]), dict(EXPORT["charts"]))
     facts = deck_facts(terms or {}, cap or {}, ss.get("our_ytw"))
-    allowed = deck_writer.allowed_numbers(secs, facts)
+    allowed = deck_writer.allowed_numbers(secs, facts, ss.get("default_lessons") or ())
     kept_at = story_reply_file(docs) if docs else None
     kept = deck_replies(kept_at) if kept_at else {}
     parts, errors = [], []
@@ -318,7 +318,8 @@ def show_story_tab(company: str, bond: str, terms: dict, cap: dict, read_docs: l
         else:
             st.markdown(md("**Step 1.** Download this file (the Credit Wizard results and the useful pages of: "
                            + ", ".join(d.name for d in docs) + ")."))
-            text = cstory.story_file(company, bond, docs, secs, facts)
+            text = cstory.story_file(company, bond, docs, secs, facts,
+                                     lessons=ss.get("default_lessons") or ())
             st.download_button("Download the file for your AI (.txt)", data=text.encode("utf-8"),
                                file_name=f"{slug(company)}_credit_story_for_your_AI.txt", mime="text/plain",
                                key="story_file")

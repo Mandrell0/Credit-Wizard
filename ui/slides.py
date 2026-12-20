@@ -264,7 +264,8 @@ def findings_box(secs: list, facts: dict, company: str, bond: str) -> None:
         lb = edgar_state("slide").get("lookback")
         text = findings_file.findings_file(company, bond, secs, facts, call=deck_call(),
                                            story=story_for_deck(),
-                                           events=lookback.for_the_writer(lb) if lb else "")
+                                           events=lookback.for_the_writer(lb) if lb else "",
+                                           lessons=ss.get("default_lessons") or ())
         ss["findings_text"] = text
         c1, c2 = st.columns([1, 2])
         c1.download_button("Download the findings (.txt)", data=text.encode("utf-8"), key="findings_dl",
@@ -436,8 +437,8 @@ def deck_writing_box(fmt: str, reqs: list, company: str, bond: str, secs: list, 
     file_text = deck_writer.writing_file(fmt, slots, company, bond, docs, secs, facts, call=call,
                                          headlines=tuple(r.section.title for r in reqs),
                                          events=lookback.for_the_writer(lb) if lb else "",
-                                         story=story_for_deck())
-    allowed = deck_writer.allowed_numbers(secs, facts)
+                                         story=story_for_deck(), lessons=ss.get("default_lessons") or ())
+    allowed = deck_writer.allowed_numbers(secs, facts, ss.get("default_lessons") or ())
     n_boxes = len(deck_writer.ai_slots(slots))
     used = ", ".join(d.name for d in deck_writer.pick_documents(docs))
     st.markdown(md(f"**Step 1.** Download this file ({n_boxes} boxes on {sum(len(x) for x in ps)} slides, in "
@@ -673,6 +674,9 @@ STANDARD_LIST = [
      "the bond's terms and fair value, in the Executive Summary", "the bond's terms on the Home tab"),
     ("EBITDA | EBITDA: issuer vs. yours", "EBITDA: issuer vs. yours",
      "management's EBITDA against ours, and what the add-backs do to leverage", "the EBITDA tab"),
+    (deck_standard.DEFAULTS, "Default history: what it says about our bond",
+     "the industry's default record, why companies like ours defaulted and the 5 closest defaults, as risks and "
+     "mitigants", "the Defaults tab"),
     ("Revenue build | analysis", "Segment Analysis",
      "one segment each side: its lines to 2030, how they are built, and where they go and why",
      "the company's 10-Ks in step 3"),

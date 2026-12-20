@@ -11,13 +11,16 @@ RULES = [
     "last twelve months.",
     "Base is the team's base case; Downside is the stress case. Say which one a number comes from.",
     "Covenant terms were read from the indenture and credit agreements; each one's page and quote are in the app.",
+    "The last block, what the default history says about our bond, is marked Risk, Mitigant or Context: use it for "
+    "the risks and their mitigants (cite it as 'Credit Wizard: Defaults tab').",
 ]
 
 
 def findings_file(company: str, bond: str, secs: list, facts: dict, call: str = "", story: str = "",
-                  events: str = "", sheet_skip: str = "Standard") -> str:
+                  events: str = "", sheet_skip: str = "Standard", lessons=()) -> str:
     """The file: what it is, the rules, the team's call and story, then every result (tables row by row and their
-    commentary). The standard approach's combined slides are left out: they repeat results already here."""
+    commentary) and what the default history says about the bond (lessons, from the Defaults tab). The standard
+    approach's combined slides are left out: they repeat results already here."""
     secs = [s for s in secs if not s.key.startswith(sheet_skip + " | ")]
     head = [f"CREDIT WIZARD FINDINGS: {company}" + (f", {bond}" if bond else ""),
             f"Made {dt.date.today():%B %d, %Y} by Credit Wizard, the covenant and model tool of CREDIT (Virginia "
@@ -28,7 +31,8 @@ def findings_file(company: str, bond: str, secs: list, facts: dict, call: str = 
         body += ["", "THE CREDIT STORY (written in the Credit story tab):", story]
     if events:
         body += ["", "FIVE-YEAR LOOK BACK (deals, refinancings, rating changes):", events]
-    body += ["", "=" * 80, f"THE RESULTS ({len(secs)} sections)", "=" * 80, deck_writer.cw_results(secs, facts)]
+    body += ["", "=" * 80, f"THE RESULTS ({len(secs)} sections)", "=" * 80,
+             deck_writer.cw_results(secs, facts, lessons)]
     return "\n".join(head + body) + "\n"
 
 

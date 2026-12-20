@@ -126,6 +126,8 @@ GENERIC_HEADING = re.compile(r"^(key takeaways?|overall takeaway|commentary|over
 
 # where the Credit Wizard slides go: (title start, {format: slide key}, "replace" or "after")
 PLACE = [
+    # Milestone 18: the default history's lessons, after Risks and Mitigants (Format 1) or Key Credit Risks (Format 2)
+    ("Default history:", {"1": "risks", "2": "risks"}, "after"),
     # the standard credit approach's combined slides (engine/deck_standard.py). The fair price and bond terms go
     # into the Executive Summary's key terms table and its "Fair value" line, so they are no slide of their own
     ("Fair Price and Bond Terms", {"1": "exec_summary", "2": "exec_summary"}, "fold"),
@@ -159,6 +161,7 @@ PLACE = [
 # structure, then maturities and liquidity, then debt capacity and recovery; output downside, then free cash flow,
 # then the covenant slides; Expected Loss + Altman Z stays the format's own (no separate Altman slide)
 STANDARD_PLACE = [
+    ("Default history:", {"1": "risks", "2": "risks"}, "after"),
     ("Debt Maturities and Liquidity", {"1": "capital_structure", "2": "capital_structure"}, "after"),
     ("Debt Capacity and Recovery", {"1": "capital_structure", "2": "capital_structure"}, "after"),
     ("Free Cash Flow: Base and Downside", {"1": "output_downside", "2": "output_downside"}, "after"),
