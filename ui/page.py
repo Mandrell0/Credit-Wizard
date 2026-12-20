@@ -42,15 +42,21 @@ with st.container(key="cw_head"):
 ss.setdefault("function", MODEL_FUNCTION)
 
 
-FUNCTION = st.radio("Which function do you want to use?", [MODEL_FUNCTION, BOND_FUNCTION], key="function",
-                    horizontal=True, captions=["Checks your model against the filings, or builds a full model "
-                                               "from them.",
-                                               "Covenants, debt capacity, recovery and value, from your model (or "
-                                               "one the app builds) and the company's documents."])
+FUNCTION = st.radio("Which function do you want to use?", [MODEL_FUNCTION, BOND_FUNCTION, POSITION_FUNCTION],
+                    key="function", horizontal=True,
+                    captions=["Checks your model against the filings, or builds a full model from them.",
+                              "Covenants, debt capacity, recovery and value, from your model (or one the app builds) "
+                              "and the company's documents.",
+                              "Watches a bond the fund holds: new filings, the numbers since the pitch, alerts."])
 
 
 if FUNCTION == MODEL_FUNCTION:
     show_modeling_function()
+    st.stop()
+
+
+if FUNCTION == POSITION_FUNCTION:
+    show_positions_function()
     st.stop()
 
 
@@ -346,6 +352,10 @@ with tab_story:
 with tab_slides:
     run_section("Slides", lambda: show_slides_tab(list(EXPORT["tables"]), dict(EXPORT["notes"]), dict(EXPORT["charts"]), base_terms.get("company") or "Company", bond_title(base_terms)
                     .split(": ", 1)[-1], base_terms, edited_cap))
+
+
+with tab_slides:
+    run_section("Save as a holding", show_save_holding, result, terms, cap, edited_recovery)
 
 
 end_wait()          # every result is drawn: take the loading wheel away

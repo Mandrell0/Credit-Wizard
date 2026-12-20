@@ -968,7 +968,7 @@ def test_which_function_question_switches_between_the_bond_and_modeling_help():
     assert not at.exception, at.exception
     q = at.radio(key="function")
     assert q.label == "Which function do you want to use?" and q.value == "Interpret the Results"
-    assert list(q.options) == ["Build and Improve the Model", "Interpret the Results"]   # model first
+    assert list(q.options) == ["Build and Improve the Model", "Interpret the Results", "Monitor a Position"]
     assert len([t for t in at.tabs if not t.label.startswith(("BUY", "HOLD", "SELL"))]) == 7   # the bond side
     q.set_value("Build and Improve the Model").run()
     assert not at.exception, at.exception

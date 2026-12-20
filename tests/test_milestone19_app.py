@@ -1,10 +1,13 @@
-"""Milestone 19 on screen: the One AI file box (part A)."""
+"""Milestone 19 on screen: the One AI file box (part A) and Monitor a Position (part B)."""
 import json
+from pathlib import Path
 
 from test_app import find_table, row_cells, run_app
 from test_peers_app import _offline
 
 from engine import one_file
+
+DATA = Path(__file__).parent / "data"
 
 
 def test_one_pasted_reply_fills_the_competitor_kpi_boxes(monkeypatch, tmp_path):
@@ -29,3 +32,35 @@ def test_one_pasted_reply_fills_the_competitor_kpi_boxes(monkeypatch, tmp_path):
     assert at.session_state[f"kpi_paste_{tasks[0].key[4:]}"] == answer       # into the company's own box
     t = find_table(at, "Shipments per day")
     assert row_cells(t, "Cargo claims ratio")[0] == "n/d"                     # checked: its quote isn't on the page
+
+
+def _offline_sec(monkeypatch, tmp_path):
+    from engine import positions, sec_facts as sf, sec_filings
+    facts = lambda: sf.Facts(json.loads((DATA / "sec_xpo_facts.json").read_text())["raw"])   # noqa: E731
+    monkeypatch.setattr(sf, "companies", lambda fetch=True: [("XPO", "XPO, Inc.", 1166003)])
+    monkeypatch.setattr(sf, "load", lambda cik, fetch=True, keep=None, **k: (facts(), ""))
+    monkeypatch.setattr(sec_filings, "filings", lambda cik, forms=(), since=None, **k: [])
+    monkeypatch.setattr(positions, "FOLDER", tmp_path / "positions")
+
+
+def test_a_holding_is_saved_and_checked_with_no_change(monkeypatch, tmp_path):
+    from engine import positions
+    _offline_sec(monkeypatch, tmp_path)
+    at = run_app()
+    at.session_state["team_call"] = "Buy"
+    at.run()
+    at.text_area(key="holding_reasons").set_value("Leverage near 2x\nFCCR well above 1.50x").run()
+    at.button(key="holding_save").click().run()
+    assert not at.exception, at.exception
+    saved = positions.load_all(tmp_path / "positions")
+    assert len(saved) == 1 and saved[0].call == "Buy" and saved[0].reasons == ["Leverage near 2x",
+                                                                               "FCCR well above 1.50x"]
+    assert saved[0].pitch_sec.get("leverage") and saved[0].pitch_model.get("fccr")
+    at.radio(key="function").set_value("Monitor a Position").run()
+    assert not at.exception, at.exception
+    key = saved[0].key
+    at.button(key=f"holding_check_{key}").click().run()
+    assert not at.exception, at.exception
+    got = at.session_state[f"holding_result_{key}"]
+    assert got["alerts"] == [] and got["action"] == "keep"
+    assert "No alerts." in [s.value for s in at.success]
