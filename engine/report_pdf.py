@@ -67,12 +67,12 @@ class Look:
     heading_size: float = 10.0
     text_share: float = 0.58         # the writing column's share of the page width
     gutter: float = 0.18 * inch
-    margin: float = 0.5 * inch
+    margin: float = 0.45 * inch
     top_band: float = 1.05 * inch    # page 1 title band
     running_head: float = 0.38 * inch
     footer: float = 0.38 * inch
     para_gap: float = 2.5            # points between paragraphs
-    section_gap: float = 5.0         # points before each section heading
+    section_gap: float = 3.5         # points before each section heading
 
 
 LOOK = Look()
@@ -87,7 +87,8 @@ def hexc(h: str):
 @dataclass
 class Chart:
     """A small chart for the right column.
-    kind: "bar" (grouped bars), "line", or "barline" (the first series as bars, the rest as lines).
+    kind: "bar" (grouped bars), "stacked" (stacked bars with the total on top), "line", or "barline" (the first
+    series as bars, the rest as lines).
     series: [(name, [value or None per category])]. fmt: how a value is written ("{:.2f}x", "${:,.0f}mm", "{:.0%}").
     refs: dashed lines across the chart, [(value, label)] (e.g. the 1.50x buy hurdle).
     highlight: categories to shade (e.g. the bond's maturity year)."""
@@ -101,6 +102,7 @@ class Chart:
     note: str = ""                   # a line under the chart (its source or what it shows)
     height: float = 1.75 * inch
     labels: bool = True              # write each value on its bar or point
+    colours: list = field(default_factory=list)    # one colour per series ("#861F41"), else the report's own
 
     def has_data(self) -> bool:
         return any(v is not None for _, vals in self.series for v in vals)
@@ -254,14 +256,17 @@ def _nice(lo: float, hi: float) -> tuple:
 
 def chart_drawing(c: Chart, width: float, look: Look = LOOK) -> Drawing:
     """The chart as a reportlab Drawing, width points wide."""
-    pal = [look.maroon, look.orange, look.grey, "#C9879D", "#F4B183"]
+    pal = list(c.colours) or [look.maroon, look.orange, look.grey, "#C9879D", "#F4B183"]
     h = c.height
     d = Drawing(width, h)
     names = [n for n, _ in c.series]
-    legend_h = 11 if len(names) > 1 or c.refs else 0
+    legend_rows = _legend_rows(names, width - 30, look) if len(names) > 1 else []
+    legend_h = 10 * len(legend_rows)
     left, right, bottom, top = 30, 6, 14, 6 + legend_h
     pw, ph = width - left - right, h - bottom - top
     vals = [v for _, vs in c.series for v in vs if v is not None] + [r[0] for r in c.refs]
+    if c.kind == "stacked":
+        vals += [sum((vs[i] or 0) for _, vs in c.series if i < len(vs)) for i in range(len(c.categories))]
     if not vals:
         d.add(String(width / 2, h / 2, MISSING, fontName=look.italic_font, fontSize=8, fillColor=hexc(look.grey),
                      textAnchor="middle"))
@@ -289,7 +294,21 @@ def chart_drawing(c: Chart, width: float, look: Look = LOOK) -> Drawing:
         d.add(String(x0 + slot / 2, 4, str(cat), fontName=look.body_font, fontSize=6.2, fillColor=hexc(look.ink),
                      textAnchor="middle"))
 
-    bars = c.series if c.kind == "bar" else (c.series[:1] if c.kind == "barline" else [])
+    if c.kind == "stacked":
+        bw = slot * 0.6
+        for i in range(len(c.categories)):
+            x, base = left + i * slot + slot * 0.2, 0.0
+            for j, (name, vs) in enumerate(c.series):
+                v = vs[i] if i < len(vs) else None
+                if not v:
+                    continue
+                d.add(Rect(x, y(base), bw, y(base + v) - y(base), fillColor=hexc(pal[j % len(pal)]),
+                           strokeColor=colors.white, strokeWidth=0.3))
+                base += v
+            if base and c.labels:
+                d.add(String(x + bw / 2, y(base) + 2, _fmt(c.fmt, base), fontName=look.body_font, fontSize=5.8,
+                             fillColor=hexc(look.ink), textAnchor="middle"))
+    bars = [] if c.kind == "stacked" else c.series if c.kind == "bar" else (c.series[:1] if c.kind == "barline" else [])
     lines = c.series[1:] if c.kind == "barline" else (c.series if c.kind == "line" else [])
     nb = max(len(bars), 1)
     bw = slot * 0.7 / nb
@@ -323,15 +342,29 @@ def chart_drawing(c: Chart, width: float, look: Look = LOOK) -> Drawing:
         d.add(String(left + 2.5, y(v) + 2.2, label, fontName=look.bold_font, fontSize=5.8,
                      fillColor=hexc(look.bad)))
 
-    # legend across the top
-    if legend_h:
-        x = left
-        for j, name in enumerate(names):
+    # legend across the top (one or two rows)
+    j = 0
+    for r, row in enumerate(legend_rows):
+        x, yy = left, h - 8 - 10 * r
+        for name in row:
             colour = hexc(pal[j % len(pal)])
-            d.add(Rect(x, h - 8, 6, 6, fillColor=colour, strokeColor=None))
-            d.add(String(x + 8, h - 7.5, name, fontName=look.body_font, fontSize=6.2, fillColor=hexc(look.ink)))
+            d.add(Rect(x, yy, 6, 6, fillColor=colour, strokeColor=None))
+            d.add(String(x + 8, yy + 0.5, name, fontName=look.body_font, fontSize=6.2, fillColor=hexc(look.ink)))
             x += 14 + stringWidth(name, look.body_font, 6.2)
+            j += 1
     return d
+
+
+def _legend_rows(names: list, width: float, look: Look) -> list:
+    rows, row, used = [], [], 0.0
+    for n in names:
+        w = 14 + stringWidth(n, look.body_font, 6.2)
+        if row and used + w > width:
+            rows.append(row)
+            row, used = [], 0.0
+        row.append(n)
+        used += w
+    return rows + ([row] if row else [])
 
 
 # ------------------------------------------------------------------------------------------------ figures
@@ -404,15 +437,26 @@ def _small_table(t: SmallTable, width: float, st: _Styles, look: Look) -> Table:
 
 
 def _tiles(t: Tiles, width: float, st: _Styles, look: Look) -> Table:
+    if len(t.tiles) > 3 and width / len(t.tiles) < 1.0 * inch:       # too narrow: two rows of tiles
+        half = (len(t.tiles) + 1) // 2
+        rows = [_tiles(Tiles("", t.tiles[:half]), width, st, look), _tiles(Tiles("", t.tiles[half:]), width, st, look)]
+        tab = Table([[r] for r in rows], colWidths=[width])
+        tab.setStyle(TableStyle([("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                                 ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0)]))
+        return tab
     n = max(len(t.tiles), 1)
-    big = ParagraphStyle("big", fontName=look.bold_font, fontSize=13, leading=15, textColor=hexc(look.maroon),
+    big = ParagraphStyle("big", fontName=look.bold_font, fontSize=12, leading=13.5, textColor=hexc(look.maroon),
                          alignment=TA_CENTER)
     lab = replace_style(st.cell, "tl", alignment=TA_CENTER, textColor=hexc(look.grey))
     note = replace_style(st.cell, "tn", alignment=TA_CENTER, fontSize=st.cell.fontSize - 0.4)
     cells = []
     for label, value, sub in t.tiles:
         v = str(value)
-        vs = big if MISSING not in v else replace_style(big, "bm", fontSize=8, leading=15, textColor=hexc(look.grey),
+        size = big.fontSize                       # a long value shrinks to fit its tile on one line
+        while size > 8 and stringWidth(v, look.bold_font, size) > width / n - 10:
+            size -= 0.5
+        fit = replace_style(big, "bf", fontSize=size, leading=max(size * 1.12, 9))
+        vs = fit if MISSING not in v else replace_style(big, "bm", fontSize=7.5, leading=13.5, textColor=hexc(look.grey),
                                                         fontName=look.italic_font)
         cells.append([Paragraph(markup(label, look), lab), Paragraph(_esc(v), vs),
                       Paragraph(markup(sub, look), note)])
@@ -428,7 +472,7 @@ def _tiles(t: Tiles, width: float, st: _Styles, look: Look) -> Table:
                              ("INNERGRID", (0, 0), (-1, -1), 0.4, hexc(look.rule)),
                              ("BACKGROUND", (0, 0), (-1, -1), colors.white),
                              ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                             ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3)]))
+                             ("TOPPADDING", (0, 0), (-1, -1), 1.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 1.5)]))
     return tab
 
 
@@ -477,12 +521,24 @@ def _first_page(header: Header, look: Look):
         _draw_logo(canv, company, W - m - 1.45 * inch, top - logo_h + 0.12 * inch, 1.45 * inch, logo_h - 0.24 * inch,
                    look, "Company logo")
         canv.setFillColor(hexc(look.maroon))
-        size = look.title_size
-        maxw = W - 2 * m - 2.9 * inch
-        while stringWidth(header.title, look.title_font, size) > maxw and size > 11:
+        size, lines = look.title_size, [header.title]
+        maxw = W - 2 * m - 3.1 * inch
+        while stringWidth(header.title, look.title_font, size) > maxw and size > 13:
             size -= 0.5
+        if stringWidth(header.title, look.title_font, size) > maxw:          # still too long: two lines
+            words, lines = header.title.split(), ["", ""]
+            for w in words:
+                k = 0 if not lines[1] and stringWidth((lines[0] + " " + w).strip(), look.title_font, size) <= maxw \
+                    else 1
+                lines[k] = (lines[k] + " " + w).strip()
+            while max(stringWidth(t, look.title_font, size) for t in lines) > maxw and size > 9:
+                size -= 0.5
         canv.setFont(look.title_font, size)
-        canv.drawCentredString(W / 2, top - 0.42 * inch, header.title)
+        if len(lines) == 1:
+            canv.drawCentredString(W / 2, top - 0.42 * inch, lines[0])
+        else:
+            canv.drawCentredString(W / 2, top - 0.3 * inch, lines[0])
+            canv.drawCentredString(W / 2, top - 0.3 * inch - size * 1.1, lines[1])
         if header.subtitle:
             canv.setFillColor(hexc(look.ink))
             canv.setFont(look.body_font, 9)
@@ -562,17 +618,19 @@ def _heading(title: str, width: float, st: _Styles, look: Look) -> Table:
 
 
 def _section(sec: Section, width: float, st: _Styles, look: Look) -> list:
-    paras = [Paragraph(markup(p, look), st.body) for p in sec.paragraphs if str(p).strip()] or \
-        [Paragraph(markup(missing(), look), st.body)]
     figs = sec.figures()
+    paras = [Paragraph(markup(p, look), st.body) for p in sec.paragraphs if str(p).strip()] or \
+        ([] if figs else [Paragraph(markup(missing(), look), st.body)])
     out = [Spacer(1, look.section_gap), _heading(sec.title, width, st, look), Spacer(1, 2.5)]
     if not figs:
         return [KeepTogether(out[:3] + paras[:1])] + paras[1:]
     if sec.wide:
-        body = paras + [Spacer(1, 2)]
+        body = paras + ([Spacer(1, 2)] if paras else [])
         for f in figs:
             body += _figure_flowables(f, width, st, look) + [Spacer(1, 3)]
         return [KeepTogether(out + body[:2])] + body[2:]
+    if not paras:
+        paras = [Spacer(1, 1)]
     left_w = width * look.text_share - look.gutter / 2
     right_w = width - left_w - look.gutter
     right = []
@@ -587,7 +645,7 @@ def _section(sec: Section, width: float, st: _Styles, look: Look) -> list:
                              ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (0, -1), look.gutter),
                              ("RIGHTPADDING", (1, 0), (1, -1), 0),
                              ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0)]))
-    return out + [tab]
+    return [KeepTogether(out + [tab])]          # the heading, the writing and the figure stay on one page
 
 
 class _Doc(BaseDocTemplate):
