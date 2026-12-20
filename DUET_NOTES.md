@@ -70,4 +70,4 @@
 - **A "what changed since the last deck" note** on downloads. Not approved yet.
 
 ## Suite result for Milestones 15–17 (filled in after handoff)
-- Still running at handoff; no failures so far.
+- Finished after handoff: 631 passed, 0 failed.

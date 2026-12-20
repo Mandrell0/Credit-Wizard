@@ -172,11 +172,13 @@ def story_documents(docs: list) -> list:
     return W.pick_documents(out)
 
 
-def story_file(company: str, bond: str, docs: list, secs: list, facts: dict, events: str = "") -> str:
+def story_file(company: str, bond: str, docs: list, secs: list, facts: dict, events: str = "", lessons=()) -> str:
     """The whole file for the AI chat."""
     body = [INSTRUCTIONS.format(company=company, bond=bond, n_parts=N_PARTS, topics=", ".join(TOPICS))]
     body.append("=" * 100 + "\n(1) THE CREDIT WIZARD RESULTS\n" + "=" * 100)
     body.append(W.cw_results(secs, facts))
+    if W.lessons_block(lessons):
+        body.append(W.lessons_block(lessons))
     if events.strip():
         body.append("=" * 100 + "\n(1b) WHAT HAPPENED IN THE LAST FIVE YEARS (a web search's list: leads to look for in "
                     "the documents, not facts. Quote a filing for anything you use)\n" + "=" * 100 + "\n" +

@@ -183,3 +183,12 @@ def slide_bullets(ls: Lessons, most: int = 5) -> list:
     """The slide's takeaways: mitigants and risks first (the arguments), context last."""
     order = sorted(ls.lessons, key=lambda x: {RISK: 0, MITIGANT: 0, CONTEXT: 1}[x.kind])
     return [f"**{x.kind}:** {x.text[0].upper() + x.text[1:]}" for x in order][:most]
+
+
+def medians(ls: Lessons, our_fccr: Optional[float] = None) -> dict:
+    """{n, fccr, leverage, recovery} medians of the look-alikes, for the commentary (engine/commentary.py)."""
+    rows = ls.lookalikes
+    def med(i):
+        xs = [r[i] for r in rows if r[i] is not None]
+        return statistics.median(xs) if xs else None
+    return {"n": len(rows), "leverage": med(3), "fccr": med(4), "recovery": med(5), "our_fccr": our_fccr}

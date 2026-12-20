@@ -541,6 +541,20 @@ CALLS = ("Buy", "Hold", "Sell")
 CASE_MOST = 8                             # bullets kept for each position
 
 
+
+LESSONS_RULE = ("DEFAULT HISTORY (section 1c) is evidence, not decoration: give each risk you name a mitigant from it "
+                "where one exists (or say the history makes the risk worse), use it in the thesis, and cite it as "
+                "\"Credit Wizard: Defaults tab\". Its numbers are counts of past defaults, not default rates.")
+
+
+def lessons_block(lessons) -> str:
+    """Section (1c): the default history's Risk / Mitigant / Context lessons (engine/default_lessons.Lessons.lines)."""
+    lines = [x for x in (lessons or []) if str(x).strip()]
+    if not lines:
+        return ""
+    return ("=" * 100 + "\n(1c) DEFAULT HISTORY: WHAT PAST US DEFAULTS SAY ABOUT THIS BOND (Credit Wizard: Defaults "
+            "tab)\n" + "=" * 100 + "\n" + "\n".join(f"- {x}" for x in lines) + "\n" + LESSONS_RULE)
+
 def call_rule(call: str = "") -> str:
     """The sentence of the instructions on the team's call. The AI argues all three positions whatever the call (the
     team's call only picks which side leads in the app and in the speaker notes), and never makes the call itself."""
@@ -582,7 +596,7 @@ def cw_results(secs: list, facts: dict) -> str:
 
 
 def writing_file(fmt: str, slots: list, company: str, bond: str, docs: list, secs: list, facts: dict,
-                 call: str = "", headlines: tuple = (), events: str = "", story: str = "") -> str:
+                 call: str = "", headlines: tuple = (), events: str = "", story: str = "", lessons=()) -> str:
     """The whole file for the AI chat. call: the team's Buy / Hold / Sell, if made (the AI argues all three
     either way).
     headlines: the titles of the Credit Wizard slides in the deck (the AI writes a headline for each)."""
@@ -595,6 +609,8 @@ def writing_file(fmt: str, slots: list, company: str, bond: str, docs: list, sec
     if story.strip():                      # the Credit story tab: the storyline and the slides keep to it
         body.append("=" * 100 + "\n(1a) " + story.strip() + "\nYour storyline in part 1 restates this story "
                     "(same driver, same risks, the same arguments for Buy, Hold and Sell, shortened).\n" + "=" * 100)
+    if lessons_block(lessons):
+        body.append(lessons_block(lessons))
     if events.strip():
         body.append("=" * 100 + "\n(1b) WHAT HAPPENED IN THE LAST FIVE YEARS (a web search's list: leads to look for in "
                     "the documents, not facts. Quote a filing for anything you use; leave out what no document "

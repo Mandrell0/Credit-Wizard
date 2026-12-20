@@ -498,7 +498,8 @@ def refinancing(result) -> list:
 
 # ---------------------------------------------------------------- company-wide
 
-def zscore(result, formula, safe: float, distress: float, sp: Optional[dict] = None, zone_of=None) -> list:
+def zscore(result, formula, safe: float, distress: float, sp: Optional[dict] = None, zone_of=None,
+           history: Optional[dict] = None) -> list:
     from engine.recovery import RATING_LADDER
     base = result.scenarios[0]
     zs = base.zscores.get(formula, {})
@@ -542,10 +543,10 @@ def zscore(result, formula, safe: float, distress: float, sp: Optional[dict] = N
             z = oz[ok_[-1]]
             out.append(f"{o.name}: {z.value:.2f} by {ok_[-1]} ({z.zone.lower()}, about {z.rating})"
                        + (": still out of distress." if z.zone != "Distress" else ": in distress."))
-    return _clip(out)
+    return _clip(out + _history_fccr(result, history))
 
 
-def recovery(result, sp: dict) -> list:
+def recovery(result, sp: dict, history: Optional[dict] = None) -> list:
     rec = result.scenarios[0].recovery
     if not rec:
         return []
@@ -574,7 +575,7 @@ def recovery(result, sp: dict) -> list:
                       f", vs. our '{today.grade}'; debt may have changed since its report."))
     if today.issue_rating:
         out.append(f"The grade notches the issue rating to {today.issue_rating}.")
-    return _clip(out)
+    return _clip(out + history_recovery(today.recovery_pct, history))
 
 
 def pricing(f) -> list:
@@ -591,7 +592,7 @@ def pricing(f) -> list:
     ])
 
 
-def expected_loss(el, market=None, years: Optional[float] = None) -> list:
+def expected_loss(el, market=None, years: Optional[float] = None, history: Optional[dict] = None) -> list:
     if el is None:
         return []
     out = [f"Expected loss = chance of default × loss if default: {pct(el.default_prob, 2)} × "
@@ -609,4 +610,35 @@ def expected_loss(el, market=None, years: Optional[float] = None) -> list:
         out.append(f"The spread implies {pct(market.implied_pd, 2)} a year (OAS ÷ (1 − recovery)) vs. Bloomberg's "
                    f"{pct(el.default_prob, 2)}: " + ("the market may be overpricing the risk, which supports a buy."
                                                      if higher else "the spread does not overpay for the risk."))
-    return _clip(out)
+    return _clip(out + _history_fccr(None, history))
+
+
+# ------------------------------------------------------------------ Milestone 18: the default history's look-alikes
+
+def _history_fccr(result, history: Optional[dict]) -> list:
+    """One line: our FCCR against the FCCR the defaults most like our bond had before they defaulted."""
+    h = history or {}
+    theirs, n = h.get("fccr"), h.get("n")
+    if theirs is None or not n:
+        return []
+    base = result.scenarios[0] if result is not None and getattr(result, "scenarios", None) else None
+    ours = h.get("our_fccr")
+    if ours is None and base is not None:
+        f = [base.pdata[k].fccr for k in base.periods if getattr(base.pdata[k], "fccr", None) is not None]
+        ours = f[0] if f else None
+    if ours is None:
+        return []
+    return [f"Default history: the {n} defaults most like our bond had FCCR of {theirs:.2f}x before they failed vs our "
+            f"{ours:.2f}x: " + ("far stronger than the companies that defaulted, good for us." if ours > theirs * 1.3
+                                 else "only a little stronger, a risk." if ours > theirs else
+                                 "as weak as the companies that defaulted, a warning for us.")]
+
+
+def history_recovery(ours: Optional[float], history: Optional[dict]) -> list:
+    h = history or {}
+    theirs, n = h.get("recovery"), h.get("n")
+    if theirs is None or not n or ours is None:
+        return []
+    return [f"Default history: bondholders of the {n} look-alikes recovered {theirs:.0f}% (median) vs our {ours:.1f}%: "
+            + ("we would get back more than they did, good for us." if ours >= theirs else
+               "we would get back less than they did, a risk the spread must pay for.")]
