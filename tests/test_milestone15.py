@@ -85,8 +85,8 @@ def test_the_standard_order_moves_the_slides_and_drops_mispricing_without_a_fair
     i = t.index("Capital Structure")
     assert t[i + 1:i + 3] == ["Debt Maturities and Liquidity", "Debt Capacity and Recovery"]
     j = t.index("Output Downside")
-    assert t[j + 1:j + 4] == ["Free Cash Flow: Base and Downside", "Covenants: key findings",
-                              "Covenant tests and headroom"]
+    assert t[j + 1:j + 4] == ["Free Cash Flow: Base and Downside", "Covenants: Key Findings",
+                              "Covenant Tests and Headroom"]
     assert "Mispricing and Fair Spread" not in t and "Altman Z-Score and Loan to Value" not in t
     assert "Expected Loss + Altman Z" in t
     plain = deck_full.build("1", reqs, {}, "XPO, Inc.", "Notes", "Dec 2026", {"issuer": "XPO, Inc."}).titles

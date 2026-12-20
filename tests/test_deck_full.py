@@ -60,9 +60,38 @@ def test_no_old_company_left(made):
 def test_credit_wizard_slides_are_placed(made):
     fmt, b, prs = made
     t = b.titles
-    assert "Covenants: key findings" in t and "Covenant tests and headroom" in t
-    assert t[-1].startswith("Appendix | To verify")
-    assert t.index("New debt capacity") < next(i for i, x in enumerate(t) if x.startswith("Appendix"))
+    assert "Covenants: Key Findings" in t and "Covenant Tests and Headroom" in t     # titled as the format's own
+    assert t[-1].startswith("Appendix | To Verify")
+    assert t.index("New Debt Capacity") < next(i for i, x in enumerate(t) if x.startswith("Appendix"))
+
+
+def test_the_deck_reads_as_one(made):
+    """The app's slides take the format's look: its font, its banner, a source line, its chart colours."""
+    import re as _re
+    fmt, b, prs = made
+    fonts = {f for s in prs.slides for f in _re.findall(r'<a:latin typeface="([^"+]+)"', s.shapes._spTree.xml)}
+    assert not fonts & set(deck_cw.ODD_FONTS[fmt]), fonts
+    cw = [s for s, o in zip(prs.slides, b.origins) if o is None or o[1] == "cw"]
+    titled = [s for s in cw if not any(sh.name == "Title" and sh.text_frame.text.startswith("Appendix | To")
+                                       for sh in s.shapes)]
+    assert titled and all(any(sh.name == "Sources" and sh.text_frame.text == "Sources: Credit Wizard."
+                              for sh in s.shapes) for s in titled)
+
+
+def test_title_case_and_maturity_colours():
+    assert deck_cw.title_case("Liquidity vs. maturities") == "Liquidity vs. Maturities"
+    assert deck_cw.title_case("Recovery (S&P method)") == "Recovery (S&P Method)"
+    assert deck_cw.title_case("EBITDA: issuer vs. yours") == "EBITDA: Issuer vs. Yours"
+    assert deck_cw.title_case("Altman Z-score and loan-to-value") == "Altman Z-Score and Loan-to-Value"
+    from engine import maturities as MT
+    cols = deck_cw.stack_colours("1", [MT.OUR_BOND, MT.SECURED_BONDS, MT.UNSECURED_BONDS])
+    assert cols == ["E5751F", "861F41", "A6A6A6"]                     # the format's accent, maroon and grey
+
+
+def test_fair_price_sits_with_the_spread_slides():
+    sec = slides.Section("x", "Fair price", "Fair price (hold to maturity)", "", [])
+    placed, rest = deck_full.place("1", [slides.SlideRequest(sec, slides.FULL, True)])
+    assert not rest and placed["mispricing"]["after"]
 
 
 def test_key_terms_are_filled(made):

@@ -135,7 +135,8 @@ def test_only_checked_boxes_go_on_the_slides(built, docs, secs):
     b = deck_full.build("1", built[1], PAL, "XPO, Inc.", "Bond", "December 2026", FACTS, texts=texts,
                         sources=DW.sources_of([w]))
     prs = Presentation(io.BytesIO(b.data))
-    lines = [(s, sh) for s in prs.slides for sh in s.shapes if sh.name == "Sources"]
+    lines = [(s, sh) for s in prs.slides for sh in s.shapes if sh.name == "Sources"
+             and sh.text_frame.text != "Sources: Credit Wizard."]          # the app's own slides say only that
     assert {sh.text_frame.text for _, sh in lines} == {"Sources: Credit Wizard; XPO 2025 10-K, p. 6.",
                                                        "Sources: XPO 2025 10-K, p. 8."}
     s, _ = lines[0]

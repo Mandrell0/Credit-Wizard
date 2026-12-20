@@ -689,7 +689,7 @@ def save_row_choice(model_name: str, key: str, row) -> None:
 
 
 # ============================================================ which function (Milestone 9)
-BOND_FUNCTION, MODEL_FUNCTION = "Interpret the results for the bond", "Analyze and improve the model"
+BOND_FUNCTION, MODEL_FUNCTION = "Interpret the Results", "Build and Improve the Model"
 SAMPLE_MODEL = ROOT / "XPO_CREDIT_Underwriting_Model Base.xlsx"
 
 MODEL_PURPOSE = """**Function's Purpose:**
@@ -741,7 +741,7 @@ company's filings, and the bond function can use it in place of yours.
   It's still recommended to build the model yourself: the tab lists what to read first."""
 
 
-DOCS_BOND = """**Interpret the results for the bond**
+DOCS_BOND = """**Interpret the Results**
 
 Needed:
 - **Your model** (.xlsx), one file per scenario, e.g. Base and Downside. No model yet? Choose **Build the model
@@ -755,7 +755,7 @@ Only for the full slide presentation (optional):
 - **The 10-Ks**: the latest and the one from two years before.
 - **Management's guidance**: the latest earnings call transcript, investor presentation and 10-Q."""
 
-DOCS_MODEL = """**Analyze and improve the model**
+DOCS_MODEL = """**Build and Improve the Model**
 
 Needed:
 - **Your model** (.xlsx), for the Model Check and Projections tabs. No model yet? The Revenue build, Cost build and
@@ -1109,10 +1109,6 @@ def edgar_box(prefix: str, where) -> dict:
     with where.container(border=True):
         st.markdown("**Or pull them from SEC EDGAR** (no download needed)")
         st.caption(EDGAR_HELP)
-        if not sec_filings.agent_is_set():
-            st.caption("SEC asks every app to give a name and an email: add SEC_USER_AGENT to the app's secrets "
-                       "(Manage app, Settings, Secrets), e.g. SEC_USER_AGENT = \"Credit Wizard Your Name "
-                       "you@school.edu\". Without it SEC may refuse.")
         sec_hint(f"{prefix}_edgar_q")
         q = st.text_input("Ticker or company name", key=f"{prefix}_edgar_q", placeholder="e.g. XPO")
         if q.strip():
@@ -1256,9 +1252,6 @@ def sec_debt_box() -> None:
     with st.container(border=True):
         st.markdown("**Or get them from SEC** (no download needed)")
         st.caption(SEC_DEBT_HELP)
-        if not sec_filings.agent_is_set():
-            st.caption("SEC asks every app to give a name and an email: add SEC_USER_AGENT to the app's secrets, "
-                       "e.g. SEC_USER_AGENT = \"Credit Wizard Your Name you@school.edu\". Without it SEC may refuse.")
         sec_hint("bd_sec_q", ss.get("bond_company_hint", ""))
         q = st.text_input("Ticker or company name", key="bd_sec_q", placeholder="e.g. XPO")
         if q.strip():
@@ -1527,17 +1520,17 @@ def _way_cell(way: str, recommended: bool, why: str) -> str:
     return f"<td class='way{' rec' if recommended else ''}'>{inner}<span class='wd'>{tab_links(esc(words))}</span></td>"
 
 
-BUILD_TABS = ("Revenue build", "Cost build")
-PB_TAB = "Projection building"
-EXPORT_TAB = "Full model export"
-MODEL_TABS = ("Model Check and Consolidations", "Projections", *BUILD_TABS, PB_TAB, EXPORT_TAB)
+BUILD_TABS = ("Revenue Build", "Cost Build")
+PB_TAB = "Projection Building"
+EXPORT_TAB = "Full Model Export"
+MODEL_TABS = ("Home", "Model Check and Consolidations", "Projections", *BUILD_TABS, PB_TAB, EXPORT_TAB)
 
 
 def tab_links(html_: str) -> str:
     """'the Revenue build tab' becomes a link that opens that tab (MODEL_TAB_SCRIPT), with no reload."""
     for t in MODEL_TABS:
-        html_ = html_.replace(f"the {t} tab", f"<a class='tablink' href='#tab-{t.replace(' ', '-')}' "
-                                              f"target='_self'>the {t} tab ↗</a>")
+        html_ = re.sub(rf"the {re.escape(t)} tab", f"<a class='tablink' href='#tab-{t.replace(' ', '-')}' "
+                                                   f"target='_self'>the {t} tab ↗</a>", html_, flags=re.I)
     return html_
 
 
@@ -2390,9 +2383,8 @@ def show_pb_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -> 
     qs, evs = pb_core(key, h, guides, lists)
     with st.container(border=True):
         st.markdown(md(PB_BEFORE))
-        with st.expander("The full reading list"):
-            st.markdown(md("**The company**\n" + "\n".join(f"- {x}" for x in READ_COMPANY) +
-                           "\n\n**The industry**\n" + "\n".join(f"- {x}" for x in READ_INDUSTRY)))
+        with st.expander("The reading list"):
+            st.markdown(md("\n".join(f"- {x}" for x in READ_LIST)))
         if evs:
             st.markdown("**Deals and plans found in the documents** (each gets its own questions):")
             for e in evs:
@@ -2438,7 +2430,7 @@ def show_pb_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -> 
 
 
 def show_segment_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -> None:
-    st.subheader("Revenue build")
+    st.subheader(BUILD_TABS[0])
     got = build_inputs(tenks, sample, guide_ups, gd_sample, "revenue build")
     if got is None:
         return
@@ -2575,7 +2567,7 @@ def wage_check(company: str, c) -> None:
 
 
 def show_cost_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -> None:
-    st.subheader("Cost build")
+    st.subheader(BUILD_TABS[1])
     got = build_inputs(tenks, sample, guide_ups, gd_sample, "cost build")
     if got is None:
         return
@@ -2888,7 +2880,7 @@ def prepare_saved() -> None:
 def saved_companies_box() -> None:
     """End of the sidebar in both functions: pick a company to fill every upload box with its saved documents
     (the boxes above read the pick from the session, so they fill in the same run)."""
-    st.header("Saved companies")
+    st.header("Saved Companies")
     store_status()
     listing = saved_listing()
     names = list(listing)
@@ -2916,22 +2908,10 @@ def saved_companies_box() -> None:
         (st.success if msg[0] == "success" else st.error)(msg[1])
 
 
-EXPORT_INTRO = """Builds CREDIT's underwriting model (the August 2026 template) for any US-listed company, fitted to the
-company: its income statement and balance sheet use the company's own 10-K lines (split or combined as the Revenue and
-Cost build tabs recommend), the cash flow statement is worked out from those lines, and schedules are added or changed
-where the company needs them (a rental fleet, accumulated depreciation, intangibles, vehicle debt). Five years of 10-K
-numbers, the last twelve months from the latest 10-Q, and five projected years. Every projection's reason is on the
-Projection Explanations tab, and a cell note explains each line or schedule the template doesn't usually have. It is a
-full model: the bond function can use it in place of your own (choose **Build the model from the company's filings**
-there)."""
-
-EXPORT_SOURCES = ("Numbers: SEC EDGAR, the figures the company tags in its 10-Ks and 10-Qs (free, nothing read by "
-                  "AI); each bond's and loan's amount, rate and due year from the 10-K's tagged debt note. SOFR (actual, and "
-                  "the Fed's projections) and market yields by rating: FRED. Share price: the one saved in the bond function's Equity cushion, if any. The "
-                  "Segment analysis tab is replaced by the Revenue build and Cost build tabs (base case, with your "
-                  "changes) when the 10-Ks are loaded: the model's revenue and costs then follow them, so its Adj. "
-                  "EBITDA equals the builds' adjusted EBITDA every year. Otherwise it is the whole company on one "
-                  "line.")
+EXPORT_INTRO = """Builds CREDIT's underwriting model (the August 2026 template) for any US-listed company: five
+years of 10-K numbers, the last twelve months from the latest 10-Q, and five projected years. The reason for every
+projection is on the Projection Explanations tab, and a cell note explains any line or schedule the template
+doesn't usually have."""
 
 EXPORT_LEFT = ("**Worth checking against the documents you've read:** the 1st and 2nd lien leverage lines "
                "(Output: they follow the debt documents' liens), finance leases the debt lines may leave out (Output, "
@@ -3045,50 +3025,31 @@ def sec_pull_here(key: str, why: str) -> None:
             st.error(got["error"])
 
 
-READ_COMPANY = [
+READ_LIST = [
     "**The latest 10-K:** Business (what it sells, to whom, through which segments), Risk Factors, MD&A (what "
     "drove revenue and margins), the segment note, the debt note, and Liquidity and Capital Resources.",
-    "**The 10-K from two years before:** how the business, its segments and its debt have changed.",
-    "**Every 10-Q since the latest 10-K:** the newest quarters and any change in the outlook.",
-    "**The last 2–4 earnings call transcripts:** management's guidance, and what analysts keep asking about.",
-    "**The latest investor presentation** (and investor day, if recent): targets and what drives each segment.",
-    "**The bond indenture and the credit agreements** (revolver, term loan): covenants, baskets and how they "
-    "define EBITDA.",
-    "**8-Ks since the 10-K:** acquisitions, sales of businesses, refinancings and management changes.",
-    "**Rating agency reports** (S&P, Moody's): through Bloomberg or the VT library.",
-    "**The proxy statement (DEF 14A):** how management is paid, and so what it is pushed to deliver.",
-]
-READ_INDUSTRY = [
-    "**2–3 peers' latest 10-Ks** (Business and Risk Factors): how competitors describe demand, pricing and costs.",
-    "**The peers' latest earnings calls:** is the whole industry guiding up or down, or just this company?",
+    "**The latest 10-Q:** the newest quarter and any change in the outlook.",
+    "**The latest investor presentation:** management's targets and what drives each segment.",
+    "**The latest earnings call transcript:** management's guidance, and what analysts keep asking about.",
     "**An industry report:** the VT library's business databases (for example IBISWorld) cover market size, "
     "growth, the main costs and the biggest players.",
-    "**The rating agencies' sector outlooks:** S&P and Moody's each publish one per industry, with the risks "
-    "they watch.",
-    "**The industry's demand data:** the FRED series the app uses for the company's industry (named below once "
-    "you pick the company; also in the Revenue build's Industry demand check).",
-    "**The industry's trade association and trade press:** volumes, prices and capacity news between filings.",
 ]
 
 EXPORT_ADVICE = """**Recommended: build the model yourself.** This export is a strong starting point and a
 check on your work, but the credit call is only as good as your understanding of the company. Before you build:
 - **Learn every part of the Credit Wizard model function:** the Model Check and Consolidations, Projections, Revenue
-  build and Cost build tabs, and what each check means for the model.
-- **Read the documents below**, so you can build the projections properly, defend each one and know the industry
-  the company competes in. Tick each one off as you go."""
+  Build and Cost Build tabs, and what each check means for the model.
+- **Read the five documents below**, so you can build the projections properly, defend each one and know the
+  industry the company competes in. Tick each one off as you go."""
 
 
 def reading_lists() -> None:
     with st.container(border=True):
         st.markdown(md(EXPORT_ADVICE))
-        left, right = st.columns(2)
-        for col, title, items, key in ((left, "Read about the company", READ_COMPANY, "rc"),
-                                       (right, "Read about the industry", READ_INDUSTRY, "ri")):
-            with col:
-                done = sum(bool(ss.get(f"{key}_{i}")) for i in range(len(items)))
-                st.markdown(f"**{title}** ({done} of {len(items)} read)")
-                for i, t in enumerate(items):
-                    st.checkbox(md(t), key=f"{key}_{i}")
+        done = sum(bool(ss.get(f"rd_{i}")) for i in range(len(READ_LIST)))
+        st.markdown(f"**What to read** ({done} of {len(READ_LIST)} read)")
+        for i, t in enumerate(READ_LIST):
+            st.checkbox(md(t), key=f"rd_{i}")
 
 
 def industry_reading(cik) -> None:
@@ -3145,10 +3106,9 @@ def bond_build_box(have_uploads: bool) -> None:
 
 
 def show_export_tab(hint: str = "") -> None:
-    st.subheader("Full model export")
+    st.subheader(EXPORT_TAB)
     reading_lists()
     st.markdown(md(EXPORT_INTRO))
-    st.caption(EXPORT_SOURCES)
     pick = company_picker("mx", hint)
     if pick is None:
         return
@@ -3561,7 +3521,7 @@ def show_analysts(ours_rev: dict, ours_ni: dict, ours_label: str, models_for_ibe
 
 def show_consensus(models, terms) -> None:
     """The bond function points to the Projections tab, where the forecasts now sit."""
-    note("Analysts' forecasts: see the Projections tab of *Analyze and improve the model*, next to the "
+    note("Analysts' forecasts: see the Projections tab of *Build and Improve the Model*, next to the "
          "projections they check.", small=True)
 
 
@@ -3618,14 +3578,14 @@ def show_modeling_function() -> None:
     """The second function: checks on the team's model. Suggestions only; the model is never changed."""
     prepare_saved()
     with st.sidebar:
-        st.header("1. Your model")
+        st.header("1. Your Model")
         up = st.file_uploader("Upload your model (.xlsx)", type=["xlsx"], key="review_upload")
         if up is None and saved("model"):
             up = saved("model")[0]
             using_saved([up])
         st.checkbox("Use the XPO sample model", key="review_sample", disabled=up is not None,
                     help="To try the checks. Ignored when you upload your own file.")
-        st.header("2. The company's 10-Ks")
+        st.header("2. The Company's 10-Ks")
         tenks = st.file_uploader("Upload the 10-Ks (.pdf)", type=["pdf"], accept_multiple_files=True,
                                  key="seg_upload")
         pulled = edgar_box("mr", st)
@@ -3637,7 +3597,7 @@ def show_modeling_function() -> None:
         st.checkbox("Use the XPO sample 10-Ks (2025 and 2023)", key="seg_sample", disabled=bool(tenks),
                     help="Readings of XPO's 2025 and 2023 10-Ks, already checked, to try the comparison.")
         st.caption("The latest 10-K and the one from two years earlier give five years.")
-        st.header("3. Management's guidance")
+        st.header("3. Management's Guidance")
         guides = st.file_uploader("Upload the earnings call transcript, investor presentation and 10-Q (.pdf)",
                                   type=["pdf"], accept_multiple_files=True, key="gd_upload")
         if not guides:
@@ -3656,17 +3616,19 @@ def show_modeling_function() -> None:
     else:
         data, name = None, None
     with st.container(key="model_tabs"):
-        check_tab, proj_tab, rev_tab, cost_tab, pb_tab, export_tab = st.tabs(list(MODEL_TABS))
+        home_tab, check_tab, proj_tab, rev_tab, cost_tab, pb_tab, export_tab = st.tabs(list(MODEL_TABS))
     with st.container(key="model_tab_script"):
         st.iframe(MODEL_TAB_SCRIPT, height=1)
+    with home_tab:                           # what the function does and how to start: there with or without uploads
+        st.markdown(MODEL_PURPOSE)
+        documents_needed()
+        st.divider()
+        st.markdown(MODEL_STEPS)
     if data is None and not tenks and not ss.get("seg_sample"):
         with check_tab:
-            st.markdown(MODEL_PURPOSE)
-            documents_needed()
-            st.divider()
-            st.markdown(MODEL_STEPS)
             st.info("Upload your model on the left to see the suggestions, or the company's 10-Ks for the segment "
-                    "analysis. No model yet? The Full model export tab builds a full one from the company's filings.")
+                    "analysis. No model yet? The Full model export tab builds a full one from the company's filings. "
+                    "The Home tab explains each tab and the steps.")
         for tab, k in ((proj_tab, "nomodel_proj"), (rev_tab, "nomodel_rev"), (cost_tab, "nomodel_cost")):
             with tab:
                 st.info("Upload your model or the company's 10-Ks on the left first.")
@@ -3749,7 +3711,7 @@ st.divider()
 
 prepare_saved()
 with st.sidebar:
-    st.header("1. Your models")
+    st.header("1. Your Models")
     uploads = st.file_uploader("Upload your model files (.xlsx), one per scenario", type=["xlsx"],
                                accept_multiple_files=True, key="model_uploads")
     if not uploads:
@@ -5966,7 +5928,7 @@ def fixture_for(company: str):
 # ---------------------------------------------------------------- sidebar 2: company documents
 
 def sidebar_documents() -> list:
-    st.header("2. Company documents")
+    st.header("2. Company Documents")
     st.file_uploader("Upload the indenture, credit agreements and latest 10-Q (.pdf)", type=["pdf"],
                      accept_multiple_files=True, key="doc_uploads",
                      help="Any number of files, for one or more companies. You can select every file in a folder "
@@ -5992,7 +5954,7 @@ def sidebar_documents() -> list:
 
 def sidebar_reading(docs: list) -> tuple:
     """(companies read so far, documents not read yet)."""
-    st.header("3. Read them with your AI chat (free)")
+    st.header("3. Read Them with Your AI Chat (Free)")
     companies, unread = ai.group_companies(docs, EXTRACT_CACHE, frozenset(ss.get("reread", ())))
     if unread:
         note(f"{len(unread)} document{'s' if len(unread) != 1 else ''} to read with your AI of choice "
@@ -6452,8 +6414,8 @@ with checklist_slot:
 
 
 review_open = rv.open_items(ss.review["items"], ss.review["decisions"]) if ss.get("review") else []
-TAB_NAMES = ["Home", "EBITDA and covenants", "Cash flow, debt capacity and liquidity", "Loss, recovery and value",
-             "Defaults", "Credit story", "Slides and downloads"]
+TAB_NAMES = ["Home", "EBITDA and Covenants", "Cash Flow, Debt Capacity and Liquidity", "Loss, Recovery and Value",
+             "Defaults", "Credit Story", "Slides and Downloads"]
 
 START_PURPOSE = """**Function's Purpose:**
 
@@ -7189,8 +7151,11 @@ def review_box(top: bool = False) -> None:
 
 # =================================================================== slides
 
-DETAIL_HELP = ("Full detail: the tables and number cards as on the Results tab. Headings only: just the name "
-               "of each line, with its main number (LTM where there is one).")
+DETAIL_HELP = ("**Full detail** puts the slide's whole table on it, every row and every year, with the number "
+               "cards above it, exactly as that result shows in its tab (made smaller to fit, or carried onto a "
+               "second slide). **Headings only** shows a short list instead: the name of each line with one number "
+               "beside it, the last twelve months (LTM, from the latest 10-Q) where the table has that column, "
+               "otherwise its latest year.")
 
 
 SLIDE_FORMATS = {"Format 1: the XPO deck": "1", "Format 2: the SM Energy deck": "2"}
@@ -7201,28 +7166,20 @@ SLIDE_STEPS = """**How to make the slides**
 1. **Choose what to make**: only the Credit Wizard slides, or the full presentation (every slide of the format's
    deck, in its order, with the Credit Wizard slides put where they belong).
 2. **Choose the format**: Format 1 is CREDIT's XPO deck, Format 2 its SM Energy deck. The slides are copies of that
-   deck's own slides, so the fonts, colours, tables, boxes and spacing are the same (Format 1 uses the full width of
-   the slide).
-3. **Add the company's documents**: its 10-Ks and, if you have them, management's guidance (earnings call, investor
-   presentation, 10-Q). They give the Revenue and Cost build slides (each 10-K is read once through your AI chat and
-   saved; the same readings are used in the "Analyze and improve the model" function) and, for the full
-   presentation, the pages your AI writes the slides from.
-4. **Tick the Credit Wizard slides you want**: choose how much detail each one shows and whether it gets commentary.
+   deck's own slides, so the fonts, colours, tables, boxes and spacing are the same (Format 1 uses the full
+   width of the slide).
+3. **Add the company's documents**: its 10-Ks and management's guidance (earnings call, investor presentation,
+   10-Q).
+4. **Tick the Credit Wizard slides you want**: choose how much detail each one shows and whether it gets
+   commentary.
 5. **Full presentation only: have your AI write the slides.** Download the file the app makes, attach it in your
-   AI chat with the message shown and paste the reply back; then send the next message for each part and paste
-   each reply. The app checks every quote against its page and every number against the quotes and the Credit
-   Wizard results; anything that does not check out is left empty and listed in "To verify". You can skip this
-   step: the boxes then stay [to write].
-   **Pre-make the whole deck** (a tick box under the format) fills the slides the presentation used to leave
-   empty, with nothing to do: the income statement, balance sheet and financial snapshot from the company's
-   10-Ks and latest 10-Q on SEC EDGAR, a peer comparison (the peers' own SEC numbers; change the tickers if a
-   closer competitor is missing) and the industry charts from FRED. Your AI's file then has these numbers too.
-6. **Press "Make the slides"**: a wheel shows while they are made, with about how long it takes. Then download
-   them.
-7. **Finish them in PowerPoint**: fill in the boxes marked [fill in] on the title slide and paste the company's logo
-   where the dashed box says so. In the full presentation, the grey [to write] and [ ] boxes are what is left to
-   write, the empty tables and charts are for numbers, and each dashed box says what picture to paste; the
-   "To verify" slides at the end (and the list under the download button) say what is left to do and check."""
+   AI chat with the message shown, and paste the reply back here. Then send your AI the next message the app shows
+   for each part, and paste each reply back the same way. The app checks every quote against its page and every
+   number against the quotes and the Credit Wizard results; anything that does not check out is left empty and
+   listed in "To verify". You can skip this step: the boxes then stay [to write].
+   **Pre-make the whole deck** (a tick box under the format) also fills the slides the presentation would
+   otherwise leave empty.
+6. **Press "Make the slides"**, then download them."""
 
 
 def slide_format(full: bool = False) -> tuple:
@@ -7241,7 +7198,7 @@ def slide_format(full: bool = False) -> tuple:
 
 
 SLIDE_BUILD_HELP = ("The Revenue build and Cost build slides come from the 10-Ks (five years of segment numbers) and, "
-                    "when read, management's guidance, the same way as the build tabs of the \"Analyze and improve "
+                    "when read, management's guidance, the same way as the build tabs of the \"Build and Improve "
                     "the model\" function. Changes made in those tabs during this visit are used.")
 
 
@@ -7439,10 +7396,11 @@ def findings_box(secs: list, facts: dict, company: str, bond: str) -> None:
     with Claude (both kinds of slides; the full presentation's step 5 also writes the boxes)."""
     with st.container(border=True):
         st.markdown("**Send the findings to Claude**")
-        st.caption("Every table and note in Credit Wizard, your call and your credit story, in one small text file. "
-                   "Attach it in Claude (or your AI of choice) with the message below to brainstorm the deck, test "
-                   "the call or draft talking points. A link can't do this: Claude can't open the app, and your "
-                   "results are only in your session.")
+        st.markdown("Every table and note in Credit Wizard, your call and your credit story, in one small text "
+                    "file. **Download the file below and attach it in Claude (or your AI of choice), then send the "
+                    "message under it.** Use it to brainstorm the deck, to test the call (have the AI argue the "
+                    "other side of your Buy, Hold or Sell and see whether your case holds up), or to draft talking "
+                    "points (what to say about each slide when you present).")
         lb = edgar_state("slide").get("lookback")
         text = findings_file.findings_file(company, bond, secs, facts, call=deck_call(),
                                            story=story_for_deck(),
@@ -7927,10 +7885,38 @@ def story_documents(read_docs: list) -> list:
     return cstory.story_documents(list(read_docs or []) + extra)
 
 
+EXAMPLE_STORY = ROOT / "fixtures" / "credit_story"      # the XPO story, written before from the sample documents
+EXAMPLE_DOCS = [ROOT / "fixtures" / "segments" / "docs", ROOT / "fixtures" / "guidance" / "docs"]
+
+
+@st.cache_resource(show_spinner=False)
+def example_story():
+    """The XPO example story (both parts, read and checked against the XPO sample documents), or None."""
+    try:
+        docs = [docs_engine.load(d, p.stem) for d in EXAMPLE_DOCS for p in sorted(d.glob("*.json"))]
+        parts = [cstory.read_part((EXAMPLE_STORY / f"xpo_part{n}.json").read_text(encoding="utf-8"), docs,
+                                  (set(), set())) for n in range(1, cstory.N_PARTS + 1)]
+        return cstory.combine(parts)
+    except Exception:                                # noqa: BLE001  (fixtures missing: no example)
+        return None
+
+
 def show_story_tab(company: str, bond: str, terms: dict, cap: dict, read_docs: list) -> None:
-    st.subheader("Credit story")
+    st.subheader("Credit Story")
     st.markdown(md(STORY_INTRO))
     call = call_radio("deck_call")
+    xpo = bool(globals().get("use_samples")) or company.upper().startswith("XPO")
+    example = example_story() if xpo else None       # only for XPO: another company's slides never take it
+    if example is not None:
+        ss.setdefault("story_example", bool(globals().get("use_samples")))
+        if st.checkbox("Show the XPO example story (BUY, HOLD and SELL)", key="story_example",
+                       help="The story the app's AI steps wrote for XPO from the sample documents. Untick it to "
+                            "write the story for your own company."):
+            st.caption("The XPO example, written before from the sample 10-Ks, 10-Q, earnings call and investor "
+                       "presentation. Each call has its own tab below.")
+            ss["credit_story_obj"] = example
+            show_credit_story(example, call)
+            return
     docs = story_documents(read_docs)
     secs = deck.sections(list(EXPORT["tables"]), dict(EXPORT["notes"]), dict(EXPORT["charts"]))
     facts = deck_facts(terms or {}, cap or {}, ss.get("our_ytw"))
@@ -8303,11 +8289,11 @@ def slide_picker(secs: list, company: str) -> list:
             requests.append(deck.SlideRequest(None, det or deck.FULL, com))
             ranks.append(-1)
     for heading, subs in slide_rows(secs):
-        st.markdown(f"<div class='sl-head'>{esc(heading)}</div>", unsafe_allow_html=True)
+        st.markdown(f"<div class='sl-head'>{esc(deck_cw.title_case(heading))}</div>", unsafe_allow_html=True)
         for sub, items in subs:
             level = 0
             if sub:
-                st.markdown(f"<div class='sl-sub'>{esc(sub)}</div>", unsafe_allow_html=True)
+                st.markdown(f"<div class='sl-sub'>{esc(deck_cw.title_case(sub))}</div>", unsafe_allow_html=True)
                 level = 1
             for sec, down in items:
                 n += 1
@@ -8322,8 +8308,7 @@ def slide_picker(secs: list, company: str) -> list:
                 if dn:
                     requests += [deck.SlideRequest(d, det or deck.FULL, com) for d in down]
                     ranks += [deck_standard.rank(sec.key)] * len(down)
-    st.caption("Tick a slide to include it. \"Downside too\" adds the same slide for the Downside case right "
-               "after it. " + DETAIL_HELP)
+    st.caption(md("\"Downside too\" adds the same slide for the Downside case right after it. " + DETAIL_HELP))
     if std:                                     # the standard slides join, with commentary, in their own order
         for x in standard:
             requests.append(deck.SlideRequest(x, deck.FULL, True))
