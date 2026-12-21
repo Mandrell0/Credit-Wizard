@@ -1,21 +1,21 @@
-Company,Ticker,CUSIP,Bond,Coupon (%),Maturity,Par held ($),Purchase price,Purchase date,Price now,Rating,Industry,Analyst,Call schedule,Confirmed earnings date
-XPO,XPO,U9840LAB1,7.125% Senior Notes due 2031,7.125,2031-06-01,100000,104.500,2026-01-14,,BB,Industrials,Firstname Lastname,Make-whole until 2026-06-01; 2026-06-01 103.563%; 2027-06-01 101.781%; 2028-06-01 100%,
-Builders FirstSource,BLDR,U08985AP5,6.375% Senior Notes due 2034,6.375,2034-03-01,100000,101.000,2026-02-11,,BB-,Industrials,Firstname Lastname,Make-whole until 2029-03-01; first call 2029-03-01 (prices in the indenture),
-TransDigm,TDG,U8936PBF9,6.375% Notes due 2033,6.375,2033-05-31,100000,102.250,2026-03-18,,B,Industrials,Firstname Lastname,,
-United Rentals (North America),URI,911365BQ6,6.000% Senior Notes due 2029,6.0,2029-12-15,100000,102.000,2026-05-06,,BBB-,Industrials,Firstname Lastname,Make-whole until 2025-12-15; 2025-12-15 103.000%; 2026-12-15 101.500%; 2027-12-15 100%,
-Venture Global Plaquemines LNG,VG,U91913AE0,6.125% Senior Secured Notes due 2030,6.125,2030-12-15,100000,100.500,2026-01-28,,BB+,Energy,Firstname Lastname,,
-Antero Midstream,AM,U0018YAE2,6.625% Senior Notes due 2032,6.625,2032-02-01,100000,102.750,2026-04-08,,BB+,Energy,Firstname Lastname,Make-whole until 2027-02-01; first call 2027-02-01 (prices in the indenture),
-Kinetik,KNTK,49461MAA8,5.875% Senior Notes due 2030,5.875,2030-06-15,100000,100.250,2026-06-17,,BB+,Energy,Firstname Lastname,Make-whole until 2025-06-15; first call 2025-06-15 (prices in the indenture),
-Transocean,RIG,G90073AL4,8.250% Senior Notes due 2029,8.25,2029-05-15,100000,98.500,2026-02-25,,B,Energy,Firstname Lastname,2026-05-15 104.125%; 2027-05-15 102.063%; 2028-05-15 100%,
-DaVita,DVA,U23888AH0,6.875% Senior Notes due 2032,6.875,2032-09-01,100000,103.000,2026-07-08,,BB-,Healthcare,Firstname Lastname,Make-whole until 2027-09-01; first call 2027-09-01 (prices in the indenture),
-Tenet Healthcare,THC,U88030BQ0,5.500% First Lien Senior Secured Notes due 2032,5.5,2032-11-15,100000,99.750,2026-03-04,,BB+,Healthcare,Firstname Lastname,Make-whole until 2028-11-15; first call 2028-11-15 (prices in the indenture),
-Acadia Healthcare,ACHC,U00434AH0,5.000% Senior Notes due 2029,5.0,2029-04-15,100000,95.500,2026-04-22,,B+,Healthcare,Firstname Lastname,,
-Charles River Laboratories,CRL,U14144AB2,4.250% Senior Notes due 2028,4.25,2028-05-01,100000,97.750,2026-08-12,,BB,Healthcare,Firstname Lastname,,
-Post Holdings,POST,737446AX2,6.250% Senior Notes due 2034,6.25,2034-10-15,100000,100.750,2026-05-20,,B+,Consumer,Firstname Lastname,Make-whole until 2029-10-15; 2029-10-15 103.125%; 2030-10-15 102.083%; 2031-10-15 101.042%; 2032-10-15 100%,
-Performance Food Group,PFGC,71376LAG5,6.125% Senior Notes due 2032,6.125,2032-09-15,100000,101.500,2026-09-09,,BB,Consumer,Firstname Lastname,Make-whole until 2027-09-15; 2027-09-15 103.063%; 2028-09-15 101.531%; 2029-09-15 100%,
-Caesars Entertainment,CZR,U1230PAC5,6.500% Senior Secured Notes due 2032,6.5,2032-02-15,100000,101.250,2026-06-03,,BB-,Consumer,Firstname Lastname,2027-02-15 103.250%; 2028-02-15 101.625%; 2029-02-15 100%,
-US Foods,USFD,U90375AG8,5.750% Senior Notes due 2033,5.75,2033-04-15,100000,100.000,2026-10-07,,BB+,Consumer,Firstname Lastname,Make-whole until 2027-10-15; first call 2027-10-15 (prices in the indenture),
-Sirius XM Radio,SIRI,U8276BAA0,5.875% Senior Notes due 2032,5.875,2032-04-15,100000,97.500,2026-07-22,,BB+,TMT,Firstname Lastname,,
-CCO Holdings (Charter),CHTR,U12501BS7,7.000% Senior Notes due 2033,7.0,2033-02-01,100000,99.250,2026-03-25,,BB-,TMT,Firstname Lastname,Make-whole until 2029-02-01; first call 2029-02-01 (prices in the indenture),
-Gen Digital,GEN,668771AM0,6.250% Senior Notes due 2033,6.25,2033-04-01,100000,101.750,2026-08-26,,BB-,TMT,Firstname Lastname,Make-whole until 2028-04-01; first call 2028-04-01 (prices in the indenture),
-CoreWeave,CRWV,U2069EAB6,9.000% Senior Notes due 2031,9.0,2031-02-01,100000,101.000,2026-02-04,,B,TMT,Firstname Lastname,,
+Company,Ticker,CUSIP,Bond,Coupon (%),Maturity,Par held ($),Purchase price,Purchase date,Price now,Rating,Industry,Analyst,Call schedule,Confirmed earnings date,Expected loss (% of par),FCCR (x),Leverage (x)
+XPO,XPO,U9840LAB1,7.125% Senior Notes due 2031,7.125,2031-06-01,100000,104.500,2026-01-14,,BB,Industrials,Firstname Lastname,Make-whole until 2026-06-01; 2026-06-01 103.563%; 2027-06-01 101.781%; 2028-06-01 100%,,0.9%,3.4x,2.6x
+Builders FirstSource,BLDR,U08985AP5,6.375% Senior Notes due 2034,6.375,2034-03-01,100000,101.000,2026-02-11,,BB-,Industrials,Firstname Lastname,Make-whole until 2029-03-01; first call 2029-03-01 (prices in the indenture),,1.1%,4.2x,2.3x
+TransDigm,TDG,U8936PBF9,6.375% Notes due 2033,6.375,2033-05-31,100000,102.250,2026-03-18,,B,Industrials,Firstname Lastname,,,2.4%,2.1x,5.8x
+United Rentals (North America),URI,911365BQ6,6.000% Senior Notes due 2029,6.0,2029-12-15,100000,102.000,2026-05-06,,BBB-,Industrials,Firstname Lastname,Make-whole until 2025-12-15; 2025-12-15 103.000%; 2026-12-15 101.500%; 2027-12-15 100%,,0.4%,4.8x,1.9x
+Venture Global Plaquemines LNG,VG,U91913AE0,6.125% Senior Secured Notes due 2030,6.125,2030-12-15,100000,100.500,2026-01-28,,BB+,Energy,Firstname Lastname,,,0.7%,2.6x,4.4x
+Antero Midstream,AM,U0018YAE2,6.625% Senior Notes due 2032,6.625,2032-02-01,100000,102.750,2026-04-08,,BB+,Energy,Firstname Lastname,Make-whole until 2027-02-01; first call 2027-02-01 (prices in the indenture),,0.6%,3.9x,3.1x
+Kinetik,KNTK,49461MAA8,5.875% Senior Notes due 2030,5.875,2030-06-15,100000,100.250,2026-06-17,,BB+,Energy,Firstname Lastname,Make-whole until 2025-06-15; first call 2025-06-15 (prices in the indenture),,0.7%,3.5x,3.4x
+Transocean,RIG,G90073AL4,8.250% Senior Notes due 2029,8.25,2029-05-15,100000,98.500,2026-02-25,,B,Energy,Firstname Lastname,2026-05-15 104.125%; 2027-05-15 102.063%; 2028-05-15 100%,,3.1%,1.4x,5.2x
+DaVita,DVA,U23888AH0,6.875% Senior Notes due 2032,6.875,2032-09-01,100000,103.000,2026-07-08,,BB-,Healthcare,Firstname Lastname,Make-whole until 2027-09-01; first call 2027-09-01 (prices in the indenture),,1.2%,2.9x,3.3x
+Tenet Healthcare,THC,U88030BQ0,5.500% First Lien Senior Secured Notes due 2032,5.5,2032-11-15,100000,99.750,2026-03-04,,BB+,Healthcare,Firstname Lastname,Make-whole until 2028-11-15; first call 2028-11-15 (prices in the indenture),,0.6%,3.2x,3.0x
+Acadia Healthcare,ACHC,U00434AH0,5.000% Senior Notes due 2029,5.0,2029-04-15,100000,95.500,2026-04-22,,B+,Healthcare,Firstname Lastname,,,1.9%,2.4x,3.6x
+Charles River Laboratories,CRL,U14144AB2,4.250% Senior Notes due 2028,4.25,2028-05-01,100000,97.750,2026-08-12,,BB,Healthcare,Firstname Lastname,,,0.9%,4.1x,2.8x
+Post Holdings,POST,737446AX2,6.250% Senior Notes due 2034,6.25,2034-10-15,100000,100.750,2026-05-20,,B+,Consumer,Firstname Lastname,Make-whole until 2029-10-15; 2029-10-15 103.125%; 2030-10-15 102.083%; 2031-10-15 101.042%; 2032-10-15 100%,,1.8%,2.5x,4.6x
+Performance Food Group,PFGC,71376LAG5,6.125% Senior Notes due 2032,6.125,2032-09-15,100000,101.500,2026-09-09,,BB,Consumer,Firstname Lastname,Make-whole until 2027-09-15; 2027-09-15 103.063%; 2028-09-15 101.531%; 2029-09-15 100%,,0.9%,3.0x,3.5x
+Caesars Entertainment,CZR,U1230PAC5,6.500% Senior Secured Notes due 2032,6.5,2032-02-15,100000,101.250,2026-06-03,,BB-,Consumer,Firstname Lastname,2027-02-15 103.250%; 2028-02-15 101.625%; 2029-02-15 100%,,1.0%,1.8x,5.0x
+US Foods,USFD,U90375AG8,5.750% Senior Notes due 2033,5.75,2033-04-15,100000,100.000,2026-10-07,,BB+,Consumer,Firstname Lastname,Make-whole until 2027-10-15; first call 2027-10-15 (prices in the indenture),,0.6%,3.6x,2.9x
+Sirius XM Radio,SIRI,U8276BAA0,5.875% Senior Notes due 2032,5.875,2032-04-15,100000,97.500,2026-07-22,,BB+,TMT,Firstname Lastname,,,0.7%,3.3x,3.7x
+CCO Holdings (Charter),CHTR,U12501BS7,7.000% Senior Notes due 2033,7.0,2033-02-01,100000,99.250,2026-03-25,,BB-,TMT,Firstname Lastname,Make-whole until 2029-02-01; first call 2029-02-01 (prices in the indenture),,1.3%,2.3x,4.1x
+Gen Digital,GEN,668771AM0,6.250% Senior Notes due 2033,6.25,2033-04-01,100000,101.750,2026-08-26,,BB-,TMT,Firstname Lastname,Make-whole until 2028-04-01; first call 2028-04-01 (prices in the indenture),,1.2%,2.7x,3.9x
+CoreWeave,CRWV,U2069EAB6,9.000% Senior Notes due 2031,9.0,2031-02-01,100000,101.000,2026-02-04,,B,TMT,Firstname Lastname,,,3.4%,1.3x,5.5x

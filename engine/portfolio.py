@@ -33,10 +33,11 @@ from . import sec_filings as S
 
 # ----------------------------------------------------------------------------------------------- the sheet
 COLUMNS = ["Company", "Ticker", "CUSIP", "Bond", "Coupon (%)", "Maturity", "Par held ($)", "Purchase price",
-           "Purchase date", "Price now", "Rating", "Industry", "Analyst", "Call schedule", "Confirmed earnings date"]
+           "Purchase date", "Price now", "Rating", "Industry", "Analyst", "Call schedule", "Confirmed earnings date",
+           "Expected loss (% of par)", "FCCR (x)", "Leverage (x)"]
 EXAMPLE = ["Example Co.", "EXMP", "123456AB7", "6.500% Senior Notes due 2030", "6.5", "2030-06-15", "250000",
            "99.25", "2026-10-15", "", "BB", "Industrials", "First Last", "2027 103.250%; 2028 101.625%; 2029 100%",
-           ""]
+           "", "1.2%", "2.8x", "3.4x"]
 # which header words fill which field (first match wins)
 HEADS = {"company": ("company", "issuer", "name"), "ticker": ("ticker", "symbol"), "cusip": ("cusip",),
          "bond": ("bond", "security", "description", "issue"), "coupon": ("coupon",),
@@ -45,7 +46,11 @@ HEADS = {"company": ("company", "issuer", "name"), "ticker": ("ticker", "symbol"
          "purchase_date": ("purchase date", "bought", "trade date", "date bought"),
          "price": ("price now", "current price", "market price", "last price"),
          "rating": ("rating",), "industry": ("industry", "sector"), "analyst": ("analyst",),
-         "calls": ("call",), "confirmed": ("confirmed",)}
+         "calls": ("call",), "confirmed": ("confirmed",),
+         "expected_loss": ("expected loss", "exp. loss", "exp loss"),
+         "fccr": ("fccr", "fixed charge", "fixed-charge"),
+         "leverage": ("leverage", "debt / ebitda", "debt/ebitda", "debt to ebitda")}
+SHEET = "holdings sheet"            # where a credit figure typed into the sheet comes from
 
 # The fund invests in bonds rated B to BBB (each with its + and -): anything outside is flagged, never changed
 MANDATE = ("BBB+", "B-")
@@ -72,6 +77,9 @@ class Position:
     analyst: str = ""
     calls: str = ""                         # call schedule text, e.g. "2027 103.250%; 2028 101.625%"
     confirmed: Optional[dt.date] = None     # the earnings date the company announced, typed in by the team
+    # the team's credit figures, each with where it came from: {"expected_loss" | "fccr" | "leverage": Figure}.
+    # Expected loss in % of par, FCCR and leverage as multiples (x). Read, never calculated (engine/portfolio_credit)
+    credit: dict = field(default_factory=dict)
 
     @property
     def label(self) -> str:
@@ -90,6 +98,31 @@ def _num(v) -> Optional[float]:
         return float(t) if t else None
     except ValueError:
         return None
+
+
+def _times(v) -> Optional[float]:
+    """A multiple as the team writes it: 3.2, "3.2x", "3.2 x", "3.2X"."""
+    if isinstance(v, str):
+        v = re.sub(r"\s*[xX×]\s*$", "", v.strip())
+    return _num(v)
+
+
+def _loss(v, head: str = "") -> Optional[float]:
+    """Expected loss in % of par: "1.2%" or 1.2 -> 1.2; "120 bp" -> 1.2; a decimal (0.012) only when the header says
+    so ("decimal", "fraction") or the Excel cell is formatted as a percent (read as "1.2%")."""
+    if v is None or str(v).strip() == "":
+        return None
+    t = str(v).strip().lower()
+    m = re.match(r"^(-?[\d.,]+)\s*(bps?|basis points?)$", t)
+    if m:
+        n = _num(m.group(1))
+        return None if n is None else n / 100
+    n = _num(v)
+    if n is None:
+        return None
+    if "%" not in t and re.search(r"decimal|fraction", head.lower()):
+        n *= 100
+    return n
 
 
 def _date(v) -> Optional[dt.date]:
@@ -120,7 +153,17 @@ def _rows(raw: bytes, name: str) -> list:
         import openpyxl
         wb = openpyxl.load_workbook(io.BytesIO(raw), data_only=True, read_only=True)
         ws = wb.worksheets[0]
-        return [["" if c is None else c for c in r] for r in ws.iter_rows(values_only=True)]
+        out = []
+        for r in ws.iter_rows():
+            row = []
+            for c in r:
+                v = getattr(c, "value", None)
+                fmt = getattr(c, "number_format", "") or ""
+                if isinstance(v, (int, float)) and not isinstance(v, bool) and "%" in fmt:
+                    v = f"{round(v * 100, 10):g}%"         # a cell formatted as a percent: 0.012 shown as 1.2%
+                row.append("" if v is None else v)
+            out.append(row)
+        return out
     text = raw.decode("utf-8-sig", errors="replace")
     return list(csv.reader(io.StringIO(text)))
 
@@ -129,8 +172,9 @@ def _map(heads: list) -> dict:
     """{field: column index} from the header row."""
     low = [str(h or "").strip().lower() for h in heads]
     out, used = {}, set()
-    for fld in ("purchase_price", "purchase_date", "price", "confirmed", "company", "ticker", "cusip", "coupon",
-                "maturity", "par", "rating", "industry", "analyst", "calls", "bond"):
+    for fld in ("expected_loss", "fccr", "leverage", "purchase_price", "purchase_date", "price", "confirmed",
+                "company", "ticker", "cusip", "coupon", "maturity", "par", "rating", "industry", "analyst", "calls",
+                "bond"):
         for i, h in enumerate(low):
             if i in used or not h:
                 continue
@@ -174,8 +218,35 @@ def read_sheet(raw: bytes, name: str = "holdings.csv") -> tuple:
         if missing:
             problems.append(f"Row {n} ({company}): no {', '.join(missing)}, so its value and yield can't be worked "
                             "out.")
+        el_head = str(rows[head_at][cols["expected_loss"]]) if "expected_loss" in cols else ""
+        for fld, read in (("expected_loss", lambda v: _loss(v, el_head)),
+                          ("fccr", _times), ("leverage", _times)):
+            raw_v = get(fld)
+            v = read(raw_v)
+            if v is None:
+                if fld in cols and str(raw_v if raw_v is not None else "").strip():
+                    problems.append(f"Row {n} ({company}): couldn't read the {CREDIT_NAMES[fld]} "
+                                    f"\"{str(raw_v).strip()}\", so it is left out.")
+                continue
+            if fld == "expected_loss" and not 0 <= v <= 100:
+                problems.append(f"Row {n} ({company}): an expected loss of {v:g}% of par can't be right, so it is "
+                                "left out.")
+                continue
+            p.credit[fld] = Figure(v, SHEET)
         out.append(p)
     return out, problems
+
+
+CREDIT_NAMES = {"expected_loss": "expected loss", "fccr": "FCCR", "leverage": "leverage"}
+
+
+@dataclass
+class Figure:
+    """One credit figure for one holding, and where it came from (the sheet, a model or a deck, or made up for the
+    example)."""
+    value: float
+    source: str
+    made_up: bool = False
 
 
 # The example portfolio: 20 real public 144A bonds rated B to BBB in five sectors, with made-up position sizes and

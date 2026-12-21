@@ -10,7 +10,9 @@ from engine import bond_math
 from engine import earnings_calendar
 from engine import finra
 from engine import fred
+from engine import flags as pf_flags
 from engine import portfolio as pf
+from engine import portfolio_credit as pf_credit
 from engine import portfolio_example as pf_ex
 from engine import portfolio_perf as perf
 from engine import rate_scenario as pf_rs
@@ -30,7 +32,8 @@ PF_DASHED = ("Average of our bonds",)      # lines drawn dashed, so they never d
 PORTFOLIO_INTRO = (
     "The whole portfolio in one place. Everything goes in the column on the left: the **holdings sheet** (one row per "
     "bond: company, ticker, CUSIP, coupon, maturity, par held, purchase price and date, and optionally today's price, "
-    "rating, industry, analyst, call schedule and the company's announced earnings date), a **price file** with dates "
+    "rating, industry, analyst, call schedule, the company's announced earnings date, and each bond's expected "
+    "loss, FCCR and leverage), a **price file** with dates "
     "(Bloomberg, TRACE through WRDS, or a broker sheet) to see returns over time, and for the quarterly report your "
     "**pitch deck and report** and the **new quarter's documents**.")
 
@@ -44,10 +47,21 @@ PF_EXAMPLE_HELP = ("To try the function. Four real public 144A bonds rated B to 
                    "Bought on different dates through 2026. Prices come from FINRA's trades where the app can get "
                    "them; the rest follow made-up example prices. Ignored when you upload your own sheet.")
 PF_EXAMPLE_NOTE = ("Example: real bonds, coupons, maturities, CUSIPs and ratings; made-up positions ($100,000 each, "
-                   "bought on different dates through 2026). Ratings change: check them before relying on one.")
+                   "bought on different dates through 2026) and made-up expected loss, FCCR and leverage. Ratings "
+                   "change: check them before relying on one.")
 MADE_UP_MARK = "†"
 MADE_UP_NOTE = (f"{MADE_UP_MARK} Example price, made up (not a real trade): FINRA had no trades for this bond here. "
                 "Only the example portfolio ever gets made-up prices; your own holdings never do.")
+
+PF_CREDIT_HELP = ("Optional. Each company's CREDIT underwriting model (.xlsx: the Output tab's FCCR and Debt / "
+                  "Adj. EBITDA, last twelve months) or pitch deck (.pptx or .pdf: its FCCR, net leverage and expected "
+                  "loss). Used only for the figures the holdings sheet leaves empty. Name each file after the company "
+                  "or its ticker (e.g. XPO_model.xlsx) so the app knows which holding it is for. The pitch deck and "
+                  "report in 3. Your Pitch are read too.")
+PF_CREDIT_COLUMNS = ("Add them to the holdings sheet as **Expected loss (% of par)** (1.2, 1.2% or 120 bp; a "
+                     "decimal like 0.012 only if the header says decimal or the Excel cell is a percent), **FCCR (x)** "
+                     "and **Leverage (x)** (2.8 or 2.8x, as the team defines them).")
+PF_NOT_GIVEN = "Not given"
 
 ETF_NOTE = ("A stand-in: a fund that holds a sample of the index, so its line follows the index closely but not "
             "exactly, after the fund's fee. The index itself isn't free to use.")
@@ -70,6 +84,9 @@ def pf_holdings() -> list:
                                "words (Issuer, Face amount, Cost...) work too.")
     st.download_button("Download the template", pf.template_csv(), file_name="credit_holdings_template.csv",
                        mime="text/csv", key="pf_template", width="stretch")
+    st.file_uploader("Optional: each company's model or pitch deck, for FCCR, leverage and expected loss "
+                     "(.xlsx, .pptx, .pdf)", type=["xlsx", "pptx", "pdf"], accept_multiple_files=True,
+                     key="pf_credit_files", help=PF_CREDIT_HELP)
     given = up is not None or bool(ss.get("pf_sheet_given"))
     st.checkbox("Use the example high yield portfolio (20 public 144A bonds)", key="pf_example", disabled=given,
                 help=PF_EXAMPLE_HELP)
@@ -126,6 +143,33 @@ def pf_price_points(positions: list) -> list:
                 st.caption(md(n))
         pts = pts + list(ss.get("pf_finra_points") or [])
     return pts
+
+
+@st.cache_data(show_spinner=False, max_entries=64)
+def pf_credit_read(data: bytes, name: str):
+    """One model or deck's credit figures (engine/portfolio_credit.read_file), read once per file."""
+    return pf_credit.read_file(data, name)
+
+
+def pf_credit_fill(positions: list, slot) -> list:
+    """Each holding's expected loss, FCCR and leverage: the sheet's, then the uploaded models' and decks' (the ones
+    in 1. Your Holdings, then the pitch deck and report in 3. Your Pitch). Notes go in `slot`, under the holdings."""
+    if ss.get("pf_using_example"):
+        positions = pf_credit.mark_example(positions)
+    files = list(ss.get("pf_credit_files") or [])
+    files += [u for u in (ss.get("pu_deck"), ss.get("pu_report")) if u is not None]
+    files += list(ss.get("pf_credit_given") or [])                 # tests: [(bytes, name)]
+    if not files or not positions:
+        return positions
+    reads = []
+    for f in files:
+        data, name = (f if isinstance(f, tuple) else (f.getvalue(), f.name))
+        reads.append(pf_credit_read(data, name))
+    positions, notes = pf_credit.fill(positions, reads)
+    with slot:
+        for n in notes:
+            st.caption(md(n))
+    return positions
 
 
 @st.cache_data(ttl=12 * 3600, show_spinner=False, max_entries=8)
@@ -263,6 +307,7 @@ def pf_sidebar() -> tuple:
     with st.sidebar:
         st.header("1. Your Holdings")
         positions = pf_holdings()
+        credit_slot = st.container()
         st.header("2. Bond Prices")
         points = pf_price_points(positions)
         ss["pf_sources"] = {}
@@ -273,6 +318,7 @@ def pf_sidebar() -> tuple:
         st.header("4. The New Quarter")
         quarter = pf_quarter_uploads()
         saved_companies_box()
+        positions = pf_credit_fill(positions, credit_slot)
     return positions, points, pitch, quarter
 
 
@@ -501,6 +547,55 @@ def pf_bond_table(valued: list, perfs: list) -> None:
     st.caption(md(f"**Annualized:** {perf.ANNUALIZE_NOTE} ‡ marks bonds held under {perf.SHORT_DAYS} days."))
     if any(v.price_source == pf_ex.MADE_UP for v in valued):
         st.caption(md(MADE_UP_NOTE))
+
+
+def _credit_cell(p, fld: str) -> dict:
+    """One credit figure: the value († when made up), coloured for FCCR, with where it came from on hover."""
+    f = p.credit.get(fld)
+    if f is None:
+        return C(PF_NOT_GIVEN, "n.a.")
+    text = f"{f.value:.2f}%" if fld == "expected_loss" else f"{f.value:.2f}x"
+    if f.made_up:
+        text += f" {MADE_UP_MARK}"
+    colour = ""
+    if fld == "fccr":
+        red, yellow = pf_flags.FCCR_BANDS["base"]
+        colour = "red" if f.value < red else "yellow" if f.value < yellow else ""
+    return C(text, colour, hover=f"Source: {f.source}")
+
+
+def _credit_where(p) -> str:
+    got = [(k, p.credit[k].source) for k in pf_credit.FIELDS if k in p.credit]
+    if not got:
+        return "Not given anywhere"
+    kinds = {src for _, src in got}
+    if len(kinds) == 1:
+        return got[0][1]
+    return "; ".join(f"{pf.CREDIT_NAMES[k]}: {src}" for k, src in got)
+
+
+def pf_credit_table(valued: list) -> None:
+    """Expected loss, FCCR and leverage for each bond, read from the team's sheet or files, never calculated."""
+    st.markdown("#### Expected Loss, FCCR and Leverage")
+    st.caption("As the team gives them: the holdings sheet first, then each company's model or pitch deck (left "
+               "column). Nothing here is calculated. Hover a figure for where it came from. FCCR is shaded under "
+               f"{pf_flags.FCCR_BANDS['base'][1]:.2f}x and red under CREDIT's {pf_flags.FCCR_BANDS['base'][0]:.2f}x "
+               "floor.")
+    rows = []
+    for v in valued:
+        p = v.p
+        rows.append(R(p.company, [C(p.bond or "n.a."), C(p.rating or "n.a."), _credit_cell(p, "expected_loss"),
+                                  _credit_cell(p, "fccr"), _credit_cell(p, "leverage"), C(_credit_where(p))]))
+    table(["Bond", "Rating", "Expected loss", "FCCR", "Leverage", "Where from"], rows, first="Company",
+          col_cls=["left wrap", "", "", "", "", "left wrap"],
+          col_tips=["", "", "Expected loss in % of par, as the team estimated it (chance of default × loss if "
+                    "it defaults).", "Fixed charge coverage: (EBITDA - capex) / fixed charges, as the team defines it.",
+                    "Debt / EBITDA (a pitch deck's figure is net debt / EBITDA).", ""], slide=False)
+    if any(f.made_up for v in valued for f in v.p.credit.values()):
+        st.caption(md(f"{MADE_UP_MARK} Example figure, made up for the example portfolio: not the company's real "
+                      "number. Your own holdings never get made-up figures."))
+    if any(len(v.p.credit) < len(pf_credit.FIELDS) for v in valued):
+        st.caption(md(f"**{PF_NOT_GIVEN}:** the sheet and the files leave it empty. {PF_CREDIT_COLUMNS}"))
 
 
 def pf_headline(s, perfs: list, div) -> None:
@@ -868,6 +963,7 @@ def pf_manage(positions: list, points: list) -> None:
     pf_bond_table(valued, perfs)
     for m in s.missing:
         st.caption(md(f"Left out of the averages: {m}."))
+    pf_credit_table(valued)
     pf_calls(valued)
     pf_performance(valued, perfs, positions, points)
     pf_mix(s, div)
