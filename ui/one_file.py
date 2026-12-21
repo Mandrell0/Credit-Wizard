@@ -73,9 +73,12 @@ def _seen_guides(pending, *_a, **_k) -> None:
 def _seen_kpis(companies, heads, industry, *_a, **_k) -> None:
     if not ss.get("peer_kpi_on"):
         return
-    kpis = peers_engine.operating_kpis(industry)
     for (_t, _name, cik), label in zip(companies, heads):
-        doc = competitor_filings(int(cik), label, industry or "")
+        try:
+            got = competitor_filings(int(cik), label, industry or "")
+        except Exception:                       # noqa: BLE001  (SEC unreachable for this one: the others still count)
+            continue
+        doc, _found, kpis = got or (None, None, None)     # kpis: only those not found automatically
         if doc is None or peers_engine.load_reading(SEG_CACHE, doc.fingerprint) is not None:
             continue
         _one_seen(f"kpi_{doc.fingerprint[:12]}", "kpi", doc=doc, label=label, kpis=kpis,
@@ -83,9 +86,9 @@ def _seen_kpis(companies, heads, industry, *_a, **_k) -> None:
 
 
 def _seen_lookback(prefix, got, *_a, **_k) -> None:
-    if got.get("cik") and not (ss.get(f"{prefix}_lb_reply") or "").strip():
+    if got.get("cik") and not (ss.get(f"{prefix}_lb_reply_{got['cik']}") or "").strip():
         eight = got.get("eight_list") or []
-        _one_seen("lookback", "lookback", prefix=prefix, title="Five-year look back (deals, refinancings, ratings)",
+        _one_seen("lookback", "lookback", prefix=prefix, cik=got["cik"], title="Five-year look back (deals, refinancings, ratings)",
                   body=lookback.build_prompt(got["name"], got["ticker"], got["since"], eight),
                   note="use web search for this block")
 
@@ -148,7 +151,7 @@ def _one_done(e: dict) -> bool:
     if kind == "free":
         return d.fingerprint not in {x.fingerprint for x in globals().get("unread_docs") or []}
     if kind == "lookback":
-        return bool((ss.get(f"{e['prefix']}_lb_reply") or "").strip())
+        return bool((ss.get(f"{e['prefix']}_lb_reply_{e['cik']}") or "").strip())
     if kind == "wishes":
         return bool((ss.get("slide_wish_reply") or "").strip())
     if kind == "summary":
@@ -186,7 +189,7 @@ def _one_put(e: dict, label: str, text: str) -> None:
     elif kind == "free":
         ss[f"free_paste_{tag}"] = text          # checked by the free route's Run step (started below)
     elif kind == "lookback":
-        ss[f"{e['prefix']}_lb_reply"] = text
+        ss[f"{e['prefix']}_lb_reply_{e['cik']}"] = text
     elif kind == "wishes":
         ss["slide_wish_reply"] = text
     elif kind == "summary":

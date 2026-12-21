@@ -464,7 +464,8 @@ def lookback_box(prefix: str, got: dict) -> None:
         st.markdown("**Step 1.** Copy this into your AI of choice with web search on (Claude preferred):")
         st.code(lookback.build_prompt(got["name"], got["ticker"], got["since"], eight), language=None,
                 wrap_lines=True, height=160)
-        reply = st.text_area("**Step 2.** Paste the AI's reply here", key=f"{prefix}_lb_reply", height=100)
+        reply = st.text_area("**Step 2.** Paste the AI's reply here", key=f"{prefix}_lb_reply_{got['cik']}",
+                             height=100)
         lb = None
         if (reply or "").strip():
             try:

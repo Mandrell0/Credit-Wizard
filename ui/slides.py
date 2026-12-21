@@ -396,8 +396,7 @@ def keep_deck_reply(path: Path, part: int, reply: str) -> None:
         return
     got[str(part)] = reply
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(got, indent=1), encoding="utf-8")
+        cache_files.write(path, json.dumps(got, indent=1))
     except OSError:
         pass                                 # keeping it is a nicety: the reply still works now
 
@@ -445,7 +444,7 @@ def deck_writing_box(fmt: str, reqs: list, company: str, bond: str, secs: list, 
     st.code(deck_writer.first_message(len(ps)), language=None, wrap_lines=True)
     kept_at = deck_reply_file(fmt, sig[:2], docs)
     kept = deck_replies(kept_at)
-    rkeys = [f"deck_reply_{fmt}_{zlib.crc32(repr(sig[:2]).encode())}_{i}" for i in range(1, len(ps) + 1)]
+    rkeys = [f"deck_reply_{fmt}_{zlib.crc32(repr((sig[:2], company)).encode())}_{i}" for i in range(1, len(ps) + 1)]
     one_file_deck_story(company, bond, secs, facts, file_text, rkeys, kept)    # the story and slides in one file
     if kept:
         st.caption(md(f"✓ {len(kept)} of {len(ps)} parts already written by your AI for these documents are filled "

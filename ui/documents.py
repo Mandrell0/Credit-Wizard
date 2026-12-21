@@ -224,7 +224,8 @@ def sidebar_company(companies: list, docs: list):
     if loaded is not None:
         try:
             bundle = json.loads(loaded.getvalue().decode("utf-8"))
-            if not all(k in bundle for k in ("terms", "capital_structure", "recovery")):
+            if not isinstance(bundle, dict) or not all(isinstance(bundle.get(k), dict) for k in
+                                                        ("terms", "capital_structure", "recovery")):
                 raise ValueError("file needs 'terms', 'capital_structure' and 'recovery' sections")
             options[f"{bundle['terms'].get('company', loaded.name)} (loaded file)"] = ("file", (loaded.file_id,
                                                                                                bundle))
@@ -737,6 +738,42 @@ if ss.get(BOND_KEY) not in BOND_BY_LABEL:
 saved_bond = load_bond_choices().get(ai.company_key(ss.base_bundle["terms"].get("company") or "") or "")
 bond_choice = bonds.apply(ss.base_bundle["terms"], edited_cap, BOND_BY_LABEL.get(ss.get(BOND_KEY)) or saved_bond)
 base_terms, edited_cap = bond_choice.terms, bond_choice.capital_structure
+
+# What is typed about one bond (its price, yield, CUSIP) or one company (default chance, the call, the story) stays
+# with it. Without this, picking another company kept the last one's numbers in the boxes and used them.
+BOND_BOXES = {**{k: None for k in ("px_clean", "px_accrued", "px_duration", "px_oas", "px_fair", "px_fill_price",
+                                   "px_notch_oas", "px_fill_result", "px_autofilled", "our_ytw", "px_call_text",
+                                   "hold_new_price", "hold_new_date")},
+              "px_cusip": "", "hold_new_cusip": "", "hold_new_for": None,
+              **{f"hold_new_reason_{n}": "" for n in range(3)}, **{f"hold_new_fig_{n}": "" for n in range(3)}}
+COMPANY_BOXES = {**{k: None for k in ("drsk", "drsk_other", "drsk_other_years", "ytw", "refi_own")},
+                 "team_call": "Not made yet", "credit_story_obj": None, "deck_lead": "",
+                 "report_industry": "", "report_scorecard": "", "report_scorecard_note": "", "report_reply": "",
+                 "story_reply_1": "", "story_reply_2": "", "story_redo": False,
+                 "default_industry": ...}              # ...: take the box's own starting value (from the SIC code)
+
+
+def keep_boxes_with(what: str, owner: tuple, boxes: dict) -> None:
+    """When the bond (or company) on screen changes: put away what was typed for the last one, and bring back what
+    was typed for this one before (blank the first time)."""
+    last, ss[f"boxes_of_{what}"] = ss.get(f"boxes_of_{what}"), owner
+    if last is None or last == owner:
+        return
+    kept = ss.setdefault("boxes_kept", {})
+    kept[(what, last)] = {k: ss[k] for k in boxes if k in ss}
+    mine = kept.get((what, owner), {})
+    for k, blank in boxes.items():
+        if k in mine:
+            ss[k] = mine[k]
+        elif blank is ...:
+            ss.pop(k, None)
+        elif k in ss:
+            ss[k] = blank
+
+
+_company = ai.company_key(base_terms.get("company") or "") or str(base_terms.get("company") or "")
+keep_boxes_with("company", (_company,), COMPANY_BOXES)
+keep_boxes_with("bond", (_company, bond_choice.option.key if bond_choice.option else ""), BOND_BOXES)
 current_bundle = {**ss.base_bundle, "terms": base_terms, "capital_structure": edited_cap,
                   "recovery": edited_recovery}
 download_slot.download_button("Download these terms (.json)", json.dumps(current_bundle, indent=2, default=str),

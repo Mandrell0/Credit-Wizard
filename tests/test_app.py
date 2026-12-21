@@ -755,7 +755,7 @@ def test_slides_tab_pulls_the_filings_from_sec_edgar(monkeypatch, tmp_path):
     assert [d.name for d in got["guides"]] == ["XPO 10-Q 2026-09-30 (SEC EDGAR)",
                                                "XPO earnings release 2026-11-02 (SEC EDGAR)"]   # 8-K item 2.02, ex. 99.1
     assert any("Copy this into your AI of choice with web search on" in str(m.value) for m in at.markdown)
-    at.text_area(key="slide_lb_reply").set_value(json.dumps({
+    next(t for t in at.text_area if str(t.key).startswith("slide_lb_reply_")).set_value(json.dumps({
         "events": [{"date": "2024-01-15", "kind": "acquisition", "what": "Bought Yellow terminals for $870 million.",
                     "source": "https://example.com/yellow", "eight_k": "0001166003-24-000005"}],
         "read_8ks": [{"accession": "0001166003-24-000005", "why": "the deal"}]}))

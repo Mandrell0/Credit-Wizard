@@ -77,6 +77,9 @@ def test_kpis_not_found_automatically_are_read_by_the_ai_and_shown_only_when_che
     assert not at.exception, at.exception
     boxes = [a for a in at.text_area if str(a.key).startswith("kpi_paste_")]
     assert len(boxes) == 2                                          # the company and its competitor
+    seen = [e for e in at.session_state["one_file_seen"].values() if e["kind"] == "kpi"]
+    assert len(seen) == 2 and all(e["kpis"] for e in seen)          # the one AI file asks for them too
+    assert "shipments_per_day" not in {k[0] for k in seen[0]["kpis"]}   # but not for what the app found itself
     t = find_table(at, "Shipments per day")
     assert row_cells(t, "Adjusted operating ratio")[0] == "n/d"     # not found automatically, not read yet
     reply = "```json\n" + json.dumps({"file": "XPO_Inc_XPO_KPIs.txt", "company": "XPO", "items": [

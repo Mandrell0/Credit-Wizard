@@ -1652,7 +1652,7 @@ PRICE_FILL = {"px_clean": "Clean price", "px_accrued": "Accrued interest", "px_d
 PRICE_FILE_HOW = ("**Where:** Bloomberg (the bond → HP, export, save as CSV), TRACE through WRDS (Bond Trades: "
                   "trade date, price, size, CUSIP) or a broker's sheet. Needs a date column and a price column; a "
                   "CUSIP column and a trade size column are optional (the size gives the 5-day size-weighted "
-                  "price). Save it as CSV.")
+                  "price). Save it as CSV or .xlsx.")
 USE_LAST, USE_VWAP = "Last trade", "5-day size-weighted price"
 STALE_DAYS = 7          # a price older than this is flagged
 
@@ -1817,8 +1817,9 @@ def show_fill_from_price(terms) -> None:
         a, b = st.columns([1.4, 2.6])
         a.text_input("Bond CUSIP (optional)", key="px_cusip", placeholder="e.g. 98379KAB8",
                      help="Keeps only this bond's rows in a price file, and is needed for the FINRA lookup.")
+        if ss.get("px_call_text") is None:              # first time for this bond: what the indenture says
+            ss["px_call_text"] = call_text_of(terms, bond["maturity"])
         b.text_input("Call schedule used (from the indenture; edit if needed)", key="px_call_text",
-                     value=call_text_of(terms, bond["maturity"]),
                      help="Call years and prices, e.g. '2027 101.781% 2028 100.000%'. The yield to worst is the "
                           "lowest of the yield to maturity and the yield to each call still to come.")
         st.radio("For a price file or TRACE, use", [USE_LAST, USE_VWAP], key="px_fill_which", horizontal=True,
@@ -1830,7 +1831,7 @@ def show_fill_from_price(terms) -> None:
         c2.button("Fill the empty boxes from this price", key="px_fill_typed", on_click=fill_price_boxes,
                   args=("typed", bond))
         st.markdown("**2. Upload a price file**")
-        st.file_uploader("Price file (CSV)", type=["csv"], key="px_price_file", help=PRICE_FILE_HOW)
+        st.file_uploader("Price file (CSV or Excel)", type=["csv", "xlsx"], key="px_price_file", help=PRICE_FILE_HOW)
         st.caption(md(PRICE_FILE_HOW))
         pts, name, problem = price_file_points()
         if problem:

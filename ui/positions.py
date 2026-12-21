@@ -51,7 +51,7 @@ def _holdings_upload() -> None:
                                "hold several bonds. No file yet? Save one from the bond function's Home tab.")
     if up is None:
         return
-    seen = (up.name, up.size)
+    seen = (up.name, docs_engine.fingerprint(up.getvalue()))      # its contents: an edited file can keep its size
     if ss.get("holdings_upload_seen") == seen:          # the same file on a rerun: already on the list
         return
     ss["holdings_upload_seen"] = seen
@@ -66,7 +66,7 @@ def _holdings_upload() -> None:
 def _price_file() -> list:
     """The price points in the uploaded price file (every bond in it), or [] (a problem is shown)."""
     up = st.file_uploader("Optional: a bond price file (.csv or .xlsx: CUSIP, date, price)",
-                          type=["csv", "xlsx", "xls"], key="holdings_prices",
+                          type=["csv", "xlsx"], key="holdings_prices",
                           help="From Bloomberg, TRACE through WRDS, or a broker sheet. The latest price for each "
                                "bond's CUSIP is compared with the price paid. A price typed below wins.")
     if up is None:
@@ -82,7 +82,11 @@ def _price_for(h, typed, points: list) -> tuple:
     """(today's price or None, a line saying where it came from)."""
     if typed is not None:
         return float(typed), f"Price {typed:.2f}, typed in."
-    mine = [p for p in points if not p.cusip or not h.cusip or p.cusip.upper() == h.cusip.upper()]
+    in_file = {p.cusip.upper() for p in points if p.cusip}
+    if h.cusip and in_file:
+        mine = [p for p in points if (p.cusip or "").upper() == h.cusip.upper()]
+    else:                                  # no CUSIP to match on: only a file about one bond can be this one's
+        mine = list(points) if len(in_file) <= 1 else []
     if not mine:
         return None, ""
     last, vwap = bond_math.latest(mine)
@@ -266,10 +270,10 @@ def _sec_pitch(cik: str, ticker: str):
 def _sec_company(name: str) -> tuple:
     """(ticker, CIK) of the company from SEC's saved company list (no new request), or ("", "")."""
     try:
-        found = sec_facts.find(name, sec_facts.companies(fetch=False)) if name else []
+        found = sec_facts.match("", name, sec_facts.companies(fetch=False) or []) if name else None
     except Exception:                                # noqa: BLE001
-        found = []
-    return (found[0][0], str(found[0][2])) if found else ("", "")
+        found = None
+    return (found[0], str(found[2])) if found else ("", "")
 
 
 def make_holding(result, base_terms: dict, edited_cap: dict) -> positions.Holding:
@@ -305,21 +309,25 @@ def holding_box(result, base_terms: dict, edited_cap: dict) -> None:
                    "leverage, debt room, liquidity, recovery, secured debt, rating). Upload the file in \"Monitor a "
                    "position\" to see what changed. Add it to a holdings file you already have by uploading both "
                    "there and downloading the updated file.")
-        ticker, cik = _sec_company(base_terms.get("company") or "")
-        ss.setdefault("hold_new_ticker", ticker)
-        ss.setdefault("hold_new_cik", cik)
+        company = base_terms.get("company") or ""
+        if ss.get("hold_new_for") != company or "hold_new_ticker" not in ss:
+            # another company now: its own ticker and SEC number
+            ss["hold_new_for"] = company
+            ss["hold_new_ticker"], ss["hold_new_cik"] = _sec_company(company)
         facts = deck_facts(base_terms, edited_cap, ss.get("our_ytw"))
-        if facts.get("clean_price") is not None:
-            ss.setdefault("hold_new_price", float(facts["clean_price"]))
+        if facts.get("clean_price") is not None and ss.get("hold_new_price") is None:
+            ss["hold_new_price"] = float(facts["clean_price"])
+        if ss.get("hold_new_date") is None:
+            ss["hold_new_date"] = dt.date.today()
         c1, c2, c3 = st.columns(3)
         c1.text_input("CUSIP", key="hold_new_cusip", help="The bond's CUSIP (Bloomberg, or the offering memo).")
         c2.text_input("Ticker", key="hold_new_ticker")
         c3.text_input("SEC company number (CIK)", key="hold_new_cik",
                       help="Needed to look up new filings. Found from the company name when SEC's list is saved.")
         c4, c5, c6 = st.columns(3)
-        c4.date_input("Purchase date", key="hold_new_date", value=dt.date.today())
+        c4.date_input("Purchase date", key="hold_new_date")
         c5.number_input("Purchase price (clean)", min_value=0.0, max_value=300.0, step=0.25, format="%.2f",
-                        key="hold_new_price", **({} if "hold_new_price" in ss else {"value": None}))
+                        key="hold_new_price", value=None)
         if deck_call():
             c6.text_input("The call", value=deck_call(), disabled=True, key="hold_new_call_shown",
                           help="From the Slides or Credit story tab.")
