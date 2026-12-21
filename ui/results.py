@@ -1675,7 +1675,9 @@ def call_text_of(terms, maturity) -> str:
         o = (getattr(terms, "other_terms", {}) or {}).get("call_schedule")
         return getattr(o, "text", "") or ""
     quote = getattr(h.source, "quote", "") or ""
-    return quote if bond_math.parse_calls(quote, maturity) else (h.text or quote)
+    from_quote, from_text = bond_math.parse_calls(quote, maturity), bond_math.parse_calls(h.text or "", maturity)
+    # the indenture's quote is often cut short ("... 2026 103.563%"): the reader's summary then has the later calls
+    return quote if len(from_quote) >= len(from_text) and from_quote else (h.text or quote)
 
 
 def treasury_curve(day: dt.date) -> dict:

@@ -161,11 +161,45 @@ def _dated_calls(text: str) -> dict:
     return out
 
 
+_PRICE = r"(1\d\d(?:\.\d+)?|100(?:\.0+)?)\s*%"
+# a price before its date, as summaries write it: "101.781% from June 2027", "par from June 1, 2028"
+CALL_PRICE_FIRST = re.compile(rf"(?:{_PRICE}|\b(par)\b)[^0-9%;.]{{0,30}}?\b(?:from|on or after|after|beginning|"
+                              rf"starting(?: on)?)\s+(?:({_MONTHS})\s+(?:(\d{{1,2}}),?\s+)?)?((?:19|20)\d\d)", re.I)
+# the first call after a no-call period: "No call until June 1, 2026 (...); then 103.563%"
+CALL_UNTIL = re.compile(rf"\b(?:until|before)\s+({_MONTHS})\s+(\d{{1,2}}),?\s+((?:19|20)\d\d)[^%]{{0,80}}?"
+                        rf"\bthen\s+(?:at\s+)?{_PRICE}", re.I)
+
+
+def _month(name: str) -> int:
+    return _MONTHS.split("|").index(name.lower()) + 1
+
+
+def _worded_calls(text: str, maturity: dt.date) -> dict:
+    """Calls written in words (a reader's summary): the price first, or "until <date> ... then <price>"."""
+    out = {}
+    for m in CALL_UNTIL.finditer(text or ""):
+        try:
+            out.setdefault(dt.date(int(m.group(3)), _month(m.group(1)), int(m.group(2))), float(m.group(4)))
+        except ValueError:
+            continue
+    for m in CALL_PRICE_FIRST.finditer(text or ""):
+        price = 100.0 if m.group(2) else float(m.group(1))
+        year = int(m.group(5))
+        try:
+            d = (dt.date(year, _month(m.group(3)), int(m.group(4) or maturity.day)) if m.group(3)
+                 else _add_months(maturity, -12 * (maturity.year - year)))
+        except ValueError:
+            d = _add_months(maturity, -12 * (maturity.year - year))
+        out.setdefault(d, price)
+    return out
+
+
 def parse_calls(text: str, maturity: dt.date) -> list:
     """[(call date, price)] from call schedule text. Full dates are used as written ("2028-06-01 101.781%",
     "06/01/2028 101.781%"); a year alone ("2027 ... 103.563%") calls on the bond's coupon anniversary (maturity's
-    month and day) in that year."""
-    dated = {d: p for d, p in _dated_calls(text).items() if d < maturity}
+    month and day) in that year. Summaries in words work too ("101.781% from June 2027, and par from June 2028";
+    "no call until June 1, 2026; then 103.563%")."""
+    dated = {d: p for d, p in {**_worded_calls(text, maturity), **_dated_calls(text)}.items() if d < maturity}
     if dated:
         return sorted(dated.items())
     out = {}

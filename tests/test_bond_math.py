@@ -210,3 +210,23 @@ def test_latest_without_sizes_and_empty():
     assert b.latest(pts) == (pts[1], None)
     with pytest.raises(b.PriceFileProblem):
         b.latest([])
+
+
+def test_calls_written_in_words_are_read():
+    """A reader's summary puts the price before the date: all three XPO calls come through."""
+    import datetime as dt
+    from engine import bond_math as b
+    m = dt.date(2031, 6, 1)
+    text = ("No call until June 1, 2026 (3 years for this 8-year bond); then 103.563% (par + half the coupon), "
+            "101.781% from June 2027, and par from June 2028. Callable now at 103.563%.")
+    assert b.parse_calls(text, m) == [(dt.date(2026, 6, 1), 103.563), (dt.date(2027, 6, 1), 101.781),
+                                      (dt.date(2028, 6, 1), 100.0)]
+    y = b.yields(101.5, 7.125, m, b.parse_calls(text, m), dt.date(2026, 12, 18))
+    assert y.worst == "call 2028-06-01 at 100.00"
+
+
+def test_a_table_still_reads_year_by_year():
+    import datetime as dt
+    from engine import bond_math as b
+    assert b.parse_calls("2027: 103.563%  2028: 101.781%  2029 and thereafter: 100.000%", dt.date(2031, 6, 1)) == [
+        (dt.date(2027, 6, 1), 103.563), (dt.date(2028, 6, 1), 101.781), (dt.date(2029, 6, 1), 100.0)]
