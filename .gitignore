@@ -34,3 +34,6 @@ data/sec_statements/
 data/sec_filings/
 sample_models/
 data/peer_lists.json
+
+# how long each test file took (scripts/run_tests.py)
+.test_times.json
