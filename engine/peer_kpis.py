@@ -195,16 +195,36 @@ def add_costs(fig, b, facts: Optional[sf.Facts], industry: Optional[str]):
 # the words that pick the right line when a KPI is reported more than one way (key -> (prefer, avoid))
 CHOOSE = {
     "yield": (r"exclud\w* fuel|ex[- ]fuel", r"includ\w* fuel"),
+    "yield_main": (r"hundredweight|cwt", r""),           # yield is revenue per hundredweight, not per shipment or load
     "adj_operating_ratio": (r"adjusted", r""),
     "casm_ex": (r"ex[- ]?fuel|excluding fuel", r""),
 }
-_NUM = re.compile(r"(?<![\w.])(\()?(-)?\$?\s*(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?\)?\s*(%|percent\b|K\b|thousand\b|"
-                  r"million\b|billion\b)?", re.I)
+_NUM = re.compile(r"(?<![\w.])(\()?(-)?\$?\s*(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?\)?\s*(?:\|\s*(?=%))?(%|percent\b|K\b|"
+                  r"thousand\b|million\b|billion\b)?", re.I)
 _CHANGE = re.compile(r"(?:up|down|increase[sd]?|decrease[sd]?|improve[sd]?|improvement|declined?|grew|rose|fell|"
                      r"change[sd]?|compared|versus|vs\.?|from|by)(?:\s+(?:of|by))?(?:\s+(?:approximately|about|"
                      r"nearly|almost|over|more than))?\W*$", re.I)
-_SKIP_LINE = re.compile(r"calculated as|defined as|we believe|reconciliation|excludes the adjustment",
-                        re.I)
+_SKIP_LINE = re.compile(r"calculated as|defined as|we believe|reconciliation|excludes the adjustment|"
+                        r"^\W{0,3}(?:\(?\d\)\s*)?(?:includes|excludes|represents|refers to)\b", re.I)
+# a segment's bullet or heading ("• Intermodal — Revenue grew...", "Truckload Segment"): its numbers are not the
+# company's
+_SEGMENT_LINE = re.compile(r"^[^\w$(]{0,4}[A-Z][\w&/,.' ]{0,40}?\s[—–]\s|^[^\w]{0,4}(?:[A-Z][\w&/-]* ){1,4}[Ss]egment\b")
+# a change verb between the KPI's words and its number ("Revenue per load grew 15.2%"): the number is a change
+_CHANGE_VERB = re.compile(r"\b(?:grew|grow(?:ing)?|increas(?:e[sd]?|ing)|decreas(?:e[sd]?|ing)|improv(?:e[sd]?|ing)|"
+                          r"declin(?:e[sd]?|ing)|rose|rising|fell|falling|up|down|higher|lower|expand(?:ed|ing)|"
+                          r"contract(?:ed|ing))\b", re.I)
+# KPIs that are money or counts: never a % (a % beside them is a growth rate)
+NOT_PCT = {"yield", "tonnage_per_day", "shipments_per_day", "weight_per_shipment", "carloads", "revenue_per_unit",
+           "train_speed", "asm", "rasm", "casm_ex", "tce", "fleet", "rpd", "depreciation_per_unit", "stores",
+           "average_ticket", "production", "realized_price", "lifting_cost", "reserves", "cash_cost", "rate_base",
+           "customers", "generation", "subscribers", "arpu", "arr", "rpo", "admissions", "revpar", "adr", "closings",
+           "asp", "orders", "backlog", "units", "deliveries"}
+# words a "per day" KPI's line must have: without them the number is a period total ("LTL shipments | 2,351")
+# a page headed by its segments ("Segment Financial Performance", "Segment Operating Statistics"): each table on it
+# is one business line, not the company
+_SEGMENT_PAGE = re.compile(r"^\W*(?:[A-Z][\w&/-]* ){0,4}segments?\b[\w ()]{0,40}$", re.I)
+_PER_DAY = re.compile(r"per (?:work)?day|/\s*(?:work)?day|/d\b|daily|a day\b", re.I)
+_NEAR = 90                    # the KPI's number must be this close after its words, in the same sentence
 _NUMBER_ONLY = re.compile(r"^[\s$|(]*-?\d[\d,]*(?:\.\d+)?[\s)|]*(?:%|K)?[\s|]*$", re.I)
 _SCALE = {"k": 1e3, "thousand": 1e3, "million": 1e6, "billion": 1e9}
 _ORD = {"first": 1, "second": 2, "third": 3, "fourth": 4}
@@ -212,27 +232,52 @@ _MONTH = (r"(?:January|February|March|April|May|June|July|August|September|Octob
           r"\s+\d{4}")
 
 
+_QUARTER_WEEKS = r"thirteen|twelve|sixteen|fourteen"
+_LONGER_WEEKS = r"twenty-four|twenty-six|twenty-eight|thirty-six|thirty-nine|forty|fifty-two|fifty-three"
+
+
 def find_period(text: str) -> str:
-    """The latest period the text mentions (the latest year; within it, the first mention): 'Q3 2026', 'three
-    months ended September 30, 2026', 'FY 2025' ... ('' if none)."""
-    hits = []
+    """The latest period the text mentions ('' if none): see _period."""
+    return _period(text)[1]
+
+
+def _period(text: str) -> tuple:
+    """(rank, period) for the latest period the text mentions: 'Q3 2026', 'three months ended September 30, 2026', 'thirteen weeks
+    ended September 26, 2026', 'FY 2025' ... ((0, '') if none). rank is 3 for a quarter, 2 for a year, 1 for
+    year-to-date. The latest year wins; within it a quarter comes before
+    the full year, and that before year-to-date ('nine months ended'), as a page headed "For the Quarters and Nine
+    Months Ended" shows the quarter first; then the first mention."""
+    hits = []                                                   # (rank, place, period)
     for m in re.finditer(r"\b(first|second|third|fourth)[- ]quarter(?:\s+of)?(?:\s+fiscal)?(?:\s+year)?\s+(\d{4})",
                          text, re.I):
-        hits.append((m.start(), f"Q{_ORD[m.group(1).lower()]} {m.group(2)}"))
+        hits.append((3, m.start(), f"Q{_ORD[m.group(1).lower()]} {m.group(2)}"))
     for m in re.finditer(r"\bQ([1-4])\s*(?:FY)?\s*'?(\d{4})\b", text):
-        hits.append((m.start(), f"Q{m.group(1)} {m.group(2)}"))
+        hits.append((3, m.start(), f"Q{m.group(1)} {m.group(2)}"))
     for m in re.finditer(r"\b(three|six|nine|twelve) months ended\s+(" + _MONTH + ")", text, re.I):
-        hits.append((m.start(), f"{m.group(1).lower()} months ended {m.group(2)}"))
+        n = m.group(1).lower()
+        hits.append(({"three": 3, "twelve": 2}.get(n, 1), m.start(), f"{n} months ended {m.group(2)}"))
+    for m in re.finditer(r"\b(" + _QUARTER_WEEKS + "|" + _LONGER_WEEKS + r") weeks ended\s+(" + _MONTH + ")", text,
+                         re.I):
+        n = m.group(1).lower()
+        hits.append((3 if re.fullmatch(_QUARTER_WEEKS, n) else 2 if n.startswith("fifty") else 1, m.start(),
+                     f"{n} weeks ended {m.group(2)}"))
+    for m in re.finditer(r"\bquarter(?:s|ly period)?(?:\s+and\s+[\w-]+\s+(?:months|weeks))?\s+ended\s+(" + _MONTH +
+                         ")", text, re.I):
+        hits.append((3, m.start(), f"quarter ended {m.group(1)}"))
     for m in re.finditer(r"\b(?:fiscal )?(?:full )?year ended\s+(" + _MONTH + ")", text, re.I):
-        hits.append((m.start(), f"FY {m.group(1)[-4:]}"))
-    return max(hits, key=lambda h: (h[1][-4:], -h[0]))[1] if hits else ""
+        hits.append((2, m.start(), f"FY {m.group(1)[-4:]}"))
+    if not hits:
+        return 0, ""
+    rank, _, period = max(hits, key=lambda h: (h[2][-4:], h[0], -h[1]))
+    return rank, re.sub(r"\s+", " ", period)
 
 
 def _numbers(s: str) -> list:
     """[(value, unit, start)] of the numbers in s, leaving out footnote marks like (1), years and changes
     ('up 4.4%', '260 basis points')."""
-    s = re.sub(r"\$\s*\|\s*", "$", s)
+    s = re.sub(r"\$\s*\|\s*", lambda m: "$".ljust(len(m.group(0))), s)      # same length: places stay right
     out = []
+    change_end = None                                           # where the last change number ended
     for m in _NUM.finditer(s):
         paren, minus, whole, dec, unit = m.groups()
         raw = whole + (dec or "")
@@ -241,9 +286,11 @@ def _numbers(s: str) -> list:
             continue                                            # a footnote mark
         if not dec and "," not in whole and len(whole) == 4 and 1990 <= int(whole) <= 2100 and not unit:
             continue                                            # a year
-        if re.match(r"\s*(?:\|\s*)?(?:%|percent(?:age points?)?)?\s*(?:basis points|bps|bp\b|increase|decrease|"
-                    r"higher|lower|improvement|decline|growth|change|year[- ]over[- ]year)", after) or _CHANGE.search(s[max(0, m.start() - 24):
-                                                                                           m.start()]):
+        joined = change_end is not None and re.fullmatch(r"\W{0,3}(?:or|and)?\W{0,3}", s[change_end:m.start()])
+        if re.match(r"(?:\s*[-–]\s*\d[\d,.]*)?\s*(?:\|\s*)?(?:%|percent(?:age points?)?)?\s*(?:basis points|bps|bp\b|increase|decrease|"
+                    r"higher|lower|improvement|decline|growth|change|year[- ]over[- ]year)", after) \
+                or _CHANGE.search(s[max(0, m.start() - 24):m.start()]) or joined:
+            change_end = m.end()                                # "grew 15.2%, or 5.5% excluding fuel": both changes
             continue                                            # a change, not the KPI itself
         value = float(raw.replace(",", "")) * (-1 if paren and ")" in m.group(0) or minus else 1)
         u = (unit or "").lower()
@@ -257,31 +304,76 @@ def _numbers(s: str) -> list:
     return out
 
 
-def _candidates(lines: list, words: str, key: str) -> list:
+def _alternatives(words: str) -> list:
+    """The words split at their top-level '|' ('a|b (?:c|d)' -> ['a', 'b (?:c|d)'])."""
+    out, depth, cur = [], 0, ""
+    for ch in words:
+        depth += (ch == "(") - (ch == ")")
+        if ch == "|" and depth == 0:
+            out.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    return out + [cur]
+
+
+def _words_pattern(words: str) -> str:
+    """The KPI's words as a pattern: a word must not start inside another word ('tons' is not in 'Rostons'), but
+    words that start with a sign ('/cwt') may follow letters ('revenue/cwt.')."""
+    alts = _alternatives(words)
+    plain = [a for a in alts if a[:1].isalpha() or a[:1] in "(\\"]
+    signs = [a for a in alts if a not in plain]
+    return "|".join(([rf"(?<![A-Za-z])(?:{'|'.join(plain)})"] if plain else []) + signs)
+
+
+def _usable(nums: list, line_rest: str, key: str, label: str) -> list:
+    """The numbers that can be this KPI: near its words and in the same sentence, with no change verb between
+    ('grew 15.2%'), and not a % for a KPI in money or units."""
+    out = []
+    for value, unit, start in nums:
+        between = line_rest[:start]
+        if start > _NEAR or re.search(r"[.;]\s+[A-Z(]", between):
+            continue
+        if _CHANGE_VERB.search(between) and not re.search(r"\b(?:to|was|were|of|at|reached)\W*$", between, re.I):
+            continue                                            # "grew 15.2%, or 5.5%"; "increased 1.5% to 84.6%" is kept
+        if unit == "%" and key in NOT_PCT:
+            continue
+        out.append((value, unit, start))
+    return out
+
+
+def _candidates(lines: list, words: str, key: str, label: str = "") -> list:
     """[(score, line number, value, unit, quote)] for each line that names the KPI and has its number (on the line
     after the KPI's words, or on the number-only lines right below it, as SEC's text gives table cells)."""
     prefer, avoid = CHOOSE.get(key, ("", ""))
+    per_day = re.search(r"per day|/day", label, re.I) is not None
+    pattern = _words_pattern(words)
     out = []
     for i, line in enumerate(lines):
-        m = re.search(rf"(?<![A-Za-z])(?:{words})", line, re.I)
-        if not m or _SKIP_LINE.search(line) or len(line) > 400:
+        m = re.search(pattern, line, re.I)
+        if not m or _SKIP_LINE.search(line) or _SEGMENT_LINE.search(line) or len(line) > 400:
             continue
-        nums = _numbers(line[m.end():])
+        if per_day and not _PER_DAY.search(line):
+            continue                                            # a period total, not a daily figure
+        # "Adjusted Operating Ratio 1" / "... Ratio 1 | 80.1%": a footnote mark after the words, not the number
+        rest = re.sub(r"(?<=[A-Za-z)])\s+\d(?=\s*(?:\||$))", lambda f: " " * len(f.group(0)), line)[m.end():]
+        nums = _usable(_numbers(rest), rest, key, label)
         quote = line
-        if not nums:
+        if not nums and len(line) <= 100:                      # a table's label: its cells are the lines below
             below = []
             for nxt in lines[i + 1:i + 4]:
                 if not _NUMBER_ONLY.match(nxt):
                     break
                 below.append(nxt)
-            nums = next((_numbers(x) for x in below if _numbers(x)), [])
+            nums = next((n for n in (_usable(_numbers(x), "", key, label) for x in below) if n), [])
             if nums:
                 quote = f"{line} | {below[0]}"
         if not nums:
             continue
         value, unit, _ = nums[0]
+        main = CHOOSE.get(key + "_main", ("", ""))[0]
         score = (2 if m.start() < 3 else 0) + (3 if prefer and re.search(prefer, line, re.I) else 0) \
-            - (3 if avoid and re.search(avoid, line, re.I) else 0)
+            - (3 if avoid and re.search(avoid, line, re.I) else 0) + (2 if main and re.search(main, line, re.I) else 0)
         out.append((score, i, value, unit, quote))
     return out
 
@@ -289,9 +381,11 @@ def _candidates(lines: list, words: str, key: str) -> list:
 def _read(text: str, kpis: list) -> dict:
     """{key: (value, unit, quote)} for the kpis [(key, label, words)] this text reports."""
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if any(_SEGMENT_PAGE.match(ln) for ln in lines[:3]):
+        return {}
     found = {}
-    for key, _, words in kpis:
-        got = _candidates(lines, words, key)
+    for key, label, words in kpis:
+        got = _candidates(lines, words, key, label)
         if got:
             score, _, value, unit, quote = max(got, key=lambda c: (c[0], -c[1]))
             found[key] = (value, unit, quote)
@@ -322,9 +416,13 @@ def auto_readings(filings: list, industry: Optional[str]) -> tuple:
     labels = {k: label for k, label, _ in kpis}
     got = {}
     for f in filings:
-        period = find_period("\n".join(f.pages[:3]))
+        filing_rank, filing_period = _period("\n".join(f.pages[:5]))   # the cover can follow pages of XBRL codes
         for n, page in enumerate(f.pages, start=1):
-            for key, (value, unit, quote) in _read(page, [k for k in kpis if k[0] not in got]).items():
+            readings = _read(page, [k for k in kpis if k[0] not in got])
+            # the filing's period, unless the page is headed by another kind (a year-to-date table in a 10-Q)
+            page_rank, page_period = _period(page) if readings else (0, "")
+            period = page_period if page_rank and page_rank != filing_rank else filing_period
+            for key, (value, unit, quote) in readings.items():
                 got[key] = peers.Kpi(key, labels[key], value, unit, period, "", "", "Total",
                                      [{"page": n, "quote": quote, "check": "found automatically", "from": f.what}],
                                      True)

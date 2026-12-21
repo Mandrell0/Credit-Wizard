@@ -17,15 +17,20 @@ from .default_research import to_pages
 PROFILES = Path(__file__).resolve().parent.parent / "data" / "company_profiles.json"
 MAX_SENTENCES = 3
 MAX_CHARS = 520
+RULES_VERSION = 2          # raise when the rules below change, so saved texts are worked out again
 
-_ITEM1 = re.compile(r"(?im)^\s*item\s*1\s*[.:\-–—]?\s*(?:\|\s*)?business\b\.?")
+# "BUSINES S": some filings' HTML splits a heading's letters into pieces, which come out with a space between
+_ITEM1 = re.compile(r"(?im)^\s*item\s*1\s*[.:\-–—]?\s*(?:\|\s*)?b\s?u\s?s\s?i\s?n\s?e\s?s\s?s\b\.?")
 _ITEM1A = re.compile(r"(?im)^\s*item\s*1\s*a\b|^\s*item\s*1a\b|^\s*item\s*2\s*[.:\-–—]?\s*(?:\|\s*)?propert")
 _BOILERPLATE = re.compile(
     r"forward[- ]looking|refer(?:s)? to|unless the context|this (?:annual )?report|form 10-k|website|www\.|"
     r"free of charge|incorporated by reference|securities and exchange commission|internet address|"
-    r"table of contents|safe harbor", re.I)
+    r"table of contents|safe harbor|glossary|acronyms|was (?:originally )?(?:incorporated|organized|formed)|"
+    r"under the laws of|initial public offering|publicly (?:held|traded) company since", re.I)
 _ABBREV = re.compile(r"(?:\b(?:Inc|Corp|Co|Ltd|Cos|No|Nos|St|Mr|Ms|Dr|Jr|Sr|vs|approx|e\.g|i\.e|U\.S|L\.P|N\.A)|"
-                     r"\b[A-Z])\.$")
+                     r"(?<![\w-])[A-Z])\.$")             # an initial ("J."), but not "Form 10-K."
+# the names the filing gives itself, "(collectively “Schneider,” the “Company,” “we,” “us,” or “our”)": left out
+_NAMES = re.compile(r"\s*\([^()]*(?:together with|collectively|[“\"]we[,”\"])[^()]*\)")
 _NO_S = re.compile(r"(?:ed|s|could|would|should|will|can|may|might|must|had|did)$", re.I)
 
 
@@ -95,7 +100,7 @@ def profile_from_text(text: str) -> str:
     for s in _sentences(section):
         if _BOILERPLATE.search(s) or len(s) < 40:
             continue
-        s = third_person(s)
+        s = third_person(_NAMES.sub("", s))
         if out and total + len(s) > MAX_CHARS:
             break
         out.append(s)
@@ -131,7 +136,7 @@ def describe(cik, fetch: bool = True, path: Optional[Path] = None, cache: Option
         tenk = None
     if tenk is None:
         return mine.get("text", "")
-    if mine.get("accession") == tenk["acc"]:
+    if mine.get("accession") == tenk["acc"] and mine.get("rules") == RULES_VERSION:
         return mine.get("text", "")
     raw = _get(peers.ARCHIVE.format(cik=cik, acc=tenk["acc"], name=tenk["doc"]),
                cache / str(cik) / tenk["acc"] / tenk["doc"], fetch)
@@ -139,7 +144,7 @@ def describe(cik, fetch: bool = True, path: Optional[Path] = None, cache: Option
         return mine.get("text", "")
     text = profile_from_text("\n".join(to_pages(raw)))
     if text:
-        saved[str(cik)] = {"text": text, "accession": tenk["acc"], "filed": tenk["filed"]}
+        saved[str(cik)] = {"text": text, "accession": tenk["acc"], "filed": tenk["filed"], "rules": RULES_VERSION}
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(saved, indent=1), encoding="utf-8")
