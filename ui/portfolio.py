@@ -62,6 +62,8 @@ PF_CREDIT_COLUMNS = ("Add them to the holdings sheet as **Expected loss (% of pa
                      "decimal like 0.012 only if the header says decimal or the Excel cell is a percent), **FCCR (x)** "
                      "and **Leverage (x)** (2.8 or 2.8x, as the team defines them).")
 PF_NOT_GIVEN = "Not given"
+PF_CREDIT_TOGGLE = "Show expected loss, FCCR and leverage ▸"
+PF_CREDIT_TOGGLE_HELP = "Adds three columns to the right of the table, from the holdings sheet or each company's model or deck."
 PF_CALLS_LABEL = "Calls: the call schedule for each bond"
 PF_RATES_LABEL = "Rate Scenario Test: what a move in rates or spreads does to each bond"
 
@@ -508,7 +510,9 @@ def pf_calls(valued: list) -> None:
 
 
 def pf_bond_table(valued: list, perfs: list) -> None:
-    """The main table: each bond, its CUSIP, coupon, yield, prices and the change since purchase."""
+    """The main table: each bond, its CUSIP, coupon, yield, prices and the change since purchase. A toggle above it
+    extends it to the right with each bond's expected loss, FCCR and leverage (read, never calculated)."""
+    more = st.toggle(PF_CREDIT_TOGGLE, key="pf_credit_cols", value=False, help=PF_CREDIT_TOGGLE_HELP)
     rows = []
     for v, b in zip(valued, perfs):
         p = v.p
@@ -528,15 +532,34 @@ def pf_bond_table(valued: list, perfs: list) -> None:
               hover="Price change plus the coupons received and the change in accrued interest"),
             _annual_cell(b),
             C(_money(v.market_value)), C(f"{v.weight:.1%}" if v.weight is not None else "n.a."),
-            C(p.rating or "n.a."), C(p.industry or "n.a.")]))
-    table(["CUSIP", "Bond", "Coupon", "Yield", "Purchase price", "Price now", "Price change", "Total return",
-           "Annualized", "Market value", "Weight", "Rating", "Industry"], rows, first="Company",
-          col_cls=["", "left wrap", "", "", "", "", "", "", "", "", "", "", "left"], slide=False)
+            C(p.rating or "n.a."), C(p.industry or "n.a.")]
+            + ([_credit_cell(p, f) for f in pf_credit.FIELDS] if more else [])))
+    cols = ["CUSIP", "Bond", "Coupon", "Yield", "Purchase price", "Price now", "Price change", "Total return",
+            "Annualized", "Market value", "Weight", "Rating", "Industry"]
+    col_cls = ["", "left wrap", "", "", "", "", "", "", "", "", "", "", "left"]
+    tips = [""] * len(cols)
+    if more:
+        cols += ["Expected loss", "FCCR", "Leverage"]
+        col_cls += ["", "", ""]
+        tips += ["Expected loss in % of par, as the team estimated it (chance of default × loss if it defaults).",
+                 "Fixed charge coverage: (EBITDA - capex) / fixed charges, as the team defines it.",
+                 "Debt / EBITDA (a pitch deck's figure is net debt / EBITDA)."]
+    table(cols, rows, first="Company", col_cls=col_cls, col_tips=tips, slide=False)
     if any(v.price_source.startswith("purchase") for v in valued):
         st.caption("* No price now (sheet or price file): shown at the purchase price, so its change reads 0.")
     st.caption(md(f"**Annualized:** {perf.ANNUALIZE_NOTE} ‡ marks bonds held under {perf.SHORT_DAYS} days."))
     if any(v.price_source == pf_ex.MADE_UP for v in valued):
         st.caption(md(MADE_UP_NOTE))
+    if more:
+        st.caption(md("**Expected loss, FCCR and leverage** as the team gives them: the holdings sheet first, then each "
+                      "company's model or pitch deck (left column). Nothing is calculated; hover a figure for where it "
+                      f"came from. FCCR is shaded under {pf_flags.FCCR_BANDS['base'][1]:.2f}x and red under CREDIT's "
+                      f"{pf_flags.FCCR_BANDS['base'][0]:.2f}x floor."))
+        if any(f.made_up for v in valued for f in v.p.credit.values()):
+            st.caption(md(f"{MADE_UP_MARK} Example figure, made up for the example portfolio: not the company's real "
+                          "number. Your own holdings never get made-up figures."))
+        if any(len(v.p.credit) < len(pf_credit.FIELDS) for v in valued):
+            st.caption(md(f"**{PF_NOT_GIVEN}:** the sheet and the files leave it empty. {PF_CREDIT_COLUMNS}"))
 
 
 def _credit_cell(p, fld: str) -> dict:
@@ -552,40 +575,6 @@ def _credit_cell(p, fld: str) -> dict:
         red, yellow = pf_flags.FCCR_BANDS["base"]
         colour = "red" if f.value < red else "yellow" if f.value < yellow else ""
     return C(text, colour, hover=f"Source: {f.source}")
-
-
-def _credit_where(p) -> str:
-    got = [(k, p.credit[k].source) for k in pf_credit.FIELDS if k in p.credit]
-    if not got:
-        return "Not given anywhere"
-    kinds = {src for _, src in got}
-    if len(kinds) == 1:
-        return got[0][1]
-    return "; ".join(f"{pf.CREDIT_NAMES[k]}: {src}" for k, src in got)
-
-
-def pf_credit_table(valued: list) -> None:
-    """Expected loss, FCCR and leverage for each bond, read from the team's sheet or files, never calculated."""
-    st.markdown("#### Expected Loss, FCCR and Leverage")
-    st.caption("As the team gives them: the holdings sheet first, then each company's model or pitch deck (left "
-               "column). Nothing here is calculated. Hover a figure for where it came from. FCCR is shaded under "
-               f"{pf_flags.FCCR_BANDS['base'][1]:.2f}x and red under CREDIT's {pf_flags.FCCR_BANDS['base'][0]:.2f}x "
-               "floor.")
-    rows = []
-    for v in valued:
-        p = v.p
-        rows.append(R(p.company, [C(p.bond or "n.a."), C(p.rating or "n.a."), _credit_cell(p, "expected_loss"),
-                                  _credit_cell(p, "fccr"), _credit_cell(p, "leverage"), C(_credit_where(p))]))
-    table(["Bond", "Rating", "Expected loss", "FCCR", "Leverage", "Where from"], rows, first="Company",
-          col_cls=["left wrap", "", "", "", "", "left wrap"],
-          col_tips=["", "", "Expected loss in % of par, as the team estimated it (chance of default × loss if "
-                    "it defaults).", "Fixed charge coverage: (EBITDA - capex) / fixed charges, as the team defines it.",
-                    "Debt / EBITDA (a pitch deck's figure is net debt / EBITDA).", ""], slide=False)
-    if any(f.made_up for v in valued for f in v.p.credit.values()):
-        st.caption(md(f"{MADE_UP_MARK} Example figure, made up for the example portfolio: not the company's real "
-                      "number. Your own holdings never get made-up figures."))
-    if any(len(v.p.credit) < len(pf_credit.FIELDS) for v in valued):
-        st.caption(md(f"**{PF_NOT_GIVEN}:** the sheet and the files leave it empty. {PF_CREDIT_COLUMNS}"))
 
 
 def pf_headline(s, perfs: list, div) -> None:
@@ -942,7 +931,6 @@ def pf_manage(positions: list, points: list) -> None:
     pf_bond_table(valued, perfs)
     for m in s.missing:
         st.caption(md(f"Left out of the averages: {m}."))
-    pf_credit_table(valued)
     with st.expander(PF_CALLS_LABEL, expanded=False):
         pf_calls(valued)
     pf_performance(valued, perfs, positions, points)

@@ -112,27 +112,36 @@ def test_the_example_portfolio_has_labelled_made_up_figures():
     assert not any(f.made_up for h in held for f in h.credit.values())
 
 
-def test_manage_the_portfolio_shows_the_three_columns(monkeypatch):
+def _open(monkeypatch, **state):
     monkeypatch.setenv("CREDIT_OFFLINE_RATES", "1")
     at = AppTest.from_file(APP, default_timeout=120)
     at.session_state["function"] = "Monitor a Position"
-    at.session_state["pf_sheet_given"] = (CREDIT_SHEET.encode(), "holdings.csv")
-    at.session_state["pf_credit_given"] = [(MODEL.read_bytes(), "GAMA_model.xlsx")]
+    for k, v in state.items():
+        at.session_state[k] = v
     at.run()
     assert not at.exception, at.exception
+    return at
+
+
+def test_every_bond_extends_with_the_three_columns_only_when_asked(monkeypatch):
+    at = _open(monkeypatch, pf_sheet_given=(CREDIT_SHEET.encode(), "holdings.csv"),
+               pf_credit_given=[(MODEL.read_bytes(), "GAMA_model.xlsx")])
+    toggle = at.toggle(key="pf_credit_cols")
+    assert toggle.value is False and toggle.label.startswith("Show expected loss, FCCR and leverage")
     text = page(at)
-    for bit in ("Expected Loss, FCCR and Leverage", "1.20%", "2.80x", "3.40x", "Not given", "Where from",
-                "holdings sheet", "GAMA_model.xlsx → Gamma Chem: used its FCCR, leverage", "4.58x",
-                "Expected loss (% of par)"):
+    assert "Expected Loss, FCCR and Leverage" not in text                     # no separate table any more
+    assert "Debt / EBITDA (a pitch deck" not in text and "2.80x" not in text and "Source: holdings sheet" not in text  # as it was
+    assert "GAMA_model.xlsx → Gamma Chem: used its FCCR, leverage" in text
+    toggle.set_value(True).run()
+    assert not at.exception, at.exception
+    text = page(at)
+    for bit in ("Expected loss", "Debt / EBITDA (a pitch deck", "1.20%", "2.80x", "3.40x", "4.58x", "Not given",
+                "Source: holdings sheet", "Expected loss (% of par)"):
         assert bit in text, bit
+    assert text.index("Industry</th>") < text.index("Debt / EBITDA (a pitch deck")   # right of the old columns
 
 
 def test_the_example_shows_made_up_figures_with_a_mark(monkeypatch):
-    monkeypatch.setenv("CREDIT_OFFLINE_RATES", "1")
-    at = AppTest.from_file(APP, default_timeout=120)
-    at.session_state["function"] = "Monitor a Position"
-    at.session_state["pf_example"] = True
-    at.run()
-    assert not at.exception, at.exception
+    at = _open(monkeypatch, pf_example=True, pf_credit_cols=True)
     text = page(at)
     assert "0.90% †" in text and "3.40x †" in text and "Example figure, made up" in text
