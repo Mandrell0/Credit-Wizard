@@ -1,0 +1,301 @@
+"""New 8-Ks for the companies in the portfolio, graded 1 to 10 by your AI for how much they matter to our bond.
+
+    recent(cik, days, ...)              -> the company's 8-Ks filed in the last `days` days, newest first (from SEC)
+    Entry                               -> one 8-K to grade: the company, our bonds in it and the filing's pages
+    ai_files(entries, today)            -> the text file(s) to attach in your AI chat (as few parts as fit)
+    FIRST_MESSAGE / NEXT_MESSAGE        -> what to send with them
+    read_replies(text, entries)         -> {accession: Grade}, every quote checked against the filing's pages
+    colour(grade)                       -> red 8-10, gold 3-7, grey 1-2
+
+There is one grade, the AI's, read in depth from the whole filing (the 8-K and its press release exhibits). A point
+whose quote cannot be found on the page it names is dropped and listed as unchecked; a grade with no checked quote
+at all is not shown. Nothing here calls an AI itself: the team uses its own AI chat (the free route)."""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import re
+from dataclasses import dataclass, field
+from typing import Callable, Optional
+
+from . import sec_filings as sf
+
+FORMS = ("8-K", "8-K/A")
+DAYS = (7, 30, 90)
+PAGE_CHARS = 12000              # one page of a filing in the AI file, at most
+FILING_CHARS = 40000            # one 8-K in the AI file, at most (the 8-K itself first, then its exhibits)
+PART_CHARS = 350000             # one AI file, at most (about 90,000 tokens): more is split into parts
+READ = ("Read now", "Read this week", "Skim")
+GREY, GOLD, RED = "grey", "gold", "red"
+
+
+def colour(grade: Optional[int]) -> str:
+    if grade is None:
+        return ""
+    return RED if grade >= 8 else GOLD if grade >= 3 else GREY
+
+
+# ----------------------------------------------------------------------------------------------- the filings
+def recent(cik, days: int, today: Optional[dt.date] = None, cache=None,
+           download: Optional[Callable[[str], bytes]] = None) -> list:
+    """The company's 8-Ks (and amendments) filed in the last `days` days, newest first."""
+    since = ((today or dt.date.today()) - dt.timedelta(days=days)).isoformat()
+    return sf.filings(cik, forms=FORMS, since=since, cache=cache, download=download)
+
+
+@dataclass
+class Entry:
+    """One 8-K to grade."""
+    company: str
+    ticker: str
+    cik: int
+    filing: sf.Filing
+    bonds: list                                   # our holdings in this company: [Position]
+    pages: list = field(default_factory=list)     # [(page number, text)] of the 8-K and its exhibits
+    problem: str = ""                             # why the filing's text could not be read ("" if it was)
+
+    @property
+    def key(self) -> str:
+        return self.filing.acc
+
+    @property
+    def url(self) -> str:
+        return sf.ARCHIVE.format(cik=self.cik, acc=self.filing.acc, name=self.filing.primary)
+
+    def items(self) -> str:
+        return ", ".join(self.filing.item_names()) or self.filing.description or self.filing.form
+
+
+def read_pages(entry: Entry, cache=None, download: Optional[Callable[[str], bytes]] = None) -> Entry:
+    """Fills entry.pages from the filing (the 8-K and up to two Exhibit 99 press releases)."""
+    try:
+        doc = sf.fetch_document(entry.cik, entry.filing, entry.company, cache=cache, download=download)
+        entry.pages = [(p.number, p.text) for p in doc.pages if p.text.strip()]
+        if not entry.pages:
+            entry.problem = "The filing has no text the app can read."
+    except Exception as e:                                       # noqa: BLE001  (SecError, DocumentError ...)
+        entry.problem = f"Could not read the filing: {e}"
+    return entry
+
+
+# ----------------------------------------------------------------------------------------------- the AI file
+RULES = """You are a high yield credit analyst on a student-managed bond fund (CREDIT, Virginia Tech). We own the
+bonds listed under each company below. For EVERY 8-K in this file, read the whole filing (the 8-K and its exhibits)
+and grade how much it matters to OUR BOND, from 1 to 10:
+
+  10  our bond's payments are at risk now: default, acceleration, bankruptcy, missed payment, going concern
+  8-9 a big change to our credit: new debt that ranks ahead of us (secured, or at a subsidiary), a large debt-funded
+      acquisition, a restatement, a covenant amendment or waiver, a redemption or tender offer for our bond, a
+      downgrade, a large impairment or restructuring, the CEO or CFO leaving suddenly
+  5-7 worth reading this week: a refinancing, a sizeable asset sale, a new or amended credit agreement, guidance cut
+      or raised, an auditor change, a new large customer or contract lost
+  3-4 good to know: quarterly results in line with what was expected, routine debt or management changes
+  1-2 routine: shareholder votes, bylaw changes, investor presentations with nothing new, exhibits only
+
+Judge it for a bondholder, not a shareholder: what matters is the company's ability to pay us back, where our bond
+ranks, its covenants and call schedule, and leverage and liquidity. Use the bond's own terms given below.
+
+Every point must quote the filing word for word (a short quote, 5 to 25 words) and give the page it is on, as the
+page numbers in this file show them ([Page n]). Do not use anything that is not in the filing for a quoted point.
+
+Reply with ONE fenced json block and nothing else, a list with one object per 8-K, in this shape:
+
+```json
+[
+  {
+    "id": "8K-1",
+    "grade": 8,
+    "read": "Read now",
+    "headline": "One line: what happened and why it matters to our bond",
+    "why_grade": "Two or three sentences on why this grade and not one higher or lower",
+    "what_changed": [{"point": "What changed, in plain words", "quote": "words from the filing", "page": 1}],
+    "our_bond": [{"point": "What it means for our bond (ranking, covenants, leverage, liquidity, call)",
+                  "quote": "words from the filing", "page": 1}],
+    "numbers": [{"point": "A key figure: $ amount, rate, maturity, leverage", "quote": "words from the filing",
+                 "page": 1}],
+    "watch": ["What to check next or watch for (no quote needed)"]
+  }
+]
+```
+
+"read" is one of: "Read now", "Read this week", "Skim". Give 1 to 4 points in each list; "numbers" may be empty if
+the filing has none. Keep every point to one line."""
+
+FIRST_MESSAGE = ("The attached file holds 8-Ks filed by companies whose bonds we own. Follow the rules at the top of "
+                 "the file and grade every 8-K in it. Reply with the json block only.")
+NEXT_MESSAGE = "Next part attached: same rules, same json format."
+
+
+def _bond_line(p) -> str:
+    bits = [p.bond or "bond"]
+    if p.coupon is not None:
+        bits.append(f"{p.coupon:g}% coupon")
+    if p.maturity:
+        bits.append(f"matures {p.maturity.isoformat()}")
+    if p.rating:
+        bits.append(f"rated {p.rating}")
+    if p.par:
+        bits.append(f"we hold ${p.par:,.0f} face")
+    if p.calls:
+        bits.append(f"calls: {p.calls}")
+    return "; ".join(bits)
+
+
+def _block(n: int, e: Entry) -> str:
+    out = [f"=== 8K-{n} ===", f"Company: {e.company}" + (f" ({e.ticker})" if e.ticker else ""),
+           f"Filed: {e.filing.filed}   Form: {e.filing.form}   Items: {e.items()}",
+           f"Link: {e.url}", "Our bonds in this company:"]
+    out += [f"  - {_bond_line(p)}" for p in e.bonds] or ["  - (none listed)"]
+    out.append("Filing text:")
+    left = FILING_CHARS
+    for num, text in e.pages:
+        if left <= 0:
+            out.append("[The rest of the filing is left out to keep the file short.]")
+            break
+        t = text[:min(PAGE_CHARS, left)]
+        left -= len(t)
+        out.append(f"[Page {num}]\n{t}")
+    return "\n".join(out)
+
+
+def ai_files(entries: list, today: Optional[dt.date] = None) -> list:
+    """The AI file(s): the rules, then one block per 8-K ('8K-1', '8K-2' ... in the order given). As few parts as
+    fit PART_CHARS; each part repeats the rules."""
+    head = f"{RULES}\n\nToday is {(today or dt.date.today()).isoformat()}.\n"
+    parts, cur = [], []
+    size = len(head)
+    for n, e in enumerate(entries, 1):
+        b = _block(n, e)
+        if cur and size + len(b) > PART_CHARS:
+            parts.append(cur)
+            cur, size = [], len(head)
+        cur.append(b)
+        size += len(b) + 2
+    if cur:
+        parts.append(cur)
+    total = len(parts)
+    return [head + (f"\nThis is part {i} of {total}: grade only the 8-Ks in this part.\n" if total > 1 else "")
+            + "\n\n" + "\n\n".join(p) for i, p in enumerate(parts, 1)]
+
+
+def ids(entries: list) -> dict:
+    """{'8K-1': entry key, ...}: the ids the AI file gives each 8-K."""
+    return {f"8K-{n}": e.key for n, e in enumerate(entries, 1)}
+
+
+# ----------------------------------------------------------------------------------------------- the reply
+@dataclass
+class Point:
+    point: str
+    quote: str
+    page: Optional[int]
+
+
+@dataclass
+class Grade:
+    grade: Optional[int]                     # None when no quote checked out
+    read: str = ""
+    headline: str = ""
+    why: str = ""
+    changed: list = field(default_factory=list)     # [Point], quotes checked
+    bond: list = field(default_factory=list)
+    numbers: list = field(default_factory=list)
+    watch: list = field(default_factory=list)       # [str]
+    unchecked: list = field(default_factory=list)   # [Point] whose quote was not found on its page
+
+    @property
+    def colour(self) -> str:
+        return colour(self.grade)
+
+
+def _flat(s: str) -> str:
+    s = (s or "").lower().replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
+    s = s.replace("–", "-").replace("—", "-").replace("\u00a0", " ")
+    return re.sub(r"[^a-z0-9$%.,'\-]+", " ", s).strip()
+
+
+def found(quote: str, pages: list, page: Optional[int]) -> Optional[int]:
+    """The page the quote is on (the one named first, then any other), or None. Small differences in spaces,
+    punctuation and quote marks are allowed; a quote cut with '...' must have every piece on that page."""
+    pieces = [_flat(x) for x in re.split(r"\.{3}|…", quote or "") if len(_flat(x)) >= 8]
+    if not pieces:
+        return None
+    order = sorted(pages, key=lambda p: p[0] != page)
+    for num, text in order:
+        flat = _flat(text)
+        if all(x.rstrip(".,") in flat for x in pieces):
+            return num
+    return None
+
+
+def _blocks(text: str) -> list:
+    """Every json list in the text (one per pasted reply), fenced or not."""
+    out = []
+    fenced = re.findall(r"```(?:json)?\s*(.*?)```", text or "", re.S)
+    for chunk in fenced or [text or ""]:
+        chunk = chunk.strip()
+        start = chunk.find("[")
+        if start < 0:
+            continue
+        try:
+            got = json.loads(chunk[start:chunk.rfind("]") + 1])
+        except ValueError:
+            continue
+        if isinstance(got, dict):
+            got = [got]
+        out += [x for x in got if isinstance(x, dict)]
+    return out
+
+
+def _points(raw, pages: list) -> tuple:
+    ok, bad = [], []
+    for x in raw if isinstance(raw, list) else []:
+        if not isinstance(x, dict) or not str(x.get("point", "")).strip():
+            continue
+        try:
+            page = int(x.get("page")) if x.get("page") not in (None, "") else None
+        except (TypeError, ValueError):
+            page = None
+        p = Point(str(x["point"]).strip(), str(x.get("quote", "")).strip(), page)
+        at = found(p.quote, pages, page)
+        if at is None:
+            bad.append(p)
+        else:
+            p.page = at
+            ok.append(p)
+    return ok, bad
+
+
+def read_replies(text: str, entries: list) -> tuple:
+    """({entry key: Grade}, problems): the pasted reply (one or several) read and checked. A grade whose every
+    quote fails is kept with grade None, so the points that failed can be shown."""
+    by_id = ids(entries)
+    pages = {e.key: e.pages for e in entries}
+    got, problems = {}, []
+    blocks = _blocks(text)
+    if not blocks:
+        return {}, ["No json block found in the reply. Paste the AI's whole reply, starting at ```json."]
+    for b in blocks:
+        key = by_id.get(str(b.get("id", "")).strip())
+        if key is None:
+            problems.append(f"The reply has an 8-K the file did not ask about ({b.get('id')!r}): left out.")
+            continue
+        pg = pages[key]
+        changed, bad1 = _points(b.get("what_changed"), pg)
+        bond, bad2 = _points(b.get("our_bond"), pg)
+        numbers, bad3 = _points(b.get("numbers"), pg)
+        try:
+            grade = max(1, min(10, int(round(float(b.get("grade"))))))
+        except (TypeError, ValueError):
+            grade = None
+        if not (changed or bond or numbers):
+            grade = None                                   # nothing checked out: the grade cannot be trusted
+        read = str(b.get("read", "")).strip()
+        got[key] = Grade(grade, read if read in READ else "", str(b.get("headline", "")).strip(),
+                         str(b.get("why_grade", "")).strip(), changed, bond, numbers,
+                         [str(w).strip() for w in (b.get("watch") or []) if str(w).strip()][:6],
+                         bad1 + bad2 + bad3)
+    missing = [i for i, k in by_id.items() if k not in got]
+    if missing and got:
+        problems.append(f"Not graded yet: {', '.join(missing)}. Send the next part, or ask the AI to grade them.")
+    return got, problems

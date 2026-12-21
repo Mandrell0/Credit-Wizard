@@ -1,6 +1,6 @@
-"""Credit Wizard screens: the portfolio function ("Monitor a Position"): the holdings sheet, then four tabs:
-Manage the Portfolio, Where Can We Improve, Schedule of Quarterly Releases, and the Quarterly Review (check every
-holding against its pitch, ui/positions.py, then build one bond's report, ui/pitch_update.py). The math is in engine/portfolio.py and engine/portfolio_perf.py.
+"""Credit Wizard screens: the portfolio function ("Monitor a Position"): the holdings sheet, then five tabs:
+Manage the Portfolio, Where Can We Improve, Schedule of Quarterly Releases, the Quarterly Review (check every
+holding against its pitch, ui/positions.py, then build one bond's report, ui/pitch_update.py), and New 8-Ks (ui/eightk.py). The math is in engine/portfolio.py and engine/portfolio_perf.py.
 
 Run by app.py in its own namespace, in order (see ui/__init__.py). This file only defines things: nothing is drawn
 until show_portfolio_function() is called. The table helpers (table, R, C) from display.py exist by then."""
@@ -19,7 +19,8 @@ from engine import rate_scenario as pf_rs
 from engine import timeframe as pf_tf
 
 QUARTERLY_TAB = "Quarterly Review: Check Holdings and Build the Report"
-PORTFOLIO_TABS = ["Manage the Portfolio", "Where Can We Improve", "Schedule of Quarterly Releases", QUARTERLY_TAB]
+PORTFOLIO_TABS = ["Manage the Portfolio", "Where Can We Improve", "Schedule of Quarterly Releases", QUARTERLY_TAB,
+                  "New 8-Ks"]
 # Chart colours: a colourblind-safe set, checked for contrast and for telling neighbours apart in both the light and
 # the dark theme (each theme gets its own shade of the same eight hues). Used in this order, never cycled; a line
 # beyond the eighth isn't drawn in a new colour (the charts here have at most eight).
@@ -1215,3 +1216,5 @@ def show_portfolio_function() -> None:
             st.info("Upload the holdings sheet on the left first, or tick the example portfolio.")
     with tabs[3]:
         pf_quarterly(positions, pitch, quarter)
+    with tabs[4]:
+        pf_8ks(positions)
