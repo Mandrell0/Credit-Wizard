@@ -323,10 +323,12 @@ def test_manage_the_portfolio_shows_calls_and_annualized_returns(monkeypatch):
     from test_portfolio_app import page
     at = _open_example(monkeypatch)
     text = page(at)
-    for bit in ("Calls", "Callable now?", "Since / first call", "Annualized", "Growth, Annualized",
+    for bit in ("Callable now?", "Since / first call", "Annualized", "Growth, Annualized",
                 "Annualized growth:", "if the trend continues", "365 / days"):
         assert bit in text, bit
     assert "Callable now" in text or "Not yet" in text
+    calls = next(e for e in at.expander if e.label.startswith("Calls: the call schedule"))     # a dropdown, closed
+    assert calls.proto.expanded is False
 
 
 def test_the_schedule_fills_in_fiscal_quarters_and_announced_dates_with_links(monkeypatch):

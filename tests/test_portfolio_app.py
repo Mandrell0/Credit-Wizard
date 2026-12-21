@@ -81,11 +81,12 @@ def test_the_rate_scenario_test_and_the_fedwatch_link(monkeypatch):
     at = open_portfolio(monkeypatch)
     assert not at.exception, at.exception
     text = page(at)
-    for bit in ("Rate Scenario Test", "Will the Fed move at its next meeting?", "Price after",
+    for bit in ("Will the Fed move at its next meeting?", "Price after", "How this is worked out, and its limits",
                 "Convexity", "Duration and convexity alone estimate"):
         assert bit in text, bit
     assert "Change if rates +50 bp" in [m.label for m in at.metric]
-    assert any(e.label == "How this is worked out, and its limits" for e in at.expander)
+    rates = next(e for e in at.expander if e.label.startswith("Rate Scenario Test"))     # a dropdown, closed
+    assert rates.proto.expanded is False
     assert at.radio(key="pf_rate_pick").value == "+50 bp"
     at.radio(key="pf_rate_pick").set_value("-100 bp").run()
     assert not at.exception, at.exception
@@ -106,13 +107,14 @@ def test_every_line_chart_has_a_time_frame(monkeypatch):
     at.radio(key="pf_returns_tf").set_value("3M").run()
     at.radio(key="pf_bond_view_tf").set_value("5Y").run()
     assert not at.exception, at.exception
+    assert "You asked for" not in page(at) and "our first price for these bonds" not in page(at)
     at.radio(key="pf_by_industry_tf").set_value("Custom").run()
     at.date_input(key="pf_by_industry_from").set_value(dt.date(2026, 11, 1)).run()
     assert not at.exception, at.exception
     if "pf_spreads_tf" in {r.key for r in at.radio}:            # only when FRED's saved spreads are there
         at.radio(key="pf_spreads_tf").set_value("5Y").run()
         assert not at.exception, at.exception
-        assert "but the data starts later" in page(at)
+        assert "but the data starts later" not in page(at)            # the chart just starts where data starts
 
 
 def test_a_fund_benchmark_stands_in_for_the_loan_index(monkeypatch):

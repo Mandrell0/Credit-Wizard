@@ -62,6 +62,8 @@ PF_CREDIT_COLUMNS = ("Add them to the holdings sheet as **Expected loss (% of pa
                      "decimal like 0.012 only if the header says decimal or the Excel cell is a percent), **FCCR (x)** "
                      "and **Leverage (x)** (2.8 or 2.8x, as the team defines them).")
 PF_NOT_GIVEN = "Not given"
+PF_CALLS_LABEL = "Calls: the call schedule for each bond"
+PF_RATES_LABEL = "Rate Scenario Test: what a move in rates or spreads does to each bond"
 
 ETF_NOTE = ("A stand-in: a fund that holds a sample of the index, so its line follows the index closely but not "
             "exactly, after the fund's fee. The index itself isn't free to use.")
@@ -413,17 +415,6 @@ def pf_timeframe(key: str, default: str = pf_tf.MAX) -> tuple:
     return choice, start, end
 
 
-def pf_short_note(full: dict, choice: str, start, end) -> None:
-    """A caption for each series with less history than the time frame asks for. full: the lines before clipping."""
-    if start is None:
-        return
-    shown = {k: v for k, v in full.items() if v}
-    late = pf_tf.short_of(shown, start)
-    if late:
-        bits = "; ".join(f"{k} from {d.isoformat()}" for k, d in late.items())
-        st.caption(md(f"You asked for {pf_tf.describe(choice, start, end)}, but the data starts later: {bits}."))
-
-
 def pf_line(lines: dict, y_title: str, fmt: str = ".1f", height: int = 260, bold: str = "") -> None:
     """Lines over time: {name: [(date, value)]}. bold: one series drawn thicker (the portfolio); the series in
     PF_DASHED are dashed."""
@@ -480,7 +471,6 @@ def _annual_cell(b) -> dict:
 
 def pf_calls(valued: list) -> None:
     """Calls: for each bond, callable now (since when, at what price) or its first call date and price."""
-    st.markdown("#### Calls")
     st.caption("When the company can buy each bond back early, from the *Call schedule* column of the holdings "
                "sheet (the indenture's optional redemption table). A bond trading above its call price is likely "
                "to be called, which caps what it can earn.")
@@ -677,7 +667,6 @@ def pf_performance(valued: list, perfs: list, positions: list, points: list) -> 
             common = max(v[0][0] for v in lines.values())
             lines = {k: pf_tf.reindex(pf_tf.clip(v, common, end)) for k, v in lines.items()}
             lines = {k: v for k, v in lines.items() if v}
-        pf_short_note(full, choice, start, end)
         if len(lines) > 1 and "Portfolio" in lines:
             other = next(k for k in lines if k != "Portfolio")
             gap = lines["Portfolio"][-1][1] - lines[other][-1][1]
@@ -694,7 +683,6 @@ def pf_performance(valued: list, perfs: list, positions: list, points: list) -> 
             choice, start, end = pf_timeframe("pf_by_industry")
             full = {k: hist[k] for k in inds}
             lines = {k: pf_tf.rezero(v) for k, v in pf_tf.clip_lines(full, start, end).items()}
-            pf_short_note(full, choice, start, end)
             if lines:
                 pf_line(lines, "Cumulative return in the time frame (%)")
             else:
@@ -717,7 +705,6 @@ def pf_market(positions: list, points: list) -> None:
                 choice, start, end = pf_timeframe("pf_stock", "5Y")
                 full = {hit[0]: perf.rebased(closes, dt.date.fromisoformat(min(closes)))}
                 line = pf_tf.reindex(pf_tf.clip(full[hit[0]], start, end))
-                pf_short_note(full, choice, start, end)
                 if line:
                     pf_line({hit[0]: line}, "Index (start = 100)", height=220)
                 else:
@@ -738,7 +725,6 @@ def pf_market(positions: list, points: list) -> None:
                 choice, start, end = pf_timeframe("pf_activity", "5Y")
                 full = {act[1][:40]: [(dt.date.fromisoformat(k), v) for k, v in sorted(got.obs.items())]}
                 lines = pf_tf.clip_lines(full, start, end)
-                pf_short_note(full, choice, start, end)
                 if lines:
                     pf_line(lines, got.units or "Level", height=220)
                 else:
@@ -751,11 +737,6 @@ def pf_market(positions: list, points: list) -> None:
     st.markdown(md(f"**Bond market view:** our bonds in {ind}, % price change"))
     choice, start, end = pf_timeframe("pf_bond_view", "1Y")
     lines = perf.industry_bonds(positions, points, ind, today=end, days=36500, start=start)
-    if lines and start is not None:
-        first = min(v[0][0] for v in lines.values() if v)
-        if first > start + dt.timedelta(days=pf_tf.SLACK_DAYS):
-            st.caption(md(f"You asked for {pf_tf.describe(choice, start, end)}, but our first price for these bonds "
-                          f"is {first.isoformat()}."))
     if lines:
         pf_line(lines, "Price change (%)", height=240)
         last = {k: v[-1][1] for k, v in lines.items() if v}
@@ -777,7 +758,6 @@ def pf_market(positions: list, points: list) -> None:
     if got and got.obs:
         choice, start, end = pf_timeframe("pf_spreads")
         full = {f"{tranche} spread": [(dt.date.fromisoformat(k), v * 100) for k, v in sorted(got.obs.items())]}
-        pf_short_note(full, choice, start, end)
         pts = pf_tf.clip(full[f"{tranche} spread"], start, end)
         if not pts:
             st.caption("No data in this time frame: pick a longer one.")
@@ -847,7 +827,6 @@ RATE_METHOD = (
 def pf_rates(valued: list) -> None:
     """The rate scenario test: pick a move in rates (and spreads), see each bond's and the portfolio's change, with
     the market's odds of the next Fed move one click away."""
-    st.markdown("#### Rate Scenario Test")
     st.caption("Pick a move in interest rates, and if you like in high yield spreads, to see what each bond and the "
                "whole portfolio would gain or lose today.")
     c1, c2 = st.columns([3, 2])
@@ -902,8 +881,8 @@ def pf_rates(valued: list) -> None:
         st.caption(md(f"Left out: {x}."))
     if any(mv.note for mv in sc.moves):
         st.caption("Bonds with no price now are repriced from their purchase price.")
-    with st.expander("How this is worked out, and its limits"):
-        st.markdown(md(RATE_METHOD))
+    st.markdown("**How this is worked out, and its limits**")
+    st.markdown(md(RATE_METHOD))
 
 
 def pf_what_if(positions: list, prices: dict) -> None:
@@ -964,10 +943,12 @@ def pf_manage(positions: list, points: list) -> None:
     for m in s.missing:
         st.caption(md(f"Left out of the averages: {m}."))
     pf_credit_table(valued)
-    pf_calls(valued)
+    with st.expander(PF_CALLS_LABEL, expanded=False):
+        pf_calls(valued)
     pf_performance(valued, perfs, positions, points)
     pf_mix(s, div)
-    pf_rates(valued)
+    with st.expander(PF_RATES_LABEL, expanded=False):
+        pf_rates(valued)
     pf_market(positions, points)
     pf_what_if(positions, prices)
     st.caption(md(f"To check each holding against its pitch, or write a bond's quarterly report, open the "
