@@ -15,8 +15,11 @@ EIGHTK_HELP = """**New 8-Ks: what the companies we hold told SEC lately, and how
 2. **Have your AI grade them.** Download the AI file, attach it in your AI chat with the message shown, and paste
    the reply back. Your AI reads each whole filing and grades it 1 to 10 for our bond, with what changed, what it
    means for the bond, the key numbers, and what to watch, each point quoted from the filing.
-3. **Read the red ones first.** The app checks every quote against its page; a point whose quote is not there is
-   left out and listed under "Not checked", and a grade with no checked quote is not shown."""
+3. **Read the red ones first.** Red means a big effect on our bond, good or bad: the headline says which. The app
+   checks every quote against its page; a point whose quote is not there is
+   left out and listed under "Not checked", and a grade with no checked quote is not shown.
+4. **Grades are kept.** They are saved with the team's saved companies, so next time everyone sees them and the AI
+   file holds only the 8-Ks nobody has graded yet."""
 EIGHTK_COLOURS = {eightk.RED: "#b42318", eightk.GOLD: "#a86b00", eightk.GREY: "#7a7a7a"}
 EIGHTK_WORDS = {eightk.RED: "read it now", eightk.GOLD: "worth reading", eightk.GREY: "routine"}
 
@@ -55,16 +58,68 @@ def eightk_fetch(positions: list, days: int) -> None:
                 none.append(first.company)
             for f in fs:
                 entries.append(eightk.read_pages(eightk.Entry(first.company, hits[0][0], cik, f, ps)))
+    eightk_load_grades(entries)
     ss["pf_8k"] = {"entries": entries, "problems": problems, "none": none, "days": days,
                    "at": dt.datetime.now(dt.timezone.utc), "companies": tuple(sorted(companies))}
 
 
-def eightk_grade(entries: list) -> None:
-    got, problems = eightk.read_replies(ss.get("pf_8k_reply") or "", entries)
+def eightk_load_grades(entries: list) -> None:
+    """The team's kept grades for these 8-Ks, from where saved companies are kept. A grade made in this visit wins.
+    One that is not there yet is normal; any other failure is said once and never stops the tab."""
+    from concurrent.futures import ThreadPoolExecutor
     grades = dict(ss.get("pf_8k_grades") or {})
-    grades.update(got)
+    want = [e for e in entries if grades.get(e.key) is None or grades[e.key].grade is None]
+    ss.pop("pf_8k_store_problem", None)
+    if not want:
+        return
+
+    def read(e):
+        try:
+            return e, eightk.from_json(store.read(eightk.SAVED_FOLDER, saved_docs.READINGS, eightk.saved_name(e.key)),
+                                       e), ""
+        except FileNotFoundError:
+            return e, None, ""
+        except Exception as x:                           # noqa: BLE001  (see saved_store)
+            return e, None, "" if "answered 'not found'" in str(x) else str(x)
+
+    try:
+        store = saved_store()
+        first = read(want[0])                            # one call first: it also looks up the store's branch
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            rows = [first] + ([] if first[2] else list(pool.map(read, want[1:])))
+    except Exception as x:                               # noqa: BLE001
+        rows = [(want[0], None, str(x))]
+    for e, g, problem in rows:
+        if g is not None:
+            grades[e.key] = g
+        elif problem:
+            ss["pf_8k_store_problem"] = f"The team's kept grades could not be read: {problem}"
+    ss["pf_8k_grades"] = grades
+
+
+def eightk_save_grades(entries: list, got: dict) -> None:
+    """Keeps the new grades for the team, all in one save. Grades whose quotes all failed are not kept."""
+    items = [(saved_docs.READINGS, eightk.saved_name(e.key), eightk.to_json(e, got[e.key]))
+             for e in entries if e.key in got and got[e.key].grade is not None]
+    ss.pop("pf_8k_store_problem", None)
+    if not items:
+        return
+    try:
+        saved_store().save(eightk.SAVED_FOLDER, items)
+    except Exception as x:                               # noqa: BLE001  (see saved_store)
+        ss["pf_8k_store_problem"] = f"The grades show here but could not be kept for next time: {x}"
+
+
+def eightk_grade(entries: list) -> None:
+    grades = dict(ss.get("pf_8k_grades") or {})
+    done = tuple(k for k, g in grades.items() if g is not None and g.grade is not None)
+    got, problems = eightk.read_replies(ss.get("pf_8k_reply") or "", entries, graded=done)
+    for k, g in got.items():
+        if g.grade is not None or k not in done:         # a reply that fails its checks never replaces a good grade
+            grades[k] = g
     ss["pf_8k_grades"] = grades
     ss["pf_8k_reply_problems"] = problems
+    eightk_save_grades(entries, got)
 
 
 def eightk_points(title: str, points: list) -> list:
@@ -96,6 +151,8 @@ def eightk_show(e, g, label: str = "") -> None:
             lines += ["", "**What to watch**", ""] + [f"- {w}" for w in g.watch]
         if lines:
             st.markdown(md("\n".join(lines)))
+        if g.on and g.grade is not None:
+            st.caption(f"Graded {g.on}")
         if g.grade is None:
             st.warning("None of this grade's quotes were found in the filing, so the grade is not shown. Ask your AI "
                        "to quote the filing word for word and paste the reply again.")
@@ -104,10 +161,22 @@ def eightk_show(e, g, label: str = "") -> None:
                 st.markdown(md("\n".join(f"- {p.point} *(said p. {p.page}: \"{p.quote}\")*" for p in g.unchecked)))
 
 
-def eightk_ai_box(entries: list) -> None:
-    readable = [e for e in entries if e.pages]
-    if not readable:
+def eightk_ai_box(entries: list, grades: dict) -> None:
+    every = [e for e in entries if e.pages]
+    if not every:
         return
+    new = [e for e in every if grades.get(e.key) is None or grades[e.key].grade is None]
+    old = len(every) - len(new)
+    if old:
+        st.caption(md(f"{old} of these {len(every)} {'is' if old == 1 else 'are'} already graded."))
+        again = st.checkbox("Grade them all again", key="pf_8k_again",
+                            help="Puts every 8-K in the AI file, not just those without a grade.")
+        if not new and not again:
+            st.success("Every 8-K here has a grade.")
+            return
+        readable = every if again else new
+    else:
+        readable = every
     texts = eightk.ai_files(readable)
     n = len(texts)
     with st.container(border=True):
@@ -130,10 +199,8 @@ def eightk_ai_box(entries: list) -> None:
             st.caption(f"With each next part: {eightk.NEXT_MESSAGE}")
         st.text_area("(3) Paste the AI's reply here (several replies one after the other are fine)",
                      key="pf_8k_reply", height=110, placeholder="The reply starts with ```json")
-        st.button("Grade the 8-Ks", key="pf_8k_grade", type="primary", on_click=eightk_grade, args=(readable,),
+        st.button("Grade the 8-Ks", key="pf_8k_grade", type="primary", on_click=eightk_grade, args=(every,),
                   help="Reads the reply, checks every quote against its page in the filing, and shows the grades.")
-        for x in ss.get("pf_8k_reply_problems") or []:
-            st.warning(md(x))
 
 
 def pf_8ks(positions: list) -> None:
@@ -161,8 +228,12 @@ def pf_8ks(positions: list) -> None:
         st.warning(md(x))
     grades = ss.get("pf_8k_grades") or {}
     labels = {k: i for i, k in eightk.ids([e for e in entries if e.pages]).items()}
+    if ss.get("pf_8k_store_problem"):
+        st.warning(md(ss["pf_8k_store_problem"]))
+    for x in ss.get("pf_8k_reply_problems") or []:
+        st.warning(md(x))
     if entries:
-        eightk_ai_box(entries)
+        eightk_ai_box(entries, grades)
 
     def top(e):
         g = grades.get(e.key)

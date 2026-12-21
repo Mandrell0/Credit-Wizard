@@ -5,6 +5,7 @@
     ai_files(entries, today)            -> the text file(s) to attach in your AI chat (as few parts as fit)
     FIRST_MESSAGE / NEXT_MESSAGE        -> what to send with them
     read_replies(text, entries)         -> {accession: Grade}, every quote checked against the filing's pages
+    to_json(entry, grade) / from_json   -> a grade as a small file, so the team can see it again later
     colour(grade)                       -> red 8-10, gold 3-7, grey 1-2
 
 There is one grade, the AI's, read in depth from the whole filing (the 8-K and its press release exhibits). A point
@@ -15,7 +16,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Callable, Optional
 
 from . import sec_filings as sf
@@ -38,9 +39,9 @@ def colour(grade: Optional[int]) -> str:
 # ----------------------------------------------------------------------------------------------- the filings
 def recent(cik, days: int, today: Optional[dt.date] = None, cache=None,
            download: Optional[Callable[[str], bytes]] = None) -> list:
-    """The company's 8-Ks (and amendments) filed in the last `days` days, newest first."""
+    """The company's 8-Ks (and amendments) filed in the last `days` days, newest first, as SEC lists them now."""
     since = ((today or dt.date.today()) - dt.timedelta(days=days)).isoformat()
-    return sf.filings(cik, forms=FORMS, since=since, cache=cache, download=download)
+    return sf.filings(cik, forms=FORMS, since=since, cache=cache, download=download, fresh=True)
 
 
 @dataclass
@@ -57,6 +58,13 @@ class Entry:
     @property
     def key(self) -> str:
         return self.filing.acc
+
+    @property
+    def id(self) -> str:
+        """The name this 8-K has in the AI file, e.g. "XPO-2026-12-03-4321". Made from the filing itself, so a reply
+        always goes to the right 8-K, even after SEC was checked again and the list changed."""
+        who = re.sub(r"[^A-Z0-9]", "", (self.ticker or "").upper()) or f"CIK{self.cik}"
+        return f"{who}-{self.filing.filed}-{self.filing.acc[-4:]}"
 
     @property
     def url(self) -> str:
@@ -81,19 +89,26 @@ def read_pages(entry: Entry, cache=None, download: Optional[Callable[[str], byte
 # ----------------------------------------------------------------------------------------------- the AI file
 RULES = """You are a high yield credit analyst on a student-managed bond fund (CREDIT, Virginia Tech). We own the
 bonds listed under each company below. For EVERY 8-K in this file, read the whole filing (the 8-K and its exhibits)
-and grade how much it matters to OUR BOND, from 1 to 10:
+and grade how much it matters to OUR BOND, from 1 to 10. The grade is the SIZE of the effect, good or bad:
 
   10  our bond's payments are at risk now: default, acceleration, bankruptcy, missed payment, going concern
-  8-9 a big change to our credit: new debt that ranks ahead of us (secured, or at a subsidiary), a large debt-funded
-      acquisition, a restatement, a covenant amendment or waiver, a redemption or tender offer for our bond, a
-      downgrade, a large impairment or restructuring, the CEO or CFO leaving suddenly
-  5-7 worth reading this week: a refinancing, a sizeable asset sale, a new or amended credit agreement, guidance cut
-      or raised, an auditor change, a new large customer or contract lost
-  3-4 good to know: quarterly results in line with what was expected, routine debt or management changes
+  8-9 a big change to our credit or to our bond itself: our bond being called, redeemed, tendered for or exchanged;
+      the company being bought, merging, or a change of control; new debt that ranks ahead of us (secured, or at a
+      subsidiary) and is large for the company; a large acquisition, above all with debt; a restatement; a covenant
+      amendment or waiver; a downgrade; a large impairment or restructuring; the CEO or CFO leaving suddenly
+  5-7 worth reading this week: a refinancing, a large share sale, a sizeable asset sale, a new or amended credit
+      agreement, guidance cut or raised, an auditor change, a large customer or contract won or lost
+  3-4 good to know: results or monthly figures in line with what was expected, routine debt, board or management
+      changes
   1-2 routine: shareholder votes, bylaw changes, investor presentations with nothing new, exhibits only
 
 Judge it for a bondholder, not a shareholder: what matters is the company's ability to pay us back, where our bond
-ranks, its covenants and call schedule, and leverage and liquidity. Use the bond's own terms given below.
+ranks, its covenants and call schedule, and leverage and liquidity. Use the bond's own terms given below, and look
+for our bond by its coupon and maturity anywhere in the filing: news about it is often one line under "use of
+proceeds". Do the sums that matter for us (a call price against par, new debt against debt repaid).
+
+Start each headline with "Good for our bond:", "Bad for our bond:", "Mixed for our bond:" or "Neutral for our bond:".
+If the filing leans on an exhibit that is not in this file, say so under "watch" and do not guess what it says.
 
 Every point must quote the filing word for word (a short quote, 5 to 25 words) and give the page it is on, as the
 page numbers in this file show them ([Page n]). Do not use anything that is not in the filing for a quoted point.
@@ -103,10 +118,10 @@ Reply with ONE fenced json block and nothing else, a list with one object per 8-
 ```json
 [
   {
-    "id": "8K-1",
+    "id": "the name between the === marks, copied exactly",
     "grade": 8,
     "read": "Read now",
-    "headline": "One line: what happened and why it matters to our bond",
+    "headline": "Bad for our bond: one line on what happened and why it matters to us",
     "why_grade": "Two or three sentences on why this grade and not one higher or lower",
     "what_changed": [{"point": "What changed, in plain words", "quote": "words from the filing", "page": 1}],
     "our_bond": [{"point": "What it means for our bond (ranking, covenants, leverage, liquidity, call)",
@@ -141,8 +156,8 @@ def _bond_line(p) -> str:
     return "; ".join(bits)
 
 
-def _block(n: int, e: Entry) -> str:
-    out = [f"=== 8K-{n} ===", f"Company: {e.company}" + (f" ({e.ticker})" if e.ticker else ""),
+def _block(e: Entry) -> str:
+    out = [f"=== {e.id} ===", f"Company: {e.company}" + (f" ({e.ticker})" if e.ticker else ""),
            f"Filed: {e.filing.filed}   Form: {e.filing.form}   Items: {e.items()}",
            f"Link: {e.url}", "Our bonds in this company:"]
     out += [f"  - {_bond_line(p)}" for p in e.bonds] or ["  - (none listed)"]
@@ -159,13 +174,13 @@ def _block(n: int, e: Entry) -> str:
 
 
 def ai_files(entries: list, today: Optional[dt.date] = None) -> list:
-    """The AI file(s): the rules, then one block per 8-K ('8K-1', '8K-2' ... in the order given). As few parts as
-    fit PART_CHARS; each part repeats the rules."""
+    """The AI file(s): the rules, then one block per 8-K under its own name (Entry.id). As few parts as fit
+    PART_CHARS; each part repeats the rules."""
     head = f"{RULES}\n\nToday is {(today or dt.date.today()).isoformat()}.\n"
     parts, cur = [], []
     size = len(head)
-    for n, e in enumerate(entries, 1):
-        b = _block(n, e)
+    for e in entries:
+        b = _block(e)
         if cur and size + len(b) > PART_CHARS:
             parts.append(cur)
             cur, size = [], len(head)
@@ -179,8 +194,8 @@ def ai_files(entries: list, today: Optional[dt.date] = None) -> list:
 
 
 def ids(entries: list) -> dict:
-    """{'8K-1': entry key, ...}: the ids the AI file gives each 8-K."""
-    return {f"8K-{n}": e.key for n, e in enumerate(entries, 1)}
+    """{the name the AI file gives each 8-K: its entry key}."""
+    return {e.id: e.key for e in entries}
 
 
 # ----------------------------------------------------------------------------------------------- the reply
@@ -202,6 +217,7 @@ class Grade:
     numbers: list = field(default_factory=list)
     watch: list = field(default_factory=list)       # [str]
     unchecked: list = field(default_factory=list)   # [Point] whose quote was not found on its page
+    on: str = ""                                    # the day it was graded (ISO)
 
     @property
     def colour(self) -> str:
@@ -266,9 +282,10 @@ def _points(raw, pages: list) -> tuple:
     return ok, bad
 
 
-def read_replies(text: str, entries: list) -> tuple:
+def read_replies(text: str, entries: list, graded: tuple = (), today: Optional[dt.date] = None) -> tuple:
     """({entry key: Grade}, problems): the pasted reply (one or several) read and checked. A grade whose every
-    quote fails is kept with grade None, so the points that failed can be shown."""
+    quote fails is kept with grade None, so the points that failed can be shown. graded: keys that already have a
+    grade, which are not reported as missing."""
     by_id = ids(entries)
     pages = {e.key: e.pages for e in entries}
     got, problems = {}, []
@@ -294,8 +311,37 @@ def read_replies(text: str, entries: list) -> tuple:
         got[key] = Grade(grade, read if read in READ else "", str(b.get("headline", "")).strip(),
                          str(b.get("why_grade", "")).strip(), changed, bond, numbers,
                          [str(w).strip() for w in (b.get("watch") or []) if str(w).strip()][:6],
-                         bad1 + bad2 + bad3)
-    missing = [i for i, k in by_id.items() if k not in got]
+                         bad1 + bad2 + bad3, (today or dt.date.today()).isoformat())
+    missing = [i for i, k in by_id.items() if k not in got and k not in graded]
     if missing and got:
         problems.append(f"Not graded yet: {', '.join(missing)}. Send the next part, or ask the AI to grade them.")
     return got, problems
+
+
+# ----------------------------------------------------------------------------------------------- kept grades
+SAVED_FOLDER = "Portfolio 8-K grades"      # where the team's grades are kept, one small file per 8-K
+
+
+def saved_name(key: str) -> str:
+    return f"8k_grade_{key}.json"
+
+
+def to_json(entry: Entry, g: Grade) -> bytes:
+    """A grade as a file. Only checked grades are worth keeping: the caller leaves out those with grade None."""
+    return json.dumps({"acc": entry.key, "company": entry.company, "ticker": entry.ticker, "filed": entry.filing.filed,
+                       **asdict(g)}, indent=1, ensure_ascii=False).encode("utf-8")
+
+
+def from_json(data: bytes, entry: Entry) -> Optional[Grade]:
+    """The kept grade of this 8-K, or None when the file is damaged or belongs to another filing."""
+    try:
+        d = json.loads(data.decode("utf-8"))
+        if d.get("acc") != entry.key:
+            return None
+        pts = {k: [Point(str(p["point"]), str(p["quote"]), p.get("page")) for p in d.get(k) or []]
+               for k in ("changed", "bond", "numbers", "unchecked")}
+        return Grade(max(1, min(10, int(d["grade"]))), str(d.get("read") or ""), str(d.get("headline") or ""),
+                     str(d.get("why") or ""), watch=[str(w) for w in d.get("watch") or []], on=str(d.get("on") or ""),
+                     **pts)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None

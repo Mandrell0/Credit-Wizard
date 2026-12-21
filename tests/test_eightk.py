@@ -21,7 +21,7 @@ def entry(acc="000000000026000001", text=ACME_8K):
 
 
 def reply(**over):
-    one = {"id": "8K-1", "grade": 9, "read": "Read now",
+    one = {"id": "ACME-2026-12-11-0001", "grade": 9, "read": "Read now",
            "headline": "$500mm secured notes now rank ahead of our unsecured 7.125% 2031s",
            "why_grade": "New secured debt primes our bond; not a 10 as the proceeds repay the revolver.",
            "what_changed": [{"point": "New $500mm secured notes", "quote": "issued $500 million aggregate principal "
@@ -39,7 +39,7 @@ def test_the_ai_file_has_the_rules_our_bond_and_the_filing():
     text = eightk.ai_files([entry()], dt.date(2026, 12, 20))
     assert len(text) == 1
     t = text[0]
-    assert "grade how much it matters to OUR BOND" in t and "=== 8K-1 ===" in t and "[Page 1]" in t
+    assert "grade how much it matters to OUR BOND" in t and "=== ACME-2026-12-11-0001 ===" in t and "[Page 1]" in t
     assert "7.125% notes due 2031; 7.125% coupon; matures 2031-06-01; rated BB+; we hold $400,000 face" in t
     assert "Items: New debt" in t and "Senior Secured Notes" in t
 
@@ -106,3 +106,40 @@ def test_the_tab_checks_sec_and_shows_the_grades(monkeypatch):
     text = page(at)
     assert "9/10" in text and "read it now" in text and "What it means for our bond" in text
     assert any(x.label.startswith("Not checked (1)") for x in at.expander) and "Secured leverage at the next 10-Q" in text
+    # the grade was kept: a new visit sees it without pasting, and nothing is left to grade
+    again = open_portfolio(monkeypatch)
+    again.button(key="pf_8k_go").click().run()
+    assert not again.exception, again.exception
+    assert "9/10" in page(again) and any("Every 8-K here has a grade" in x.value for x in again.success)
+    again.checkbox(key="pf_8k_again").check().run()
+    assert again.text_area(key="pf_8k_reply") is not None
+
+
+def test_a_kept_grade_reads_back_the_same_and_only_for_its_own_filing():
+    e = entry()
+    g = eightk.read_replies(reply(), [e])[0][e.key]
+    assert eightk.from_json(eightk.to_json(e, g), e) == g
+    assert eightk.from_json(eightk.to_json(e, g), entry("000000000026000002")) is None
+    assert eightk.from_json(b"not json", e) is None
+
+
+def test_a_reply_goes_to_its_own_filing_when_the_list_has_changed():
+    newer = entry("000000000026000009", "Item 5.07 Shareholder vote. Nothing about debt here at all.")
+    got, problems = eightk.read_replies(reply(), [newer, entry()], graded=(newer.key,))
+    assert list(got) == [entry().key] and got[entry().key].grade == 9 and not problems
+
+
+def test_the_button_never_passes_off_an_old_list_as_todays(tmp_path):
+    import os
+    import time
+    import pytest
+    from engine.sec_filings import SecError
+    sub = json.dumps({"filings": {"recent": {"form": []}}}).encode()
+    eightk.recent(1234, 30, cache=tmp_path, download=lambda url: sub)
+    saved = tmp_path / "1234" / "submissions.json"
+    os.utime(saved, (time.time() - 3600,) * 2)                            # read an hour ago
+
+    def down(url):
+        raise SecError("Could not reach SEC.")
+    with pytest.raises(SecError):
+        eightk.recent(1234, 30, cache=tmp_path, download=down)

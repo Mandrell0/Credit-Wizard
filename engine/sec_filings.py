@@ -38,6 +38,7 @@ OLDER = "https://data.sec.gov/submissions/{name}"
 ARCHIVE = "https://www.sec.gov/Archives/edgar/data/{cik}/{acc}/{name}"
 INDEX = "https://www.sec.gov/Archives/edgar/data/{cik}/{acc}/index.json"
 FORMS = ("10-K", "10-K/A", "10-KT", "10-Q", "10-Q/A", "8-K", "8-K/A")
+RECHECK = 10 / 1440                # days: how old the list of filings may be when a fresh one is asked for
 PAUSE = 0.12                       # seconds between requests: SEC's limit is 10 a second
 EXHIBIT = re.compile(r"ex[-_]?99", re.I)          # an 8-K's press release or presentation (Exhibit 99.x)
 MAX_EXHIBITS = 2
@@ -108,9 +109,9 @@ def _download(url: str) -> bytes:
 
 
 def _get(url: str, path: Path, max_age_days: Optional[float] = None,
-         download: Optional[Callable[[str], bytes]] = None) -> bytes:
+         download: Optional[Callable[[str], bytes]] = None, stale_ok: bool = True) -> bytes:
     """A page, saved on disk. Filings never change, so a saved one is used for good; the list of filings is read
-    again once a day. A saved copy stands in when SEC cannot be reached."""
+    again once a day. A saved copy stands in when SEC cannot be reached, unless stale_ok is False."""
     if path.exists():
         fresh = max_age_days is None or (time.time() - path.stat().st_mtime) < max_age_days * 86400
         if fresh:
@@ -118,7 +119,7 @@ def _get(url: str, path: Path, max_age_days: Optional[float] = None,
     try:
         data = (download or _download)(url)
     except SecError:
-        if path.exists():
+        if stale_ok and path.exists():
             return path.read_bytes()
         raise
     try:
@@ -141,11 +142,14 @@ def _rows(block: dict) -> list:
 
 
 def filings(cik, forms: tuple = FORMS, since: Optional[str] = None, cache: Optional[Path] = None,
-            download: Optional[Callable[[str], bytes]] = None) -> list:
+            download: Optional[Callable[[str], bytes]] = None, fresh: bool = False) -> list:
     """The company's filings of these forms, newest first, filed on or after `since` (an ISO date). The newest
-    thousand or so come in one list; older ones in further pages, read only when `since` reaches back to them."""
+    thousand or so come in one list; older ones in further pages, read only when `since` reaches back to them.
+    fresh: ask SEC again when the saved list is older than 10 minutes, and raise SecError rather than pass off an
+    old list as today's (the New 8-Ks button)."""
     cik, cache = int(cik), cache or CACHE
-    raw = json.loads(_get(SUBMISSIONS.format(cik=cik), cache / str(cik) / "submissions.json", 1, download))
+    raw = json.loads(_get(SUBMISSIONS.format(cik=cik), cache / str(cik) / "submissions.json", RECHECK if fresh else 1,
+                          download, stale_ok=not fresh))
     found = _rows(raw.get("filings", {}).get("recent", {}))
     oldest = min((f.filed for f in found if f.filed), default="")
     for page in raw.get("filings", {}).get("files", []) or []:
