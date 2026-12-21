@@ -1254,13 +1254,13 @@ def test_wrds_sections_hidden_and_free_forecasts_shown(tmp_path, monkeypatch):
     assert not at.exception, at.exception
     text = " ".join(str(m.value) for m in at.markdown)
     assert "Revenue: consensus (average)" not in text                 # moved to the model's Projections tab
-    assert "see the Projections tab of *Analyze and improve the model*" in text
+    assert "see the Projections tab of *Build and Improve the Model*" in text
     assert "IBES consensus" not in text and "Credit default swap spread" not in text
     assert "Upload the IBES consensus file" not in [u.label for u in at.get("file_uploader")]
     at.radio(key="function").set_value("Build and Improve the Model").run()
     at.checkbox(key="review_sample").check().run()
     assert not at.exception, at.exception
-    proj = " ".join(str(m.value) for m in at.tabs[1].markdown)
+    proj = " ".join(str(m.value) for m in next(t for t in at.tabs if t.label == "Projections").markdown)
     assert "Revenue: consensus (average)" in proj and "9,000mm" in proj and "9,500mm" in proj
     assert "Revenue: your model" in proj, proj[:3000]
     assert "EPS: consensus (average)" in proj and "&#36;5.00" in proj
@@ -1283,7 +1283,7 @@ def test_ibes_and_markit_files_add_their_sections(monkeypatch):
     at.radio(key="function").set_value("Build and Improve the Model").run()        # IBES sits with the analysts
     at.checkbox(key="review_sample").check().run()
     assert not at.exception, at.exception
-    proj = " ".join(str(m.value) for m in at.tabs[1].markdown)
+    proj = " ".join(str(m.value) for m in next(t for t in at.tabs if t.label == "Projections").markdown)
     assert "Revenue: consensus (median)" in proj and "8,900mm" in proj and "Revenue: your base case" in proj
 
 

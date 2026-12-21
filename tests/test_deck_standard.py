@@ -4,6 +4,7 @@ import io
 
 from pptx import Presentation
 
+from engine import bloomberg
 from test_app import run_app
 
 
@@ -44,27 +45,29 @@ def test_the_standard_tick_makes_the_teams_slides_in_order():
     assert not at.exception, at.exception
     slides = _texts(Presentation(io.BytesIO(at.session_state["slides_bytes"])))
     titles = [t[0] for t, _ in slides]
-    assert titles[1:] == ["Fair Price and Bond Terms", "EBITDA: issuer vs. yours",
-                          "Default history: what it says about our bond", "Covenants: key findings",
+    hist = [] if bloomberg.hidden() else ["Default history: what it says about our bond"]   # needs the Bloomberg data
+    assert titles[1:] == ["Fair Price and Bond Terms", "EBITDA: issuer vs. yours", *hist, "Covenants: key findings",
                           "Covenant tests and headroom", "Free Cash Flow: Base and Downside",
                           "Debt Maturities and Liquidity", "Debt Capacity and Recovery",
                           "Altman Z-Score and Loan to Value"]            # one slide each: nothing spills over
+    at_ = lambda title: slides[titles.index(title)]                       # noqa: E731
     terms = dict((r[0], r[1]) for r in slides[1][1] if len(r) > 1)
-    lessons = " ".join(slides[3][0])
-    assert "Risk:" in lessons or "Mitigant:" in lessons
+    if hist:
+        lessons = " ".join(at_(hist[0])[0])
+        assert "Risk:" in lessons or "Mitigant:" in lessons
     assert terms["Issued"] == "05/24/2023" and terms["Coupon"] == "7.125%" and terms["CUSIP"] == "[fill in]"
-    fcf = {r[0]: r[1:] for r in slides[6][1]}
+    fcf = {r[0]: r[1:] for r in at_("Free Cash Flow: Base and Downside")[1]}
     assert list(fcf) == ["", "Free cash flow: Base", "Free cash flow: Downside", "Left after payouts: Downside",
                          "Total net leverage: Base", "Total net leverage: Downside"]
     assert fcf["Total net leverage: Downside"][3] == "2.72x"            # 2028P, as on the Cash flow tab
-    mat = {r[0]: r[1:] for r in slides[7][1]}
+    mat = {r[0]: r[1:] for r in at_("Debt Maturities and Liquidity")[1]}
     assert mat[""] == ["2028", "2031"] and mat["Liquidity ÷ maturities: Base"] == ["1.12x", "1.09x"]
     assert mat["Liquidity ÷ maturities: Downside"][0] == "1.06x"
-    assert "5.59%" in slides[7][0] and any("Interest change a year" in t for t in slides[7][0])
-    cap = slides[8]
+    assert "5.59%" in at_("Debt Maturities and Liquidity")[0] and any("Interest change a year" in t for t in at_("Debt Maturities and Liquidity")[0])
+    cap = at_("Debt Capacity and Recovery")
     assert cap[1][1][0] == "Total new debt capacity: Base" and "24.3%" in cap[0] and "S&P published" in cap[0]
     assert any("bottoms at $7,353mm (2028P)" in t for t in cap[0])
-    alt = slides[9]
+    alt = at_("Altman Z-Score and Loan to Value")
     assert "12%" in alt[0] and "$194.10" in alt[0] and alt[1][1][0] == "Base case"
 
 

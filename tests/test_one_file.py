@@ -140,6 +140,7 @@ def test_one_reply_fills_the_story_and_the_slides(monkeypatch, tmp_path):
     from test_deck_saved import PART1, _deck
     fx = ROOT / "fixtures" / "credit_story"
     at = run_app()
+    at.checkbox(key="story_example").uncheck().run()      # the XPO example story would fill the story already
     deck_box = _deck(at)
     assert not at.exception, at.exception
     assert any("the slides and the credit story in one AI file" in str(m.value) for m in at.markdown)

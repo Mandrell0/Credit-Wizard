@@ -21,8 +21,8 @@ SLIDE_STEPS = """**How to make the slides**
 1. **Choose what to make**: only the Credit Wizard slides, or the full presentation (every slide of the format's
    deck, in its order, with the Credit Wizard slides put where they belong).
 2. **Choose the format**: Format 1 is CREDIT's XPO deck, Format 2 its SM Energy deck. The slides are copies of that
-   deck's own slides, so the fonts, colours, tables, boxes and spacing are the same (Format 1 uses the full width of
-   the slide).
+   deck's own slides, so the fonts, colours, tables, boxes and spacing are the same. The full presentation is made
+   in Format 1 or 2 only.
 3. **Add the company's documents**: its 10-Ks and management's guidance (earnings call, investor presentation,
    10-Q).
 4. **Tick the Credit Wizard slides you want**: choose how much detail each one shows and whether it gets
