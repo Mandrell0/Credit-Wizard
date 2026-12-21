@@ -349,10 +349,8 @@ def test_the_schedule_fills_in_fiscal_quarters_and_announced_dates_with_links(mo
                  ("10-Q", "2025-09-30", "2025-10-31")])
     ann_8k = _f("8-K", (today - dt.timedelta(days=2)).isoformat(), items="7.01,9.01", primary="ann.htm")
     by_cik = {1: cal, 2: pfg, 3: cal + [ann_8k]}
-    monkeypatch.setattr(sec_facts, "companies", lambda *a, **k: [("ACME", "Acme Freight", 1)])
-    monkeypatch.setattr(sec_facts, "find", lambda t, rows: [({"Acme Freight": "ACME", "Beta Retail": "BETA",
-                                                               "Gamma Chem": "GAMA"}.get(t, t),
-                                                              t, {"ACME": 1, "BETA": 2, "GAMA": 3}.get(t, 3))])
+    monkeypatch.setattr(sec_facts, "companies", lambda *a, **k: [
+        ("ACME", "Acme Freight Inc.", 1), ("BETA", "Beta Retail Corp", 2), ("GAMA", "Gamma Chem Inc.", 3)])
     monkeypatch.setattr(sec_filings, "filings", lambda cik, **k: by_cik[int(cik)])
     monkeypatch.setattr(P, "company_info", lambda cik, *a, **k: P.Company(int(cik), "Large accelerated filer", "",
                                                                            "https://investors.gamma.com" if int(cik) == 3

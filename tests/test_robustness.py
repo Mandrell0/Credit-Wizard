@@ -137,6 +137,17 @@ def test_revenue_is_the_total_not_a_part_of_it():
     assert pick(_facts(Revenues=900e6, **{contract: 979e6})) == 900e6      # hedging losses taken off
 
 
+def test_a_year_restated_after_a_spin_off_keeps_the_new_total():
+    from engine import sec_facts
+    contract = "RevenueFromContractWithCustomerExcludingAssessedTax"
+    row = lambda v, accn, filed: {"start": "2025-01-01", "end": "2025-12-31", "val": v, "form": "10-K", "fp": "FY",
+                                  "filed": filed, "accn": accn}
+    f = sec_facts.Facts({"entityName": "Acme", "cik": 1, "facts": {"us-gaap": {
+        contract: {"units": {"USD": [row(12.8e9, "1", "2026-02-20")]}},
+        "Revenues": {"units": {"USD": [row(12.8e9, "1", "2026-02-20"), row(7.2e9, "2", "2027-02-20")]}}}}})
+    assert f.annual(["Revenues", contract], "2025-12-31").value == 7.2e9
+
+
 def test_a_company_with_no_tagged_revenue_gets_a_plain_message():
     from engine import model_build
     with pytest.raises(ValueError, match="no revenue"):

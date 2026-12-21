@@ -64,16 +64,18 @@ class Facts:
     def _drop_part_revenues(self) -> None:
         """Some companies tag one PART of their sales as "Revenues" and the total as revenue from contracts (Verra
         Mobility: $133mm against $979mm). The total can't be far below its contract part, so those are left out
-        (a small gap is normal: hedging losses come off an oil company's total)."""
+        (a small gap is normal: hedging losses come off an oil company's total). Only figures from the same filing are
+        compared: a year restated after a spin-off is rightly far below what the older filing showed (XPO's 2021)."""
         contract = {}
         for tag in ("RevenueFromContractWithCustomerExcludingAssessedTax",
                     "RevenueFromContractWithCustomerIncludingAssessedTax"):
             for x in self._f.get(tag, []):
-                k = (x.get("start"), x["end"])
+                k = (x.get("accn"), x.get("start"), x["end"])
                 contract[k] = max(contract.get(k, 0.0), float(x["val"]))
         if contract and "Revenues" in self._f:
             self._f["Revenues"] = [x for x in self._f["Revenues"] if float(x["val"]) >=
-                                   0.6 * contract.get((x.get("start"), x["end"]), float("-inf"))]
+                                   0.6 * contract.get((x.get("accn"), x.get("start"), x["end"]),
+                                                      float("-inf"))]
 
     def has(self, tag: str) -> bool:
         return bool(self._f.get(tag))
