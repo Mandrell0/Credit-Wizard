@@ -98,8 +98,9 @@ def pf_holdings() -> list:
     ss["pf_using_example"] = False
     if up is not None:
         data = up.getvalue()
-        if ss.get("pf_sheet_seen") != (up.name, len(data)):
-            ss["pf_sheet_seen"] = (up.name, len(data))
+        seen = (up.name, docs_engine.fingerprint(data))    # its contents: an edited sheet can keep its name and size
+        if ss.get("pf_sheet_seen") != seen:
+            ss["pf_sheet_seen"] = seen
             ss["pf_positions"], ss["pf_problems"] = pf.read_sheet(data, up.name)
     elif ss.get("pf_sheet_given"):                       # tests: (bytes, name)
         data, name = ss["pf_sheet_given"]
@@ -122,7 +123,7 @@ def pf_holdings() -> list:
 def pf_price_points(positions: list) -> list:
     """Prices from the price file (every CUSIP and date in it) and, when FINRA keys are set, FINRA trades."""
     up = st.file_uploader("Upload a price file with dates (.csv or .xlsx: CUSIP, date, price; optional)",
-                          type=["csv", "xlsx", "xls"], key="pf_prices",
+                          type=["csv", "xlsx"], key="pf_prices",
                           help="The latest price of each CUSIP is used where the sheet has no price now; all the "
                                "dates draw the returns over time.")
     pts = []
@@ -1085,14 +1086,14 @@ def pf_schedule_fetch(companies: dict) -> None:
     names = sec_company_list()
     with st.spinner("Reading each company's filings and announcements from SEC EDGAR..."):
         for key, p in companies.items():
-            hits = sec_facts.find(p.ticker or p.company, names) if names else []
-            if not hits:
+            hit = sec_facts.match(p.ticker, p.company, names or [])
+            if hit is None:
                 problems.append(f"{p.company}: not found on SEC EDGAR (check the ticker).")
                 continue
-            ticker = hits[0][0]
+            ticker = hit[0]
             av = tuple(tuple(x) for x in (av_rows.get(ticker.upper()) or av_rows.get(ticker.upper().replace(".", "-"))
                                           or []))
-            r, prob, site = pf_release(int(hits[0][2]), p.company, ticker, today.isoformat(),
+            r, prob, site = pf_release(int(hit[2]), p.company, ticker, today.isoformat(),
                                        p.confirmed.isoformat() if p.confirmed else "", av)
             if r is None:
                 problems.append(f"{p.company}: {prob}")

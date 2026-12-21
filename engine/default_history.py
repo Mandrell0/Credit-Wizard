@@ -20,7 +20,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import keys
+from . import cache_files, keys
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "defaults"
@@ -109,7 +109,7 @@ def _get_json(url: str):
 def lookup_sic(company: str, online: bool = True) -> dict | None:
     """{'sic': '4731', 'sic_name': ..., 'edgar_name': ..., 'cik': ...} for the company, or None.
     Uses the saved codes first; asks EDGAR (company list, then the company's filing summary) only if needed."""
-    cache = json.loads(SIC_CACHE.read_text(encoding="utf-8")) if SIC_CACHE.exists() else {}
+    cache = cache_files.read(SIC_CACHE, {})
     key = _norm(company)
     if not key:
         return None
@@ -129,7 +129,10 @@ def lookup_sic(company: str, online: bool = True) -> dict | None:
     except Exception:           # no internet, EDGAR busy: the user picks the industry instead
         return None
     cache[key] = found
-    SIC_CACHE.write_text(json.dumps(cache, indent=1, sort_keys=True), encoding="utf-8")
+    try:
+        cache_files.write(SIC_CACHE, json.dumps(cache, indent=1, sort_keys=True))
+    except OSError:
+        pass                    # a read-only server: looked up again next time
     return found
 
 

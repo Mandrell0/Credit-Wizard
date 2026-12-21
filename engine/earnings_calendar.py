@@ -21,7 +21,7 @@ import urllib.request
 from pathlib import Path
 from typing import Callable, Optional
 
-from . import keys
+from . import cache_files, keys
 
 URL = "https://www.alphavantage.co/query?function=EARNINGS_CALENDAR&horizon=3month&apikey={k}"
 CACHE = Path(__file__).resolve().parent.parent / "data" / "earnings_calendar.json"
@@ -72,8 +72,7 @@ def expected_dates(today: Optional[dt.date] = None, fetch: bool = True, cache: P
     except Exception as e:                                   # noqa: BLE001
         return rows, f"Alpha Vantage's earnings calendar could not be read ({type(e).__name__})."
     try:
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_text(json.dumps({"fetched": today.isoformat(), "rows": rows}), encoding="utf-8")
+        cache_files.write(cache, json.dumps({"fetched": today.isoformat(), "rows": rows}))
     except OSError:
         pass
     return rows, ""

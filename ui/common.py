@@ -58,6 +58,7 @@ def _fresh_engine() -> str:
 
 ENGINE_VERSION = _fresh_engine()
 
+from engine import cache_files
 from engine import calculations as calc
 from engine import documents as docs_engine
 from engine import extraction as ai
@@ -646,7 +647,7 @@ def save_bond_choice(company: str, key: str) -> None:
     choices = load_bond_choices()
     choices[ai.company_key(company) or company] = key
     try:
-        BOND_CHOICES_FILE.write_text(json.dumps(choices, indent=2), encoding="utf-8")
+        cache_files.write(BOND_CHOICES_FILE, json.dumps(choices, indent=2))
     except OSError:
         pass
 
@@ -666,6 +667,6 @@ def save_row_choice(model_name: str, key: str, row) -> None:
     else:
         mine[key] = int(row)
     try:
-        CHOICES_FILE.write_text(json.dumps(choices, indent=2), encoding="utf-8")
+        cache_files.write(CHOICES_FILE, json.dumps(choices, indent=2))
     except OSError:
         pass

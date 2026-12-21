@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from . import keys
+from . import cache_files, keys
 
 URL = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json"
 def agent() -> dict:
@@ -59,6 +59,21 @@ class Facts:
                 for unit, xs in (v.get("units") or {}).items():
                     if unit in ("USD", "shares", "USD/shares"):
                         self._f.setdefault(tag, []).extend(x for x in xs if x.get("form") in FORMS)
+        self._drop_part_revenues()
+
+    def _drop_part_revenues(self) -> None:
+        """Some companies tag one PART of their sales as "Revenues" and the total as revenue from contracts (Verra
+        Mobility: $133mm against $979mm). The total can't be far below its contract part, so those are left out
+        (a small gap is normal: hedging losses come off an oil company's total)."""
+        contract = {}
+        for tag in ("RevenueFromContractWithCustomerExcludingAssessedTax",
+                    "RevenueFromContractWithCustomerIncludingAssessedTax"):
+            for x in self._f.get(tag, []):
+                k = (x.get("start"), x["end"])
+                contract[k] = max(contract.get(k, 0.0), float(x["val"]))
+        if contract and "Revenues" in self._f:
+            self._f["Revenues"] = [x for x in self._f["Revenues"] if float(x["val"]) >=
+                                   0.6 * contract.get((x.get("start"), x["end"]), float("-inf"))]
 
     def has(self, tag: str) -> bool:
         return bool(self._f.get(tag))
@@ -157,7 +172,7 @@ def load(cik, fetch: bool = True, cache: Path = CACHE, timeout: float = 30.0, ke
     if not cik:
         return None, "The company was not found on SEC EDGAR (only US-listed companies file there)."
     path = _cache_file(int(cik), cache)
-    saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+    saved = cache_files.read(path)
     today = dt.date.today().isoformat()
     want = sorted(keep) if keep else None                    # a saved copy trimmed to other tags is fetched again
     stale = saved is None or saved.get("fetched", "") < today or saved.get("keep") != want
@@ -168,8 +183,7 @@ def load(cik, fetch: bool = True, cache: Path = CACHE, timeout: float = 30.0, ke
                 raw = json.loads(r.read().decode("utf-8"))
             saved = {"fetched": today, "raw": _trim(raw, keep), "keep": want}
             try:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(json.dumps(saved), encoding="utf-8")
+                cache_files.write(path, json.dumps(saved))
             except OSError:
                 pass
             time.sleep(0.15)                                   # SEC asks for no more than 10 requests a second
@@ -195,7 +209,7 @@ def _norm(s: str) -> str:
 
 def companies(fetch: bool = True, cache: Path = TICKER_CACHE, timeout: float = 20.0) -> list:
     """[(ticker, name, cik)] of every company SEC lists, saved for a week."""
-    saved = json.loads(cache.read_text(encoding="utf-8")) if cache.exists() else None
+    saved = cache_files.read(cache)
     week_old = (dt.date.today() - dt.timedelta(days=7)).isoformat()
     if fetch and (saved is None or saved.get("fetched", "") < week_old):
         try:
@@ -205,13 +219,25 @@ def companies(fetch: bool = True, cache: Path = TICKER_CACHE, timeout: float = 2
             saved = {"fetched": dt.date.today().isoformat(),
                      "rows": [(t["ticker"], t["title"], int(t["cik_str"])) for t in raw.values()]}
             try:
-                cache.parent.mkdir(parents=True, exist_ok=True)
-                cache.write_text(json.dumps(saved), encoding="utf-8")
+                cache_files.write(cache, json.dumps(saved))
             except OSError:
                 pass
         except Exception:                                    # noqa: BLE001
             pass
     return [tuple(r) for r in saved["rows"]] if saved else []
+
+
+def match(ticker: str, company: str, rows: list) -> Optional[tuple]:
+    """The one company a holding is, or None when that isn't certain: its exact ticker, else its exact name, else the
+    only company whose name starts with those words. For places where nobody picks from a list: a ticker SEC doesn't
+    have must not turn into some other company whose name merely contains it."""
+    t, key = (ticker or "").strip().upper().replace(".", "-"), _norm(company or "")
+    for hit in ([r for r in rows if t and r[0].upper().replace(".", "-") == t],
+                [r for r in rows if key and _norm(r[1]) == key],
+                [r for r in rows if key and _norm(r[1]).startswith(key + " ")]):
+        if len({r[2] for r in hit}) == 1:
+            return hit[0]
+    return None
 
 
 def find(text: str, rows: list) -> list:

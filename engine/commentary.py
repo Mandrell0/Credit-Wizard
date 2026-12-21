@@ -8,7 +8,6 @@ base, 1.25x downside), and recovery against the ~40% norm for senior unsecured b
 Nothing here is written for one company: every name and number comes from the inputs.
 """
 
-import re
 from typing import Optional
 
 from engine import flags

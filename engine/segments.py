@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
+from . import cache_files
 from . import documents as D
 
 PROMPT_VERSION = 2              # 2: the income statement and balance sheet are read too
@@ -499,10 +500,8 @@ def _add_up(h: History) -> None:
 # ------------------------------------------------------------------------------------------------ saving
 
 def save_reading(folder: Path, fingerprint: str, answer: dict, reader: str = "") -> None:
-    folder = Path(folder)
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / f"{fingerprint}.json").write_text(json.dumps(
-        {"prompt_version": PROMPT_VERSION, "reader": reader, "answer": answer}, indent=1), encoding="utf-8")
+    cache_files.write(Path(folder) / f"{fingerprint}.json", json.dumps(
+        {"prompt_version": PROMPT_VERSION, "reader": reader, "answer": answer}, indent=1))
 
 
 def load_reading(folder: Path, fingerprint: str) -> Optional[dict]:

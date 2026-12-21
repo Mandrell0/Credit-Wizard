@@ -44,11 +44,11 @@ def eightk_fetch(positions: list, days: int) -> None:
     with st.spinner("Checking SEC EDGAR for each company's 8-Ks..."):
         for key, ps in companies.items():
             first = ps[0]
-            hits = sec_facts.find(first.ticker or first.company, names) if names else []
-            if not hits:
+            hit = sec_facts.match(first.ticker, first.company, names or [])
+            if hit is None:
                 problems.append(f"{first.company}: not found on SEC EDGAR (check the ticker).")
                 continue
-            cik = int(hits[0][2])
+            cik = int(hit[2])
             try:
                 fs = eightk.recent(cik, days, today)
             except sec_filings.SecError as e:
@@ -57,7 +57,7 @@ def eightk_fetch(positions: list, days: int) -> None:
             if not fs:
                 none.append(first.company)
             for f in fs:
-                entries.append(eightk.read_pages(eightk.Entry(first.company, hits[0][0], cik, f, ps)))
+                entries.append(eightk.read_pages(eightk.Entry(first.company, hit[0], cik, f, ps)))
     eightk_load_grades(entries)
     ss["pf_8k"] = {"entries": entries, "problems": problems, "none": none, "days": days,
                    "at": dt.datetime.now(dt.timezone.utc), "companies": tuple(sorted(companies))}

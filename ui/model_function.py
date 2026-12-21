@@ -46,8 +46,7 @@ def pb_save(company: str) -> None:
     k = pb_slug(company)
     data = json.dumps(pb_answers(company), indent=1, default=str)
     try:
-        SEG_CACHE.mkdir(parents=True, exist_ok=True)
-        (SEG_CACHE / f"answers_{k}.json").write_text(data, encoding="utf-8")
+        cache_files.write(SEG_CACHE / f"answers_{k}.json", data)
     except OSError:
         pass
     c = ss.get("saved_company")
@@ -711,14 +710,13 @@ def _restore_readings(company: str, kinds: dict) -> None:
     for name in kinds.get(saved_docs.READINGS, []):
         prefix, _, file = name.partition("__")
         folder = {"extract": EXTRACT_CACHE, "seg": SEG_CACHE}.get(prefix)
-        if folder is None or (folder / file).exists():
+        if folder is None or Path(file).name != file or (folder / file).exists():
             continue
         try:
             data = _saved_file(company, saved_docs.READINGS, name, ss.get("saved_version", 0), saved_docs.store_key(SAVED_DIR))
         except Exception:                     # noqa: BLE001  (see saved_store)
             return
-        folder.mkdir(parents=True, exist_ok=True)
-        (folder / file).write_bytes(data)
+        cache_files.write(folder / file, data)
 
 
 def _sync_readings(company: str, kinds: dict) -> None:

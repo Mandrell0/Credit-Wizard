@@ -137,7 +137,7 @@ def pu_price_now(cusip: str) -> tuple:
                             format="%.3f", key="pu_price_now", help="Typed in, or from a price file or FINRA below.")
     if typed is not None:
         return typed, "typed in"
-    up = c2.file_uploader("Or a price file (.csv with a date and a price column)", type=["csv"], key="pu_price_file")
+    up = c2.file_uploader("Or a price file (.csv or .xlsx with a date and a price column)", type=["csv", "xlsx"], key="pu_price_file")
     pts = []
     if up is not None:
         try:

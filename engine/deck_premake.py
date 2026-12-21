@@ -18,6 +18,7 @@ import json
 from pathlib import Path
 from typing import Optional
 
+from . import cache_files
 from . import default_history as dh
 from . import fred
 from . import model_build as mb
@@ -196,7 +197,7 @@ def sic_of(cik, fetch: bool = True) -> Optional[str]:
     got = rows.get(str(cik).zfill(10))
     if got and got.get("sic"):
         return got["sic"]
-    extra = json.loads(SIC_CACHE.read_text(encoding="utf-8")) if SIC_CACHE.exists() else {}
+    extra = cache_files.read(SIC_CACHE, {})
     if str(int(cik)) in extra:
         return extra[str(int(cik))]
     if not fetch:
@@ -210,8 +211,7 @@ def sic_of(cik, fetch: bool = True) -> Optional[str]:
         return None
     extra[str(int(cik))] = sic
     try:
-        SIC_CACHE.parent.mkdir(parents=True, exist_ok=True)
-        SIC_CACHE.write_text(json.dumps(extra), encoding="utf-8")
+        cache_files.write(SIC_CACHE, json.dumps(extra))
     except OSError:
         pass
     return sic
@@ -229,7 +229,7 @@ def revenues(year: int, fetch: bool = True, cache: Path = FRAMES_CACHE) -> dict:
     out = {}
     for tag in REVENUE_TAGS:
         path = cache / f"{tag}_{year}.json"
-        saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+        saved = cache_files.read(path)
         week_old = (dt.date.today() - dt.timedelta(days=7)).isoformat()
         if fetch and (saved is None or saved.get("fetched", "") < week_old):
             try:
@@ -239,8 +239,7 @@ def revenues(year: int, fetch: bool = True, cache: Path = FRAMES_CACHE) -> dict:
                 saved = {"fetched": dt.date.today().isoformat(),
                          "rows": {str(d["cik"]): d["val"] for d in raw.get("data", [])}}
                 try:
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_text(json.dumps(saved), encoding="utf-8")
+                    cache_files.write(path, json.dumps(saved))
                 except OSError:
                     pass
             except Exception:                                # noqa: BLE001  (SEC busy: the saved copy, if any)

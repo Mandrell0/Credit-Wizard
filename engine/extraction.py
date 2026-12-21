@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
+from . import cache_files
 from . import documents as D
 from .categories import BANK as BANK_GROUP, CATEGORIES, PENDING
 
@@ -1116,10 +1117,8 @@ def fingerprints(keyed: dict) -> dict:
 
 
 def save_run(run: Run, folder: Path) -> Path:
-    folder = Path(folder)
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"{run.run_id}.json"
-    path.write_text(json.dumps(run.__dict__, indent=1), encoding="utf-8")
+    path = Path(folder) / f"{run.run_id}.json"
+    cache_files.write(path, json.dumps(run.__dict__, indent=1))
     return path
 
 
@@ -1134,7 +1133,7 @@ def load_runs(folder: Path, keyed: Optional[dict] = None) -> list:
         try:
             raw = json.loads(p.read_text(encoding="utf-8"))
             run = Run(**raw)
-        except (ValueError, TypeError):
+        except (OSError, ValueError, TypeError):
             continue
         if have is None or (run.fingerprints and set(run.fingerprints.values()) <= have):
             out.append(run)

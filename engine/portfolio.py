@@ -21,6 +21,7 @@ import calendar
 import csv
 import datetime as dt
 import io
+import math
 import json
 import re
 import statistics
@@ -90,14 +91,15 @@ def _num(v) -> Optional[float]:
     if v is None:
         return None
     if isinstance(v, (int, float)):
-        return float(v)
+        return float(v) if math.isfinite(v) else None
     t = str(v).strip().replace(",", "").replace("$", "").replace("%", "")
     if t.startswith("(") and t.endswith(")"):
         t = "-" + t[1:-1]
     try:
-        return float(t) if t else None
+        n = float(t) if t else None
     except ValueError:
         return None
+    return n if n is not None and math.isfinite(n) else None       # "nan" and "inf" are not amounts
 
 
 def _times(v) -> Optional[float]:
@@ -132,10 +134,11 @@ def _date(v) -> Optional[dt.date]:
         return v.date()
     if isinstance(v, dt.date):
         return v
-    t = str(v).strip()[:10]
-    for f in ("%Y-%m-%d", "%m/%d/%Y", "%m/%d/%y", "%d-%b-%Y", "%Y%m%d"):
+    t = " ".join(re.split(r"[T ](?=\d{1,2}:)", str(v).strip())[0].replace(",", " ").split())     # no time of day
+    for f in ("%Y-%m-%d", "%m/%d/%Y", "%m/%d/%y", "%d-%b-%Y", "%d-%b-%y", "%Y%m%d", "%Y/%m/%d", "%m-%d-%Y",
+              "%B %d %Y", "%b %d %Y", "%d %B %Y", "%d %b %Y"):
         try:
-            return dt.datetime.strptime(t if "%y" not in f.lower() or "/" in t else t, f).date()
+            return dt.datetime.strptime(t, f).date()
         except ValueError:
             continue
     m = re.match(r"(\d{1,2})/(\d{1,2})/(\d{2,4})", str(v).strip())
@@ -187,10 +190,21 @@ def _map(heads: list) -> dict:
     return out
 
 
+def _call_text(v) -> str:
+    """The call schedule as typed, with the % sign people leave out put back ("2028: 103.563" -> "2028: 103.563%")
+    and "at par" as 100%, so the dates and prices can be read."""
+    t = re.sub(r"(?<![\d./-])(1[0-4]\d\.\d+|100)(?![\d.%/-]|\s*%)", r"\1%", str(v or "").strip())
+    return re.sub(r"((?:19|20)\d\d\D{0,3})\bat par\b", r"\1at 100%", t, flags=re.I)
+
+
 def read_sheet(raw: bytes, name: str = "holdings.csv") -> tuple:
     """([Position], [problems]) from the holdings sheet: a header row, then one row per bond. Only the company
     is required; a missing figure stays empty and is shown as missing, never guessed."""
-    rows = [r for r in _rows(raw, name) if any(str(c).strip() for c in r)]
+    try:
+        rows = [r for r in _rows(raw, name) if any(str(c).strip() for c in r)]
+    except Exception:                         # noqa: BLE001  (damaged, password-protected, or another kind of file)
+        return [], [f"{name} could not be read. Open it in Excel, save it as .xlsx or CSV without a password, and "
+                    "upload it again."]
     if len(rows) < 2:
         return [], ["The sheet has no holdings under its header row."]
     head_at = next((i for i, r in enumerate(rows[:10]) if any("company" in str(c).lower() or "issuer" in
@@ -208,12 +222,17 @@ def read_sheet(raw: bytes, name: str = "holdings.csv") -> tuple:
                      str(get("bond") or "").strip(), _num(get("coupon")), _date(get("maturity")), _num(get("par")),
                      _num(get("purchase_price")), _date(get("purchase_date")), _num(get("price")),
                      str(get("rating") or "").strip().upper(), str(get("industry") or "").strip(),
-                     str(get("analyst") or "").strip(), str(get("calls") or "").strip(), _date(get("confirmed")))
+                     str(get("analyst") or "").strip(), _call_text(get("calls")), _date(get("confirmed")))
         if p.coupon is None and p.bond:
             m = re.search(r"(\d+(?:\.\d+)?)\s*%", p.bond)
             p.coupon = float(m.group(1)) if m else None
         if p.coupon is not None and 0 < p.coupon < 0.25:         # 0.065 written for 6.5%
             p.coupon = round(p.coupon * 100, 6)
+        for fld, what in (("coupon", "coupon"), ("maturity", "maturity"), ("par", "par held"), ("price", "price"),
+                          ("purchase_price", "purchase price"), ("purchase_date", "purchase date")):
+            written = str(get(fld) if get(fld) is not None else "").strip()
+            if getattr(p, fld) is None and written and written.lower() not in ("-", "n/a", "na", "n.a.", "none"):
+                problems.append(f"Row {n} ({company}): couldn't read the {what} \"{written}\", so it is left out.")
         missing = [w for w, v in (("coupon", p.coupon), ("maturity", p.maturity), ("par held", p.par)) if v is None]
         if missing:
             problems.append(f"Row {n} ({company}): no {', '.join(missing)}, so its value and yield can't be worked "
@@ -821,7 +840,7 @@ def summary(valued: list) -> Summary:
     dv01 = sum(v.dv01 or 0.0 for v in mv)
     by_rating, by_industry, by_issuer, ladder = {}, {}, {}, {}
     for v in mv:
-        w = v.market_value / total
+        w = v.market_value / total if total else 0.0
         by_rating[bucket(v.p.rating)] = by_rating.get(bucket(v.p.rating), 0.0) + w
         ind = v.p.industry or "Not given"
         by_industry[ind] = by_industry.get(ind, 0.0) + w
@@ -868,7 +887,12 @@ def what_if(positions: list, sell: dict, buy: Optional[Position], prices: Option
     if buy is not None and (buy.par or 0) > 0:
         same = next((j for j, p in enumerate(after_pos) if p.company == buy.company and p.bond == buy.bond), None)
         if same is not None:
-            after_pos[same] = replace(after_pos[same], par=(after_pos[same].par or 0.0) + buy.par)
+            old = after_pos[same]
+            par = (old.par or 0.0) + buy.par
+            cost = old.purchase_price
+            if cost is not None and buy.purchase_price is not None and par:       # the average price paid
+                cost = ((old.par or 0.0) * cost + buy.par * buy.purchase_price) / par
+            after_pos[same] = replace(old, par=par, purchase_price=cost)
         else:
             after_pos.append(buy)
     return before, summary(value(after_pos, prices, today))

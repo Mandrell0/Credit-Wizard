@@ -448,7 +448,13 @@ def load_team_model(source, name: Optional[str] = None, overrides: Optional[dict
     else:
         name = name or getattr(source, "name", "uploaded model")
         path = name
-    wb = openpyxl.load_workbook(source, data_only=True)
+    try:
+        wb = openpyxl.load_workbook(source, data_only=True)
+    except FileNotFoundError:
+        raise
+    except Exception as e:                    # noqa: BLE001  (damaged, password-protected, or not Excel at all)
+        raise ModelFormatError(f"{name} could not be opened as an Excel file. Open it in Excel, save it as .xlsx "
+                               "without a password, and upload it again.") from e
     fmi = _sheet(wb, FMI, name)
     out = _sheet(wb, OUT, name)
 

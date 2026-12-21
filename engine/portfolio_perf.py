@@ -19,11 +19,12 @@ import json
 import re
 import statistics
 import urllib.request
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
 from . import bond_math as bm
+from . import cache_files
 from . import fred
 from . import keys
 from . import portfolio as P
@@ -414,7 +415,7 @@ def sector_prices(etf: str, today: Optional[dt.date] = None, cache: Path = SECTO
     has no adjusted close, the plain close is used and the message says so."""
     from . import market
     today = today or dt.date.today()
-    saved = json.loads(cache.read_text(encoding="utf-8")) if cache.exists() else {}
+    saved = cache_files.read(cache, {})
     name = f"{etf}:adjusted" if adjusted else etf
     got = saved.get(name)
     fresh = got and (today - dt.date.fromisoformat(got["fetched"])).days < SECTOR_REFRESH_DAYS
@@ -437,8 +438,7 @@ def sector_prices(etf: str, today: Optional[dt.date] = None, cache: Path = SECTO
         return (got or {}).get("closes", {}), f"Alpha Vantage could not be read ({type(e).__name__})."
     saved[name] = {"fetched": today.isoformat(), "closes": closes, "plain": plain}
     try:
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_text(json.dumps(saved), encoding="utf-8")
+        cache_files.write(cache, json.dumps(saved))
     except OSError:
         pass
     return closes, PLAIN_NOTE if plain else ""
@@ -539,7 +539,7 @@ def look_back(v: P.Valued, perf: BondPerf, tranche: Optional[fred.Series], today
     moved = v.ytw - y0
     t0 = tranche.on_or_before(p.purchase_date) if tranche else None
     t1 = tranche.on_or_before(today) if tranche else None
-    head = f"{p.label} returned {perf.total_return:.1f}% since purchase: its yield to worst rose {moved:+.2f} points"
+    head = f"{p.label} returned {perf.total_return:.1f}% since purchase: its yield to worst moved {moved:+.2f} points"
     if not (t0 and t1):
         return Rec("Look back", "watch", head + ". The rating tranche's yields aren't available (FRED key or rating "
                    "missing), so the app can't tell the market's part from the company's.")

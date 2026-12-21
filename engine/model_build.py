@@ -408,6 +408,10 @@ def gather(facts, ticker: str = "", segments=None, sofr=None, market=None, today
                 hist.setdefault(k, {})[col] = x
         for k, s_ in src.items():
             sources.setdefault(k, {})[col] = s_
+    if cols[-1] not in hist.get("revenue", {}):
+        raise ValueError(f"SEC EDGAR's data feed has no revenue for {facts.name}'s year to {years[-1]} (foreign "
+                         "companies on IFRS and very small companies often have none), so a model can't be started "
+                         "from it.")
     fy_start = (dt.date.fromisoformat(years[-1]) - dt.timedelta(days=364)).isoformat()
     quarter = facts.latest_quarter(years[-1])
     ltm_end = quarter[0] if quarter else years[-1]
@@ -531,8 +535,9 @@ def _segments(b: Build, a) -> None:
             b.segment_why = ("each segment grows as in the app's Revenue build (volume × price where the 10-K gives "
                              "them, otherwise growth, with management's guidance where it was read)")
             return
-        b.notes.append("The Revenue build's segments don't add up to the 10-K's total revenue in every year, so the "
-                       "Segment analysis tab uses the whole company on one line.")
+        b.notes.append("The Revenue build's segments don't add up to this company's 10-K revenue in every year (or the "
+                       "build was made for another company), so the Segment analysis tab uses the whole company on "
+                       "one line.")
     cols = _cols(b.years)
     ys = [rev.get(c) for c in cols]
     n = min(3, len(ys) - 1)
@@ -1127,7 +1132,7 @@ SOFR_CACHE = Path(__file__).resolve().parent.parent / "data" / "sofr_history.jso
 
 def sofr_history(fetch: bool = True, cache: Path = SOFR_CACHE):
     """SOFR every day since it began (April 2018), from FRED: saved, and refreshed once a day when asked."""
-    from . import fred
+    from . import cache_files, fred
     saved = None
     if cache.exists():
         try:
@@ -1141,8 +1146,7 @@ def sofr_history(fetch: bool = True, cache: Path = SOFR_CACHE):
                 s.fetched = dt.date.today().isoformat()
                 saved = s
                 try:
-                    cache.parent.mkdir(parents=True, exist_ok=True)
-                    cache.write_text(json.dumps(s.__dict__), encoding="utf-8")
+                    cache_files.write(cache, json.dumps(s.__dict__))
                 except OSError:
                     pass
         except Exception:                                    # noqa: BLE001  (no key, FRED busy: keep the saved copy)

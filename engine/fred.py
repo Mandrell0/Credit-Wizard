@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
+from . import cache_files
 from .rates import _get, fred_key
 
 CACHE = Path(__file__).resolve().parent.parent / "data" / "fred_cache.json"
@@ -162,7 +163,7 @@ def load(sids: list, today: Optional[dt.date] = None, cache: Path = CACHE, fetch
     today = today or dt.date.today()
     if fetch is None:
         fetch = not os.environ.get("CREDIT_OFFLINE_RATES")
-    saved = json.loads(cache.read_text(encoding="utf-8")) if cache.exists() else {}
+    saved = cache_files.read(cache, {})
     out, changed = {}, False
     for sid in dict.fromkeys(sids):
         s = Series(**saved[sid]) if sid in saved else None
@@ -179,8 +180,7 @@ def load(sids: list, today: Optional[dt.date] = None, cache: Path = CACHE, fetch
     if changed:
         try:
             saved.update({k: v.__dict__ for k, v in out.items()})
-            cache.parent.mkdir(parents=True, exist_ok=True)
-            cache.write_text(json.dumps(saved), encoding="utf-8")
+            cache_files.write(cache, json.dumps(saved))
         except OSError:
             pass
     return out

@@ -23,6 +23,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
+from . import cache_files
+
 CACHE = Path(__file__).resolve().parent.parent / "data" / "rates_cache.json"
 AGENT = {"User-Agent": "CreditWizard research script"}
 TREASURY_URL = ("https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/"
@@ -162,7 +164,7 @@ def load(years: list, grades: list, today: Optional[dt.date] = None, cache: Path
     today = today or dt.date.today()
     if fetch is None:
         fetch = not os.environ.get("CREDIT_OFFLINE_RATES")
-    saved = json.loads(cache.read_text(encoding="utf-8")) if cache.exists() else {}
+    saved = cache_files.read(cache, {})
     r = Rates(saved.get("treasury", {}), saved.get("index", {}), saved.get("fetched", {}))
     changed = False
     for y in sorted(set(years)):
@@ -197,9 +199,7 @@ def load(years: list, grades: list, today: Optional[dt.date] = None, cache: Path
             r.offline.append(f"the {g} index yield")
     if changed:
         try:
-            cache.parent.mkdir(parents=True, exist_ok=True)
-            cache.write_text(json.dumps({"treasury": r.treasury, "index": r.index, "fetched": r.fetched}),
-                             encoding="utf-8")
+            cache_files.write(cache, json.dumps({"treasury": r.treasury, "index": r.index, "fetched": r.fetched}))
         except OSError:
             pass                                     # a read-only server: the rates still work for this run
     return r

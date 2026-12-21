@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
+from . import cache_files
 from . import statements as T
 from .sec_facts import agent
 
@@ -72,8 +73,7 @@ def _get(url: str, path: Path, fetch: bool, max_age_days: Optional[int] = None) 
     except Exception:                                      # noqa: BLE001
         return path.read_text(encoding="utf-8") if path.exists() else None
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        cache_files.write(path, text)
     except OSError:
         pass
     return text

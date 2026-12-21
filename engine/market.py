@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from . import keys
+from . import cache_files, keys
 
 CACHE = Path(__file__).resolve().parent.parent / "data" / "market_cache.json"
 QUOTE = "https://www.alphavantage.co/query?function=GLOBAL_QUOTE&symbol={t}&apikey={k}"
@@ -40,8 +40,7 @@ def uses_left(usage: Path = USAGE) -> int:
 def _count_use(usage: Path, all_gone: bool = False) -> None:
     used = DAILY_LIMIT if all_gone else DAILY_LIMIT - uses_left(usage) + 1
     try:
-        usage.parent.mkdir(parents=True, exist_ok=True)
-        usage.write_text(json.dumps({"date": _today_utc(), "used": used}), encoding="utf-8")
+        cache_files.write(usage, json.dumps({"date": _today_utc(), "used": used}))
     except OSError:
         pass
 
@@ -107,7 +106,7 @@ def load(cik: Optional[str], today: Optional[dt.date] = None, cache: Path = CACH
         return None, "The company was not found on SEC EDGAR (private companies have no share price)."
     today = today or dt.date.today()
     fetch = bool(fetch)
-    saved = json.loads(cache.read_text(encoding="utf-8")) if cache.exists() else {}
+    saved = cache_files.read(cache, {})
     hit = saved.get(str(int(cik)))
     key = keys.secret(keys.ALPHA_VANTAGE)
     if fetch and key and uses_left(usage) > 0:
@@ -126,8 +125,7 @@ def load(cik: Optional[str], today: Optional[dt.date] = None, cache: Path = CACH
                    "shares_form": form, "fetched": today.isoformat()}
             saved[str(int(cik))] = hit
             try:
-                cache.parent.mkdir(parents=True, exist_ok=True)
-                cache.write_text(json.dumps(saved, indent=1), encoding="utf-8")
+                cache_files.write(cache, json.dumps(saved, indent=1))
             except OSError:
                 pass
             return MarketValue(**hit), ""
@@ -189,7 +187,7 @@ def load_estimates(cik: Optional[str], fetch: bool = False, cache: Optional[Path
     cache, usage = cache or ESTIMATES_CACHE, usage or USAGE
     if not cik:
         return [], "", "", "The company was not found on SEC EDGAR (private companies have no analyst coverage)."
-    saved = json.loads(cache.read_text(encoding="utf-8")) if cache.exists() else {}
+    saved = cache_files.read(cache, {})
     hit = saved.get(str(int(cik)))
     key = keys.secret(keys.ALPHA_VANTAGE)
     if fetch and key and uses_left(usage) > 0:
@@ -212,8 +210,7 @@ def load_estimates(cik: Optional[str], fetch: bool = False, cache: Optional[Path
                 pass
             saved[str(int(cik))] = hit
             try:
-                cache.parent.mkdir(parents=True, exist_ok=True)
-                cache.write_text(json.dumps(saved), encoding="utf-8")
+                cache_files.write(cache, json.dumps(saved))
             except OSError:
                 pass
         except Exception as e:

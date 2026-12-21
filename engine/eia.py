@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
-from . import keys
+from . import cache_files, keys
 
 CACHE = Path(__file__).resolve().parent.parent / "data" / "eia_cache.json"
 API = "https://api.eia.gov/v2/steo/data/"
@@ -68,8 +68,8 @@ def load(today: Optional[dt.date] = None, cache: Path = CACHE, fetch: Optional[b
     if fetch is None:
         fetch = not os.environ.get("CREDIT_OFFLINE_RATES")
     saved = None
-    if cache.exists():
-        d = json.loads(cache.read_text(encoding="utf-8"))
+    d = cache_files.read(cache)
+    if d:
         saved = Outlook({k: {int(y): v for y, v in s.items()} for k, s in d["values"].items()}, d["units"],
                         d["fetched"])
     key = keys.secret(keys.EIA)
@@ -79,9 +79,7 @@ def load(today: Optional[dt.date] = None, cache: Path = CACHE, fetch: Optional[b
             if o.values:
                 o.fetched = today.isoformat()
                 try:
-                    cache.parent.mkdir(parents=True, exist_ok=True)
-                    cache.write_text(json.dumps({"values": o.values, "units": o.units, "fetched": o.fetched}),
-                                     encoding="utf-8")
+                    cache_files.write(cache, json.dumps({"values": o.values, "units": o.units, "fetched": o.fetched}))
                 except OSError:
                     pass
                 return o, ""

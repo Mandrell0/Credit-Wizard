@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from . import cache_files
 from . import documents as D
 from . import segments as S
 
@@ -292,10 +293,8 @@ def combine(lists: list) -> list:
 # ------------------------------------------------------------------------------------------------ saving
 
 def save_reading(folder: Path, fingerprint: str, answer: dict, reader: str = "") -> None:
-    folder = Path(folder)
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / f"guidance_{fingerprint}.json").write_text(json.dumps(
-        {"prompt_version": PROMPT_VERSION, "reader": reader, "answer": answer}, indent=1), encoding="utf-8")
+    cache_files.write(Path(folder) / f"guidance_{fingerprint}.json", json.dumps(
+        {"prompt_version": PROMPT_VERSION, "reader": reader, "answer": answer}, indent=1))
 
 
 def load_reading(folder: Path, fingerprint: str) -> Optional[dict]:

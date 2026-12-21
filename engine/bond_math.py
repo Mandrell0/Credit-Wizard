@@ -163,7 +163,7 @@ def _dated_calls(text: str) -> dict:
 
 _PRICE = r"(1\d\d(?:\.\d+)?|100(?:\.0+)?)\s*%"
 # a price before its date, as summaries write it: "101.781% from June 2027", "par from June 1, 2028"
-CALL_PRICE_FIRST = re.compile(rf"(?:{_PRICE}|\b(par)\b)[^0-9%;.]{{0,30}}?\b(?:from|on or after|after|beginning|"
+CALL_PRICE_FIRST = re.compile(rf"(?:{_PRICE}|\b(par)\b)[^0-9%;.]{{0,30}}?\b(?:from|on or after|on|after|beginning|"
                               rf"starting(?: on)?)\s+(?:({_MONTHS})\s+(?:(\d{{1,2}}),?\s+)?)?((?:19|20)\d\d)", re.I)
 # the first call after a no-call period: "No call until June 1, 2026 (...); then 103.563%"
 CALL_UNTIL = re.compile(rf"\b(?:until|before)\s+({_MONTHS})\s+(\d{{1,2}}),?\s+((?:19|20)\d\d)[^%]{{0,80}}?"
@@ -377,18 +377,32 @@ def _number(v: str) -> Optional[float]:
         return None
 
 
+def _excel_rows(raw: bytes) -> list:
+    """The first sheet of an .xlsx as rows of text, the way the CSV reader gives them."""
+    import openpyxl
+    try:
+        ws = openpyxl.load_workbook(io.BytesIO(raw), data_only=True, read_only=True).worksheets[0]
+        rows = [["" if v is None else str(v) for v in r] for r in ws.iter_rows(values_only=True)]
+    except Exception as e:                                       # noqa: BLE001  (a damaged or protected workbook)
+        raise PriceFileProblem("the Excel file could not be opened (save it as a CSV and try again)") from e
+    return [r for r in rows if any(c.strip() for c in r)]
+
+
 def read_price_file(raw: bytes, name: str = "", cusip: str = "") -> list:
-    """[PricePoint], oldest first, from a CSV with a date column and a price column (Bloomberg export, TRACE via
+    """[PricePoint], oldest first, from a CSV or .xlsx with a date column and a price column (Bloomberg export, TRACE via
     WRDS, a broker sheet). Optional CUSIP column (rows for other bonds are dropped when our CUSIP is known; the
     first 8 characters are compared, so a 9-character CUSIP with its check digit matches) and size column.
     Raises PriceFileProblem with a plain message when nothing can be read."""
     if not raw:
         raise PriceFileProblem("the file is empty")
-    text = raw.decode("utf-8-sig", errors="replace")
-    try:
-        rows = [r for r in csv.reader(io.StringIO(text)) if any(c.strip() for c in r)]
-    except csv.Error:
-        raise PriceFileProblem("it is not a CSV file (save it from Excel as 'CSV UTF-8')")
+    if raw[:4] == b"PK\x03\x04":                              # an Excel workbook (.xlsx): its first sheet
+        rows = _excel_rows(raw)
+    else:
+        text = raw.decode("utf-8-sig", errors="replace")
+        try:
+            rows = [r for r in csv.reader(io.StringIO(text)) if any(c.strip() for c in r)]
+        except csv.Error:
+            raise PriceFileProblem("it is not a CSV file (save it from Excel as 'CSV UTF-8')")
     if len(rows) < 2:
         raise PriceFileProblem("the file has no rows of prices")
     k, di, pi = _header(rows)

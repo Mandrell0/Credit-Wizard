@@ -316,11 +316,13 @@ def _cache_path(folder: Path, fp: str) -> Path:
 
 
 def save(doc: Document, folder: Path) -> None:
-    folder = Path(folder)
-    folder.mkdir(parents=True, exist_ok=True)
+    from . import cache_files
     data = asdict(doc)
     data["cache_version"] = CACHE_VERSION
-    _cache_path(folder, doc.fingerprint).write_text(json.dumps(data), encoding="utf-8")
+    try:
+        cache_files.write(_cache_path(folder, doc.fingerprint), json.dumps(data))
+    except OSError:
+        pass                             # a full or read-only disk: the document still works, only read again
 
 
 def load(folder: Path, fp: str) -> Optional[Document]:

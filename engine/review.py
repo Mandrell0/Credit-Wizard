@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
+from . import cache_files
 from . import documents as D
 from . import extraction as X
 
@@ -349,5 +350,4 @@ def load_decisions(folder: Path, company: str) -> dict:
 
 def save_decisions(folder: Path, company: str, decisions: dict) -> None:
     p = decisions_path(folder, company)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(decisions, indent=1, default=str), encoding="utf-8")
+    cache_files.write(p, json.dumps(decisions, indent=1, default=str))

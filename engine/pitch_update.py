@@ -223,12 +223,14 @@ class Market:
                 out.append(f"The price is about where it was at the pitch ({self.now.clean:.2f}).")
             elif d > 0:
                 out.append(f"The price rose {d:.2f} points ({self.pitch.clean:.2f} to {self.now.clean:.2f}): a "
-                           f"gain for the fund, and the yield to worst fell {abs(bp):.0f} bp, so the bond is less "
-                           "cheap than when we pitched it.")
+                           f"gain for the fund, and the yield to worst " + (f"fell {abs(bp):.0f} bp, so the bond is less "
+                           "cheap than when we pitched it." if bp < 0 else
+                           f"rose {abs(bp):.0f} bp even so: the bond is closer to its call or maturity."))
             else:
                 out.append(f"The price fell {abs(d):.2f} points ({self.pitch.clean:.2f} to {self.now.clean:.2f}): "
-                           f"a loss on paper, and the yield to worst rose {abs(bp):.0f} bp. Either the market sees "
-                           "more risk than at the pitch, or rates rose; the thesis check below says which.")
+                           f"a loss on paper, and the yield to worst " + (f"rose {abs(bp):.0f} bp. Either the market sees "
+                           "more risk than at the pitch, or rates rose; the thesis check below says which." if bp > 0 else
+                           f"fell {abs(bp):.0f} bp even so: the price is drifting toward its call price or par."))
             if self.pitch.worst.split()[0] != self.now.worst.split()[0]:
                 out.append(f"The worst case moved from {self.pitch.worst} to {self.now.worst}: the market now "
                            + ("prices the bond to be called early." if self.now.worst.startswith("call") else

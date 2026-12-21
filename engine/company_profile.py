@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 from typing import Optional
 
+from . import cache_files
 from .default_research import to_pages
 
 PROFILES = Path(__file__).resolve().parent.parent / "data" / "company_profiles.json"
@@ -146,8 +147,7 @@ def describe(cik, fetch: bool = True, path: Optional[Path] = None, cache: Option
     if text:
         saved[str(cik)] = {"text": text, "accession": tenk["acc"], "filed": tenk["filed"], "rules": RULES_VERSION}
         try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(saved, indent=1), encoding="utf-8")
+            cache_files.write(path, json.dumps(saved, indent=1))
         except OSError:
             pass                                           # saving is a nicety
     return text or mine.get("text", "")

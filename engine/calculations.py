@@ -163,6 +163,15 @@ def netted_cash(pdata: PeriodData, cash_cap: Optional[float] = None) -> Optional
     return pdata.cash if cash_cap is None else min(pdata.cash, cash_cap)
 
 
+def _why_no_leverage(ebitda: Optional[float], debt: Optional[float], name: str) -> str:
+    """Why a leverage ratio is n.a.: a figure the model lacks, or EBITDA that isn't positive."""
+    if ebitda is None:
+        return "EBITDA is missing from the model"
+    if ebitda <= 0:
+        return "EBITDA is zero or negative, so leverage is not meaningful"
+    return f"{name} is missing from the model" if debt is None else "cash is missing from the model"
+
+
 def ratio_value(family: str, pdata: PeriodData, ebitda: Optional[float], cash_cap: Optional[float] = None) -> tuple:
     """(value, formula text, reason if n.a.)"""
     if family == "coverage":
@@ -175,11 +184,11 @@ def ratio_value(family: str, pdata: PeriodData, ebitda: Optional[float], cash_ca
         name += " at principal"
     if family == "gross_leverage":            # debt with no cash taken off
         if ebitda is None or ebitda <= 0 or debt is None:
-            return None, f"{name} / EBITDA", "EBITDA is zero or negative, so leverage is not meaningful"
+            return None, f"{name} / EBITDA", _why_no_leverage(ebitda, debt, name)
         return debt / ebitda, f"{name} {money(debt)} / EBITDA {money(ebitda)}", ""
     cash = netted_cash(pdata, cash_cap)
     if ebitda is None or ebitda <= 0 or debt is None or cash is None:
-        return None, f"({name} - cash) / EBITDA", "EBITDA is zero or negative, so leverage is not meaningful"
+        return None, f"({name} - cash) / EBITDA", _why_no_leverage(ebitda, debt, name)
     v = (debt - cash) / ebitda
     capped = f" (capped at {money(cash_cap)})" if cash_cap is not None and pdata.cash > cash_cap else ""
     return v, f"({name} {money(debt)} - cash {money(cash)}{capped}) / EBITDA {money(ebitda)}", ""
@@ -191,7 +200,9 @@ def ebitda_cushion(family: str, value: Optional[float], limit: float, pdata: Per
     if value is None:
         return None, "n.a. because the ratio itself is n.a."
     if family == "coverage":
-        c = None if not ebitda else 1 - limit * pdata.interest / ebitda
+        if not ebitda or ebitda <= 0:              # dividing by it would show a large, false cushion
+            return None, "n.a.: EBITDA is zero or negative, so there is nothing left to fall"
+        c = 1 - limit * pdata.interest / ebitda
         return c, f"1 - {limit:.2f} x interest {money(pdata.interest)} / EBITDA {money(ebitda)} = {pct(c)}"
     c = 1 - value / limit
     return c, f"1 - {value:.2f}x / {limit:.2f}x = {pct(c)}"
@@ -393,7 +404,8 @@ def debt_capacity(pdata: PeriodData, terms: CovenantTerms, cap: CapitalStructure
         assumptions=["Each piece is computed separately and added up; basket debt would also add interest and "
                      "shrink the ratio room, so the total is an upper bound.",
                      "Basket usage is held at today's level in every year.",
-                     "The Borrowing Base is not modelled; the $1,250mm floor is used."],
+                     "A Borrowing Base, where the documents have one, is not modelled: the basket's fixed amount "
+                     "is used."],
         sources=[s for s in (cov.source, cf.source if cf else None, gen.source if gen else None,
                              liens.source if liens else None) if s],
         is_estimate=True,
@@ -449,7 +461,9 @@ def liquidity_vs_maturities(model: TeamModel, cap: CapitalStructure, terms: Cove
         s = inst.springing
         if not s:
             continue
-        linked = cap.get(s["linked_instrument"])
+        linked = next((i for i in cap.instruments if i.id == s.get("linked_instrument")), None)
+        if linked is None or not linked.maturity_date or s.get("days_before") is None:
+            continue                       # the other debt is no longer in the table: nothing can spring on it
         spring_date = linked.maturity_date - dt.timedelta(days=s["days_before"])
         sp = start_period(spring_date.year)
         liq = (model.value("cash", sp) or 0) + _undrawn_revolver(cap, model, sp, spring_date, ext) if sp else None
@@ -458,7 +472,7 @@ def liquidity_vs_maturities(model: TeamModel, cap: CapitalStructure, terms: Cove
         sprung[inst.id] = {
             "date": spring_date, "springs": not (safe_size or safe_liq), "liquidity": liq,
             "linked": linked,
-            "text": (f"{inst.name} springing maturity: on {spring_date:%b %d, %Y} (91 days before the "
+            "text": (f"{inst.name} springing maturity: on {spring_date:%b %d, %Y} ({s['days_before']} days before the "
                      f"{linked.name}) it becomes due unless those notes are {money(s.get('max_linked_outstanding'))} "
                      f"or less, or liquidity is at least {money(linked.principal)}. Liquidity going into "
                      f"{spring_date.year} is about {money(liq)} (year-end cash + undrawn revolver), so it "
@@ -515,11 +529,12 @@ def liquidity_vs_maturities(model: TeamModel, cap: CapitalStructure, terms: Cove
             title=f"Liquidity vs. maturities, {y}",
             inputs={"Liquidity going into the year": money(liquidity), "Debt maturing": money(maturing)},
             steps=steps + notes,
-            assumptions=["Liquidity = model cash at the prior year-end (9/30/26 for the current year) plus undrawn "
+            assumptions=["Liquidity = model cash at the prior year-end "
+                         f"({cap.as_of:%m/%d/%Y} for the current year) plus undrawn "
                          + ("revolver (assumed extended when it matures)." if ext else
                             "revolver if the revolver is still alive on the first maturity date."),
                          "Maturities use 10-Q principal amounts; finance leases have no single maturity and are "
-                         "left out. Term Loan A amortization (5% a year from year 3) is not included.",
+                         "left out. Term loan payments due before the final maturity are not included.",
                          "Red if liquidity is below maturities, yellow below 1.25x."],
             sources=[i.source for i, _ in due],
         )

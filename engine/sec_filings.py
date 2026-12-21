@@ -29,6 +29,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
 
+from . import cache_files
 from . import documents as D
 from . import keys
 
@@ -123,8 +124,7 @@ def _get(url: str, path: Path, max_age_days: Optional[float] = None,
             return path.read_bytes()
         raise
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
+        cache_files.write(path, data)
     except OSError:
         pass
     return data

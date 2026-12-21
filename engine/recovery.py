@@ -136,7 +136,7 @@ def run_recovery(cap: CapitalStructure, sp: dict, case: str = "today", extra_sec
     for i in cap.instruments:
         if not i.secured:
             continue
-        amount = i.commitment * draw if i.is_revolver else i.principal
+        amount = (i.commitment or 0.0) * draw if i.is_revolver else (i.principal or 0.0)
         secured_parts.append((i.name + (f" ({pct(draw, 0)} of {money(i.commitment)} commitment)" if i.is_revolver else ""), amount))
     if extra_secured:
         secured_parts.append(("Extra secured debt the liens test allows (max-secured case)", extra_secured))
@@ -151,10 +151,10 @@ def run_recovery(cap: CapitalStructure, sp: dict, case: str = "today", extra_sec
             unknown.append(i.name)
         if i.is_revolver:
             unsecured_parts.append((f"{i.name} ({pct(draw, 0)} of {money(i.commitment)} commitment)",
-                                    i.commitment * draw))
+                                    (i.commitment or 0.0) * draw))
         else:
             unsecured_parts.append((i.name + (" (security not stated: treated as unsecured)"
-                                              if i.secured is None else ""), i.principal))
+                                              if i.secured is None else ""), i.principal or 0.0))
     unsecured = sum(v for _, v in unsecured_parts)
     recovery = min(100.0, 100.0 * left / unsecured) if unsecured else 0.0
     grade, notches = sp_grade(recovery)

@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
+from . import cache_files
 from . import documents as D
 from . import peer_kpis as K
 from . import model_build as mb
@@ -446,6 +447,9 @@ def figures(b: mb.Build) -> Figures:
         "revenue_cagr3": (f"Revenue {_mm(old)} in {b.years[-4][:4]} to {_mm(last)} in {b.years[-1][:4]}"
                           if len(cols) >= 4 else "Fewer than 4 years of 10-K numbers"),
     }
+    if not debt and interest and interest > 1.0:
+        notes.append(f"SEC's tagged numbers show no debt, but the company paid ${interest:,.0f}mm of interest: its debt "
+                     "is tagged another way, so net debt and leverage here are too low. Check its balance sheet.")
     if interest is None:
         notes.append("No interest expense in the period, so coverage and FCCR are not meaningful.")
     fy_debt = sum(_h(b, k, fy) or 0.0 for k in ("st_debt", "revolver", "lt_debt"))
@@ -566,10 +570,9 @@ def saved_list(cik, path: Optional[Path] = None) -> Optional[list]:
 def save_list(cik, tickers: list, path: Optional[Path] = None) -> None:
     path = path or LISTS
     try:
-        data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        data = cache_files.read(path, {})
         data[str(int(cik))] = [t.upper() for t in tickers]
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(data, indent=1), encoding="utf-8")
+        cache_files.write(path, json.dumps(data, indent=1))
     except (OSError, ValueError, TypeError):
         pass                                                   # remembering the list is a nicety
 
@@ -819,10 +822,8 @@ def kpi_table(companies: list, readings: dict, kpis: list) -> tuple:
 
 def save_reading(folder: Path, fingerprint: str, answer: dict) -> None:
     """Keep the AI's answer for these pages (the same pages are not read twice)."""
-    folder = Path(folder)
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / f"kpis_{fingerprint}.json").write_text(json.dumps(
-        {"prompt_version": PROMPT_VERSION, "answer": answer}, indent=1), encoding="utf-8")
+    cache_files.write(Path(folder) / f"kpis_{fingerprint}.json", json.dumps(
+        {"prompt_version": PROMPT_VERSION, "answer": answer}, indent=1))
 
 
 def load_reading(folder: Path, fingerprint: str) -> Optional[dict]:
