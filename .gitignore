@@ -37,3 +37,9 @@ data/peer_lists.json
 
 # how long each test file took (scripts/run_tests.py)
 .test_times.json
+
+# passwords and keys: never uploaded (scripts/check_secrets.py also checks every commit)
+.streamlit/secrets.toml
+.env.*
+!.env.example
+*.pem

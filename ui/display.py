@@ -492,6 +492,7 @@ FUNCTION = st.radio("Which function do you want to use?", [MODEL_FUNCTION, BOND_
                                                "Covenants, debt capacity, recovery and value, from your model (or "
                                                "one the app builds) and the company's documents.",
                                                POSITION_CAPTION])
+early_token_warning()
 if FUNCTION == MODEL_FUNCTION:
     show_modeling_function()
     st.stop()

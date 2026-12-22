@@ -633,6 +633,24 @@ def _store_check(key: str, engine: str) -> tuple:
         return False, f"Saving to the team's GitHub folder does not work: {e}"
 
 
+@st.cache_data(ttl=600, show_spinner=False)
+def _early_token_check(key: str, engine: str, has_repo: bool, has_token: bool) -> list:
+    """The early check's messages, asked for once every 10 minutes per store (a new token is checked at once)."""
+    s = saved_store()
+    return token_watch.early(saved_docs._setting("SAVED_DOCS_REPO"), saved_docs._setting("SAVED_DOCS_TOKEN"),
+                             lambda: s)
+
+
+def early_token_warning() -> None:
+    """Top of every function: a problem with the team's GitHub token, said before anyone starts work that could not
+    be saved. Nothing shows when all is well or when saving to GitHub isn't set up."""
+    if os.environ.get("CREDIT_SAVED_DIR"):               # a folder is used instead of GitHub (tests)
+        return
+    repo, token = (bool(saved_docs._setting(x)) for x in ("SAVED_DOCS_REPO", "SAVED_DOCS_TOKEN"))
+    for level, msg in _early_token_check(saved_docs.store_key(SAVED_DIR), ENGINE_VERSION, repo, token):
+        (st.error if level == "error" else st.warning)(md(msg))
+
+
 def store_status() -> None:
     ok, msg = _store_check(saved_docs.store_key(SAVED_DIR), ENGINE_VERSION)
     if ok is None:
@@ -796,6 +814,7 @@ def saved_companies_box() -> None:
         if st.button("Run the check", key="saved_diag"):
             with st.spinner("Asking GitHub..."):
                 ss["saved_diag_lines"] = saved_docs.diagnose()
+            _early_token_check.clear()
             _store_check.clear()                     # the next run checks the connection again, not from the cache
         for line in ss.get("saved_diag_lines") or []:
             st.markdown(md(f"- {line}"))
