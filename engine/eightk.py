@@ -8,7 +8,9 @@
     to_json(entry, grade) / from_json   -> a grade as a small file, so the team can see it again later
     colour(grade)                       -> red 8-10, gold 3-7, grey 1-2
 
-There is one grade, the AI's, read in depth from the whole filing (the 8-K and its press release exhibits). A point
+There is one grade, the AI's, read in depth from the filing: the 8-K, its press release exhibits, and the agreements
+filed with it (indentures, credit and merger agreements: the passages that matter to a bondholder, chosen by
+engine/agreements.py, as these run to 150 pages and more). A point
 whose quote cannot be found on the page it names is dropped and listed as unchecked; a grade with no checked quote
 at all is not shown. Nothing here calls an AI itself: the team uses its own AI chat (the free route)."""
 from __future__ import annotations
@@ -19,12 +21,16 @@ import re
 from dataclasses import asdict, dataclass, field
 from typing import Callable, Optional
 
+from . import agreements as ag
 from . import sec_filings as sf
 
 FORMS = ("8-K", "8-K/A")
 DAYS = (7, 30, 90)
 PAGE_CHARS = 12000              # one page of a filing in the AI file, at most
 FILING_CHARS = 40000            # one 8-K in the AI file, at most (the 8-K itself first, then its exhibits)
+AGREEMENT_CHARS = 60000         # the agreements filed with one 8-K, all together, at most
+ONE_AGREEMENT = 30000           # one of them, at most
+MAX_AGREEMENTS = 6              # agreements read per 8-K, in exhibit number order; the rest are named, not read
 PART_CHARS = 350000             # one AI file, at most (about 90,000 tokens): more is split into parts
 READ = ("Read now", "Read this week", "Skim")
 GREY, GOLD, RED = "grey", "gold", "red"
@@ -54,6 +60,9 @@ class Entry:
     bonds: list                                   # our holdings in this company: [Position]
     pages: list = field(default_factory=list)     # [(page number, text)] of the 8-K and its exhibits
     problem: str = ""                             # why the filing's text could not be read ("" if it was)
+    agreements: list = field(default_factory=list)   # what was read of them: ["Exhibit 10.1, CREDIT AGREEMENT ..."]
+    left_out: list = field(default_factory=list)     # agreements filed with it that are not in the AI file, and why
+    where: dict = field(default_factory=dict)        # {page number: "Exhibit 10.1, p. 43"} for the agreements' pages
 
     @property
     def key(self) -> str:
@@ -75,7 +84,7 @@ class Entry:
 
 
 def read_pages(entry: Entry, cache=None, download: Optional[Callable[[str], bytes]] = None) -> Entry:
-    """Fills entry.pages from the filing (the 8-K and up to two Exhibit 99 press releases)."""
+    """Fills entry.pages from the filing: the 8-K, up to two Exhibit 99 press releases, then its agreements."""
     try:
         doc = sf.fetch_document(entry.cik, entry.filing, entry.company, cache=cache, download=download)
         entry.pages = [(p.number, p.text) for p in doc.pages if p.text.strip()]
@@ -83,7 +92,49 @@ def read_pages(entry: Entry, cache=None, download: Optional[Callable[[str], byte
             entry.problem = "The filing has no text the app can read."
     except Exception as e:                                       # noqa: BLE001  (SecError, DocumentError ...)
         entry.problem = f"Could not read the filing: {e}"
+        return entry
+    read_agreements(entry, max((p.number for p in doc.pages), default=0), cache, download)
     return entry
+
+
+def read_agreements(entry: Entry, last: int, cache=None, download: Optional[Callable[[str], bytes]] = None) -> None:
+    """Adds the agreements filed with the 8-K to entry.pages, long ones as excerpts. Their pages are numbered on from
+    the 8-K's last page, counting every page, and entry.where says which exhibit and page each one is. One that can't
+    be read never stops the 8-K itself: it is listed in entry.left_out."""
+    try:
+        listed = sf.agreements(entry.cik, entry.filing, cache=cache, download=download)
+    except Exception as e:                                       # noqa: BLE001  (SecError ...)
+        entry.left_out.append(f"The list of attached agreements could not be read ({e}).")
+        return
+    got = []
+    for number, file in listed:
+        if len(got) == MAX_AGREEMENTS:
+            entry.left_out.append(f"Exhibit {number}: not read (only the first {MAX_AGREEMENTS} agreements are).")
+            continue
+        try:
+            doc = sf.fetch_agreement(entry.cik, entry.filing, file, cache=cache, download=download)
+        except Exception as e:                                   # noqa: BLE001  (SecError, DocumentError ...)
+            entry.left_out.append(f"Exhibit {number}: could not be read ({e}).")
+            continue
+        pages = [(p.number, p.text) for p in doc.pages if p.text.strip()]
+        if not pages:
+            entry.left_out.append(f"Exhibit {number}: it has no text the app can read.")
+        elif ag.is_pay(pages):
+            entry.left_out.append(f"Exhibit {number}: about pay, so left out ({ag.title(pages) or 'no title'}).")
+        else:
+            got.append((number, pages, doc.page_count))
+    for number, pages, count in got:
+        budget = min(ONE_AGREEMENT, AGREEMENT_CHARS // len(got))
+        parts = ag.excerpts(pages, budget)
+        for n, text in parts:
+            entry.pages.append((last + n, text))
+            entry.where[last + n] = f"Exhibit {number}, p. {n}"
+        last += count
+        name = ag.title(pages)
+        size = f"{count} page{'s' if count != 1 else ''}"
+        whole = sum(len(t) for _, t in pages) <= budget
+        entry.agreements.append(f"Exhibit {number}" + (f", {name}" if name else "")
+                                + (f" (in full, {size})" if whole else f" (key passages from {size})"))
 
 
 # ----------------------------------------------------------------------------------------------- the AI file
@@ -109,6 +160,12 @@ proceeds". Do the sums that matter for us (a call price against par, new debt ag
 
 Start each headline with "Good for our bond:", "Bad for our bond:", "Mixed for our bond:" or "Neutral for our bond:".
 If the filing leans on an exhibit that is not in this file, say so under "watch" and do not guess what it says.
+
+Agreements filed with an 8-K (indentures, credit agreements, merger agreements) come after it. Long ones are given as
+key passages, with [...] where text is left out. Use them: the size, rate and maturity of new debt, what secures it
+and whether it ranks ahead of our bond, limits on more debt, liens and payments to owners, change of control,
+financial covenants, and how our own bond is treated. An amendment often attaches the whole amended agreement: say
+what is NEW, not terms that were there before. Never say an agreement lacks a term because the passages do not show it.
 
 Every point must quote the filing word for word (a short quote, 5 to 25 words) and give the page it is on, as the
 page numbers in this file show them ([Page n]). Do not use anything that is not in the filing for a quoted point.
@@ -163,13 +220,18 @@ def _block(e: Entry) -> str:
     out += [f"  - {_bond_line(p)}" for p in e.bonds] or ["  - (none listed)"]
     out.append("Filing text:")
     left = FILING_CHARS
-    for num, text in e.pages:
+    for num, text in (p for p in e.pages if p[0] not in e.where):
         if left <= 0:
             out.append("[The rest of the filing is left out to keep the file short.]")
             break
         t = text[:min(PAGE_CHARS, left)]
         left -= len(t)
         out.append(f"[Page {num}]\n{t}")
+    if e.agreements:
+        out.append("Agreements filed with this 8-K: " + "; ".join(e.agreements))
+        out += [f"[Page {num}] ({e.where[num]})\n{text}" for num, text in e.pages if num in e.where]
+    if e.left_out:
+        out.append("Not in this file: " + " ".join(e.left_out))
     return "\n".join(out)
 
 
@@ -204,6 +266,11 @@ class Point:
     point: str
     quote: str
     page: Optional[int]
+    where: str = ""                          # "Exhibit 10.1, p. 43" when the quote is in an attached agreement
+
+    @property
+    def source(self) -> str:
+        return self.where or f"p. {self.page}"
 
 
 @dataclass
@@ -218,6 +285,7 @@ class Grade:
     watch: list = field(default_factory=list)       # [str]
     unchecked: list = field(default_factory=list)   # [Point] whose quote was not found on its page
     on: str = ""                                    # the day it was graded (ISO)
+    agreements: int = 0                             # how many attached agreements the AI was given
 
     @property
     def colour(self) -> str:
@@ -263,7 +331,7 @@ def _blocks(text: str) -> list:
     return out
 
 
-def _points(raw, pages: list) -> tuple:
+def _points(raw, pages: list, where: dict) -> tuple:
     ok, bad = [], []
     for x in raw if isinstance(raw, list) else []:
         if not isinstance(x, dict) or not str(x.get("point", "")).strip():
@@ -277,7 +345,7 @@ def _points(raw, pages: list) -> tuple:
         if at is None:
             bad.append(p)
         else:
-            p.page = at
+            p.page, p.where = at, where.get(at, "")
             ok.append(p)
     return ok, bad
 
@@ -287,7 +355,7 @@ def read_replies(text: str, entries: list, graded: tuple = (), today: Optional[d
     quote fails is kept with grade None, so the points that failed can be shown. graded: keys that already have a
     grade, which are not reported as missing."""
     by_id = ids(entries)
-    pages = {e.key: e.pages for e in entries}
+    by_key = {e.key: e for e in entries}
     got, problems = {}, []
     blocks = _blocks(text)
     if not blocks:
@@ -297,10 +365,10 @@ def read_replies(text: str, entries: list, graded: tuple = (), today: Optional[d
         if key is None:
             problems.append(f"The reply has an 8-K the file did not ask about ({b.get('id')!r}): left out.")
             continue
-        pg = pages[key]
-        changed, bad1 = _points(b.get("what_changed"), pg)
-        bond, bad2 = _points(b.get("our_bond"), pg)
-        numbers, bad3 = _points(b.get("numbers"), pg)
+        e = by_key[key]
+        changed, bad1 = _points(b.get("what_changed"), e.pages, e.where)
+        bond, bad2 = _points(b.get("our_bond"), e.pages, e.where)
+        numbers, bad3 = _points(b.get("numbers"), e.pages, e.where)
         try:
             grade = max(1, min(10, int(round(float(b.get("grade"))))))
         except (TypeError, ValueError):
@@ -311,7 +379,7 @@ def read_replies(text: str, entries: list, graded: tuple = (), today: Optional[d
         got[key] = Grade(grade, read if read in READ else "", str(b.get("headline", "")).strip(),
                          str(b.get("why_grade", "")).strip(), changed, bond, numbers,
                          [str(w).strip() for w in (b.get("watch") or []) if str(w).strip()][:6],
-                         bad1 + bad2 + bad3, (today or dt.date.today()).isoformat())
+                         bad1 + bad2 + bad3, (today or dt.date.today()).isoformat(), len(e.agreements))
     missing = [i for i, k in by_id.items() if k not in got and k not in graded]
     if missing and got:
         problems.append(f"Not graded yet: {', '.join(missing)}. Send the next part, or ask the AI to grade them.")
@@ -319,6 +387,11 @@ def read_replies(text: str, entries: list, graded: tuple = (), today: Optional[d
 
 
 # ----------------------------------------------------------------------------------------------- kept grades
+def outdated(entry: Entry, g: Optional[Grade]) -> bool:
+    """True for a grade made without the agreements the app now reads: worth grading again."""
+    return g is not None and g.grade is not None and bool(entry.agreements) and not g.agreements
+
+
 SAVED_FOLDER = "Portfolio 8-K grades"      # where the team's grades are kept, one small file per 8-K
 
 
@@ -338,10 +411,10 @@ def from_json(data: bytes, entry: Entry) -> Optional[Grade]:
         d = json.loads(data.decode("utf-8"))
         if d.get("acc") != entry.key:
             return None
-        pts = {k: [Point(str(p["point"]), str(p["quote"]), p.get("page")) for p in d.get(k) or []]
+        pts = {k: [Point(str(p["point"]), str(p["quote"]), p.get("page"), str(p.get("where") or "")) for p in d.get(k) or []]
                for k in ("changed", "bond", "numbers", "unchecked")}
         return Grade(max(1, min(10, int(d["grade"]))), str(d.get("read") or ""), str(d.get("headline") or ""),
                      str(d.get("why") or ""), watch=[str(w) for w in d.get("watch") or []], on=str(d.get("on") or ""),
-                     **pts)
+                     agreements=int(d.get("agreements") or 0), **pts)
     except (ValueError, KeyError, TypeError, AttributeError):
         return None

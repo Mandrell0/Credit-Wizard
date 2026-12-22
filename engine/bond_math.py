@@ -3,7 +3,9 @@ boxes can be filled from a price (typed in, from a price file, or from FINRA TRA
 
 Standard US corporate bond conventions: semi-annual coupons, 30/360 day count, settlement one business day after
 the trade (T+1; weekends skipped, holidays not). Call prices come from the indenture's call schedule as read by the app
-(text such as "2027: 103.563%"). Nothing here is written for one bond."""
+(text such as "2027: 103.563%"). A bond that can be called already counts a call today, paid NOTICE_DAYS later. When
+only one payment is left, the yield is simple interest, as the street and Excel's YIELD do. Nothing here is written
+for one bond."""
 from __future__ import annotations
 
 import csv
@@ -14,6 +16,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 FREQ = 2
+NOTICE_DAYS = 30        # a call today pays out this many days later: indentures ask for 10 to 60 days' notice
 
 
 def _d360(a: dt.date, b: dt.date) -> int:
@@ -89,8 +92,11 @@ def _price_at(y: float, coupon_pct: float, maturity: dt.date, settle: dt.date, r
               end: Optional[dt.date] = None) -> float:
     """Dirty price (clean + accrued) for yield y (decimal, compounded twice a year), redeemed at `redeem` on `end`
     (default maturity). This is the street formula Excel's PRICE function uses (basis 0)."""
-    end = end or maturity
-    return sum(cash / (1 + y / FREQ) ** t for t, cash in _flows(coupon_pct, maturity, settle, redeem, end))
+    flows = _flows(coupon_pct, maturity, settle, redeem, end or maturity)
+    if len(flows) == 1:                              # the last coupon period: simple interest, not compounded
+        t, cash = flows[0]
+        return cash / (1 + t * y / FREQ)
+    return sum(cash / (1 + y / FREQ) ** t for t, cash in flows)
 
 
 def clean_price(y: float, coupon_pct: float, maturity: dt.date, settle: dt.date, redeem: float = 100.0,
@@ -101,12 +107,17 @@ def clean_price(y: float, coupon_pct: float, maturity: dt.date, settle: dt.date,
 
 def yield_from_price(clean: float, coupon_pct: float, maturity: dt.date, settle: dt.date, redeem: float = 100.0,
                      end: Optional[dt.date] = None) -> Optional[float]:
-    """Yield (decimal) that gives this clean price, by halving the search range. None if the date has passed."""
+    """Yield (decimal) that gives this clean price: worked out directly when one payment is left (simple interest),
+    otherwise by halving the search range. None if the date has passed."""
     end = end or maturity
     if end <= settle:
         return None
     target = clean + accrued(coupon_pct, maturity, settle)
-    lo, hi = -0.5, 3.0
+    flows = _flows(coupon_pct, maturity, settle, redeem, end)
+    if len(flows) == 1:
+        t, cash = flows[0]
+        return (cash / target - 1) * FREQ / t if t > 0 else None
+    lo, hi = -1.9, 10.0
     for _ in range(200):
         mid = (lo + hi) / 2
         if _price_at(mid, coupon_pct, maturity, settle, redeem, end) > target:
@@ -212,6 +223,21 @@ def parse_calls(text: str, maturity: dt.date) -> list:
     return sorted(out.items())
 
 
+def call_rows(calls: list, maturity: dt.date, settle: dt.date, call_today: bool = True) -> list:
+    """[(label, date paid, price)] for every call that can still happen: a call today when the bond is callable
+    already (paid NOTICE_DAYS after settlement, at the price in force that day), then each later date on the
+    schedule."""
+    rows = [(f"call {d.isoformat()} at {p:.2f}", d, p) for d, p in calls if settle < d < maturity]
+    paid = settle + dt.timedelta(days=NOTICE_DAYS)
+    if call_today and paid < maturity and any(d <= settle for d, _ in calls):
+        price = max((d, p) for d, p in calls if d <= paid)[1]
+        rows.insert(0, (f"{CALL_TODAY} (paid {paid.isoformat()}) at {price:.2f}", paid, price))
+    return rows
+
+
+CALL_TODAY = "call today"                          # how the label of a call today starts
+
+
 @dataclass
 class Yields:
     clean: float
@@ -225,25 +251,25 @@ class Yields:
     by_date: list = field(default_factory=list)    # [(label, date, yield)]
     spread_bp: Optional[float] = None              # yield to worst minus the Treasury of the same life
     treasury: Optional[str] = None                 # "5-year Treasury 4.10%"
+    worst_price: float = 100.0                     # what is paid on the worst date
 
 
 def yields(clean: float, coupon_pct: float, maturity: dt.date, calls: list = (), trade: Optional[dt.date] = None,
-           treasuries: Optional[dict] = None) -> Yields:
+           treasuries: Optional[dict] = None, call_today: bool = True) -> Yields:
     """Yield to maturity and to each call, the worst of them, its duration, and the spread to Treasuries
-    (treasuries: {years: yield %}, e.g. from FRED's DGS series). Calls already past or on/after maturity are
-    ignored. Raises ValueError if the bond has matured by settlement."""
+    (treasuries: {years: yield %}, e.g. from FRED's DGS series). A bond already callable counts a call today
+    (call_rows). call_today=False leaves that one out: for what a bond earns over years, where a yield that only
+    holds for a month means nothing. Raises ValueError if the bond has matured by settlement."""
     settle = settlement(trade or dt.date.today())
     if maturity <= settle:
         raise ValueError(f"the bond matured on {maturity.isoformat()}, before settlement on {settle.isoformat()}")
-    live = [(d, p) for d, p in calls if settle < d < maturity]
-    rows = [(f"maturity {maturity.isoformat()}", maturity, 100.0)] + [(f"call {d.isoformat()} at {p:.2f}", d, p)
-                                                                       for d, p in live]
+    rows = [(f"maturity {maturity.isoformat()}", maturity, 100.0)] + call_rows(calls, maturity, settle, call_today)
     by = [(label, d, yield_from_price(clean, coupon_pct, maturity, settle, p, d), p) for label, d, p in rows]
     ytm = by[0][2]
     worst = min(by, key=lambda r: r[2])
     dur = mod_duration(worst[2], coupon_pct, maturity, settle, worst[3], worst[1])
     out = Yields(clean, settle, accrued(coupon_pct, maturity, settle), ytm, worst[2], worst[0], worst[1], dur,
-                 [r[:3] for r in by])
+                 [r[:3] for r in by], worst_price=worst[3])
     if treasuries:
         life = (worst[1] - settle).days / 365.25
         t = interpolate(treasuries, life)
@@ -274,7 +300,7 @@ def fill_from_price(clean: float, coupon_pct: float, maturity: dt.date, call_tex
     option-adjusted spread), plus `explain` (plain-English lines) and `problem` (None, or why nothing was filled).
     treasuries: {years: yield} in percent (4.10) or decimal (0.041), as engine.rates stores it."""
     out = {"px_clean": None, "px_accrued": None, "px_duration": None, "our_ytw": None, "px_oas": None,
-           "explain": [], "problem": None}
+           "explain": [], "problem": None, "note": ""}
     try:
         clean = float(clean)
         coupon_pct = float(coupon_pct)
@@ -299,6 +325,11 @@ def fill_from_price(clean: float, coupon_pct: float, maturity: dt.date, call_tex
     out.update(px_clean=round(clean, 3), px_accrued=round(y.accrued, 3), px_duration=round(y.duration, 2),
                our_ytw=round(y.ytw * 100, 3),
                px_oas=round(y.spread_bp) if y.spread_bp is not None else None)
+    if y.ytw < 0:                                    # above a call price it could be redeemed at within weeks
+        out.update(px_duration=None, our_ytw=None, px_oas=None)
+        out["note"] = (f"The price is above what the company could pay to call the bond now, so the yield to worst is "
+                       f"{y.ytw * 100:.1f}% a year (to the {y.worst}). The yield, duration and spread boxes were left "
+                       "alone: a figure that only holds for a few weeks would distort the fair value.")
     prev, _ = coupon_dates(maturity, y.settle)
     lines = [
         f"Price {clean:.3f} (clean) traded {trade.isoformat()}, settling {y.settle.isoformat()} (one business day "
@@ -309,6 +340,11 @@ def fill_from_price(clean: float, coupon_pct: float, maturity: dt.date, call_tex
     ]
     for label, d, yy in y.by_date[1:]:
         lines.append(f"Yield to {label}: {yy * 100:.3f}%.")
+    if any(label.startswith(CALL_TODAY) for label, _, _ in y.by_date):
+        lines.append(f"The bond can be called already, so a call today counts too, paid {NOTICE_DAYS} days after "
+                     "settlement (indentures ask for 10 to 60 days' notice).")
+    if len(_flows(coupon_pct, maturity, y.settle, 100.0, maturity)) == 1:
+        lines.append("Only one payment is left, so its yield is simple interest, as Excel's YIELD does.")
     if not calls and call_text:
         lines.append("No call dates could be read from the call schedule text, so only maturity was used.")
     elif not call_text:

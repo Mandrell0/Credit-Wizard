@@ -76,7 +76,7 @@ def test_call_on_an_odd_day_pays_the_part_coupon():
     want = 3 / v + 3 / v ** 2 + 3 / v ** 3 + (1.5 + 102) / v ** 3.5
     assert b._price_at(0.08, 6.0, D(2031, 6, 1), D(2026, 12, 1), 102, D(2028, 9, 1)) == pytest.approx(want)
     # called before the first coupon: one part coupon plus the price, a part period away
-    want = (1.5 + 101) / v ** 0.5
+    want = (1.5 + 101) / (1 + 0.5 * 0.08 / 2)          # one payment left: simple interest
     assert b._price_at(0.08, 6.0, D(2031, 6, 1), D(2026, 12, 1), 101, D(2027, 3, 1)) == pytest.approx(want)
     y = b.yield_from_price(100, 6.0, D(2031, 6, 1), D(2026, 12, 1), 100, D(2028, 9, 1))
     assert y == pytest.approx(0.06, abs=1e-4)
@@ -106,10 +106,43 @@ def test_yield_to_worst_picks_the_lowest():
     assert y.worst_date == D(2031, 6, 1) and y.ytw == y.ytm
 
 
+def test_the_last_coupon_period_is_simple_interest_like_excel():
+    # Excel: =YIELD(settle, DATE(2027,6,1), 7%, 99, 100, 2, 0)
+    for settle, excel in ((D(2027, 4, 1), 0.12828947368), (D(2027, 2, 1), 0.09983361065)):
+        y = b.yield_from_price(99, 7.0, D(2027, 6, 1), settle)
+        assert y == pytest.approx(excel, abs=1e-7)
+        assert b.clean_price(y, 7.0, D(2027, 6, 1), settle) == pytest.approx(99)
+    assert b.yield_from_price(40, 7.0, D(2027, 6, 1), D(2027, 4, 1)) > 8          # distressed: not cut off at 300%
+
+
+CALLABLE = "2025 103.5%; 2026 101.75%; 2027 100%"
+
+
+def test_a_bond_callable_already_counts_a_call_today():
+    mat, day = D(2031, 6, 1), D(2026, 12, 18)
+    calls = b.parse_calls(CALLABLE, mat)
+    y = b.yields(104, 7.125, mat, calls, day)
+    assert y.worst == "call today (paid 2027-01-20) at 101.75" and y.worst_price == 101.75
+    # by hand: 101.75 plus 49 days' coupon, 30 days from now (29 on 30/360), simple interest
+    t = 29 / 180
+    want = ((101.75 + 7.125 / 2 * 49 / 180) / (104 + 7.125 / 2 * 20 / 180) - 1) * 2 / t
+    assert y.ytw == pytest.approx(want) and y.ytw < 0
+    assert b.yields(104, 7.125, mat, calls, day, call_today=False).worst.startswith("call 2027-06-01")
+    assert b.yields(95, 7.125, mat, calls, day).worst.startswith("maturity")        # below the call: no change
+    late = b.parse_calls("2027 103.5%; 2028 100%", mat)                              # not callable yet
+    assert not any("today" in r[0] for r in b.yields(104, 7.125, mat, late, day).by_date)
+
+
+def test_a_negative_yield_to_worst_is_explained_and_not_put_in_the_boxes():
+    f = b.fill_from_price(104, 7.125, D(2031, 6, 1), CALLABLE, D(2026, 12, 18), {2: 4.0, 5: 4.3})
+    assert f["px_clean"] == 104 and f["our_ytw"] is f["px_duration"] is f["px_oas"] is None
+    assert "call today" in f["note"] and any("a call today counts too" in x for x in f["explain"])
+
+
 def test_calls_past_or_after_maturity_ignored():
     calls = [(D(2026, 6, 1), 104.0), (D(2032, 6, 1), 90.0), (D(2031, 6, 1), 50.0), (D(2029, 6, 1), 100.0)]
     y = b.yields(101.5, 7.125, D(2031, 6, 1), calls, D(2026, 12, 18))
-    assert [r[1] for r in y.by_date] == [D(2031, 6, 1), D(2029, 6, 1)]
+    assert [r[1] for r in y.by_date] == [D(2031, 6, 1), D(2027, 1, 20), D(2029, 6, 1)]   # the past one: a call today
 
 
 def test_matured_bond_raises_plainly():

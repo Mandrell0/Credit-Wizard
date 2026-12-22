@@ -1746,11 +1746,14 @@ def fill_price_boxes(how: str, bond: dict) -> None:
             trade = dt.date.today()
         got = bond_math.fill_from_price(res["price"], bond["coupon_pct"], bond["maturity"],
                                         ss.get("px_call_text") or "", trade, treasury_curve(trade))
-        res["problem"], res["explain"] = got["problem"], got["explain"]
+        res["problem"], res["explain"], res["note"] = got["problem"], got["explain"], got["note"]
         if not got["problem"]:
             ours = dict(ss.get("px_autofilled") or {})     # boxes this tool filled last time (not typed by you)
             for k in PRICE_FILL:
                 v = got.get(k)
+                if v is None and got["note"] and k in ours and ss.get(k) == ours[k]:
+                    ss[k] = None                           # our own fill from another price: it no longer holds
+                    ours.pop(k)
                 if v is None or (k == "our_ytw" and not 0 <= v <= 50):     # the yield box takes 0% to 50%
                     continue
                 now = ss.get(k)
@@ -1786,6 +1789,8 @@ def show_fill_result(res: dict) -> None:
                       "before relying on the fair value."))
     if res["filled"]:
         note("Filled (empty, or filled here before): " + ", ".join(PRICE_FILL[k] for k in res["filled"]) + ".", small=True)
+    if res.get("note"):
+        st.warning(md(res["note"]))
     if res["kept"]:
         note("Kept what you typed (typed Bloomberg values always win): " +
              ", ".join(PRICE_FILL[k] for k in res["kept"]) + ".", small=True)
@@ -1821,7 +1826,8 @@ def show_fill_from_price(terms) -> None:
             ss["px_call_text"] = call_text_of(terms, bond["maturity"])
         b.text_input("Call schedule used (from the indenture; edit if needed)", key="px_call_text",
                      help="Call years and prices, e.g. '2027 101.781% 2028 100.000%'. The yield to worst is the "
-                          "lowest of the yield to maturity and the yield to each call still to come.")
+                          "lowest of the yield to maturity and the yield to each call still to come, a call "
+                          "today included when the bond is callable already.")
         st.radio("For a price file or TRACE, use", [USE_LAST, USE_VWAP], key="px_fill_which", horizontal=True,
                  help="The size-weighted price of the last 5 days is steadier than one trade, which may be small.")
         st.markdown("**1. Type a clean price**")

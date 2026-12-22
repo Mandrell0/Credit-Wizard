@@ -11,9 +11,11 @@ EIGHTK_TAB = "New 8-Ks"
 EIGHTK_HELP = """**New 8-Ks: what the companies we hold told SEC lately, and how much it matters to our bonds**
 
 1. **Press "Check SEC for new 8-Ks".** The app lists every 8-K each company in the portfolio filed in the period
-   you pick, straight from SEC EDGAR, with the filing's text.
+   you pick, straight from SEC EDGAR, with the filing's text and the agreements attached to it (new indentures,
+   credit agreements, merger agreements). Long agreements go in as their key passages: size, rate, maturity,
+   security, covenants, calls and defaults.
 2. **Have your AI grade them.** Download the AI file, attach it in your AI chat with the message shown, and paste
-   the reply back. Your AI reads each whole filing and grades it 1 to 10 for our bond, with what changed, what it
+   the reply back. Your AI reads each filing and grades it 1 to 10 for our bond, with what changed, what it
    means for the bond, the key numbers, and what to watch, each point quoted from the filing.
 3. **Read the red ones first.** Red means a big effect on our bond, good or bad: the headline says which. The app
    checks every quote against its page; a point whose quote is not there is
@@ -41,7 +43,7 @@ def eightk_fetch(positions: list, days: int) -> None:
     names = sec_company_list()
     entries, problems, none = [], [], []
     today = dt.date.today()
-    with st.spinner("Checking SEC EDGAR for each company's 8-Ks..."):
+    with st.spinner("Checking SEC EDGAR for each company's 8-Ks and their agreements..."):
         for key, ps in companies.items():
             first = ps[0]
             hit = sec_facts.match(first.ticker, first.company, names or [])
@@ -125,7 +127,7 @@ def eightk_grade(entries: list) -> None:
 def eightk_points(title: str, points: list) -> list:
     if not points:
         return []
-    return ["", f"**{title}**", ""] + [f"- {p.point} *(p. {p.page}: \"{p.quote}\")*" for p in points]
+    return ["", f"**{title}**", ""] + [f"- {p.point} *({p.source}: \"{p.quote}\")*" for p in points]
 
 
 def eightk_show(e, g, label: str = "") -> None:
@@ -135,6 +137,13 @@ def eightk_show(e, g, label: str = "") -> None:
                     f"([the filing on SEC]({e.url})){tag}", unsafe_allow_html=True)
         if e.problem:
             st.warning(md(e.problem))
+        if e.agreements:
+            st.caption(md("Agreements read: " + "; ".join(e.agreements) + "."))
+        if e.left_out:
+            st.caption(md("Not in the AI file: " + " ".join(e.left_out)))
+        if eightk.outdated(e, g):
+            st.info("This grade was made before the app read the attached agreements. This 8-K is in the AI file "
+                    "again, so it can be graded with them.")
         if g is None:
             return
         if g.headline:
@@ -165,7 +174,8 @@ def eightk_ai_box(entries: list, grades: dict) -> None:
     every = [e for e in entries if e.pages]
     if not every:
         return
-    new = [e for e in every if grades.get(e.key) is None or grades[e.key].grade is None]
+    new = [e for e in every if grades.get(e.key) is None or grades[e.key].grade is None
+           or eightk.outdated(e, grades[e.key])]
     old = len(every) - len(new)
     if old:
         st.caption(md(f"{old} of these {len(every)} {'is' if old == 1 else 'are'} already graded."))
@@ -182,7 +192,7 @@ def eightk_ai_box(entries: list, grades: dict) -> None:
     with st.container(border=True):
         st.markdown(md(f"**Have your AI grade these {len(readable)} 8-K{'s' if len(readable) != 1 else ''}**"
                        + (f" ({n} parts)" if n > 1 else "")))
-        st.caption("Your AI reads each whole filing and grades it for our bonds. Claude is preferred: it reads long "
+        st.caption("Your AI reads each filing, with its attached agreements, and grades it for our bonds. Claude is preferred: it reads long "
                    "filings well.")
         if n > 1:
             st.info(md(f"Too long for one AI chat, so it is split into {n} parts. Send each part in the same chat "

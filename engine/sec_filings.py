@@ -209,6 +209,33 @@ def _exhibits(cik: int, f: Filing, cache: Path, download) -> list:
     return sorted(n for n in names if EXHIBIT.search(n) and n.lower().endswith((".htm", ".html")))[:MAX_EXHIBITS]
 
 
+AGREEMENT = re.compile(r"^EX-((?:2|4|10)(?:\.[0-9A-Za-z.()]+)?)$", re.I)    # merger, indenture and other agreements
+
+
+def agreements(cik, f: Filing, cache: Optional[Path] = None,
+               download: Optional[Callable[[str], bytes]] = None) -> list:
+    """[(exhibit number, file name)] of the agreements filed with an 8-K: exhibits 2 (mergers and purchases), 4
+    (indentures and notes) and 10 (credit and other agreements), in number order. The numbers come from SEC's own
+    list of the filing, as a file's name often does not say (Iron Mountain: "amendmentno8toarcreditagre.htm")."""
+    import html as _html
+    cik, cache = int(cik), cache or CACHE
+    name = f"{f.accession}-index-headers.html"
+    page = _get(ARCHIVE.format(cik=cik, acc=f.acc, name=name), cache / str(cik) / f.acc / name, None, download)
+    text = _html.unescape(page.decode("utf-8", "ignore"))
+    out = []
+    for m in re.finditer(r"<TYPE>\s*([^\s<]+).*?<FILENAME>\s*([^\s<]+)", text, re.S):
+        number = AGREEMENT.match(m.group(1))
+        if number and m.group(2).lower().endswith((".htm", ".html")):
+            out.append((number.group(1), m.group(2)))
+    return sorted(out, key=lambda x: [int(n) for n in re.findall(r"\d+", x[0])])
+
+
+def fetch_agreement(cik, f: Filing, file: str, cache: Optional[Path] = None,
+                    download: Optional[Callable[[str], bytes]] = None) -> D.Document:
+    """One agreement filed with an 8-K (a file name from agreements()), its pages numbered as printed."""
+    return _exhibit_doc(int(cik), f, file, "other", cache or CACHE, download)
+
+
 def fetch_document(cik, f: Filing, company: str = "", cache: Optional[Path] = None,
                    download: Optional[Callable[[str], bytes]] = None) -> D.Document:
     """The filing as a document the app can read and quote, its pages numbered as the filing prints them."""

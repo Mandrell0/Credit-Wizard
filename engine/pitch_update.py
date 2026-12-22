@@ -321,7 +321,7 @@ def call_odds(coupon: float, maturity: dt.date, calls: list, y: Optional[bm.Yiel
         reasons.append(f"The bond's own yield ({y.ytm * 100:.2f}%) is above its {coupon:.3g}% coupon: new debt "
                        "would cost the company more, so it has no reason to call.")
     worst_is_call = y.worst.startswith("call")
-    worst_price = dict(calls).get(y.worst_date)
+    worst_price = y.worst_price if worst_is_call else None
     if worst_is_call:
         reasons.append(f"The yield to worst is to a call ({y.worst}): the market prices an early call.")
     if (worst_is_call and worst_price is not None and y.clean >= worst_price - 0.5 and saving >= 0.5) or \

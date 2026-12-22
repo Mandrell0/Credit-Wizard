@@ -520,8 +520,11 @@ def _tranche_key(rating: str) -> Optional[str]:
 
 
 def _yield_at(p: P.Position, price: float, day: dt.date) -> Optional[float]:
+    """Yield to worst (%) for looking back over the time held. A call that very day is left out: its yield holds for
+    a month, so it can't be compounded over years or set against a rating's yield."""
     try:
-        return bm.yields(price, p.coupon, p.maturity, bm.parse_calls(p.calls, p.maturity), trade=day).ytw * 100
+        return bm.yields(price, p.coupon, p.maturity, bm.parse_calls(p.calls, p.maturity), trade=day,
+                         call_today=False).ytw * 100
     except (ValueError, ZeroDivisionError, TypeError):
         return None
 
@@ -534,9 +537,10 @@ def look_back(v: P.Valued, perf: BondPerf, tranche: Optional[fred.Series], today
     if perf.total_return is None or perf.total_return >= LOSER or v.ytw is None or not p.purchase_date:
         return None
     y0 = _yield_at(p, p.purchase_price, p.purchase_date)
-    if y0 is None:
+    y1 = _yield_at(p, v.price, today)
+    if y0 is None or y1 is None:
         return None
-    moved = v.ytw - y0
+    moved = y1 - y0
     t0 = tranche.on_or_before(p.purchase_date) if tranche else None
     t1 = tranche.on_or_before(today) if tranche else None
     head = f"{p.label} returned {perf.total_return:.1f}% since purchase: its yield to worst moved {moved:+.2f} points"
@@ -685,10 +689,11 @@ def _why(v: P.Valued, perf: BondPerf, tranche: Optional[fred.Series], today: dt.
     worst moved against its rating tranche's yield."""
     p = v.p
     y0 = _yield_at(p, p.purchase_price, p.purchase_date) if p.purchase_date and p.purchase_price else None
-    if y0 is None or v.ytw is None:
+    y1 = _yield_at(p, v.price, today) if v.price is not None else None
+    if y0 is None or y1 is None:
         return ("Its price fell, but the app can't work out its yields (check the coupon, maturity and dates).",
                 "Watch the next quarter's numbers before deciding.", False)
-    moved = v.ytw - y0
+    moved = y1 - y0
     t0 = tranche.on_or_before(p.purchase_date) if tranche else None
     t1 = tranche.on_or_before(today) if tranche else None
     if not (t0 and t1):

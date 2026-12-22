@@ -549,6 +549,11 @@ def pf_bond_table(valued: list, perfs: list) -> None:
     table(cols, rows, first="Company", col_cls=col_cls, col_tips=tips, slide=False)
     if any(v.price_source.startswith("purchase") for v in valued):
         st.caption("* No price now (sheet or price file): shown at the purchase price, so its change reads 0.")
+    early = [v.p.label for v in valued if v.worst.startswith(bond_math.CALL_TODAY)]
+    if early:
+        st.caption(md(f"**Priced to a call today:** {', '.join(early)}. The price is above what the company could pay "
+                      f"to call the bond now, so the yield (often negative) assumes it does, paid "
+                      f"{bond_math.NOTICE_DAYS} days out. It also pulls down the average yield and duration."))
     st.caption(md(f"**Annualized:** {perf.ANNUALIZE_NOTE} ‡ marks bonds held under {perf.SHORT_DAYS} days."))
     if any(v.price_source == pf_ex.MADE_UP for v in valued):
         st.caption(md(MADE_UP_NOTE))

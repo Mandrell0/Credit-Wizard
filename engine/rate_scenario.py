@@ -6,9 +6,11 @@ the whole portfolio.
 
 How a bond is repriced. A bond's yield = Treasury rate + spread, so a rate move of r bp and a spread move of s bp move
 its yield by r + s bp. Each bond is repriced exactly at its new yield:
-- to maturity and to each call date still ahead, using the yield that today's price gives to that date, plus the
-  move. The lowest of those prices counts (price to worst), the way the market prices a callable bond. So when
-  yields fall, a bond already priced to an early call gains little: the call caps it.
+- to maturity, using the yield that today's price gives to maturity plus the move; and to each call that can still
+  happen (one today included, when the bond is callable already), at today's yield to worst plus the move. The lowest
+  of those prices counts (price to worst), the way the market prices a callable bond. So when yields fall, a bond
+  already priced to an early call gains little: the call caps it. A bond trading below its call price can still rise
+  towards that price.
 - Beside that, the textbook estimate from modified duration and convexity to today's worst date:
   % change = -D x dy + C x dy^2 / 2. Close to the exact repricing for small moves; it drifts for big moves and for
   callable bonds whose worst date changes.
@@ -69,11 +71,9 @@ class Scenario:
 
 
 def _dates(calls_text: str, maturity: dt.date, settle: dt.date) -> list:
-    """[(label, date, redemption price)]: maturity, then each call date still ahead."""
+    """[(label, date, redemption price)]: maturity, then each call that can still happen (bond_math.call_rows)."""
     calls = bm.parse_calls(calls_text, maturity)
-    rows = [(f"maturity {maturity.isoformat()}", maturity, 100.0)]
-    rows += [(f"call {d.isoformat()} at {px:.2f}", d, px) for d, px in calls if settle < d < maturity]
-    return rows
+    return [(f"maturity {maturity.isoformat()}", maturity, 100.0)] + bm.call_rows(calls, maturity, settle)
 
 
 def reprice(clean: float, coupon_pct: float, maturity: dt.date, calls_text: str, shift_bp: float,
@@ -85,14 +85,17 @@ def reprice(clean: float, coupon_pct: float, maturity: dt.date, calls_text: str,
         raise ValueError(f"the bond matured on {maturity.isoformat()}")
     rows = _dates(calls_text, maturity, settle)
     dy = shift_bp / 10000
-    now, after = [], []
+    now = []
     for label, d, redeem in rows:
         y = bm.yield_from_price(clean, coupon_pct, maturity, settle, redeem, d)
         if y is None:
             continue
         now.append((y, label, d, redeem))
-        after.append((bm.clean_price(y + dy, coupon_pct, maturity, settle, redeem, d), label))
     worst = min(now)                                  # today's worst: the lowest yield
+    # maturity at its own yield plus the move; a call at the worst yield plus the move: it caps the price near the
+    # call price, and never stops a bond below that price from rising to it
+    after = [(bm.clean_price((y if d == maturity else worst[0]) + dy, coupon_pct, maturity, settle, redeem, d), label)
+             for y, label, d, redeem in now]
     new_price, worst_after = min(after)
     dur = bm.mod_duration(worst[0], coupon_pct, maturity, settle, worst[3], worst[2])
     cvx = bm.convexity(worst[0], coupon_pct, maturity, settle, worst[3], worst[2])

@@ -56,6 +56,16 @@ def test_a_callable_bond_priced_to_its_call_gains_little_when_rates_fall():
     assert up.change < 0
 
 
+def test_a_bond_below_a_call_open_today_can_rise_to_it_but_not_far_past():
+    calls = "2025 103.5%; 2026 100%"
+    v = _valued(_pos("Now Co", 7.0, dt.date(2031, 6, 15), price=96.0, calls=calls))
+    b = _valued(_pos("Bull Co", 7.0, dt.date(2031, 6, 15), price=96.0))
+    small, big = RS.run(v, -50, today=TODAY).moves[0], RS.run(v, -300, today=TODAY).moves[0]
+    assert small.new_price == pytest.approx(RS.run(b, -50, today=TODAY).moves[0].new_price)
+    assert 100 < big.new_price < 100.6 and big.worst_after.startswith("call today")
+    assert RS.run(v, 0, today=TODAY).moves[0].new_price == pytest.approx(96.0)
+
+
 def test_a_spread_move_adds_to_the_rate_move():
     v = _valued(_pos("Plain Co", 6.5, dt.date(2031, 6, 15), price=98.0), _pos("Two Co", 5.0, dt.date(2029, 1, 15)))
     assert RS.run(v, 50, 50, today=TODAY).change == pytest.approx(RS.run(v, 100, 0, today=TODAY).change)
