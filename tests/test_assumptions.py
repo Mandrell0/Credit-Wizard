@@ -146,6 +146,8 @@ def test_every_xpo_projection_gets_a_verdict(xpo):
         v = _find(vs, name)
         assert v.group == A.IN_LINE[0] and v.model == model, (name, v)
     assert "p.20" in _find(vs, "Interest expense").source
+    fcf = _find(vs, "Free cash flow (2026)")                                    # $732m against "about $800m"
+    assert "8% below management's figure" in fcf.what and "below management's figure" not in _find(vs, "Interest expense").what
 
 
 def test_guidance_the_model_cannot_be_checked_against_says_why(xpo):

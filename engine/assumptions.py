@@ -296,7 +296,11 @@ def _judge(g: G.Guide, x: float) -> tuple:
     if g.bound == "about" or (lo is not None and lo == hi):
         target = lo if lo is not None else hi
         tol = max(abs(target) * 0.1, 0.5)
-        return ("in" if abs(x - target) <= tol else "above" if x > target else "below"), ""
+        if abs(x - target) > tol:
+            return ("above" if x > target else "below"), ""
+        off = (x - target) / abs(target) if target else 0.0
+        return "in", (f" {abs(off):.0%} {'below' if off < 0 else 'above'} management's figure: within the 10% "
+                      "'about' allows, but worth a reason next to the row." if abs(off) >= 0.05 else "")
     xr = round(x, max(_decimals(lo, hi), 1 if g.unit.startswith("%") or G.METRICS[g.metric][1] == "%" else 0))
     if lo is not None and g.bound != "at most" and xr < lo:
         return "below", ""
