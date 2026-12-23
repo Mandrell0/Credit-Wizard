@@ -71,7 +71,12 @@ def pu_fill_from_holding(p) -> None:
         ss["pu_pitch_date"] = p.purchase_date
         ss["pu_date_guess"] = "set"
     ss["pu_pitch_price"] = p.purchase_price
-    ss["pu_price_now"] = p.price
+    now = p.price
+    known = (ss.get("pf_now_prices") or {}).get((p.cusip or "")[:8]) if now is None else None
+    if known:                                        # the price the portfolio tabs use (price file, FINRA, example)
+        now = known[0]
+    ss["pu_price_now"] = now
+    ss["pu_price_from"] = (now, known[1]) if known else None
 
 
 def pu_pitch_documents(holdings: list, pitch_docs: list) -> list:
@@ -136,6 +141,10 @@ def pu_price_now(cusip: str) -> tuple:
     typed = c1.number_input("Clean price now", min_value=0.0, max_value=250.0, value=None, step=0.125,
                             format="%.3f", key="pu_price_now", help="Typed in, or from a price file or FINRA below.")
     if typed is not None:
+        came = ss.get("pu_price_from")
+        if came and came[0] == typed:
+            c1.caption(md(f"From the holdings' prices ({came[1]}), as on Manage the Portfolio."))
+            return typed, came[1]
         return typed, "typed in"
     up = c2.file_uploader("Or a price file (.csv or .xlsx with a date and a price column)", type=["csv", "xlsx"], key="pu_price_file")
     pts = []
@@ -186,6 +195,8 @@ def pu_market(b: dict):
     before = pupdate.call_odds(b["coupon"], b["maturity"], m.calls, m.pitch, m.pitch_date)
     after = pupdate.call_odds(b["coupon"], b["maturity"], m.calls, m.now, m.today) if m.now else before
     st.markdown("**Price, yield and call likelihood**")
+    from engine import portfolio as _pf
+    unpriced = "Not judged" if not m.calls and _pf.FIRST_CALL.search(b["calls"] or "") else ""
 
     def yl(y, attr):
         return "n.a." if y is None else f"{getattr(y, attr) * 100:.2f}%"
@@ -200,16 +211,20 @@ def pu_market(b: dict):
                                  C(yl(m.now, "ytw") + (f" ({m.now.worst})" if m.now else "")),
                                  C(f"{m.ytw_change_bp:+.0f} bp" if m.ytw_change_bp is not None else "")],
               hover="The lowest yield the bond can give: to maturity or to the call date the company would pick."),
-            R("Call likelihood", [C(before.level), C(after.level if m.now else "n.a."),
-                                  C("" if not m.now or before.level == after.level else "changed",
-                                    flags.YELLOW if m.now and before.level != after.level else "")],
+            R("Call likelihood", [C(unpriced or before.level), C(unpriced or (after.level if m.now else "n.a.")),
+                                  C("" if unpriced or not m.now or before.level == after.level else "changed",
+                                    flags.YELLOW if not unpriced and m.now and before.level != after.level else "")],
               hover="An estimate: the bond's own yield stands in for what the company would pay on new debt.")]
     table(["At the pitch", "Now", "Change"], rows, first="", slide=False)
     for r in m.readings():
         st.markdown(md(f"- {r}"))
-    if m.now:
+    if m.now and not unpriced:
         st.markdown(md(f"- {pupdate.call_reading(before, after)} " + " ".join(after.reasons)))
-    if not m.calls:
+    if unpriced:
+        st.caption("The call schedule gives the first call date but not the call prices, so the yields are to "
+                   "maturity only and the call likelihood is not judged. Add the prices from the indenture "
+                   "(e.g. 2029-03-01 103.188%; 2030-03-01 101.594%; 2031-03-01 100%).")
+    elif not m.calls:
         st.caption("No call schedule entered: yields are to maturity only.")
     return m, before, after
 

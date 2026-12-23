@@ -275,3 +275,17 @@ def test_the_reading_file_adds_the_quarters_other_uploaded_documents():
     text = U.reading_file([deck], tenk, None, None, [], [], nums, extra=[deckp])
     assert '<document file="Q4 investor presentation.pdf"' in text and "Net leverage 1.9x" in text
     assert text.index("Net leverage 1.9x") < text.index("=== EVENTS SINCE THE PITCH ===")
+
+
+def test_a_call_today_is_reported_on_its_own_not_as_the_yield_change():
+    """XPO pitched at 104.50 in January (not callable yet), at 105.25 now (callable at 103.563 since June): the
+    change since the pitch compares yields to the next call or maturity, and the call today gets its own line."""
+    import datetime as dt
+    from engine import pitch_update as U
+    m = U.market_change(7.125, dt.date(2031, 6, 1), "2026-06-01 103.563%; 2027-06-01 101.781%; 2028-06-01 100%",
+                        dt.date(2026, 1, 14), 104.5, 105.25, today=dt.date(2026, 12, 21))
+    assert not m.now.worst.startswith("call today") and m.now.ytw > -0.02          # to June 2027: about -0.2%
+    assert m.call_today is not None and m.call_today.ytw < -0.10
+    text = " ".join(m.readings())
+    assert "if the company called it today" in text and "1748" not in text
+    assert abs(m.ytw_change_bp) < 600

@@ -186,3 +186,19 @@ def test_the_quarterly_review_holds_the_holdings_check_and_the_report(monkeypatc
     assert text.index("Part 1. Check Every Holding") < text.index("Part 2. Build One Bond")
     assert "No holdings yet" in text and "Quarterly Portfolio Management Report" in text
     assert not [e for e in at.expander if "Check each holding" in e.label]    # no second copy in Manage
+
+
+def test_filling_the_quarterly_report_from_the_example_brings_todays_price(monkeypatch):
+    """The sheet has no 'Price now', but the portfolio has one (here the example's): Fill in uses it, so the report
+    shows the change since the pitch. A schedule with only a first call date is not judged for the call."""
+    at = open_example(monkeypatch)
+    labels = at.selectbox(key="pu_holding").options
+    bldr = next(i for i, x in enumerate(labels) if x.startswith("Builders FirstSource")) - 1     # first: 'Pick a bond'
+    at.session_state["pu_holding"] = bldr
+    at.run()
+    at.button(key="pu_fill").click().run()
+    assert not at.exception, at.exception
+    assert at.session_state["pu_price_now"] == 100.5                     # the example price, as on Manage the Portfolio
+    text = page(at)
+    assert "From the holdings' prices" in text and "Enter today's price" not in text
+    assert "Not judged" in text and "the call likelihood is not judged" in text

@@ -947,6 +947,8 @@ def pf_what_if(positions: list, prices: dict) -> None:
 def pf_manage(positions: list, points: list) -> None:
     prices = pf_latest(points)
     valued = pf.value(positions, prices, sources=ss.get("pf_sources"))
+    ss["pf_now_prices"] = {v.p.cusip[:8]: (v.price, v.price_source) for v in valued     # for the Quarterly Review
+                           if v.p.cusip and v.price is not None and not v.price_source.startswith("purchase")}
     perfs = perf.performance(valued)
     s = pf.summary(valued)
     div = perf.diversification(s)

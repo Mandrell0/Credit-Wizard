@@ -200,6 +200,7 @@ class Market:
     today: dt.date
     pitch: Optional[bm.Yields]
     now: Optional[bm.Yields]
+    call_today: Optional[bm.Yields] = None      # now, when a call today is the worst case (its yield holds a month)
 
     @property
     def price_change(self) -> Optional[float]:
@@ -243,6 +244,11 @@ class Market:
                               "the market asks less for this company's risk."))
         elif self.pitch and not self.now:
             out.append("Enter today's price to see the change since the pitch.")
+        if self.call_today is not None:
+            out.append(f"Callable now and priced above the call price: if the company called it today (paid "
+                       f"{bm.NOTICE_DAYS} days out at {self.call_today.worst_price:.2f}), the yield would be "
+                       f"{self.call_today.ytw * 100:.2f}%. The yields above run to the next call date or maturity, so "
+                       "the change since the pitch compares like with like.")
         return out
 
 
@@ -253,15 +259,19 @@ def market_change(coupon: float, maturity: dt.date, calls_text: str, pitch_date:
     today = today or dt.date.today()
     calls = bm.parse_calls(calls_text or "", maturity)
 
-    def y(px, day, curve):
+    def y(px, day, curve, call_today=False):
+        """Over months, a call today's yield (it holds for a month) can't be set against a yield over years: the
+        pitch and now are compared to the next call date or maturity; a call today is reported on its own."""
         if not px:
             return None
         try:
-            return bm.yields(float(px), coupon, maturity, calls, trade=day, treasuries=curve)
+            return bm.yields(float(px), coupon, maturity, calls, trade=day, treasuries=curve, call_today=call_today)
         except (ValueError, ZeroDivisionError, IndexError, KeyError, TypeError):
             return None
+    ct = y(price_now, today, treasuries_now, call_today=True)
+    ct = ct if ct is not None and ct.worst.startswith(bm.CALL_TODAY) else None
     return Market(coupon, maturity, calls, pitch_date, today, y(pitch_price, pitch_date, treasuries_pitch),
-                  y(price_now, today, treasuries_now))
+                  y(price_now, today, treasuries_now), ct)
 
 
 # ------------------------------------------------------------------------------------------- call likelihood
