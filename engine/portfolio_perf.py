@@ -602,16 +602,20 @@ def recommendations(valued: list, s: P.Summary, perfs: list, tranche_yields: dic
         rec = look_back(v, b, ser, today) if look_backs else None
         if rec:
             out.append(rec)
-        if v.ytw is not None and ser is not None and ser.on_or_before(today):
+        # against the tranche, a call today is left out: its yield (often negative) holds for a month, while the
+        # tranche's yield is a yield to worst over years
+        yv = _yield_at(v.p, v.price, today) if v.price is not None else None
+        yv = v.ytw if yv is None else yv
+        if yv is not None and ser is not None and ser.on_or_before(today):
             ty = ser.on_or_before(today)[1]
-            gap = v.ytw - ty
+            gap = yv - ty
             if gap < RICH:
                 rich.append((gap, v))
-                out.append(Rec("Relative value", "watch", f"{v.p.label} yields {v.ytw:.2f}%, {abs(gap):.2f} points "
+                out.append(Rec("Relative value", "watch", f"{v.p.label} yields {yv:.2f}%, {abs(gap):.2f} points "
                                f"below bonds rated {v.p.rating} ({ty:.2f}%): the fund is paid less than its peers for "
                                "the same rating. A candidate to sell or swap if the price is high."))
             elif gap > CHEAP:
-                out.append(Rec("Relative value", "act", f"{v.p.label} yields {v.ytw:.2f}%, {gap:.2f} points above "
+                out.append(Rec("Relative value", "act", f"{v.p.label} yields {yv:.2f}%, {gap:.2f} points above "
                                f"bonds rated {v.p.rating} ({ty:.2f}%): the market prices it like a weaker credit. "
                                "Recheck the thesis before the next quarter."))
         if v.price is not None and v.p.coupon is not None and v.p.maturity and v.p.calls:

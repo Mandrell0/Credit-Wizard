@@ -208,3 +208,20 @@ def test_the_bond_market_view_follows_the_time_frame():
     longer = F.industry_bonds(book, pts, "Transport", TODAY, start=dt.date(2025, 1, 1))
     assert longer["Acme Freight"][0][0] == dt.date(2025, 6, 1)
     assert longer["Acme Freight"][-1][1] == pytest.approx(-3.0)
+
+
+def test_relative_value_leaves_out_a_call_today():
+    """A bond priced to a call today yields about -13% for a month; set against its tranche's yield to worst that
+    would read as 20 points 'rich'. The comparison uses the bond's yield to worst over its life instead."""
+    callable_now = _pos("Xray Freight", "55555XXX5", 7.125, dt.date(2031, 6, 1), 100000, 104.5, dt.date(2026, 1, 14),
+                        105.25, "BB", "Transport", "2026-06-01 103.563%; 2027-06-01 101.781%; 2028-06-01 100%")
+    v = P.value([callable_now], {}, TODAY)
+    assert v[0].ytw < 0                                                       # the screen still shows the call today
+    perfs = F.performance(v, TODAY)
+    recs = F.recommendations(v, P.summary(v), perfs, {"BB": _series("BB", 6.5, 6.5)}, F.diversification(P.summary(v)),
+                             TODAY)
+    rv = [r.text for r in recs if r.area == "Relative value"]
+    life = bm.yields(105.25, 7.125, dt.date(2031, 6, 1), bm.parse_calls(callable_now.calls, callable_now.maturity),
+                     TODAY, call_today=False)
+    assert life.worst.startswith("call 2027-06-01") and life.ytw * 100 > -2   # still rich, but not -13%
+    assert rv == [rv[0]] and f"yields {life.ytw * 100:.2f}%" in rv[0], rv
