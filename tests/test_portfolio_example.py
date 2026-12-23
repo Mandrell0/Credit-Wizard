@@ -76,7 +76,8 @@ def test_ticking_the_example_fills_all_four_tabs(monkeypatch):
     for bit in ("U9840LAB1", "CoreWeave", "Tenet Healthcare", "Allocation by industry", "Diversification",
                 "Example: real bonds", "TMT", "Healthcare", "on a made-up example path", "Example price, made up",
                 "Portfolio Returns Over Time", "Bond market view", "Bonds That Went Wrong", "Losing money",
-                "Part 1. Check Every Holding", "Part 2. Build One Bond", "price plus accrued interest plus the coupons"):
+                "Part 1. Check Every Holding", "Part 2. Build One Bond", "price plus accrued interest plus the coupons",
+                "Yield to maturity only"):
         assert bit in text, bit
     assert sum(e.label == "What this chart shows" for e in at.expander) >= 3      # the long explanations, closed
     assert "have no price now" not in text                       # every example bond has a price (made up here)

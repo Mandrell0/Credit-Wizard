@@ -554,6 +554,11 @@ def pf_bond_table(valued: list, perfs: list) -> None:
         st.caption(md(f"**Priced to a call today:** {', '.join(early)}. The price is above what the company could pay "
                       f"to call the bond now, so the yield (often negative) assumes it does, paid "
                       f"{bond_math.NOTICE_DAYS} days out. It also pulls down the average yield and duration."))
+    unpriced = pf.calls_unpriced(valued)
+    if unpriced:
+        st.caption(md(f"**Yield to maturity only:** {', '.join(unpriced)}. The sheet gives the first call date but "
+                      "not the call prices, and the bond trades above par, so its yield to worst may be lower than "
+                      "shown. Add the prices from the indenture to the *Call schedule* column."))
     st.caption(md(f"**Annualized:** {perf.ANNUALIZE_NOTE} ‡ marks bonds held under {perf.SHORT_DAYS} days."))
     if any(v.price_source == pf_ex.MADE_UP for v in valued):
         st.caption(md(MADE_UP_NOTE))

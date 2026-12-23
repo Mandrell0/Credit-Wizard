@@ -792,6 +792,19 @@ def call_status(p: "Position", today: Optional[dt.date] = None) -> CallStatus:
     return CallStatus(False, None, px, d, px, line)
 
 
+def calls_unpriced(valued: list) -> list:
+    """Labels of bonds whose yield to worst could only be worked out to maturity: the sheet gives the first call
+    date but no call prices, and the bond trades above par (where a call could be the worst date)."""
+    out = []
+    for v in valued:
+        p = v.p
+        if v.price is None or v.price <= 100 or not p.calls or not p.maturity:
+            continue
+        if not bm.parse_calls(p.calls, p.maturity) and FIRST_CALL.search(p.calls):
+            out.append(p.label)
+    return out
+
+
 def notch(rating: str) -> Optional[int]:
     r = re.sub(r"[^A-Z+\-]", "", (rating or "").upper().split("/")[0])
     return SCALE.index(r) if r in SCALE else None

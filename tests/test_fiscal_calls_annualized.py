@@ -377,3 +377,16 @@ def test_the_schedule_fills_in_fiscal_quarters_and_announced_dates_with_links(mo
     assert ann_day.isoformat() in t and "ann.htm" in t            # with the link to the filing
     assert "Alpha Vantage&#x27;s expected date" in t or "Alpha Vantage's expected date" in t    # Beta
     assert "investors.gamma.com" in t
+
+
+def test_a_bond_with_only_a_first_call_date_is_flagged_above_par():
+    """With no call prices the yield to worst can only run to maturity: above par, the screen says so."""
+    first_only = "Make-whole until 2027-02-01; first call 2027-02-01 (prices in the indenture)"
+    vals = P.value([_bond(first_only)], {}, D(2026, 12, 20))
+    vals[0].price = 103.25
+    assert P.calls_unpriced(vals) == [vals[0].p.label]
+    vals[0].price = 97.75                                                       # below par: a call is not the worst
+    assert P.calls_unpriced(vals) == []
+    priced = P.value([_bond("2027-02-01 103.313%; 2028-02-01 101.656%; 2029-02-01 100%")], {}, D(2026, 12, 20))
+    priced[0].price = 103.25
+    assert P.calls_unpriced(priced) == []
