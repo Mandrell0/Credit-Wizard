@@ -768,7 +768,7 @@ def save_uploads() -> None:
                 items.append((kind, f.name, f.getvalue()))
     sec_item, fps = _sec_pull_item()
     if not items and sec_item is None:
-        ss["save_msg"] = ("error", "Upload the company's documents in the boxes below (or pull them from SEC) "
+        ss["save_msg"] = ("error", "Upload the company's documents in the boxes above (or pull them from SEC) "
                                    "first, then save them.")
         return
     n = len(items) + len(sec_debt_state().get("refs") or []) * (sec_item is not None)
@@ -823,7 +823,7 @@ def saved_companies_box() -> None:
     if ss.get("saved_company") not in [NONE_SAVED] + names:
         ss["saved_company"] = NONE_SAVED
     st.selectbox("Load a company's saved documents", [NONE_SAVED] + names, key="saved_company",
-                 help="Documents uploaded earlier for this company fill every upload box below, in all three "
+                 help="Documents uploaded earlier for this company fill every upload box above, in all three "
                       "functions, "
                       "with what the app has already read from them. A file you upload yourself is used instead "
                       "of the saved one.")
@@ -838,7 +838,7 @@ def saved_companies_box() -> None:
     with st.expander("Save my uploads for next time"):
         st.text_input("Company name", key="save_as", placeholder="e.g. XPO")
         st.button("Save", on_click=save_uploads, type="primary", key="save_uploads")
-        st.caption(f"Saves every file in the upload boxes below {saved_store().where}, with what the app has read "
+        st.caption(f"Saves every file in the upload boxes above {saved_store().where}, with what the app has read "
                    "from them. Anyone using the app can then load them from the list above.")
     msg = ss.pop("save_msg", None)
     if msg:
