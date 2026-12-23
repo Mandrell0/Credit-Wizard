@@ -431,7 +431,7 @@ def ebitda_chart(c) -> None:
         tooltip=["Segment", "Year", alt.Tooltip("Margin:Q", format=".1%")])
     line = base.mark_line(strokeWidth=2) + base.mark_point(filled=True, size=60).encode(
         opacity=alt.condition(alt.datum.Kind == "Projected", alt.value(0.55), alt.value(1.0)))
-    st.altair_chart(line.properties(height=260), width="stretch")
+    cw_chart(line.properties(height=260), width="stretch")
 
 
 def guidance_checks(checks: list) -> None:

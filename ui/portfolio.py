@@ -396,12 +396,8 @@ def pf_explain(key: str) -> None:
             st.markdown(md(long))
 
 def pf_palette() -> list:
-    """The chart colours for the theme the viewer has on (light unless Streamlit says dark)."""
-    try:
-        kind = st.context.theme.type
-    except Exception:                                    # noqa: BLE001  (older Streamlit, or no browser in tests)
-        kind = None
-    return PF_SERIES["dark" if kind == "dark" else "light"]
+    """The chart colours for the mode the viewer has on (the dark mode switch at the top)."""
+    return PF_SERIES["dark" if is_dark() else "light"]
 
 
 def pf_timeframe(key: str, default: str = pf_tf.MAX) -> tuple:
@@ -438,7 +434,7 @@ def pf_line(lines: dict, y_title: str, fmt: str = ".1f", height: int = 260, bold
         strokeWidth=alt.StrokeWidth("Series:N", scale=alt.Scale(
             domain=names, range=[3.5 if n == bold else 2 for n in names]), legend=None),
         tooltip=["Series", alt.Tooltip("Date:T"), alt.Tooltip("Value:Q", format=fmt)])
-    st.altair_chart(ch.properties(height=height), width="stretch")
+    cw_chart(ch.properties(height=height), width="stretch")
 
 
 def pf_bars(values: dict, title: str, fmt: str = ".0%", height: int = 200) -> None:
@@ -449,7 +445,7 @@ def pf_bars(values: dict, title: str, fmt: str = ".0%", height: int = 200) -> No
         x=alt.X("Value:Q", title=None, axis=alt.Axis(format=fmt)), y=alt.Y("Name:N", sort="-x", title=None),
         tooltip=["Name", alt.Tooltip("Value:Q", format=fmt)])
     st.markdown(f"**{title}**")
-    st.altair_chart(ch.properties(height=max(height, 28 * len(values))), width="stretch")
+    cw_chart(ch.properties(height=max(height, 28 * len(values))), width="stretch")
 
 
 # ----------------------------------------------------------------------------------------------- Manage the Portfolio

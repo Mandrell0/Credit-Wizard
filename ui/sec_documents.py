@@ -1286,7 +1286,7 @@ def revenue_chart(a) -> None:
         color=alt.Color("Segment:N", legend=alt.Legend(orient="top", title=None)),
         opacity=alt.condition(alt.datum.Kind == "Projected", alt.value(0.6), alt.value(1.0)),
         tooltip=["Segment", "Year", alt.Tooltip("Revenue:Q", format=",.0f")])
-    st.altair_chart(chart.properties(height=260), width="stretch")
+    cw_chart(chart.properties(height=260), width="stretch")
 
 
 def build_inputs(tenks: list, sample: bool, guide_ups: list, gd_sample: bool, what: str):

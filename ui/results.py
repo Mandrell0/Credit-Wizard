@@ -764,7 +764,7 @@ def show_maturities(cap_) -> None:
                         "What": "; ".join(prof.items.get(key[y], []))}
                        for k in prof.kinds for y, v in zip(years, prof.amounts[k]) if v])
     x = alt.X("Year:N", scale=alt.Scale(domain=years), title=None, axis=alt.Axis(labelAngle=0))
-    bars = alt.Chart(df).mark_bar(size=34, stroke="white", strokeWidth=1).encode(
+    bars = alt.Chart(df).mark_bar(size=34, stroke=DK_BG if is_dark() else "white", strokeWidth=1).encode(
         x=x, y=alt.Y("sum(Amount):Q", title="$mm", axis=alt.Axis(format=",.0f")),
         color=alt.Color("Kind:N", scale=alt.Scale(domain=prof.kinds,
                                                   range=[maturities.COLOURS[k] for k in prof.kinds]),
@@ -773,9 +773,9 @@ def show_maturities(cap_) -> None:
         tooltip=["Year", "Kind", alt.Tooltip("Amount:Q", title="$mm", format=",.0f"), "What"])
     tops = pd.DataFrame([{"Year": y, "Height": sum(prof.amounts[k][j] for k in prof.kinds) / 1000.0,
                           "Label": money(prof.total(key[y]))} for j, y in enumerate(years) if prof.total(key[y])])
-    labels = alt.Chart(tops).mark_text(dy=-8, fontSize=11, color="#3D0E21").encode(
+    labels = alt.Chart(tops).mark_text(dy=-8, fontSize=11, color=DK_TEXT if is_dark() else "#3D0E21").encode(
         x=x, y="Height:Q", text="Label:N") if len(tops) else None
-    st.altair_chart((bars + labels if labels is not None else bars).properties(height=280), width="stretch")
+    cw_chart((bars + labels if labels is not None else bars).properties(height=280), width="stretch")
     for n_ in prof.notes:
         note(n_, small=True)
     if prof.undated:
@@ -1009,7 +1009,7 @@ def _graph(title: str, k: str, cats: list, lines: list) -> None:
     dash = alt.StrokeDash("Scenario:N", legend=None)
     chart = (base.mark_line(strokeWidth=2).encode(strokeDash=dash) +
              base.mark_point(filled=True, size=55)).properties(height=300, title=_short(title))
-    st.altair_chart(chart, width="stretch")
+    cw_chart(chart, width="stretch")
 
 
 def _short(title: str) -> str:
@@ -1371,7 +1371,7 @@ def show_zscore(result, sp) -> None:
         strokeDash=alt.StrokeDash("Scenario:N", legend=None))
     dots = alt.Chart(df).mark_point(filled=True, size=80, opacity=1).encode(
         x=x, y=y, fill=alt.Fill("Type:N", scale=alt.Scale(domain=["Historical", "Projected"],
-                                                          range=["#555b66", "#e08a1e"]),
+                                                          range=["#9AA0AA" if is_dark() else "#555b66", "#e08a1e"]),
                                 legend=alt.Legend(orient="top", title=None)),
         stroke=alt.value("white"), tooltip=["Scenario", "Year", "Score", "Label"])
     up = alt.Chart(df[df["pos"] == 0]).mark_text(align="left", dx=6, dy=-10, fontSize=11).encode(
@@ -1385,12 +1385,12 @@ def show_zscore(result, sp) -> None:
         y=alt.Y("y:Q", scale=alt.Scale(domain=[lo, hi], nice=False), title=None), y2="y2:Q",
         color=alt.Color("Zone:N", scale=band_scale, legend=None))
     zone_text = alt.Chart(bands.assign(mid=(bands["y"] + bands["y2"]) / 2)).mark_text(
-        align="left", baseline="middle", fontSize=11, opacity=.75, color="#555b66").encode(
+        align="left", baseline="middle", fontSize=11, opacity=.75, color=DK_MUTED if is_dark() else "#555b66").encode(
         y="mid:Q", x=alt.value(6), text="Zone:N")
     chart = (zones + zone_text + lines + dots + up + down).resolve_scale(
         color="independent").properties(
         height=340, title=f"{zs.FORMULA_LABELS[formula]} trend: {terms.company}")
-    st.altair_chart(chart, width="stretch")
+    cw_chart(chart, width="stretch")
 
 
 def show_recovery(result, sp, terms) -> None:
@@ -1534,7 +1534,7 @@ def show_spread_benchmark(terms) -> None:
             color="#F2C230", strokeWidth=2, strokeDash=[6, 3]).encode(y="y:Q", tooltip=["Label:N"]))
     title = (f"{rating} spread (estimate) between the ICE BofA {notch.between[0]} and {notch.between[1]} indices"
              if estimated else f"ICE BofA {band} index spread (OAS)")
-    st.altair_chart(alt.layer(*layers).properties(height=200, title=title), width="stretch")
+    cw_chart(alt.layer(*layers).properties(height=200, title=title), width="stretch")
     st.caption(md(f"A starting point for the fair spread: the {name} spread of {today_bp:,.0f}bp today, adjusted for "
                   f"how our bond differs from the average {name} bond (covenants, recovery, size, maturity). Source: "
                   + "; ".join(by[g].source() for g in (notch.between if estimated else (band,)))))
@@ -1640,7 +1640,7 @@ def show_cds(terms) -> None:
     cards(*items)
     hist = pd.DataFrame([{"Date": k, "5-year CDS (bp)": round(v)} for k, v in sorted(f.spreads.items())])
     if len(hist) > 1:
-        st.altair_chart(alt.Chart(hist).mark_line(color="#861F41", strokeWidth=1.5).encode(
+        cw_chart(alt.Chart(hist).mark_line(color=DK_ACCENT if is_dark() else "#861F41", strokeWidth=1.5).encode(
             x=alt.X("Date:T", title=None), y=alt.Y("5-year CDS (bp):Q", scale=alt.Scale(zero=False)),
             tooltip=["Date:T", "5-year CDS (bp):Q"]).properties(height=200, title="5-year CDS spread"),
             width="stretch")

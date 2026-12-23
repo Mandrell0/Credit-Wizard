@@ -230,7 +230,7 @@ def _industry_chart(defaults: list, industry: str) -> None:
         tooltip=["Industry", "Defaults", "Share"] + [p for p, _, _ in periods])
     label = alt.Chart(df[df["Industry"] == industry]).mark_text(align="left", dx=6, fontWeight="bold").encode(
         x="Defaults:Q", y=y, text=alt.Text("Defaults:Q", format="d"))
-    st.altair_chart((bars + label).properties(height=22 * len(df) + 30), width="stretch")
+    cw_chart((bars + label).properties(height=22 * len(df) + 30), width="stretch")
     mine = rows.get(industry, {}).get("Defaults", 0)
     rank = order.index(industry) + 1 if industry in order else None
     st.caption(md(

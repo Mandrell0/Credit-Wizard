@@ -5,4 +5,6 @@ magicEnabled = false
 gatherUsageStats = false
 
 [theme]
+# Streamlit's own theme stays light: the app's dark mode switch (ui/theme.py) recolours the page itself
+base = "light"
 primaryColor = "#861F41"

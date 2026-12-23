@@ -486,10 +486,14 @@ if not ss.get("intro_seen") and INTRO.exists() and not os.environ.get("CREDIT_NO
     st.html(INTRO.read_text(encoding="utf-8").replace("{{ART}}", "data:image/svg+xml;base64," + art))
 
 with st.container(key="cw_head"):
+    with st.container(key="cw_theme"):
+        st.toggle(":material/dark_mode: Dark mode", key="dark_mode", on_change=_remember_choice,
+                  help="Switch the whole app to dark colours. Kept in the address, so a reload or a shared link "
+                       "opens the same way.")
     head_l, head_r = st.columns([1, 6], vertical_alignment="center")
     if LOGO.exists():
         head_l.image(str(LOGO), width=110)
-    head_r.title("Credit Wizard")
+    head_r.markdown(brand_html(is_dark()), unsafe_allow_html=True)
 ss.setdefault("function", MODEL_FUNCTION)
 FUNCTION = st.radio("Which function do you want to use?", [MODEL_FUNCTION, BOND_FUNCTION, POSITION_FUNCTION],
                     key="function", horizontal=True, width="stretch",       # drawn as three cards (ui/common.py)
