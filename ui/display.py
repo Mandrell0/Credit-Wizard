@@ -202,9 +202,17 @@ def analysts_company() -> tuple:
 
 
 def show_analysts(ours_rev: dict, ours_ni: dict, ours_label: str, models_for_ibes=None) -> None:
-    """The analysts' forecasts against the projections: every figure the free source gives."""
+    """The analysts' forecasts against the projections: every figure the free source gives, then the IBES upload.
+    The IBES file stands on its own: it shows with no Alpha Vantage key and when the free source has nothing."""
     st.markdown("#### Analysts' forecasts")
     st.caption(ANALYSTS_INTRO)
+    show_free_forecasts(ours_rev, ours_ni, ours_label)
+    if WRDS_UPLOADS and models_for_ibes:
+        show_ibes(models_for_ibes)
+
+
+def show_free_forecasts(ours_rev: dict, ours_ni: dict, ours_label: str) -> None:
+    """The Alpha Vantage forecasts (revenue, EPS, their trend and the coming quarters) against the projections."""
     cik, name = analysts_company()
     if not cik:
         note("Pick the company in an SEC box on the left (or upload its model) to see the analysts' forecasts.",
@@ -301,8 +309,6 @@ def show_analysts(ours_rev: dict, ours_ni: dict, ours_label: str, models_for_ibe
     note("The free source gives revenue and earnings-per-share forecasts, not EBITDA, capex or cash flow.",
          small=True)
     st.caption(md(f"Source: analysts' estimates from Alpha Vantage ({ticker or name}), saved {fetched or 'n.a.'}."))
-    if WRDS_UPLOADS and models_for_ibes:
-        show_ibes(models_for_ibes)
 
 
 def show_consensus(models, terms) -> None:

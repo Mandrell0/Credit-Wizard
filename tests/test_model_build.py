@@ -114,6 +114,8 @@ def test_company_search():
 
 
 def _excel(path, rows):
+    if not shutil.which("powershell"):                  # the checks before this ran; Excel's own recalculation needs Windows
+        pytest.skip("Excel's recalculation needs Windows")
     try:
         got = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
                               str(Path(__file__).parent / "excel_check.ps1"), "-Path", str(path), "-Rows", rows],

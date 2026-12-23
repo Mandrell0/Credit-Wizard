@@ -4,8 +4,22 @@ import io
 
 from pptx import Presentation
 
-from engine import bloomberg
+from engine import bloomberg, market
 from test_app import run_app
+
+# A saved XPO share price ($194.10, the figure this slide was first checked against; data/market_cache.json is per
+# computer and not in git, so the test brings its own) and the shares on the cover of XPO's Q3 2026 10-Q
+# (tests/data/sec_xpo_facts.json): the Loan to Value slide reads these
+XPO_MARKET = {"1166003": {"ticker": "XPO", "price": 194.10, "price_date": "2026-12-18", "shares": 116508895,
+                          "shares_date": "2026-10-23", "shares_form": "10-Q", "fetched": "2026-12-18"}}
+
+
+def _saved_price(monkeypatch, tmp_path):
+    import json
+    f = tmp_path / "market_cache.json"
+    f.write_text(json.dumps(XPO_MARKET), encoding="utf-8")
+    load = market.load
+    monkeypatch.setattr(market, "load", lambda cik, *a, **k: load(cik, *a, **{**k, "cache": f}))
 
 
 def _texts(prs):
@@ -27,7 +41,8 @@ def _texts(prs):
     return out
 
 
-def test_the_standard_tick_makes_the_teams_slides_in_order():
+def test_the_standard_tick_makes_the_teams_slides_in_order(monkeypatch, tmp_path):
+    _saved_price(monkeypatch, tmp_path)
     at = run_app()
     at.checkbox(key="slide_standard").check().run()
     assert not at.exception, at.exception

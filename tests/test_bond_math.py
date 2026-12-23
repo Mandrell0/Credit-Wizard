@@ -263,3 +263,21 @@ def test_a_table_still_reads_year_by_year():
     from engine import bond_math as b
     assert b.parse_calls("2027: 103.563%  2028: 101.781%  2029 and thereafter: 100.000%", dt.date(2031, 6, 1)) == [
         (dt.date(2027, 6, 1), 103.563), (dt.date(2028, 6, 1), 101.781), (dt.date(2029, 6, 1), 100.0)]
+
+
+def test_the_reviews_two_examples_checked_by_hand():
+    """The two bonds from the Dec 21 review, worked by hand (30/360, T+1, simple interest over the 30-day notice)."""
+    day = D(2026, 12, 21)                                                    # settles Tue 22 Dec
+    # 6.5% due 15 Jun 2029 at 102, callable at par since Jun 2026: paid 21 Jan 2027 (29 days on 30/360)
+    y = b.yields(102, 6.5, D(2029, 6, 15), b.parse_calls("2026-06-15 100%", D(2029, 6, 15)), day)
+    want = ((100 + 3.25 * 36 / 180) / (102 + 3.25 * 7 / 180) - 1) * 2 / (29 / 180)
+    assert y.worst.startswith("call today") and y.ytw == pytest.approx(want) and round(y.ytw * 100, 2) == -17.95
+    v = (1 + y.ytm / 2)                                                      # to maturity: 5 coupons, first 173/180 away
+    dirty = sum((3.25 + (100 if k == 4 else 0)) / v ** (173 / 180 + k) for k in range(5))
+    assert dirty == pytest.approx(102 + 3.25 * 7 / 180) and round(y.ytm * 100, 2) == 5.62
+    # XPO 7.125% 2031 at 105, callable at 103.563 since Jun 2026: paid 21 Jan 2027 at 103.563 plus 50 days' coupon
+    xpo = b.parse_calls("2026: 103.563% 2027: 101.781% 2028: 100%", D(2031, 6, 1))
+    y = b.yields(105, 7.125, D(2031, 6, 1), xpo, day)
+    want = ((103.563 + 3.5625 * 50 / 180) / (105 + 3.5625 * 21 / 180) - 1) * 2 / (29 / 180)
+    assert y.worst_price == 103.563 and y.ytw == pytest.approx(want) and round(y.ytw * 100, 2) == -10.16
+    assert b.yields(101, 7.125, D(2031, 6, 1), xpo, day).worst == "call 2028-06-01 at 100.00"   # below every call price
