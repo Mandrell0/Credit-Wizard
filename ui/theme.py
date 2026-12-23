@@ -190,11 +190,10 @@ section[data-testid="stSidebar"] h2 {{color:{DK_ACCENT}}}
 
 THEME_CSS = """
 <style>
-/* the dark mode switch, top right of the title */
-.st-key-cw_head {position:relative}
-.st-key-cw_theme {position:absolute; top:.2rem; right:0; width:auto !important; z-index:5}
+/* the dark mode switch: its own slim row above the title, at the right, so it never covers the title */
+.st-key-cw_theme {align-items:flex-end; margin-bottom:-1.1rem}
 .st-key-cw_theme [data-testid="stWidgetLabel"] p {font-size:.85rem; white-space:nowrap}
-@media (max-width:700px) {.st-key-cw_theme {position:static; align-self:flex-end}}
+.st-key-cw_theme [data-testid="stElementContainer"] {width:auto !important}
 /* ---- the wordmark ---- */
 .cw-brand {position:relative; display:inline-block; padding:.55em .9em .5em .35em; line-height:1.05;
     font-size:clamp(2.1rem, 5.4vw, 3.5rem); text-align:center}
