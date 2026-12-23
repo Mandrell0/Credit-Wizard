@@ -19,9 +19,10 @@ from typing import Optional
 from .explain import Explanation, Source, money, pct
 from .terms import CapitalStructure
 
-# S&P recovery scale: (grade, lowest recovery % for the grade, notches vs. issuer rating)
-# Grade 1+ needs full (100%) recovery. NOTE: notching for grades 3-6 still to be
-# verified against S&P's current criteria (open item).
+# S&P recovery scale: (grade, lowest recovery % for the grade, notches vs. issuer rating), as in Table 1 (para. 22) of
+# S&P's "Recovery Rating Criteria For Corporate Issuers" (March 31, 2026; the December 7, 2016 speculative-grade
+# criteria it replaced had the same table) for Group A countries such as the US. Grade 1+ needs full (100%) recovery.
+CRITERIA = "S&P Global Ratings, Recovery Rating Criteria For Corporate Issuers (March 31, 2026)"
 SP_SCALE = [
     ("1+", 100.0, +3),
     ("1", 90.0, +2),
@@ -93,6 +94,40 @@ def grade_mid(grade: str) -> Optional[float]:
     return None
 
 
+def _grade_rank(grade: str) -> int:
+    return [g for g, _, _ in SP_SCALE].index(grade)
+
+
+# S&P caps the recovery rating on unsecured debt by the issuer's rating category (para. 90, Table 5), because a
+# company usually adds secured debt on the way to default: '3' for an issuer in the 'BB' category, '2' for 'B' or
+# lower. Regulated utilities and asset-intensive companies with diversified assets (REITs and the like) get '2' and
+# no cap. Investment-grade issuers rarely get recovery ratings, so no cap is applied to them.
+UNSECURED_CAP = {"BB": "3", "B": "2", "CCC": "2"}
+UNSECURED_CAP_ASSET_HEAVY = {"BB": "2"}
+
+
+def unsecured_cap(issuer_rating: str, asset_heavy: bool = False) -> Optional[str]:
+    """The best recovery rating S&P allows on unsecured debt for this issuer rating, or None (no cap)."""
+    r = (issuer_rating or "").strip().upper()
+    if r not in RATING_LADDER:
+        return None
+    cat = "CCC" if r.startswith("CCC") else r.rstrip("+-")
+    return (UNSECURED_CAP_ASSET_HEAVY if asset_heavy else UNSECURED_CAP).get(cat)
+
+
+def capped_grade(grade: str, issuer_rating: str, asset_heavy: bool = False) -> tuple:
+    """(grade after S&P's unsecured cap, notches, the cap when it bit or None)."""
+    cap = unsecured_cap(issuer_rating, asset_heavy)
+    if cap and _grade_rank(grade) < _grade_rank(cap):
+        return cap, dict((g, n) for g, _, n in SP_SCALE)[cap], cap
+    return grade, dict((g, n) for g, _, n in SP_SCALE)[grade], None
+
+
+def rounded_for_sp(recovery_pct: float) -> int:
+    """The recovery % as S&P publishes it: rounded down to the nearest 5% (para. 21: 49% shows as 45%)."""
+    return int(recovery_pct // 5 * 5)
+
+
 def notch_rating(issuer_rating: str, notches: int) -> Optional[str]:
     if issuer_rating not in RATING_LADDER:
         return None
@@ -157,8 +192,9 @@ def run_recovery(cap: CapitalStructure, sp: dict, case: str = "today", extra_sec
                                               if i.secured is None else ""), i.principal or 0.0))
     unsecured = sum(v for _, v in unsecured_parts)
     recovery = min(100.0, 100.0 * left / unsecured) if unsecured else 0.0
-    grade, notches = sp_grade(recovery)
+    raw_grade, _ = sp_grade(recovery)
     pub = sp["published"]
+    grade, notches, capped_at = capped_grade(raw_grade, pub.get("issuer_rating", ""), bool(a.get("asset_heavy")))
     issue_rating = notch_rating(pub.get("issuer_rating", ""), notches)
 
     steps = [
@@ -171,8 +207,11 @@ def run_recovery(cap: CapitalStructure, sp: dict, case: str = "today", extra_sec
         f" = {money(secured)} -> {money(left)} left for unsecured.",
         "Unsecured claims sharing pro rata: " + "; ".join(f"{n} {money(v)}" for n, v in unsecured_parts) +
         f" = {money(unsecured)}.",
-        f"Recovery = {money(left)} / {money(unsecured)} = {recovery:.1f}% -> S&P grade '{grade}' "
-        f"({notches:+d} notches vs. issuer {pub.get('issuer_rating', '?')} = {issue_rating or 'n.a.'}).",
+        f"Recovery = {money(left)} / {money(unsecured)} = {recovery:.1f}% (S&P would publish {rounded_for_sp(recovery)}%, "
+        f"rounded down to the nearest 5%) -> S&P grade '{raw_grade}'"
+        + (f", capped at '{capped_at}' because S&P caps unsecured debt at '{capped_at}' for an issuer rated "
+           f"{pub.get('issuer_rating')} ({CRITERIA}, para. 90, Table 5)" if capped_at else "")
+        + f" ({notches:+d} notches vs. issuer {pub.get('issuer_rating', '?')} = {issue_rating or 'n.a.'}).",
     ]
     if pub.get("net_enterprise_value"):
         steps.append(
@@ -196,7 +235,8 @@ def run_recovery(cap: CapitalStructure, sp: dict, case: str = "today", extra_sec
                      f"S&P splits value {pct(a.get('obligor_share', 1), 0)} obligor / "
                      f"{pct(a.get('non_obligor_share', 0), 0)} non-obligor; this simple version does not.",
                      "Unsecured claims without a guarantee are pooled with the other unsecured claims.",
-                     "Grade notching for '3'-'6' is still to be verified against S&P's criteria.",
+                     f"Grades, notches and the unsecured cap ('3' for 'BB' issuers, '2' for 'B' and lower; "
+                     f"'2' and none for utilities and REIT-like companies) follow {CRITERIA}, Table 1 and para. 90.",
                      f"Revolvers are assumed {pct(draw, 0)} drawn at default, secured or not."]
         + ([f"The documents do not say whether these are secured, so they are treated as unsecured "
             f"(the usual case for senior notes): {', '.join(unknown)}."] if unknown else []),

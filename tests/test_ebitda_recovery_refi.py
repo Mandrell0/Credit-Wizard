@@ -75,7 +75,9 @@ def test_recovery_waterfall_arithmetic(cap, sp):
 
 def test_recovery_editable_inputs_and_max_secured(cap, sp):
     rich = run_recovery(cap, sp, "rich", ebitda_at_default=800000, multiple=6.0)
-    assert rich.recovery_pct == 100.0 and rich.grade == "1+"
+    assert rich.recovery_pct == 100.0 and rich.grade == "3"          # S&P caps unsecured debt at '3' for a BB+ issuer
+    assert rich.notches == 0 and rich.issue_rating == "BB+"
+    assert any("capped at '3'" in s_ and "para. 90" in s_ for s_ in rich.explanation.steps)
     maxed = run_recovery(cap, sp, "max", extra_secured=2000000, ebitda_at_default=800000, multiple=6.0)
     assert maxed.secured_claims == rich.secured_claims + 2000000
     # 5,117,650 - 367,000 - 4,125,000 = 625,650 left for 1,335,000 of unsecured claims
@@ -338,3 +340,17 @@ def test_old_sp_report_is_flagged_not_passed_off_as_current(cap, sp):
     est = copy.deepcopy(sp)
     est["source"]["date"] = "today"                                      # the app's own estimate: never stale
     assert stale_note(est, dt.date(2026, 9, 30)) is None
+
+
+def test_sp_caps_unsecured_recovery_by_the_issuer_rating():
+    """S&P, Recovery Rating Criteria For Corporate Issuers (Mar 31, 2026), para. 90, Table 5: unsecured debt is capped
+    at '3' for issuers in the 'BB' category and '2' for 'B' or lower; utilities and REIT-like companies get '2' and
+    no cap; para. 21: the published % is rounded down to the nearest 5%."""
+    from engine import recovery as rec
+    assert [rec.unsecured_cap(r) for r in ("BB+", "BB", "BB-", "B+", "B-", "CCC+", "BBB-", "n.a.")] == \
+        ["3", "3", "3", "2", "2", "2", None, None]
+    assert rec.unsecured_cap("BB", asset_heavy=True) == "2" and rec.unsecured_cap("B", asset_heavy=True) is None
+    assert rec.capped_grade("1+", "BB-") == ("3", 0, "3") and rec.capped_grade("1", "B") == ("2", 1, "2")
+    assert rec.capped_grade("4", "B") == ("4", 0, None) and rec.capped_grade("1", "BBB") == ("1", 2, None)
+    assert rec.notch_rating("B", rec.capped_grade("1+", "B")[1]) == "B+"              # +1, not +3
+    assert [rec.rounded_for_sp(x) for x in (49.9, 50, 3.2, 100)] == [45, 50, 0, 100]
