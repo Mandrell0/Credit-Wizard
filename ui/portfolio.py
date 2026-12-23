@@ -589,13 +589,19 @@ def _credit_cell(p, fld: str) -> dict:
     return C(text, colour, hover=f"Source: {f.source}")
 
 
-def pf_headline(s, perfs: list, div) -> None:
+def pf_headline(s, perfs: list, div, valued: list = ()) -> None:
     total, yearly = perf.portfolio_total(perfs)
+    life = pf.life_ytw(list(valued)) if valued else None
     c = st.columns(5)
     c[0].metric("Market value", _money(s.market_value), help="Clean price plus accrued interest, times par held.")
     c[1].metric("Total return since purchase", _pct(total),
                 help="Weighted by what each bond cost: price change, coupons received and accrued interest.")
-    c[2].metric("Average yield to worst", _pct(s.ytw, False), help="Weighted by market value.")
+    c[2].metric("Average yield to worst", _pct(s.ytw, False),
+                help="Weighted by market value." + (
+                    f" {_pct(life, False)} with each bond priced to a call today counted to its next call or maturity "
+                    "instead (a call today's yield holds for a month)." if life is not None else ""))
+    if life is not None:
+        c[2].caption(md(f"{_pct(life, False)} leaving out calls today"))
     c[3].metric("Average duration", f"{s.duration:.2f}" if s.duration is not None else "n.a.",
                 help="How much the value moves, in %, for a 1% move in yields.")
     c[4].metric("Equal-size issuers", f"{div.issuer_effective:.1f}" if div else "n.a.",
@@ -773,7 +779,7 @@ def pf_market(positions: list, points: list) -> None:
         pf_key_note("FRED_API_KEY")
 
 
-def pf_mix(s, div) -> None:
+def pf_mix(s, div, valued: list = ()) -> None:
     st.markdown("#### Diversification")
     if div:
         st.markdown(md(f"**{div.verdict}** The money is as spread out as **{div.issuer_effective:.1f} equal-size "
@@ -792,7 +798,13 @@ def pf_mix(s, div) -> None:
         pf_bars({str(y): v / total for y, v in s.ladder.items()}, "Maturity ladder (share of value)")
         pf_explain("ladder")
     st.caption("These three show the holdings as they are today, so they have no time frame.")
-    if s.shock_up:
+    exact = pf_rs.run(list(valued), 100) if valued else None
+    if exact is not None and exact.moves and s.market_value:
+        st.caption(md(f"Rate risk: if yields rose 1% across the board, the portfolio would lose about "
+                      f"{_money(-exact.change)} ({-exact.change / s.market_value:.1%}), repricing each bond to worst "
+                      f"(its duration alone says {_money(-s.shock_up)}). Try other moves in the Rate Scenario Test "
+                      "below."))
+    elif s.shock_up:
         st.caption(md(f"Rate risk: if yields rose 1% across the board, the portfolio would lose about "
                       f"{_money(-s.shock_up)} ({-s.shock_up / s.market_value:.1%}), from its duration. Try other "
                       "moves in the Rate Scenario Test below."))
@@ -938,7 +950,7 @@ def pf_manage(positions: list, points: list) -> None:
     perfs = perf.performance(valued)
     s = pf.summary(valued)
     div = perf.diversification(s)
-    pf_headline(s, perfs, div)
+    pf_headline(s, perfs, div, valued)
     st.markdown("#### Every Bond")
     pf_bond_table(valued, perfs)
     for m in s.missing:
@@ -946,7 +958,7 @@ def pf_manage(positions: list, points: list) -> None:
     with st.expander(PF_CALLS_LABEL, expanded=False):
         pf_calls(valued)
     pf_performance(valued, perfs, positions, points)
-    pf_mix(s, div)
+    pf_mix(s, div, valued)
     with st.expander(PF_RATES_LABEL, expanded=False):
         pf_rates(valued)
     pf_market(positions, points)

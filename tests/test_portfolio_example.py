@@ -77,7 +77,7 @@ def test_ticking_the_example_fills_all_four_tabs(monkeypatch):
                 "Example: real bonds", "TMT", "Healthcare", "on a made-up example path", "Example price, made up",
                 "Portfolio Returns Over Time", "Bond market view", "Bonds That Went Wrong", "Losing money",
                 "Part 1. Check Every Holding", "Part 2. Build One Bond", "price plus accrued interest plus the coupons",
-                "Yield to maturity only"):
+                "Yield to maturity only", "leaving out calls today", "repricing each bond to worst"):
         assert bit in text, bit
     assert sum(e.label == "What this chart shows" for e in at.expander) >= 3      # the long explanations, closed
     assert "have no price now" not in text                       # every example bond has a price (made up here)

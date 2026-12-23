@@ -792,6 +792,26 @@ def call_status(p: "Position", today: Optional[dt.date] = None) -> CallStatus:
     return CallStatus(False, None, px, d, px, line)
 
 
+def life_ytw(valued: list, today: Optional[dt.date] = None) -> Optional[float]:
+    """The average yield to worst (%, weighted by market value) with each bond priced to a call today counted at its
+    yield to worst over its life instead (the next call date or maturity): a call today's yield, often negative,
+    holds for a month. None when no bond is priced to a call today (the plain average already says it)."""
+    today = today or dt.date.today()
+    if not any(v.worst.startswith(bm.CALL_TODAY) for v in valued):
+        return None
+    pairs = []
+    for v in valued:
+        y = v.ytw
+        if v.worst.startswith(bm.CALL_TODAY):
+            try:
+                y = bm.yields(v.price, v.p.coupon, v.p.maturity, bm.parse_calls(v.p.calls, v.p.maturity), trade=today,
+                              call_today=False).ytw * 100
+            except (ValueError, ZeroDivisionError, TypeError):
+                y = None
+        pairs.append((y, v.market_value))
+    return _weighted(pairs)
+
+
 def calls_unpriced(valued: list) -> list:
     """Labels of bonds whose yield to worst could only be worked out to maturity: the sheet gives the first call
     date but no call prices, and the bond trades above par (where a call could be the worst date)."""

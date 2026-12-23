@@ -390,3 +390,17 @@ def test_a_bond_with_only_a_first_call_date_is_flagged_above_par():
     priced = P.value([_bond("2027-02-01 103.313%; 2028-02-01 101.656%; 2029-02-01 100%")], {}, D(2026, 12, 20))
     priced[0].price = 103.25
     assert P.calls_unpriced(priced) == []
+
+
+def test_the_average_yield_over_the_bonds_lives_leaves_out_a_call_today():
+    calls = "2026-06-01 103.563%; 2027-06-01 101.781%; 2028-06-01 100%"
+    a, b = _bond(calls), P.Position("Beta", "BETA", "11111BBB2", "6% notes due 2030", 6.0, D(2030, 6, 1), 100000,
+                                    100.0, D(2026, 1, 14), 100.0, "BB", "Retail", "", "")
+    a.price = 105.25
+    vals = P.value([a, b], {}, D(2026, 12, 20))
+    assert vals[0].worst.startswith(bm.CALL_TODAY) and vals[0].ytw < -10
+    life = P.life_ytw(vals, D(2026, 12, 20))
+    one = bm.yields(105.25, 7.125, a.maturity, bm.parse_calls(calls, a.maturity), D(2026, 12, 20), call_today=False)
+    w0, w1 = vals[0].market_value, vals[1].market_value
+    assert life == pytest.approx((one.ytw * 100 * w0 + vals[1].ytw * w1) / (w0 + w1))
+    assert P.life_ytw([vals[1]], D(2026, 12, 20)) is None                     # nothing priced to a call today
