@@ -526,7 +526,10 @@ def _without_guidance(m: _Model, covered: set, comments: list, review_findings) 
                     "", f"Projected at {ahead:.1f}% a year; {past:.1f}% a year in {hist_years[0]}-"
                         f"{hist_years[-1]}.",
                     ("Close to the company's own past growth. Say where the number comes from (e.g. industry "
-                     "volumes, pricing) next to the row." if inside else
+                     "volumes, pricing) next to the row." if abs(ahead - past) <= 1 else
+                     f"{'Faster' if ahead > past else 'Slower'} than the company's own past {past:.1f}% a year, "
+                     f"though within 3 points of it. Say where the {'extra growth' if ahead > past else 'slowdown'} "
+                     "comes from (e.g. industry volumes, pricing) next to the row." if inside else
                      "Well away from the company's own past growth and nothing from management to lean on: explain "
                      "why (next to the row or in Projection Explanations), or bring it closer."),
                     rev.where[0] if rev.where else "", how=f"Revenue: {rev.how}."))

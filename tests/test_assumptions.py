@@ -167,6 +167,9 @@ def test_projections_without_guidance_are_compared_with_history_and_management_c
     assert nm.group == A.NO_GUIDANCE[0] and "Share repurchases" in nm.projection
     europe = _find(vs, "European Transportation: revenue growth")
     assert europe.group == A.NO_GUIDANCE[0] and "1.9% a year in 2021-2025" in europe.what
+    company = _find(vs, "Company: revenue growth")                        # 5.8% ahead against 3.2% before:
+    assert company.fix.startswith("Faster than the company's own past 3.2% a year")   # not "close"
+    assert "extra growth" in company.fix and europe.fix.startswith("Faster than")
     assert not any(v.group == A.OPTIMISTIC[0] for v in vs)
 
 
