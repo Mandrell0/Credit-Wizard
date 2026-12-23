@@ -956,7 +956,10 @@ def show_payout(s, terms) -> None:
     if proj and fcf_total > 0:
         note(f"Over {proj[0].period}–{proj[-1].period}: {money(fcf_total)} of free cash flow; {money(pay_total)} "
              f"({pay_total / fcf_total * 100:.0f}%) goes to shareholders and {money(debt_total)} "
-             f"({debt_total / fcf_total * 100:.0f}%) to paying down debt.", small=True)
+             f"({debt_total / fcf_total * 100:.0f}%) to paying down debt"
+             + (f": together {money(pay_total + debt_total - fcf_total)} more than the free cash flow, which comes "
+                "from cash on hand or new borrowing." if pay_total + debt_total > fcf_total * 1.005 else "."),
+             small=True)
 
 
 GRAPH_COLOURS = ["#3c6fb4", "#b4503c", "#2e8b57", "#8a5cb8", "#d08a1e", "#555b66", "#1a9aa0", "#c2477e"]

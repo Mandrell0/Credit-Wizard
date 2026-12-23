@@ -1470,3 +1470,12 @@ def test_the_start_page_lists_what_each_of_the_three_functions_needs():
     for name in ("**Build and Improve the Model**", "**Interpret the Results**", "**Monitor a Position**"):
         assert name in text, name
     assert "in both functions" not in text and "in all three functions" in text
+
+
+def test_free_cash_flow_note_says_where_money_beyond_free_cash_flow_comes_from():
+    at = run_app()
+    notes = [str(m.value) for m in at.markdown if "of free cash flow;" in str(m.value)]
+    base = next(n for n in notes if "3,959" in n)                    # base: 76% to shareholders + 30% to debt
+    assert "more than the free cash flow, which comes from cash on hand or new borrowing" in base
+    down = next(n for n in notes if "2,000" in n)                    # downside: 38% + 57%, within free cash flow
+    assert "cash on hand" not in down
