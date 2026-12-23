@@ -1,5 +1,5 @@
 """Starting recovery assumptions for any company, following the approach S&P describes in its recovery criteria
-("Recovery Rating Criteria For Speculative-Grade Corporate Issuers"), worked out from the team's model and the 10-Q
+("Recovery Rating Criteria For Corporate Issuers", March 31, 2026), worked out from the team's model and the 10-Q
 debt table. Used when no S&P recovery report has been entered: S&P's own numbers, when typed in, always win.
 
 - EBITDA at default: S&P lets EBITDA fall until it only just covers the fixed charges at default: interest (on the

@@ -601,6 +601,9 @@ def test_sp_boxes_in_the_recovery_section(tmp_path):
     assert box("Date of the S&P report (optional)").value == "2023-12-05"
     md = " ".join(str(m.value) for m in at.markdown)
     assert "spglobal.com/ratings" in md and "google.com/search" in md
+    caps = " ".join(str(c.value) for c in at.caption)
+    assert "follow the criteria S&P has used since March 31, 2026" in caps     # S&P's 2023 report cites 2016's
+    assert "would publish 20% (it rounds down to the nearest 5%)" in md         # today's 24.3%
     # a new grade: its % range is shown (the saved 0% of grade '6' is not kept)
     box("S&P recovery rating on our bond").set_value("3")
     box("S&P issuer rating").set_value("BBB-")
@@ -1302,6 +1305,9 @@ def test_without_an_sp_report_the_app_estimates_the_recovery_assumptions():
     assert "How each starting number was worked out" in text and "typical distressed multiple for Transportation" in text
     ebitda = next(w for w in at.number_input if w.label == "EBITDA at default ($mm)")
     assert 380 < ebitda.value < 480
+    caps = " ".join(str(c.value) for c in at.caption)
+    assert "Recovery Rating Criteria For Corporate Issuers, Mar. 31, 2026 (approach)" in caps
+    assert "has used since March 31, 2026" not in caps
 
 
 def _offline_xpo(tmp_path, monkeypatch) -> dict:

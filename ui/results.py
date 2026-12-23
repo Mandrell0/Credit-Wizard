@@ -280,8 +280,8 @@ def debt_inputs(base: dict, draw: str = "") -> tuple:
                                    dh.industry_of_sic(found["sic"]) if found else None)
             r["assumptions"].update(est.assumptions)
             r["source"] = {"document": "Estimated by Credit Wizard from your model and the 10-Q (S&P's method)",
-                           "url": "", "criteria": "Recovery Rating Criteria For Speculative-Grade Corporate "
-                                                  "Issuers (approach)", "date": "today"}
+                           "url": "", "criteria": "Recovery Rating Criteria For Corporate Issuers, "
+                                                  "Mar. 31, 2026 (approach)", "date": "today"}
         except Exception:                          # noqa: BLE001  (a debt table still being filled in)
             est = None
     refreshed = None
@@ -321,7 +321,10 @@ def debt_inputs(base: dict, draw: str = "") -> tuple:
         ui.caption(md("EBITDA at default = " + " + ".join(f"{n} {money(x)}" for n, x in est.parts)
                       + f" = **{money(sum(x for _, x in est.parts))}**."))
     src = r.get("source", {})
-    ui.caption(md(f"Source: {src.get('document', '')} ({src.get('date', '')}); criteria: {src.get('criteria', '')}. "
+    crit = src.get("criteria", "")
+    newer = ("" if "2026" in crit or not crit else
+             " The grades, notches and unsecured cap shown follow the criteria S&P has used since March 31, 2026.")
+    ui.caption(md(f"Source: {src.get('document', '')} ({src.get('date', '')}); criteria: {crit}.{newer} "
                   f"{src.get('url', '')}"))
     return c, r
 
@@ -1414,6 +1417,7 @@ def show_recovery(result, sp, terms) -> None:
                    f"({money(r.secured_claims - s.recovery[0].secured_claims)}). That debt is repaid before us, "
                    f"so less is left for us. Secured claims {money(r.secured_claims)}; "
                    f"{money(r.left_for_unsecured)} left for unsecured.")
+        explain += f" S&P would publish {rec.rounded_for_sp(r.recovery_pct)}% (it rounds down to the nearest 5%)."
         items.append(card("Today" if today else "If it maxes out secured debt", f"{r.recovery_pct:.1f}%",
                           f"S&P grade '{r.grade}' → issue rating {r.issue_rating or 'n.a.'}", "plain", explain))
     grade, sp_pct = pub.get("unsecured_recovery_grade"), pub.get("unsecured_recovery_pct")
