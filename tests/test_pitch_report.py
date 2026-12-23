@@ -99,7 +99,8 @@ def test_the_full_xpo_report_is_two_pages_with_every_section(export, story, writ
     assert "Virginia Tech CREDIT" in text
     assert "A. Analyst" in text and "Trucking: LTL" in text
     assert "FCCR test (passes)" in text and "1.50x" in text
-    assert "24.3%" in text                                  # recovery, from the app's results
+    assert "24.3%" in text and "publish as 20%" in text     # recovery, from the app's results; S&P rounds down to 5%
+    assert "Callable now at 103.563%" in text or "No call until" in text   # the call schedule as it stands, not cut
     assert "Ba1" in text and "high yield" in text           # the scorecard and what it means
     assert "Yellow" in text                                 # a recent event, from the credit story
     assert "183bp" in text and "94th percentile" in text    # fair price: the BB+ benchmark and its 3 years
@@ -191,3 +192,16 @@ def test_a_long_report_makes_the_charts_shorter_before_giving_up():
     made = R.build(R.Header("T"), secs)
     assert made.body_size < R.LOOK.smallest + R.LOOK.step      # the text went as small as it goes first
     assert R._CHART_K[0] == 1.0                                  # and the charts are back to full size after
+
+
+def test_the_call_schedule_box_says_where_the_calls_stand_today():
+    import datetime as dt
+    text = ("No call until June 1, 2026 (3 years for this 8-year bond); then 103.563% (par + half the coupon), "
+            "101.781% from June 2027, and par from June 2028. Callable now at 103.563%.")
+    assert P.call_summary(text, "06/01/2031", dt.date(2026, 12, 23)) == \
+        "Callable now at 103.563%; 101.781% from Jun 2027, par from Jun 2028"
+    assert P.call_summary(text, "06/01/2031", dt.date(2025, 12, 23)) == \
+        "No call until Jun 1, 2026, then 103.563%; 101.781% from Jun 2027, par from Jun 2028"
+    assert P.call_summary(text, "06/01/2031", dt.date(2029, 1, 1)) == "Callable now at par"
+    words = P.call_summary("Make-whole at T+50 until the first call date, then a declining premium as set out", "")
+    assert words.endswith("then a...") and len(words) <= 65          # no dates: cut at a word, not mid-word

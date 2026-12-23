@@ -357,6 +357,48 @@ def fccr_view(res: Results) -> dict:
     return out
 
 
+def _short(text: str, n: int = 62) -> str:
+    """Cut at a word, not mid-word."""
+    text = " ".join(str(text or "").split())
+    if len(text) <= n:
+        return text
+    return text[:n].rsplit(" ", 1)[0].rstrip(",;:(") + "..."
+
+
+def _mon(d: dt.date) -> str:
+    return d.strftime("%b %Y")
+
+
+def call_summary(text: str, maturity: Optional[str], today: Optional[dt.date] = None) -> str:
+    """The call schedule as it stands today, short enough for the terms box: "Callable now at 103.563%; 101.781%
+    from Jun 2027, par from Jun 2028" or "No call until Jun 1, 2027, then 103.5%; ...". The indenture's own words,
+    cut at a word, when no call dates can be read from them."""
+    from . import bond_math
+    if not text:
+        return ""
+    today = today or dt.date.today()
+    mat = None
+    for fmt in ("%m/%d/%Y", "%Y-%m-%d", "%b %d, %Y", "%B %d, %Y"):
+        try:
+            mat = dt.datetime.strptime(str(maturity or "").strip(), fmt).date()
+            break
+        except ValueError:
+            continue
+    calls = bond_math.parse_calls(text, mat) if mat else []
+    if not calls:
+        return _short(text)
+    price = lambda p: "par" if abs(p - 100) < 1e-9 else f"{p:g}%"
+    now = [c for c in calls if c[0] <= today]
+    later = [c for c in calls if c[0] > today]
+    if now:
+        head = f"Callable now at {price(now[-1][1])}"
+    else:
+        first = later.pop(0)
+        head = f"No call until {first[0].strftime('%b')} {first[0].day}, {first[0].year}, then {price(first[1])}"
+    steps = [f"{price(p)} from {_mon(d)}" for d, p in later[:2]]
+    return head + ("; " + ", ".join(steps) if steps else "")
+
+
 def sections(export: Optional[dict], facts: Optional[dict] = None, story=None, writing: Optional[Writing] = None,
              team: Optional[Team] = None) -> list:
     """The report's sections, in order. export: the app's results ({"tables", "notes", "charts"}); facts: the
@@ -417,7 +459,7 @@ def sections(export: Optional[dict], facts: Optional[dict] = None, story=None, w
             ["Coupon", facts.get("coupon") or missing()],
             ["Amount", facts.get("amount") or missing()],
             ["Maturity", facts.get("maturity") or missing()],
-            ["Call schedule", (call_sched[:62] + ("..." if len(call_sched) > 62 else "")) or missing()],
+            ["Call schedule", call_summary(call_sched, facts.get("maturity")) or missing()],
             ["Price / YTW", " / ".join([facts.get("price") or missing(), facts.get("ytw") or missing()])]]
     terms_tab = SmallTable("Bond terms", [], rows, widths=[0.32, 0.68])
     card = res.table("Covenant scorecard")
@@ -544,8 +586,10 @@ def sections(export: Optional[dict], facts: Optional[dict] = None, story=None, w
     maxed = res.cell("Recovery (S&P method)", "If it maxes out secured debt")
     paras = []
     if rec_pct is not None:
-        paras.append(f"**Recovery:** about **{rec_pct:.1f}%** in a default by S&P's method "
-                     f"({res.cell('Recovery (S&P method)', 'Today', 1)}), "
+        from .recovery import rounded_for_sp
+        rounded = rounded_for_sp(rec_pct)
+        paras.append(f"**Recovery:** **{rec_pct:.1f}%** in a default by S&P's method, which S&P would publish as "
+                     f"{rounded}% ({res.cell('Recovery (S&P method)', 'Today', 1)}), "
                      + (f"falling to {maxed} if the company uses all its secured debt room; " if maxed else "")
                      + "the typical senior unsecured bond recovers about 40%.")
     else:
