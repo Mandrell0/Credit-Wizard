@@ -193,7 +193,11 @@ def show_competitors(terms) -> None:
                   "company does. The industry's operating KPIs are read from each company's filings below. Bond "
                   "yields, spreads and ratings stay with Bloomberg.")
     rows = sec_company_list()
-    found = sec_facts.find(terms.company, rows) if rows and terms.company else []
+    if not rows:
+        note("SEC EDGAR's list of companies could not be read just now (SEC did not answer), so the competitors "
+             "can't be compared yet. Reload the page in a few minutes.", small=True)
+        return
+    found = sec_facts.find(terms.company, rows) if terms.company else []
     if not found:
         note(f"'{terms.company}' was not found on SEC EDGAR (only US-listed companies file there), so its "
              "competitors can't be compared here.", small=True)

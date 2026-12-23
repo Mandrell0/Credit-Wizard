@@ -97,6 +97,10 @@ def premake_box(company: str, fmt: str) -> tuple:
                    "from SEC EDGAR and FRED.")
         return [], {}
     rows = sec_company_list()
+    if not rows:
+        st.warning("SEC EDGAR's list of companies could not be read just now (SEC did not answer), so these slides "
+                   "stay empty for now. Untick and tick the box again in a few minutes.")
+        return [], {}
     found = sec_facts.find(company, rows) if company and company != "Company" else []
     if not found:
         st.warning(md(f"'{company}' was not found on SEC EDGAR (only US-listed companies file there), so these "

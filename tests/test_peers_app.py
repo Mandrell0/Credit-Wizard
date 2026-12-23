@@ -161,3 +161,14 @@ def test_operating_kpis_are_read_automatically_with_their_quote(monkeypatch, tmp
     assert "Not found automatically: read the rest with your AI" in text
     downloads = [d for d in at.get("download_button") if str(d.key).startswith("kpi_dl_")]
     assert len(downloads) == 2
+
+
+def test_when_sec_does_not_answer_the_competitors_say_so(monkeypatch):
+    """No company list from SEC means SEC didn't answer: the company isn't 'not found'."""
+    from engine import sec_facts
+    from test_app import all_text, run_app
+    monkeypatch.setattr(sec_facts, "companies", lambda *a, **k: [])
+    at = run_app()
+    assert not at.exception, at.exception
+    text = all_text(at)
+    assert "SEC did not answer" in text and "was not found on SEC EDGAR" not in text
