@@ -1,6 +1,7 @@
 """Refinancing estimate for the next large maturity, and the general new-debt rate builder.
 
-Next large maturity estimate (BUILD_PLAN section 10):
+Next large maturity estimate (BUILD_PLAN section 10; the rate used is chosen in rate_options: the market yield for
+the company's rating comes before this loan-based estimate):
   low  = rate on the company's most recent secured borrowing (term loan B)
   high = today's coupon on the maturing debt
   mid  = low + a premium for a fixed-rate bond over a term loan
@@ -66,9 +67,11 @@ def rate_options(cap: CapitalStructure, rates, today: dt.date, target: Optional[
                  premium: float = FIXED_OVER_FLOATING_PREMIUM) -> list:
     """Every way to set the refinancing rate. Used, best first:
     1. Bloomberg yield to worst, if typed in;
-    2. the company's newest secured loan rate (this year's pricing) plus a fixed-rate premium.
-    Shown as checks only:
-    3. the market yield for the company's rating today (ICE BofA index);
+    2. the market yield for the company's rating today (ICE BofA index): what a new bond would cost in today's market
+       (conservative for secured debt, which usually prices a little lower);
+    3. the company's newest secured loan rate plus a fixed-rate premium, when there is no rating or index yield (a
+       term loan's rate plus 40bp can make refinancing look cheaper than the bond market would be).
+    Shown as a check only:
     4. the company's spread at issue on today's rates: each fixed-rate bond's coupon less the Treasury yield for its
        term on the day it was issued, averaged by amount (bonds ranking like the maturing debt first), added to today's
        Treasury yield for the new bond's term. Spreads at issue can be years old, so this is a check, not the rate."""
@@ -127,17 +130,18 @@ def rate_options(cap: CapitalStructure, rates, today: dt.date, target: Optional[
     grade = grade_of(rating)
     got = rates.index_yield(grade, today) if rates and grade else None
     if got:
-        out.append(RateOption("rating", f"Check: market yield for a {grade} rating", got[0],
-                              f"{INDEX_NAME[grade]}, effective yield on {got[1]} (the company's rating is {rating}).",
-                              f"ICE BofA via FRED, {got[1]}", f"{grade} index yield (S&P rating {rating})",
-                              check=True))
+        out.append(RateOption("rating", f"Market yield for a {grade} rating", got[0],
+                              f"{INDEX_NAME[grade]}, effective yield on {got[1]} (the company's rating is {rating}): "
+                              "what a new bond would cost today. Conservative for secured debt, which usually prices "
+                              "a little lower.",
+                              f"ICE BofA via FRED, {got[1]}", f"{grade} index yield (S&P rating {rating})"))
     else:
         why = ("no S&P rating entered" if not grade else
                f"the {grade} index yield could not be reached and none is saved")
-        out.append(RateOption("rating", "Check: market yield for the company's rating", None,
+        out.append(RateOption("rating", "Market yield for the company's rating", None,
                               f"Not available: {why}.", "ICE BofA via FRED",
-                              "No S&P rating entered" if not grade else "Not reachable", check=True))
-    order = ["bloomberg", "loan", "rating", "spread"]
+                              "No S&P rating entered" if not grade else "Not reachable"))
+    order = ["bloomberg", "rating", "loan", "spread"]
     return sorted(out, key=lambda o: order.index(o.key))
 
 

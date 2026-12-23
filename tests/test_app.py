@@ -237,10 +237,11 @@ def test_refinancing_rate_table_on_first_open():
     at = run_app()
     assert not at.exception, at.exception
     opts = {o.key: o for o in at.session_state["refi_options"]}
-    assert opts["loan"].rate == pytest.approx(0.0559)                       # the rate used: newest loan + 40bp
+    assert opts["loan"].rate == pytest.approx(0.0559)                       # newest loan + 40bp: a comparison
     assert opts["rating"].rate and "BB+" in opts["rating"].how    # the saved rating at once (saved BB index yield)
     text = all_text(at)
-    assert "Newest loan rate + a fixed-rate premium" in text and "Check: spread at issue" in text
+    assert "✓ Market yield for a BB rating" in text and "Newest loan rate + a fixed-rate premium" in text
+    assert "Check: spread at issue" in text
     at.number_input(key="refi_own").set_value(6.5).run()                     # your own rate replaces it
     assert not at.exception, at.exception
     assert "Your own rate" in all_text(at) and "6.50%" in all_text(at)

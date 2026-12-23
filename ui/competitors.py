@@ -432,8 +432,9 @@ def show_refinancing(result) -> None:
     options = ss.get("refi_options") or []
     used = r.used_source if r else ""
     if options:
-        st.markdown("**The new rate**: your Bloomberg yield to worst if typed in, otherwise the newest loan rate "
-                    "plus a fixed-rate premium (or your own rate). The checks are for comparison.")
+        st.markdown("**The new rate**: your Bloomberg yield to worst if typed in, otherwise today's market yield "
+                    "for the company's rating (what a new bond would cost), otherwise the newest loan rate plus a "
+                    "fixed-rate premium (or your own rate). The check is for comparison.")
         table(["Rate", "How it is built", "Source"],
               [R(("✓ " if o.label == used else "") + o.label,
                  [C("n.a." if o.rate is None else f"{o.rate * 100:.2f}%"), C(o.short or o.how), C(o.source)],

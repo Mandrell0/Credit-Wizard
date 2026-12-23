@@ -671,7 +671,8 @@ pitch.
 
 *Loss, recovery and value*
 - **Refinancing** (estimate): what replacing the next large maturity would cost: your Bloomberg yield to worst if
-  you type it in, otherwise the newest loan rate plus a fixed-rate premium, with market yields as checks.
+  you type it in, otherwise today's market yield for the company's rating, otherwise the newest loan rate plus a
+  fixed-rate premium, with the spread at issue as a check.
 - **Altman Z-score:** a standard early warning of financial distress, with the S&P rating whose median score is
   closest.
 - **Recovery** (S&P method, estimate): how much bondholders would get back if the company defaulted.
