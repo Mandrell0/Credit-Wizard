@@ -129,3 +129,15 @@ def test_a_fund_benchmark_stands_in_for_the_loan_index(monkeypatch):
     assert not at.exception, at.exception
     text = page(at)
     assert "A stand-in" in text and "the portfolio is" in text
+
+
+def test_when_sec_does_not_answer_the_schedule_says_so_once(monkeypatch):
+    """No company list from SEC means SEC didn't answer, not that every ticker is wrong: one line, not twenty."""
+    from engine import sec_facts
+    monkeypatch.setattr(sec_facts, "companies", lambda fetch=True: [])
+    at = open_portfolio(monkeypatch, prices=False)
+    at.button(key="pf_schedule_go").click().run()
+    assert not at.exception, at.exception
+    warns = [str(w.value) for w in at.warning]
+    assert sum("could not be read just now" in w for w in warns) == 1
+    assert not any("check the ticker" in w.lower() for w in warns)

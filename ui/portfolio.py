@@ -1105,12 +1105,22 @@ def pf_schedule_fetch(companies: dict) -> None:
     today = dt.date.today()
     av_rows, av_msg = earnings_calendar.expected_dates(today, fetch=pf_schedule_auto())   # tests: the saved copy
     ss["pf_schedule_av"] = av_msg if not av_rows else ""
-    names = sec_company_list()
+    try:
+        names = sec_company_list()
+    except Exception:                                        # noqa: BLE001  (SEC can't be reached)
+        names = []
+    if not names:                                            # no list at all: SEC didn't answer, the tickers are fine
+        ss["pf_schedule"] = ([], ["SEC EDGAR's list of companies could not be read just now (SEC did not answer), "
+                                  "so no dates could be looked up. Press the button to try again in a few minutes."])
+        ss["pf_schedule_links"] = {}
+        ss["pf_schedule_at"] = (dt.datetime.now(dt.timezone.utc), tuple(sorted(companies)))
+        return
+    unknown = []
     with st.spinner("Reading each company's filings and announcements from SEC EDGAR..."):
         for key, p in companies.items():
             hit = sec_facts.match(p.ticker, p.company, names or [])
             if hit is None:
-                problems.append(f"{p.company}: not found on SEC EDGAR (check the ticker).")
+                unknown.append(f"{p.company} ({p.ticker})" if p.ticker else p.company)
                 continue
             ticker = hit[0]
             av = tuple(tuple(x) for x in (av_rows.get(ticker.upper()) or av_rows.get(ticker.upper().replace(".", "-"))
@@ -1122,6 +1132,9 @@ def pf_schedule_fetch(companies: dict) -> None:
                 continue
             rows.append(r)
             links[r.ticker or r.company] = site
+    if unknown:
+        problems.insert(0, f"Not found on SEC EDGAR, so no dates: {', '.join(unknown)}. Check each ticker in the "
+                           "holdings sheet (SEC lists the parent company's ticker for a subsidiary's bonds).")
     ss["pf_schedule"] = (rows, problems)
     ss["pf_schedule_links"] = links
     ss["pf_schedule_at"] = (dt.datetime.now(dt.timezone.utc), tuple(sorted(companies)))

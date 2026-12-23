@@ -99,7 +99,7 @@ def test_the_tab_checks_sec_and_shows_the_grades(monkeypatch):
     assert not at.exception, at.exception
     text = page(at)
     assert "1 8-K in the last 30 days" in text and "Not graded" in text
-    assert "not found on SEC EDGAR" in text                               # the other holdings: no SEC match
+    assert "Not found on SEC EDGAR, so no 8-Ks" in text                   # the other holdings: no SEC match, one line
     at.text_area(key="pf_8k_reply").set_value(reply()).run()
     at.button(key="pf_8k_grade").click().run()
     assert not at.exception, at.exception

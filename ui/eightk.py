@@ -40,15 +40,24 @@ def eightk_fetch(positions: list, days: int) -> None:
     companies = {}
     for p in positions:
         companies.setdefault(p.ticker or p.company, []).append(p)
-    names = sec_company_list()
-    entries, problems, none = [], [], []
+    try:
+        names = sec_company_list()
+    except Exception:                                        # noqa: BLE001  (SEC can't be reached)
+        names = []
+    entries, problems, none, unknown = [], [], [], []
     today = dt.date.today()
+    if not names:                                            # no list at all: SEC didn't answer, the tickers are fine
+        ss["pf_8k"] = {"entries": [], "problems": [
+            "SEC EDGAR's list of companies could not be read just now (SEC did not answer), so no 8-Ks could be "
+            "checked. Press the button to try again in a few minutes."], "none": [], "days": days,
+            "at": dt.datetime.now(dt.timezone.utc), "companies": tuple(sorted(companies))}
+        return
     with st.spinner("Checking SEC EDGAR for each company's 8-Ks and their agreements..."):
         for key, ps in companies.items():
             first = ps[0]
             hit = sec_facts.match(first.ticker, first.company, names or [])
             if hit is None:
-                problems.append(f"{first.company}: not found on SEC EDGAR (check the ticker).")
+                unknown.append(f"{first.company} ({first.ticker})" if first.ticker else first.company)
                 continue
             cik = int(hit[2])
             try:
@@ -60,6 +69,9 @@ def eightk_fetch(positions: list, days: int) -> None:
                 none.append(first.company)
             for f in fs:
                 entries.append(eightk.read_pages(eightk.Entry(first.company, hit[0], cik, f, ps)))
+    if unknown:
+        problems.insert(0, f"Not found on SEC EDGAR, so no 8-Ks: {', '.join(unknown)}. Check each ticker in the "
+                           "holdings sheet (SEC lists the parent company's ticker for a subsidiary's bonds).")
     eightk_load_grades(entries)
     ss["pf_8k"] = {"entries": entries, "problems": problems, "none": none, "days": days,
                    "at": dt.datetime.now(dt.timezone.utc), "companies": tuple(sorted(companies))}
