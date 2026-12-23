@@ -1070,7 +1070,8 @@ def test_the_projections_are_checked_against_the_xpo_sample_guidance():
     assert not at.exception, at.exception
     labels = [e.label for e in at.expander]
     assert "Outside guidance: more cautious than management (4)" in labels
-    assert "In line with guidance (11)" in labels and "Segments (2)" not in labels     # split section removed
+    assert "In line with guidance (5)" in labels and "Segments (2)" not in labels      # split section removed
+    assert "Outside the past range: management gives a direction, not a number (6)" in labels   # no number to match
     html_ = " ".join(str(m.value) for m in at.markdown)
     assert "Revenue CAGR of 6% to 8%" in html_ and "Keep it split ✓" not in html_
     assert not any("Projections out of line with history" in e.label for e in at.expander)   # moved, see above

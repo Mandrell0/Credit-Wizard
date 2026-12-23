@@ -29,7 +29,11 @@ IN_LINE = ("In line with guidance", "The model agrees with what management has s
 NO_GUIDANCE = ("No guidance", "Management gives no number for these, so they are compared with the company's own "
                               "past years instead.")
 CANT = ("Could not check", "Guidance the model has no row for, or that covers one quarter only.")
-GROUPS = (OPTIMISTIC, CAUTIOUS, NO_GUIDANCE, CANT, IN_LINE)
+DIRECTION = ("Outside the past range: management gives a direction, not a number",
+             "The projection leaves the company's own past range, and management's words point the same way but give "
+             "no number. So how far it moves rests on your case alone: make sure the size is defensible, and cite "
+             "management's words next to the row.")
+GROUPS = (OPTIMISTIC, CAUTIOUS, DIRECTION, NO_GUIDANCE, CANT, IN_LINE)
 
 # for a lender, less capex and less interest mean more cash: so lower is the "optimistic" side
 CREDIT_SIDE = {"capex": -1, "capex_pct_revenue": -1}
@@ -533,15 +537,15 @@ def _without_guidance(m: _Model, covered: set, comments: list, review_findings) 
                 inside = lo - 0.02 <= far <= hi + 0.02
                 c = _comment_for("margin", comments)
                 support = (c is not None and ((far > hi) == (c.direction == "up")))
-                grp = IN_LINE[0] if (not inside and support) else NO_GUIDANCE[0]
+                grp = DIRECTION[0] if (not inside and support) else NO_GUIDANCE[0]
                 out.append(Verdict(
                     grp, f"{name}: adjusted EBITDA margin ({m.last + 1}-{max(marg)})",
                     f"{min(ahead) * 100:.1f}% to {max(ahead) * 100:.1f}%",
                     _comment_words(c) if support else "None given", _source(c) if support else "",
                     f"Projected at {min(ahead) * 100:.1f}% to {max(ahead) * 100:.1f}%; "
                     f"{_range_words(hist)}.",
-                    ("Outside the past range, but management's comments point the same way: cite them next to the "
-                     "row." if support else
+                    ("Outside the past range; management's comments point the same way but give no number: "
+                     "check the size of the move is defensible and cite them next to the row." if support else
                      "Within the company's past range. Say where the margin comes from next to the row." if inside
                      else "Outside the company's past range and nothing from management to lean on: explain why, or "
                           "bring it back towards the past range."),
@@ -558,11 +562,11 @@ def _without_guidance(m: _Model, covered: set, comments: list, review_findings) 
         up = bool(mv and lohi and float(mv.group(1)) > max(float(x) for x in lohi))
         support = c is not None and (c.direction == "up") == up
         out.append(Verdict(
-            IN_LINE[0] if support else NO_GUIDANCE[0], f"{row_name} ('{f.sheet}' {f.cells})",
+            DIRECTION[0] if support else NO_GUIDANCE[0], f"{row_name} ('{f.sheet}' {f.cells})",
             mv.group(1) + "%" if mv else "", _comment_words(c) if support else "None given",
             _source(c) if support else "", f.what,
-            ("Outside the past range, but management's comments point the same way: cite them next to the row."
-             if support else
+            ("Outside the past range; management's comments point the same way but give no number: check the size "
+             "of the move is defensible and cite them next to the row." if support else
              "Outside the company's past range and nothing from management to lean on: explain why next to the row, "
              "or bring it back towards the past range."),
             f.sheet, f.cells))

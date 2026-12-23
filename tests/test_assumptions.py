@@ -159,7 +159,7 @@ def test_guidance_the_model_cannot_be_checked_against_says_why(xpo):
 def test_projections_without_guidance_are_compared_with_history_and_management_comments(xpo):
     vs = _verdicts(xpo)
     pt = _find(vs, "Purchased transportation % of sales")
-    assert pt.group == A.IN_LINE[0] and "purchased transportation expected to fall" in pt.guidance
+    assert pt.group == A.DIRECTION[0] and "purchased transportation expected to fall" in pt.guidance   # no number
     assert "Insourcing linehaul" in pt.source                                  # the presentation's comment, p.12
     nm = _find(vs, "% of NI")
     assert nm.group == A.NO_GUIDANCE[0] and "Share repurchases" in nm.projection
