@@ -899,8 +899,8 @@ def covenant_value(c: dict) -> str:
 
 
 def basket_value(b: dict) -> str:
-    text = f"greater of {_money(b['greater_of_amount'])}"
-    text += f" and {b['ebitda_pct']:.0%} of EBITDA" if b.get("ebitda_pct") else ""
+    text = (f"greater of {_money(b['greater_of_amount'])} and {b['ebitda_pct']:.0%} of EBITDA" if b.get("ebitda_pct")
+            else _money(b["greater_of_amount"]))                  # one amount alone: no "greater of"
     return text + (f", plus {_money(b['add_on'])}" if b.get("add_on") else "")
 
 
