@@ -27,6 +27,9 @@ def test_typed_prices_and_the_call_stay_with_their_company():
     at.session_state["default_industry"] = "Retail"
     at.session_state["base_bundle"] = other
     at.run()
+    assert not at.exception, at.exception                    # XPO's model with Acme's bond: no results until you say so
+    assert any("results are not shown" in str(e.value) for e in at.error)
+    next(c for c in at.checkbox if str(c.key).startswith("same_co_")).check().run()
     assert not at.exception, at.exception
     for key in ("px_clean", "our_ytw", "drsk"):
         assert at.number_input(key=key).value is None, key

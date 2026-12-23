@@ -3,14 +3,17 @@
 Next large maturity estimate (BUILD_PLAN section 10; the rate used is chosen in rate_options: the market yield for
 the company's rating comes before this loan-based estimate):
   low  = rate on the company's most recent secured borrowing (term loan B)
-  high = today's coupon on the maturing debt
-  mid  = low + a premium for a fixed-rate bond over a term loan
+  high = today's coupon on the maturing debt, or the estimate when that is higher
+  mid  = low + a premium for a fixed-rate bond over a term loan. It is not capped at today's coupon: debt issued when
+         rates were low (Organon's 4.125% notes) costs more to replace.
+  With no newer loan to price from, today's coupon is used, and shown as the low end.
 A Bloomberg yield to worst, if the user enters one, overrides the estimate.
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import re
 from dataclasses import dataclass
 from typing import Optional
 
@@ -83,13 +86,22 @@ def rate_options(cap: CapitalStructure, rates, today: dt.date, target: Optional[
     est = _loan_estimate(cap, target, premium)
     if est:
         low, latest = est
-        rate = min(target.rate, low + premium) if target.rate_type == "fixed" else low
+        rate = low + premium if target.rate_type == "fixed" and latest else low
         name = latest.name if latest else "The maturing debt"
+        if latest and latest.rate_type == "fixed":               # a newer secured bond: its own coupon
+            low, premium, rate = latest.rate, 0.0, latest.rate
         why = "its newest secured loan" if latest else "no newer loan, so the maturing debt's own rate"
-        out.append(RateOption("loan", "Newest loan rate + a fixed-rate premium", rate,
-                              f"{name} {pct(low, 2)} ({why}) + {premium * 10000:.0f}bp for a fixed-rate bond, "
-                              "capped at today's coupon.",
-                              f"Debt table ({name})", f"{name} {pct(low, 2)} + {premium * 10000:.0f}bp"))
+        if latest and target.rate_type == "fixed":
+            label, how = ("Newest loan rate + a fixed-rate premium", f" + {premium * 10000:.0f}bp for a fixed-rate bond.") \
+                if premium else ("Newest secured bond's coupon", ".")
+            why = why if premium else "its newest secured borrowing"
+            short = f"{name} {pct(low, 2)} + {premium * 10000:.0f}bp"
+        elif latest:
+            label, how, short = "Newest loan rate", ".", f"{name} {pct(low, 2)}"
+        else:
+            label, short = "Today's coupon (no newer loan)", f"{name} {pct(low, 2)}"
+            how = ". Treat it as the low end: type the bond's yield to worst or your own rate for a better one."
+        out.append(RateOption("loan", label, rate, f"{name} {pct(low, 2)} ({why}){how}", f"Debt table ({name})", short))
     term = DEFAULT_TERM
     if target is not None and target.issue_date and target.maturity_date:
         term = max(1, round(_years(target.issue_date, target.maturity_date)))
@@ -155,13 +167,53 @@ def choose(options: list, own: Optional[float] = None) -> tuple:
     return None, ""
 
 
+def _year_of(i: Instrument) -> float:
+    """When it was borrowed: its issue date, or the year its name starts with ("2025 Term Loan B1"). 0: not known."""
+    if i.issue_date:
+        return i.issue_date.year + (i.issue_date.timetuple().tm_yday - 1) / 366
+    m = re.match(r"(20\d\d) (?!to\b)", i.name) or re.search(r"\bissued (?:in )?(20\d\d)\b", i.name, re.I)
+    return float(m.group(1)) if m else 0.0
+
+
+def _newest_secured(cap: CapitalStructure, target: Optional[Instrument]) -> Optional[Instrument]:
+    """The company's latest secured borrowing: the newest loan, or a secured bond issued after it (then its coupon is
+    already a fixed rate). With no dates to go by, the first secured loan in the table."""
+    loans = [i for i in cap.instruments if i.secured and i.rate_type == "floating" and i.rate and not i.is_revolver] or \
+        [i for i in cap.instruments if i.secured and i.rate_type == "floating" and i.rate]
+    loan = max(loans, key=_year_of) if loans else None          # (max keeps the first of equals)
+    bonds = [i for i in cap.instruments if i.secured and i.rate_type == "fixed" and i.rate and i.issue_date and
+             i is not target]
+    bond = max(bonds, key=_year_of) if bonds else None
+    if bond and (loan is None or 0 < _year_of(loan) < _year_of(bond)):
+        return bond
+    return loan
+
+
+def _newest_unsecured(cap: CapitalStructure, target: Optional[Instrument]) -> Optional[Instrument]:
+    """For an unsecured bond of a company with no secured loan to price from: its newest unsecured bond by issue date,
+    else the longest of ten years or less, when it costs more than the maturing one (Match Group: 6.125% notes due 2033
+    against 5.00% due 2027). Without dates a lower coupon may just be an older bond's, so it isn't used."""
+    if target is None or target.secured or not target.maturity_date:
+        return None
+    bonds = [i for i in cap.instruments if i is not target and not i.secured and i.rate_type == "fixed" and i.rate and
+             i.maturity_date and i.maturity_date > target.maturity_date and
+             not re.search(r"convert|exchang", i.name, re.I)]
+    dated = [i for i in bonds if _year_of(i)]
+    if dated:
+        return max(dated, key=_year_of)
+    last = max((i for i in bonds if (i.maturity_date - target.maturity_date).days <= 3653),
+               key=lambda i: i.maturity_date, default=None)
+    return last if last and target.rate and last.rate > target.rate else None
+
+
 def _loan_estimate(cap: CapitalStructure, target: Optional[Instrument], premium: float):
     if target is None or target.rate is None:
         return None
     latest = next((i for i in cap.instruments if i.is_latest_secured_borrowing and i.rate is not None), None)
     if latest is None:
-        secured_floating = [i for i in cap.instruments if i.secured and i.rate_type == "floating" and i.rate]
-        latest = secured_floating[0] if secured_floating else None
+        latest = _newest_secured(cap, target) or _newest_unsecured(cap, target)
+    if latest is not None and latest.rate_type == "fixed":       # a bond's coupon is a fixed rate already
+        return latest.rate - premium, latest
     return (latest.rate if latest else target.rate), latest
 
 
@@ -178,20 +230,27 @@ def refinancing_estimate(cap: CapitalStructure, target: Optional[Instrument] = N
         return None
     latest = next((i for i in cap.instruments if i.is_latest_secured_borrowing and i.rate is not None), None)
     if latest is None:
-        secured_floating = [i for i in cap.instruments if i.secured and i.rate_type == "floating" and i.rate]
-        latest = secured_floating[0] if secured_floating else None
+        latest = _newest_secured(cap, target) or _newest_unsecured(cap, target)
     low = latest.rate if latest else target.rate
-    high = target.rate
-    estimate = min(high, low + premium) if target.rate_type == "fixed" else low
+    if latest is not None and latest.rate_type == "fixed":
+        premium = 0.0
+    estimate = low + premium if target.rate_type == "fixed" and latest else low
+    high = max(target.rate, estimate)
     used, used_src = (rate, rate_source or "chosen rate") if rate else (estimate, "engine estimate")
     current = target.principal * target.rate
     new = target.principal * used
     steps = [
-        f"Target: {target.name}, {money(target.principal)} due {target.maturity_date:%b %d, %Y} "
+        f"Target: {target.name}, {money(target.principal)} due "
+        f"{target.maturity_date.strftime('%Y' if getattr(target, 'maturity_year_only', False) else '%b %d, %Y')} "
         f"(the next maturity of at least {pct(LARGE_SHARE, 0)} of total debt).",
-        f"Low end {pct(low, 2)}: {latest.name if latest else 'n.a.'} rate, the most recent secured borrowing.",
-        f"High end {pct(high, 2)}: today's coupon.",
-        f"Estimate {pct(estimate, 2)} = low end + {pct(premium, 2)} premium for a fixed-rate bond over a term loan.",
+        f"Low end {pct(low, 2)}: {latest.name if latest else 'n.a.'} rate, the most recent "
+        f"{'unsecured bond' if latest and not latest.secured else 'secured borrowing'}.",
+        f"High end {pct(high, 2)}: " + ("today's coupon." if high == target.rate else
+                                        f"the estimate, above today's coupon of {pct(target.rate, 2)}."),
+        f"Estimate {pct(estimate, 2)} = " + (
+            f"low end + {pct(premium, 2)} premium for a fixed-rate bond over a term loan."
+            if target.rate_type == "fixed" and latest else
+            "the loan's rate." if latest else "today's coupon, as there is no newer loan to price from: the low end."),
     ]
     if rate:
         steps.append(f"{used_src} {pct(rate, 2)} replaces the estimate.")
@@ -199,7 +258,7 @@ def refinancing_estimate(cap: CapitalStructure, target: Optional[Instrument] = N
                  f"today -> {'saves' if new < current else 'adds'} {money(abs(new - current))} a year.")
     exp = Explanation(
         title=f"Refinancing estimate: {target.name}",
-        inputs={"Principal": money(target.principal), "Current coupon": pct(high, 2),
+        inputs={"Principal": money(target.principal), "Current coupon": pct(target.rate, 2),
                 "Range": f"{pct(low, 2)} - {pct(high, 2)}"},
         steps=steps,
         assumptions=["Same size and secured status; fees and call premiums ignored.",

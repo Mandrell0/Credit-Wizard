@@ -129,21 +129,37 @@ def gather(secs: list) -> Facts:
 
 # ------------------------------------------------------------------------------------------------ covenants
 
+def _deleveraging(f: Facts) -> Optional[bool]:
+    """Whether leverage falls in our model; None when it can't be told (no EBITDA, no last twelve months)."""
+    return None if f.lev_end is None or f.lev_ltm is None else f.lev_end < f.lev_ltm
+
+
 def _liens(f: Facts) -> str:
     room = (f"the company can add up to {_money(f.secured_room)} of secured debt"
             + (f" ({_money(f.bank_room)} under the banks' tighter test)" if f.bank_room else "")
-            if f.secured_room else "the company can add secured debt")
-    rec = (f": it is repaid before us, and if it is used our recovery falls from {f.recovery} to {f.recovery_max}"
-           if f.recovery and f.recovery_max else ": it is repaid before us and cuts what we recover")
-    return (f"**Biggest covenant risk, priming:** {room} and net all its cash in the test{rec}. Limited while "
-            "it keeps deleveraging; watch for new secured issuance.")
+            if f.secured_room else "the company can add secured debt" if f.secured_room is None else
+            "the liens test leaves no room for more secured debt today, but the company can add it once leverage falls")
+    if f.recovery and f.recovery_max:
+        same = f.recovery == f.recovery_max
+        rec = ": it is repaid before us, " + (
+            "and we already recover nothing in our estimate" if same and _num(f.recovery) == 0 else
+            f"though our estimated recovery stays at {f.recovery} even then" if same else
+            f"and if it is used our recovery falls from {f.recovery} to {f.recovery_max}")
+    else:
+        rec = ": it is repaid before us and cuts what we recover"
+    watch = ("Limited while it keeps deleveraging; watch for new secured issuance." if _deleveraging(f) else
+             "Our model can't show leverage falling, so watch for new secured issuance." if _deleveraging(f) is None else
+             "Leverage doesn't fall in our model, so watch for new secured issuance.")
+    return f"**Biggest covenant risk, priming:** {room} and net all its cash in the test{rec}. {watch}"
 
 
 def _payouts(f: Facts) -> str:
     share = f" The base case already sends {f.payout_share:.0%} of free cash flow to shareholders." \
         if f.payout_share else ""
     lev = (f" Still, net leverage falls to {_x(f.lev_end)} by {f.lev_end_year}, so for now payouts look affordable."
-           if f.lev_end is not None else "")
+           if f.lev_end is not None and _deleveraging(f) else
+           f" Net leverage goes from {_x(f.lev_ltm)} to {_x(f.lev_end)} by {f.lev_end_year} even before any extra payouts."
+           if _deleveraging(f) is False else "")
     test = (f"while net leverage stays under {f.payout_limit} ({_x(f.lev_ltm)} LTM) the company can pay out without limit, "
             "and the builder basket is easy to stretch" if f.payout_limit and f.lev_ltm is not None else
             "the builder basket is easy to stretch")
@@ -156,7 +172,7 @@ RULES = [
     ("Restricted payments", _payouts),
     ("Unrestricted subsidiaries", lambda f: (
         "**No J.Crew blocker:** valuable assets could be moved to unrestricted subsidiaries, out of our "
-        "reach in a default. A recovery risk in distress, unlikely while the company is near investment grade.")),
+        "reach in a default. It only matters if the company gets into trouble, but then it cuts what we recover.")),
     ("Change of control", lambda f: (
         "**Weak change of control protection:** our 101% put needs a downgrade as well as a buyout, so an LBO or "
         "merger that keeps the ratings leaves us holding a more levered credit with no way out.")),
@@ -194,9 +210,29 @@ def covenant_findings(secs: list, f: Facts) -> list:
                    "a risk on its own today.")
     tests = _row(_sec(secs, "Covenant tests"), "Secured net leverage")
     if out:
-        verdict = ("**Net for the credit:** the looser terms don't threaten payment today, but they let the company lever up "
-                   "or prime us without our consent. The protection is in the ratios and the company's own "
-                   "deleveraging, not in the covenants.")
+        low = _num(_cell(_row(_sec(secs, "Covenant tests"), "Your FCCR"), "Worst year, base"))
+        holds = _within(_cell(tests, LTM), _cell(tests, "Limit")) if tests else None
+        rises = _deleveraging(f) is False
+        if rises or holds is False or (low is not None and low < 1.5):
+            why = [x for x, on in ((f"net leverage doesn't fall ({_x(f.lev_ltm)} today, {_x(f.lev_end)} by "
+                                    f"{f.lev_end_year})" if rises else "", rises),
+                                   (f"our FCCR gets as low as {_x(low)}" if low is not None else "",
+                                    low is not None and low < 1.5),
+                                   (f"secured net leverage is {_cell(tests, LTM)} vs a "
+                                    f"{_cell(tests, 'Limit').replace('≤ ', '')} limit" if tests else "", holds is False))
+                   if on]
+            verdict = ("**Net for the credit:** the looser terms matter here, because the ratios don't protect us: "
+                       + " and ".join(why) + ". The company could lever up or prime us without our consent.")
+            tests = None
+        elif _deleveraging(f) is None:
+            verdict = ("**Net for the credit:** the looser terms let the company lever up or prime us without our consent. "
+                       "Leverage could not be worked out for every period, so whether the ratios protect us can't be said: "
+                       "check the model's EBITDA first.")
+            tests = None
+        else:
+            verdict = ("**Net for the credit:** the looser terms don't threaten payment today, but they let the company "
+                       "lever up or prime us without our consent. The protection is in the ratios and the company's own "
+                       "deleveraging, not in the covenants.")
         if tests:
             verdict = verdict.replace("not in the covenants.", f"not in the covenants (secured net leverage "
                                       f"{_cell(tests, LTM)} vs a {_cell(tests, 'Limit').replace('≤ ', '')} limit).")
@@ -215,54 +251,135 @@ def _short(text: str, most: int = 260) -> str:
     return keep
 
 
-def covenant_tests(secs: list, f: Facts) -> list:
-    sec = _sec(secs, "Covenant tests")
-    if not sec:
-        return []
-    out = []
+def _within(value: str, limit: str) -> Optional[bool]:
+    """Does the cell ("2.45x (2028P)") meet the limit ("≤ 3.50x")? None when either has no number."""
+    v, lim = _num(value), _num(limit)
+    if v is None or lim is None:
+        return None
+    return v < lim if "<" in limit else v <= lim if "≤" in limit else v > lim if ">" in limit else v >= lim
+
+
+def _worst(r: dict) -> list:
+    """(the case's name, its worst-year cell) for each scenario column of the covenant tests table."""
+    return [(str(col).replace("Worst year, ", ""), t) for col, t in zip(r.get("columns", []), _cells(r))
+            if str(col).startswith("Worst year, ")]
+
+
+def _coverage(sec) -> str:
+    """CREDIT's own FCCR line, read against its two hurdles: 1.50x in the base case, 1.25x in the downside."""
     mine = _row(sec, "Your FCCR")
-    if mine:
-        base, down = _cell(mine, "Worst year, base"), _cell(mine, "Worst year, downside")
-        dv = _num(down)
-        clears = f", {dv - 1.25:.2f}x above CREDIT's 1.25x hurdle" if dv is not None else ""
-        out.append(f"**Good for us: interest is safe even in a recession.** Our FCCR's low is {down} in the "
-                   f"Downside{clears} (Base low {base}).")
+    cases = _worst(mine) if mine else []
+    if not cases:
+        return ""
+    base = cases[0][1]
+    down = next((t for n, t in cases if n == "downside"), "")
+    bv, dv = _num(base), _num(down)
+    low = min((v for v in (bv, dv) if v is not None), default=None)
+    if low is None:
+        return ""
+    short = (" Below 1.00x, EBITDA less capex doesn't cover the interest: the gap needs cash or new debt."
+             if low < 1.0 else "")
+    if dv is None:
+        ok = bv is not None and bv >= 1.5
+        return (f"**{'Coverage holds in the base case' if ok else 'A risk for us: coverage misses the base case line'}:** "
+                f"our FCCR's low is {base} against the 1.50x a BUY needs. With no downside case the test is half "
+                f"done.{short}")
+    if dv >= 1.25 and (bv is None or bv >= 1.5):
+        return (f"**Good for us: interest is safe even in a recession.** Our FCCR's low is {down} in the "
+                f"Downside, {dv - 1.25:.2f}x above CREDIT's 1.25x hurdle (Base low {base}).")
+    if dv < 1.25 and bv is not None and bv < 1.5:
+        return (f"**A risk for us: coverage misses CREDIT's hurdle in both cases.** Our FCCR's low is {base} in the "
+                f"Base (a BUY needs 1.50x) and {down} in the Downside (1.25x).{short}")
+    if dv < 1.25:
+        return (f"**A risk for us: coverage falls short in a recession.** Our FCCR's low is {down} in the Downside, "
+                f"{1.25 - dv:.2f}x under CREDIT's 1.25x hurdle (Base low {base}).{short}")
+    return (f"**A risk for us: coverage misses the base case hurdle.** Our FCCR's low is {base} in the Base, under "
+            f"the 1.50x a BUY needs (Downside low {down}, hurdle 1.25x).{short}")
+
+
+def _tightest(sec) -> str:
+    """The banks' test with the least room. Only the banks' tests can cause a default; a bond's ratio test failing just
+    shuts off new debt."""
     tight = None
     for t in _tables(sec):
         for r in t.get("rows", []):
             cells = _cells(r)
-            if r.get("label", "").startswith("Your FCCR") or len(cells) < 3:
+            if r.get("label", "").startswith("Your FCCR") or len(cells) < 4 or not cells[0].startswith("Banks"):
                 continue
-            lim = _num(cells[1])
-            worst = [_num(c) for c in cells[3:] if _num(c) is not None and "allowed" not in c]
+            lim, most = _num(cells[1]), "≤" in cells[1] or "<" in cells[1]
+            worst = [_num(x) for x in cells[3:] if _num(x) is not None and "allowed" not in x]
             if lim and worst:
-                w = max(worst) if "≤" in cells[1] or "<" in cells[1] else min(worst)
-                room = (lim - w) / lim if "≤" in cells[1] or "<" in cells[1] else (w - lim) / lim
+                w = max(worst) if most else min(worst)
+                # how far EBITDA could fall first, so the two kinds of test can be compared
+                room = (lim - w) / lim if most else 1 - lim / w if w > 0 else -1.0
                 if tight is None or room < tight[2]:
                     tight = (r["label"], cells[1], room, w)
-    if tight:
-        out.append(f"**No covenant default in sight:** the tightest test, {tight[0].lower()}, is at worst "
-                   f"{_x(tight[3])} vs {tight[1]}, {tight[2]:.0%} headroom (CREDIT expects about 25%). The banks "
-                   "won't force a default even in our Downside.")
-    debt = _row(sec, "Fixed charge coverage ratio")
-    liens = _row(sec, "Extra secured debt")
-    if debt or liens:
-        parts = []
-        if debt:
-            parts.append(f"the indenture's FCCR ({_cell(debt, LTM)} vs {_cell(debt, 'Limit').replace('≥ ', '')}) "
-                         "lets the company borrow without limit")
-        if liens:
-            parts.append(f"the liens test ({_cell(liens, LTM)} vs {_cell(liens, 'Limit').replace('≤ ', '')}) lets "
-                         "the new debt be secured ahead of us")
-        room = f" (about {_money(f.total_room)} of new debt today)" if f.total_room else ""
-        out.append("**The risk is the other side of the same room:** " + "; ".join(parts) + room
-                   + ". Loose tests protect the company more than they protect us.")
+    if tight is None:
+        return ""
+    name, lim, room, w = tight[0].lower(), tight[1], tight[2], _x(tight[3])
+    head = "with no net debt in the test" if room > 1 else f"{room:.0%} headroom"
+    if room < 0:
+        return (f"**A covenant default is possible:** the tightest bank test, {name}, gets to {w} vs {lim}. The banks "
+                "could then ask for a costly waiver or their money back, unless the company cuts debt first.")
+    if room < 0.15:
+        return (f"**Thin covenant headroom:** the tightest bank test, {name}, is at worst {w} vs {lim}, {head} "
+                "(CREDIT expects about 25%). A slightly worse year than our cases would need a waiver.")
+    return (f"**No covenant default in sight:** the tightest bank test, {name}, is at worst {w} vs {lim}, {head} "
+            "(CREDIT expects about 25%). The banks won't force a default in our cases.")
+
+
+def _debt_room(sec, f: Facts) -> str:
+    debt, liens = _row(sec, "Fixed charge coverage ratio"), _row(sec, "Extra secured debt")
+    ok_d = _within(_cell(debt, LTM), _cell(debt, "Limit")) if debt else None
+    ok_l = _within(_cell(liens, LTM), _cell(liens, "Limit")) if liens else None
+    if ok_d is None and ok_l is None:
+        return ""
+    d = f"the indenture's FCCR ({_cell(debt, LTM)} vs {_cell(debt, 'Limit').replace('≥ ', '')})" if debt else ""
+    s = f"the liens test ({_cell(liens, LTM)} vs {_cell(liens, 'Limit').replace('≤ ', '')})" if liens else ""
+    parts = []
+    if ok_d is not None:
+        parts.append(f"{d} lets the company borrow without a cap while it holds" if ok_d else
+                     f"{d} fails today, so only the fixed baskets allow new debt")
+    if ok_l is not None:
+        parts.append(f"{s} lets new debt be secured ahead of us" if ok_l else
+                     f"{s} is over its limit, so extra secured debt is shut off beyond the baskets")
+    room = f" (about {_money(f.total_room)} of new debt today)" if f.total_room else ""
+    if ok_d or ok_l:
+        return (f"**{'The risk is new debt' if not (ok_d and ok_l) else 'The risk is how much more it can borrow'}:** "
+                + "; ".join(parts) + room + ". Loose tests protect the company more than they protect us.")
+    return "**The debt tests are holding the company back:** " + "; ".join(parts) + (
+        f". But the fixed baskets still allow {_money(f.total_room)} of new debt today, over a full year's EBITDA, and "
+        "that could rank beside or ahead of us." if f.total_room and f.our_ebitda and f.total_room >= f.our_ebitda else
+        room + ": good for us.")
+
+
+def _payout_room(sec) -> str:
     pay = _row(sec, "Unlimited restricted payments")
-    if pay and "allowed" in " ".join(_cells(pay)):
-        out.append(f"**Payouts stay unlimited in every year of both cases** (net leverage {_cell(pay, LTM)} vs "
-                   f"{_cell(pay, 'Limit').replace('< ', '')}): the covenants won't stop buybacks, so deleveraging "
-                   "is management's choice, not a requirement.")
-    return out[:4]
+    cases = []
+    for n, t in _worst(pay) if pay else []:
+        m = re.match(r"allowed (\d+) of (\d+)", t)
+        if m:
+            cases.append((n, int(m.group(1)), int(m.group(2))))
+    if not cases:
+        return ""
+    test = f"(net leverage {_cell(pay, LTM)} today vs {_cell(pay, 'Limit').replace('< ', '').replace('≤ ', '')})"
+    if all(a == n for _, a, n in cases):
+        both = " of both cases" if len(cases) == 2 else ""
+        return (f"**Payouts stay unlimited in every projected year{both}** {test}: the covenants won't stop buybacks, "
+                "so deleveraging is management's choice, not a requirement.")
+    if not any(a for _, a, _ in cases):
+        return (f"**Unlimited payouts are shut off in every projected year** {test}: only the fixed baskets are left "
+                "for dividends and buybacks, which protects us.")
+    years = ", ".join(f"{a} of {n} years in the {name}" for name, a, n in cases)
+    return (f"**Payouts are unlimited only in some years:** {years} {test}. When the test is met, buybacks can take the "
+            "cash that would repay debt.")
+
+
+def covenant_tests(secs: list, f: Facts) -> list:
+    sec = _sec(secs, "Covenant tests")
+    if not sec:
+        return []
+    return [x for x in (_coverage(sec), _tightest(sec), _debt_room(sec, f), _payout_room(sec)) if x]
 
 
 # ------------------------------------------------------------------------------------------------ peers

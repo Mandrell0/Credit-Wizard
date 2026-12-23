@@ -148,8 +148,20 @@ with tab_home:      # Home: the bond, the documents, what's missing, downloads, 
     mismatch = [m.company for m in models if m.company and not ai.same_company(m.company,
                                                                                base_terms.get("company", ""))]
     if mismatch:
-        st.warning(md(f"The model is for {mismatch[0]}, but the terms shown are {base_terms.get('company')}'s. "
-                      "Pick the right company in the sidebar, or upload that company's model."))
+        # one company's covenants against another's numbers mean nothing, so the results wait
+        theirs, same_key = base_terms.get("company") or "another company", f"same_co_{slug(mismatch[0])}"
+        if ss.get(same_key) != theirs:
+            st.error(md(f"Your model is for {mismatch[0]}, but the bond terms and debt loaded are {theirs}'s, so the "
+                        f"results are not shown. Upload {mismatch[0]}'s indenture, credit agreement and latest 10-Q in "
+                        "the sidebar (or load them under Saved companies)."))
+        if st.checkbox("They are the same company under two names (a parent and the bond's issuer, for example): "
+                       "show the results", value=ss.get(same_key) == theirs, key=f"{same_key}_{slug(theirs)}"):
+            if ss.get(same_key) != theirs:
+                ss[same_key] = theirs
+                st.rerun()
+        else:
+            ss.pop(same_key, None)
+            stop_results()
     if review_open:
         st.info(md(f"{len(review_open)} item{'s' if len(review_open) != 1 else ''} to review: see Review further "
                    "down this tab. "

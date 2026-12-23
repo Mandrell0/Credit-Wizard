@@ -457,6 +457,7 @@ def apply_model(b, eff: Effects, units: str) -> list:
             if y in ys:
                 vals[ys.index(y)] = (vals[ys.index(y)] or 0.0) + v * k / debt
         A["issuance"].values = vals
+        b.debt_deals = {ys.index(y): v * k for y, v in eff.debt.items() if y in ys}   # debt_path adds them again
         A["issuance"].why += ". Projection building: debt paid down or added for the deals you answered"
         A["issuance"].answered = True
         notes.append("Deals: debt changes in " + ", ".join(str(y) for y in sorted(eff.debt)))

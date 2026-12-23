@@ -133,7 +133,7 @@ from streamlit.runtime.scriptrunner_utils.exceptions import ScriptControlExcepti
 import traceback
 from engine.analysis import Options, analyze
 from engine.ebitda import BASIS_LABELS, CREDIT, ISSUER, REPORTED, SUGGESTED
-from engine.explain import money, pct, times
+from engine.explain import money, ordinal, pct, times
 from engine.model_loader import ModelFormatError, load_team_model
 from engine.recovery import RATING_LADDER, SP_SCALE, grade_range, sp_grade
 from engine.sensitivity import ALL_DEBT, FLOATING

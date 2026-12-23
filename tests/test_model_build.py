@@ -44,7 +44,7 @@ def test_history_ties_to_the_10k():
 def test_projections_follow_the_guidance():
     b = xpo()
     A = b.assumptions
-    assert 0.0 <= b.segments[0][2][0] <= 0.05 and abs(b.segments[0][2][4] - mb.LONG_RUN_GROWTH) < 1e-9
+    assert b.segments[0][2][0] == pytest.approx(8834 / 8157 - 1) and abs(b.segments[0][2][4] - mb.LONG_RUN_GROWTH) < 1e-9
     assert 0.08 < A["capex"].values[0] < 0.11 and "unusual" in A["capex"].why            # 2023's terminals left out
     assert 0.20 < A["tax"].values[0] < 0.26
     assert A["payout"].values[0] == 0 and A["buybacks"].values[0] < 0
@@ -54,7 +54,8 @@ def test_projections_follow_the_guidance():
     # the 10-K's maturities: XPO's $1,415mm due in 2028 is current debt at the end of 2027, then refinanced
     assert round(b.maturities[2]) == 1415000
     cp, iss = A["current_portion"].values, A["issuance"].values
-    assert cp[0] == 0 and abs(cp[1] * 3253000 - 1415000) < 1 and iss[2] == pytest.approx(1415000 / (3253000 - 1415000))
+    lt = b.hist["lt_debt"]["H"] * (1 + iss[0])             # the first projected year ends at the newest 10-Q's debt
+    assert cp[0] == 0 and abs(cp[1] * lt - 1415000) < 1 and iss[2] == pytest.approx(1415000 / (lt - 1415000))
     assert A["cash_spread"].values[0] == 0 and "earns SOFR" in A["cash_spread"].why
 
 
@@ -181,3 +182,24 @@ def test_without_a_cost_build_the_revenue_build_still_drives_revenue():
     labels = [wb["Segment analysis"].cell(r, 1).value for r in range(1, 40)]
     assert "Total revenue" in labels and "Total adjusted EBITDA" not in labels
     assert wb[mb.IN]["G228"].value != "='Segment analysis'!H30"                    # the template's link is gone
+
+
+@pytest.mark.parametrize("tags,want", [
+    # goodwill sits inside both SEC totals: added back once
+    ({"GoodwillImpairmentLoss": 2819, "AssetImpairmentCharges": 3355,
+      "RestructuringCostsAndAssetImpairmentCharges": 3355}, {"Goodwill impairment": 2819, "Other impairments": 536}),
+    ({"AssetImpairmentCharges": 48, "RestructuringCostsAndAssetImpairmentCharges": 65},
+     {"Other impairments": 48, "Restructuring": 17}),
+    # separate tags stay separate
+    ({"GoodwillImpairmentLoss": 215, "AssetImpairmentCharges": 52}, {"Goodwill impairment": 215, "Other impairments": 52}),
+    ({"GoodwillImpairmentLoss": 64, "RestructuringCharges": 90}, {"Goodwill impairment": 64, "Restructuring": 90}),
+    ({"GoodwillImpairmentLoss": 165, "ImpairmentOfLongLivedAssetsHeldForUse": 259},
+     {"Goodwill impairment": 165, "Other impairments": 259}),
+])
+def test_a_write_down_filed_under_two_tags_is_added_back_once(monkeypatch, tags, want):
+    from types import SimpleNamespace
+    flow = lambda facts, names, *a: next((SimpleNamespace(value=tags[n] * 1000.0) for n in names if n in tags), None)
+    monkeypatch.setattr(mb, "_flow", flow)
+    items = {name: flow(None, names).value / 1000.0 for name, names in mb.ONE_OFFS if flow(None, names)}
+    mb._no_double_count(None, items, "", "", None)
+    assert items == want

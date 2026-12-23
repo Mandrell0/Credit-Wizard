@@ -68,3 +68,15 @@ def test_every_function_runs_in_dark_mode():
                   {"function": "Monitor a Position", "pf_example": True}):
         at = open_app(dark_mode=True, **state)
         assert DARK_MARK in css(at)
+
+
+def test_the_wordmark_uses_the_apps_maroon_and_gold():
+    """The title once came in purple, a colour the rest of the app doesn't use."""
+    import re
+    from pathlib import Path
+    src = (Path(__file__).parents[1] / "ui" / "theme.py").read_text(encoding="utf-8")
+    mark = src[src.index("/* ---- the wordmark ---- */"):]
+    assert "#861F41" in mark and "#F2C230" in mark and "cw-sheen" in mark
+    for h in set(re.findall(r"#([0-9A-Fa-f]{6})\b", mark)):
+        r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
+        assert r >= b, f"#{h} is a blue or purple"

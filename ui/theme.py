@@ -7,7 +7,7 @@ alerts, the app's HTML tables and cards. Altair charts get dark axes and labels 
 data tables (drawn on a canvas, out of CSS's reach) are shown with their colours flipped. Pictures (logos, the report
 previews) keep their own colours, so a page preview still looks like the printed page.
 
-The wordmark is HTML and SVG: "Credit Wizard", large, in a moving purple-and-gold gradient (the wizard's colours), a wizard hat hanging off the top of the
+The wordmark is HTML and SVG: "Credit Wizard", large, in a moving maroon-and-gold gradient (the app's colours), a wizard hat hanging off the top of the
 final d, sparkles around it and a magic stream under it. Sizes are in em, so it scales with the screen, and the font
 is one every computer has (Palatino or Georgia), so the hat lands on the d everywhere."""
 from __future__ import annotations
@@ -199,22 +199,22 @@ THEME_CSS = """
     font-size:clamp(2.9rem, 8.2vw, 5.6rem); text-align:center}
 .cw-word {position:relative; z-index:2; font-family:"Palatino Linotype", Palatino, "Book Antiqua", Georgia,
     "Noto Serif", "DejaVu Serif", serif; font-weight:700; letter-spacing:-.005em; white-space:nowrap;
-    background:linear-gradient(100deg, #34196E 0%, #5B3FA8 18%, #8E6BDB 34%, #D9A92A 52%, #F5CF4E 62%,
-    #A487E8 80%, #4A2D8C 100%);
+    background:linear-gradient(100deg, #3D0E21 0%, #861F41 18%, #B23A63 34%, #D9A92A 52%, #F5CF4E 62%,
+    #C2557C 80%, #5E142D 100%);
     background-size:240% 100%; -webkit-background-clip:text; background-clip:text; color:transparent;
     -webkit-text-fill-color:transparent; animation:cw-sheen 7s ease-in-out infinite alternate;
-    filter:drop-shadow(0 1px 0 rgba(255,255,255,.65)) drop-shadow(0 3px 8px rgba(74,45,140,.22))}
+    filter:drop-shadow(0 1px 0 rgba(255,255,255,.65)) drop-shadow(0 3px 8px rgba(134,31,65,.22))}
 .cw-d {position:relative}               /* the gradient moves through the d with the rest of the word */
 .cw-hat {position:absolute; width:.86em; height:.86em; left:.18em; top:-.66em; transform-origin:30% 88%;
     animation:cw-sway 4.5s ease-in-out infinite; overflow:visible;
-    filter:drop-shadow(0 2px 2px rgba(40,20,60,.28))}
+    filter:drop-shadow(0 2px 2px rgba(61,14,33,.28))}
 .cw-stream {position:absolute; z-index:1; left:-.1em; right:-.3em; bottom:-.05em; width:calc(100% + .4em);
     height:.95em; overflow:visible; pointer-events:none}
 .cw-stream .flow {stroke-dasharray:6 10; animation:cw-flow 3.2s linear infinite}
 .cw-spark {position:absolute; z-index:3; width:.3em; height:.3em; pointer-events:none;
     animation:cw-twinkle 3s ease-in-out infinite}
 .cw-spark path {fill:#E9B92E}
-.cw-spark.pk path {fill:#9C7BE3}
+.cw-spark.pk path {fill:#C2557C}
 .cw-spark.s1 {left:-.05em; top:.1em; animation-delay:.2s}
 .cw-spark.s2 {left:38%; top:-.05em; width:.2em; height:.2em; animation-delay:1.1s}
 .cw-spark.s3 {right:-.15em; top:-.55em; width:.24em; height:.24em; animation-delay:1.9s}
@@ -226,11 +226,11 @@ THEME_CSS = """
 @keyframes cw-twinkle {0%, 100% {opacity:.25; transform:scale(.6) rotate(0)} 50% {opacity:1; transform:scale(1) rotate(25deg)}}
 @media (prefers-reduced-motion:reduce) {.cw-word, .cw-hat, .cw-stream .flow, .cw-spark {animation:none}}
 /* dark mode: a lighter gradient, a glow instead of a shadow */
-.cw-dark .cw-word {background-image:linear-gradient(100deg, #A98BFF 0%, #C4AEFF 18%, #E2D6FF 34%, #F2C230 52%,
-    #FFE08A 62%, #C4AEFF 80%, #9478F0 100%); filter:drop-shadow(0 0 12px rgba(160,130,255,.30))}
-.cw-dark .cw-spark.pk path {fill:#C4AEFF}
-.cw-dark .cw-stream {filter:brightness(1.6) saturate(1.2)}
-.cw-dark .cw-hat {filter:drop-shadow(0 0 6px rgba(160,130,255,.45))}
+.cw-dark .cw-word {background-image:linear-gradient(100deg, #E58AAB 0%, #F3B4CA 18%, #FBE3EC 34%, #F2C230 52%,
+    #FFE08A 62%, #F3B4CA 80%, #D96C93 100%); filter:drop-shadow(0 0 12px rgba(229,138,171,.30))}
+.cw-dark .cw-spark.pk path {fill:#F3B4CA}
+.cw-dark .cw-stream {filter:brightness(1.2)}
+.cw-dark .cw-hat {filter:drop-shadow(0 0 6px rgba(229,138,171,.45))}
 </style>
 """
 
@@ -240,15 +240,15 @@ _SPARK = ("<svg class='cw-spark {cls}' viewBox='0 0 24 24' aria-hidden='true'><p
 # A wizard hat whose brim sits on top of the d and whose cone flops over to the right, the tip curling down.
 _HAT = ("<svg class='cw-hat' viewBox='0 0 100 100' aria-hidden='true'>"
         "<defs><linearGradient id='cwHatCone' x1='0' y1='0' x2='1' y2='1'>"
-        "<stop offset='0' stop-color='#8A6AD6'/><stop offset='1' stop-color='#4A2D8C'/></linearGradient>"
+        "<stop offset='0' stop-color='#B23A63'/><stop offset='1' stop-color='#5E142D'/></linearGradient>"
         "<linearGradient id='cwHatBrim' x1='0' y1='0' x2='0' y2='1'>"
-        "<stop offset='0' stop-color='#5B3FA8'/><stop offset='1' stop-color='#33206E'/></linearGradient></defs>"
+        "<stop offset='0' stop-color='#861F41'/><stop offset='1' stop-color='#3D0E21'/></linearGradient></defs>"
         "<path d='M20 82 C28 62 36 40 52 24 C60 16 72 10 84 13 C92 15 96 22 93 30 C91 36 84 37 82 32 "
         "C80 28 84 25 86 27 C84 21 76 21 70 25 C60 33 58 50 62 66 C64 73 68 78 72 82 Z' "
-        "fill='url(#cwHatCone)' stroke='#2A1857' stroke-width='1.6' stroke-linejoin='round'/>"
+        "fill='url(#cwHatCone)' stroke='#2B0917' stroke-width='1.6' stroke-linejoin='round'/>"
         "<path d='M22 76 C36 70 54 70 70 76 L72 82 C56 77 38 77 20 82 Z' fill='#E9B92E' stroke='#9C7414' "
         "stroke-width='1'/>"
-        "<ellipse cx='46' cy='84' rx='42' ry='8' fill='url(#cwHatBrim)' stroke='#2A1857' stroke-width='1.6'/>"
+        "<ellipse cx='46' cy='84' rx='42' ry='8' fill='url(#cwHatBrim)' stroke='#2B0917' stroke-width='1.6'/>"
         "<path d='M50 44C50.8 49 52.5 50.5 57 51C52.5 51.6 50.8 53 50 58C49.2 53 47.6 51.6 43 51C47.6 50.5 49.2 49 "
         "50 44Z' fill='#FFE08A'/>"
         "<circle cx='66' cy='40' r='1.8' fill='#FFE08A'/><circle cx='40' cy='64' r='1.4' fill='#FFE08A'/></svg>")
@@ -256,7 +256,7 @@ _HAT = ("<svg class='cw-hat' viewBox='0 0 100 100' aria-hidden='true'>"
 # The magic stream: two swoops under the word, from the left up towards the hat, in maroon to gold.
 _STREAM = ("<svg class='cw-stream' viewBox='0 0 600 100' preserveAspectRatio='none' aria-hidden='true'>"
            "<defs><linearGradient id='cwStream' x1='0' y1='0' x2='1' y2='0'>"
-           "<stop offset='0' stop-color='#4A2D8C' stop-opacity='0'/><stop offset='.25' stop-color='#7B5CC4' "
+           "<stop offset='0' stop-color='#5E142D' stop-opacity='0'/><stop offset='.25' stop-color='#A32E55' "
            "stop-opacity='.8'/><stop offset='.75' stop-color='#E3B030' stop-opacity='.9'/>"
            "<stop offset='1' stop-color='#F2C230' stop-opacity='.2'/></linearGradient></defs>"
            "<path d='M4 80 C150 104 330 100 470 88 C530 82 575 62 598 24' fill='none' stroke='url(#cwStream)' "

@@ -172,6 +172,8 @@ def income_statement_ties(model) -> list:
     bad = []
     for p in model.periods:
         e, ebit, dna = (model.lines.get(k, {}).get(p.key) for k in ("ebitda", "ebit", "dna"))
+        if ebit is not None:                             # vehicle interest is a running cost of a fleet company
+            ebit -= model.lines.get("vehicle_interest", {}).get(p.key) or 0.0
         if None not in (e, ebit, dna) and abs(e - (ebit + dna)) > 1000:
             bad.append(f"{p.key}: EBITDA {money(e)} vs. EBIT + D&A {money(ebit + dna)}")
     if bad:
@@ -351,6 +353,65 @@ def stale_price(model, today: Optional[dt.date] = None) -> list:
 
 # ------------------------------------------------------------------ entry point
 
+# Early checks: the size of error that has reached a slide before. Loose limits on purpose, so a real but unusual year
+# passes and a misread line, a wrong unit or a broken projection does not.
+DEBT_GAP = 0.15                        # of total debt: a change the model's own cash flow doesn't explain
+SWING = 0.05                           # of revenue: cash released or used by working capital in the first projected year
+LTM_JUMP = 0.40                        # EBITDA's move since the last fiscal year, when revenue moved under a quarter as much
+
+
+def early_checks(model) -> list:
+    """Figures that can't be right together, caught when the model loads instead of on a slide."""
+    out = []
+    v = lambda key, k: model.lines.get(key, {}).get(k)                  # noqa: E731
+    proj = [p.key for p in model.periods if p.kind == "P" and not p.extended]
+    years = [p.key for p in model.periods if p.kind in ("A", "P") and not p.extended]
+    # 1. debt that moves without the cash to explain it
+    for a, b in zip(years, years[1:]):
+        if b not in proj:
+            continue
+        d0, d1 = model.total_debt(a), model.total_debt(b)
+        flow = [v("debt_flow", b), v("revolver_flow", b)]
+        if not d0 or d1 is None or flow[0] is None and flow[1] is None:
+            continue
+        gap = (d1 - d0) - sum(x or 0.0 for x in flow)
+        if abs(gap) > DEBT_GAP * abs(d0):
+            out.append(Finding(MODEL, f"Total debt goes from {money(d0)} ({a}) to {money(d1)} ({b}), but the cash flow "
+                                      f"statement shows {money(sum(x or 0.0 for x in flow))} of borrowing. Check the debt "
+                                      "schedule.", "Debt"))
+            break
+    # 2. the company's own Adj. EBITDA read in the wrong unit, or from the wrong row
+    for k, theirs in (model.adj_tab.issuer_reported if model.adj_tab else {}).items():
+        ours = v("adj_ebitda", k) or v("ebitda", k)
+        if theirs and ours and ours > 0 and not 0.2 <= theirs / ours <= 5:
+            out.append(Finding(MODEL, f"The company's own Adj. EBITDA is {money(theirs)} in {k} against {money(ours)} in "
+                                      "the model: one of them is probably in the wrong unit or row.", "Adjusted EBITDA"))
+            break
+    # 3. EBITDA that jumps in the last twelve months while revenue hardly moves
+    actual = [p.key for p in model.periods if p.kind == "A"]
+    if actual:
+        a = actual[-1]
+        key = "adj_ebitda" if v("adj_ebitda", a) and v("adj_ebitda", "LTM") else "ebitda"
+        e0, e1, r0, r1 = v(key, a), v(key, "LTM"), v("revenue", a), v("revenue", "LTM")
+        if e0 and e0 > 0 and r0 and r1:
+            de, dr = e1 / e0 - 1, r1 / r0 - 1
+            if abs(de) > LTM_JUMP and abs(dr) < abs(de) / 4:
+                out.append(Finding(MODEL, f"EBITDA {'rises' if de > 0 else 'falls'} {abs(de):.0%} from {a} to the last "
+                                          f"twelve months ({money(e0)} to {money(e1)}) while revenue moves {dr:+.0%}. Check "
+                                          "for a one-off or a line read with the wrong sign.", "Income statement"))
+    # 4. a first projected year that throws off cash the business didn't make
+    if proj and actual:
+        k, moves = proj[0], [("receivables", -1), ("payables", 1), ("inventories", -1)]
+        rev = v("revenue", k)
+        swing = sum(s * (v(key, k) - v(key, actual[-1])) for key, s in moves
+                    if v(key, k) is not None and v(key, actual[-1]) is not None)
+        if rev and abs(swing) > SWING * abs(rev):
+            out.append(Finding(MODEL, f"Receivables, inventory and payables {'release' if swing > 0 else 'use'} "
+                                      f"{money(abs(swing))} of cash in {k}, {abs(swing / rev):.0%} of revenue. Check the "
+                                      "days assumptions against the last balance sheet.", "Working capital"))
+    return out
+
+
 def review_model(source, model, cap=None) -> list:
     """All findings for one model file (an open workbook, a path or a bytes buffer)."""
     wb = source if isinstance(source, openpyxl.Workbook) else openpyxl.load_workbook(source, data_only=True)
@@ -361,7 +422,7 @@ def review_model(source, model, cap=None) -> list:
     # and stay available but are not run here.
     for fn in (lambda: check_rows(wb), lambda: adjusted_tab_checks(wb, model), lambda: income_statement_ties(model),
                lambda: segment_ties(wb, model), lambda: output_tab_labels(wb, model, cap),
-               lambda: debt_vs_10q(model, cap), lambda: past_buybacks(model, cap)):
+               lambda: debt_vs_10q(model, cap), lambda: past_buybacks(model, cap), lambda: early_checks(model)):
         try:
             findings += fn()
         except Exception as e:  # a check must never stop the app

@@ -31,6 +31,7 @@ from . import model_build as mb
 from . import segments as S
 from .default_research import to_pages
 from .guidance import _in
+from .sec_filings import typed_pages
 from .sec_statements import CACHE, _get
 
 PEERS = 5                                   # competitors shown next to the company
@@ -617,7 +618,14 @@ def latest_filings(cik, fetch: bool = True, cache: Path = CACHE) -> list:
         index = _get(ARCHIVE.format(cik=cik, acc=release["acc"], name="index.json"),
                      cache / str(cik) / release["acc"] / "index.json", fetch)
         names = []
-        if index:
+        # SEC's own list says which file is exhibit 99.1; the file's name often doesn't (Goodyear's release)
+        acc = release["acc"]
+        head = f"{acc[:10]}-{acc[10:12]}-{acc[12:]}-index-headers.html"
+        listed = _get(ARCHIVE.format(cik=cik, acc=acc, name=head), cache / str(cik) / acc / head, fetch)
+        typed = sorted((k, n) for k, n in typed_pages(listed or "") if k.upper().startswith("EX-99"))
+        if typed:
+            names = [typed[0][1]]
+        elif index:
             try:
                 names = [i["name"] for i in json.loads(index)["directory"]["item"]
                          if re.search(r"(?i)ex(?:hibit)?[-_]?99", i["name"])

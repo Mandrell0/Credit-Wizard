@@ -214,7 +214,8 @@ KINDS = [
 ]
 _KIND_RES = [(k, re.compile(p, re.I)) for k, p in KINDS]
 _BULLET = re.compile(r"^\s*(?:[•●○◦▪▫■□►▶➢➤✓✔\-–—*·>]|\(?\d{1,2}[.)]|\(?[a-z][.)])\s+")
-_PERIOD = re.compile(r"^(?:FY\s?)?'?(?:(20\d\d)|(\d\d))\s?([AEPFB]|PF)?$|^(LTM|NTM|TTM)$", re.I)
+_PERIOD = re.compile(r"^(?:FY\s?)?'?(?:(20\d\d)|(\d\d))\s?([AEPFB]|PF)?$|"
+                     r"^(LTM|NTM|TTM)(?:\s+(?:to\s+)?[A-Za-z]{3,9}\.?[-\s']*\d{2,4})?$", re.I)
 _MONTHS = ("jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec|january|february|march|april|june|july|august|"
            "september|october|november|december")
 _WHEN = re.compile(rf"\b((?:{_MONTHS})\.?\s+(?:\d{{1,2}},?\s+)?20\d\d|[1-4]Q\s?'?\d\d(?:\d\d)?|Q[1-4]\s?'?\d\d(?:\d\d)?|"
@@ -391,8 +392,8 @@ def _amount(s: str) -> str:
 _SEC = re.compile(r"\b(senior secured|senior unsecured|first[- ]lien|1st[- ]lien|second[- ]lien|2nd[- ]lien|"
                   r"senior subordinated|subordinated|senior notes)\b", re.I)
 _CPN = r"(\d{1,2}\s+\d/\d|\d{1,2}(?:\.\d{1,4})?)\s?%"
-_BOND = re.compile(rf"(?:^|\n)\s*(.{{2,60}}?)[\s,\-–—]+{_CPN}\s+((?:senior\s+)?(?:secured\s+|unsecured\s+|"
-                   rf"subordinated\s+)?(?:notes|bonds|debentures))\s+due\s+(?:(\w+\.?\s+\d{{1,2}},?\s+)?)(20\d\d)",
+_BOND = re.compile(rf"(?:^|\n)\s*(.{{2,60}}?)(?:[\s,\-–—]+|(?<=[A-Za-z.]))(?<![\d.]){_CPN}\s+((?:senior\s+)?(?:secured\s+|unsecured\s+|"
+                   rf"subordinated\s+)?(?:exchangeable\s+|convertible\s+)?(?:notes|bonds|debentures))\s+due\s+(?:(\w+\.?\s+\d{{1,2}},?\s+)?)(20\d\d)",
                    re.I)
 _MOODYS = r"(?:Aaa|Aa[1-3]|A[1-3]|Baa[1-3]|Ba[1-3]|B[1-3]|Caa[1-3]|Ca)"
 _SP = r"(?:AAA|AA[+-]?|A[+-]?|BBB[+-]?|BB[+-]?|B[+-]?|CCC[+-]?|CC|D)"
@@ -411,19 +412,30 @@ def _label(text: str, names: str, value: str = r"([^\n|]{1,80})", loose: bool = 
     return m if m and len(m.group(1).split()) <= 6 else None
 
 
+def _names_a_company(words: str) -> bool:
+    """'Sabre Corp', not the start of a sentence about a bond ('$1,000mm', 'Next large maturity:')."""
+    w = words.strip(" :-\u2013\u2014\u2022*")
+    if "|" in w:                                     # a row of a table ("What matures | - | 40"), not a name
+        return False
+    return bool(re.match(r"[A-Za-z]", w)) and not re.search(
+        r"^(the|our|its|next|new|refinanc\w*|largest|target|existing|maturing)\b|\bmaturit(y|ies)\b|\$\s?\d|\d\s?mm\b", w, re.I)
+
+
 def facts_of(deck: Deck) -> tuple:
     """(values, where): the team's inputs and the bond's terms, from the slides' labels and the bond's name."""
     vals, where, from_name = {}, {}, {}
 
     def put(key, value, slide):
         value = _words(value).strip(" ,;")
+        if re.match(r"\[\s*(fill|to write|to fill|team member|paste)", value, re.I):
+            return                                               # a blank the app left for you, not an answer
         if value and not vals.get(key):
             vals[key] = value
             where[key] = slide
 
     for n, title, text in deck.slides():
         both = f"{title}\n{text}"
-        m = _BOND.search(both)
+        m = next((x for x in _BOND.finditer(both) if _names_a_company(x.group(1))), None)
         if m and not vals.get("bond"):
             comp = re.sub(r"^(pitch|credit|recommendation)\s*[:\-–—]?\s*", "", m.group(1).strip(" :-–—"), flags=re.I)
             cpn = _coupon(m.group(2))
@@ -505,6 +517,12 @@ def facts_of(deck: Deck) -> tuple:
     if vals.get("security"):
         sec = re.sub(r"^1st", "first", re.sub(r"^2nd", "second", vals["security"].replace("-", " ").lower()))
         vals["security"] = sec[0].upper() + sec[1:]
+    if not vals.get("company"):                                  # the key terms table
+        for n, title, text in deck.slides():
+            m = re.search(r"(?:^|\n)\s*Issuer\s*[|:]\s*([^\n|\[]{2,60})", f"{title}\n{text}")
+            if m and _names_a_company(m.group(1)):
+                put("company", m.group(1), n)
+                break
     if not vals.get("company") and deck.titles:                 # the title slide's first line
         t = re.sub(r"\b(credit|pitch|presentation|deck|investment|recommendation)\b", "", deck.titles[0],
                    flags=re.I).strip(" :-–—|")
@@ -548,9 +566,30 @@ def _value(tok: str) -> Optional[float]:
     return -v if t.startswith("(") else v
 
 
+def _more_words(cells: list, per: list) -> bool:
+    """Words after the first period: "2025A was weaker than 2026P" names years but heads no table."""
+    first = next(i for i, p in enumerate(per) if p)
+    return any(not p and re.search(r"[a-z]{2,}", c) and not re.match(rf"\(?(?:{_MONTHS})\b", c, re.I)
+               for c, p in zip(cells[first:], per[first:]))
+
+
+def _reads_as_text(line: str) -> bool:
+    """Words after the first number: "Net leverage rises from 4.15x (2023A) to 7.99x (2032P)" is not a table row."""
+    if " | " in line:
+        return False
+    cells = _cells(line)
+    first = next((i for i, c in enumerate(cells) if _value(c) is not None), len(cells))
+    return any(re.search(r"[a-z]{2,}", c) and _value(c) is None and c.strip(".").lower() not in ("n.a", "nm", "n/a")
+               for c in cells[first:])
+
+
 def _row(line: str):
     """(label, values) when the line is a table row: some words, then numbers."""
     cells = _cells(line)
+    if " | " in line and len(cells) > 2:                 # a real table: every cell keeps its place under its year
+        gone = ("-", "–", "—", "n/a", "nm", "n.m.", "n.a.", "net cash")
+        k = next((i for i, c in enumerate(cells) if i and (_value(c) is not None or c.lower() in gone)), len(cells))
+        return " ".join(cells[:k]).strip(), [_value(c) for c in cells[k:]]
     label, vals = [], []
     for c in cells:
         v = _value(c)
@@ -572,7 +611,11 @@ def figures_of(deck: Deck) -> tuple:
     """(figures, where): FCCR and net leverage by year (base and downside), recovery, default chance, loss given
     default and expected loss, where the slides show them."""
     figs, where = {}, {}
+    ours = None                                      # our FCCR today, from the app's own covenant tests table
     for n, title, text in deck.slides():
+        m = re.search(r"(?:^|\n)\s*your fccr\s*\|\s*credit\s*\|[^|\n]*\|\s*(-?\d{1,2}\.\d{1,2})x", text, re.I)
+        if m and re.search(r"\bLTM\b|\btoday\b", text) and ours is None:
+            ours = (float(m.group(1)), n)
         header, case_hint = [], ""
         for line in [title] + text.splitlines():
             if re.search(r"\bdownside\b|\bstress(ed)?\b|\bbear\b", line, re.I) and len(line.split()) <= 6:
@@ -581,12 +624,20 @@ def figures_of(deck: Deck) -> tuple:
                 case_hint = "Base case"
             cells = _cells(line)
             per = [period(c) for c in cells]
-            if sum(1 for p in per if p) >= 2:
+            if sum(1 for p in per if p) >= 2 and not (" | " not in line and _more_words(cells, per)):
                 header = [p for p in per if p]
                 continue
             label, vals = _row(line)
+            m = re.search(r"net leverage(?: is| of)? (\d{1,2}\.\d{1,2})x \((LTM|20\d\d[AP])\)", line, re.I)
+            if m and not figs.get("net_leverage"):          # the pitch report says it in a sentence
+                figs["net_leverage"] = {"Base case": {m.group(2).upper(): float(m.group(1))}}
+                where.setdefault("net_leverage", n)
             if not header or len([v for v in vals if v is not None]) < 2:
                 continue
+            if len(label.split()) > 9 or re.search(r"\d\.\d+x", label) or _reads_as_text(line):
+                continue                 # a sentence, alone or beside a chart, not a table row
+            if " | " not in line and len(vals) != len(header):
+                continue                 # not one number a year ("FCCR 1.50x / 1.25x"): no telling which years
             for key, rx in FIG_ROWS:
                 if not rx.search(label):
                     continue
@@ -602,7 +653,7 @@ def figures_of(deck: Deck) -> tuple:
         for key, rx in (("recovery", r"recovery(?: rate| value| estimate)?[^\n%]{0,40}?(\d{1,3}(?:\.\d{1,2})?)\s?%"),
                         ("expected_loss", r"expected loss[^\n%]{0,30}?(\d{1,2}(?:\.\d{1,3})?)\s?%"),
                         ("default_chance", r"(?:probability of default|default probability|chance of default|"
-                                           r"\bpd\b)[^\n%]{0,30}?(\d{1,2}(?:\.\d{1,3})?)\s?%"),
+                                           r"\bpd\b(?!\s+reserves?))[^\n%]{0,30}?(\d{1,2}(?:\.\d{1,3})?)\s?%"),
                         ("loss_given_default", r"(?:loss given default|\blgd\b)[^\n%]{0,30}?(\d{1,3}(?:\.\d{1,2})?)"
                                                r"\s?%")):
             if key in figs:
@@ -613,6 +664,8 @@ def figures_of(deck: Deck) -> tuple:
                 if v <= 100:
                     figs[key] = v if key == "recovery" else f"{v:g}%"
                     where[key] = n
+    if ours and not figs.get("fccr"):
+        figs["fccr"], where["fccr"] = {"Base case": {"LTM": ours[0]}}, ours[1]
     return figs, where
 
 

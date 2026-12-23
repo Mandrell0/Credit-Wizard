@@ -95,9 +95,9 @@ def test_real_commentary_functions():
     assert [lean(b) for b in commentary.pricing(cheap)][2:] == [1, 1]
     assert [lean(b) for b in commentary.pricing(rich)][2:] == [-1, -1]
 
-    years = [NS(year=2027, maturing=100.0, liquidity=900.0, coverage=9.0),
-             NS(year=2028, maturing=50.0, liquidity=1200.0, coverage=24.0)]
-    lines = commentary.liquidity(NS(liquidity=years), NS(bond_maturity=dt.date(2031, 6, 1)))
+    years = [NS(year=2027, maturing=100e3, liquidity=900e3, coverage=9.0),
+             NS(year=2028, maturing=50e3, liquidity=1200e3, coverage=24.0)]
+    lines = commentary.liquidity(NS(liquidity=years, payout_rows=[]), NS(bond_maturity=dt.date(2031, 6, 1)))
     assert lean(lines[0]) == 0                       # the explanation of the measure
     assert lean(lines[1]) == -1                      # $150mm matures before our bond: those lenders are paid first
     assert lean(lines[2]) == 1                       # liquidity builds: good for credit

@@ -19,6 +19,7 @@ from typing import Optional
 import openpyxl
 
 FMI = "Financial model input"
+ROW_NAME = "cw_row_"                                 # hidden names in the models the app builds: _named_rows
 ADJ = "Adjusted EBITDA"
 OUT = "Output"
 
@@ -114,6 +115,7 @@ ITEMS = {
     "receivables": Item(FMI, "Receivables", (("Accounts receivable", "exact"),), aliases=("Receivables",
                         "Trade receivables"), keywords=(("receivable",), ("receivables",)), exclude=NOT_RATIOS,
                         section=BS),
+    "inventories": Item(FMI, "Inventories", (("Inventories", "exact"),), aliases=("Inventory",), section=BS),
     "other_current_assets": Item(FMI, "Other current assets", (("Other current assets", "exact"),),
                                  aliases=("Prepaid expenses and other",), section=BS),
     "derivative_assets": Item(FMI, "Derivative assets", (("Derivative assets", "exact"),), section=BS),
@@ -134,6 +136,12 @@ ITEMS = {
     "total_equity": Item(FMI, "Total equity", (("Total equity", "exact"),),
                          aliases=("Total stockholders equity", "Total shareholders equity"), section=BS),
     "balance_check": Item(FMI, "Balance check", (("Balance check", "exact"),)),
+    # a company whose vehicles have their own debt (models the app builds; read by the hidden row names only): total
+    # debt, interest and EBITDA above are the company's own, and these are what they leave out
+    "vehicle_debt": Item(FMI, "Vehicle debt", ()),
+    "vehicle_interest": Item(FMI, "Vehicle interest", (), sign=-1),
+    "vehicle_depreciation": Item(FMI, "Vehicle depreciation", (), sign=-1),
+    "vehicle_debt_flow": Item(FMI, "Vehicle debt issued / repaid", ()),
     "dna": Item(FMI, "Depreciation & amortization", (("Depreciation & amortization", "exact"),),
                 aliases=("Depletion depreciation & amortization", "Depreciation and amortization", "D&A"),
                 section=IS, outflow=True),
@@ -234,6 +242,7 @@ class TeamModel:
     output_rows: dict                    # Output label -> {period key: value}
     output_debt_table: list = field(default_factory=list)
     output_debt_title: str = ""
+    year_end_month: int = 12             # the month its fiscal year ends in
     output_debt_total: Optional[float] = None
     warnings: list = field(default_factory=list)
     scalars: dict = field(default_factory=dict)         # e.g. share price, shares outstanding
@@ -241,14 +250,19 @@ class TeamModel:
     row_labels: dict = field(default_factory=dict)      # tab -> [(row, label)], for picking another row
 
     def current_assets(self, period: str) -> Optional[float]:
-        """Cash + receivables + other current assets (+ current derivative assets, if the model has that row).
-        The model has no total row."""
-        return self._sum(period, ("cash", "receivables", "other_current_assets"), ("derivative_assets",))
+        """Cash + receivables + inventories + other current assets (+ current derivative assets, if the model has that
+        row). The model has no total row. An empty inventories row is a company without any."""
+        total = self._sum(period, ("cash", "receivables", "other_current_assets"), ("derivative_assets",))
+        return None if total is None else total + (self.lines.get("inventories", {}).get(period) or 0.0)
 
     def current_liabilities(self, period: str) -> Optional[float]:
         """Payables + current debt + accrued / other current liabilities + short-term leases + deferred revenue
         + revolver. Short-term leases and deferred revenue count only if the model has those rows."""
-        total = self._sum(period, ("payables", "current_debt", "accrued"), ("st_lease", "deferred_revenue"))
+        needed = ("payables", "current_debt", "accrued")
+        if self.lines.get("current_debt") and self.lines["current_debt"].get(period) is None and \
+                self.lines.get("long_term_debt", {}).get(period) is not None:
+            needed = ("payables", "accrued")               # blank beside long-term debt: none was due (Match Group 2023)
+        total = self._sum(period, needed, ("st_lease", "deferred_revenue"))
         return None if total is None else total + (self.lines.get("revolver", {}).get(period) or 0.0)
 
     def _sum(self, period: str, needed: tuple, if_present: tuple) -> Optional[float]:
@@ -417,6 +431,19 @@ def _find_row(ws, item: "Item", labels: list, sections: list, chosen: Optional[i
     return None, MISSING
 
 
+def _named_rows(wb) -> dict:
+    """{line item key: [rows]} from the hidden names the app puts in the models it builds (model_fit.key_rows).
+    Excel keeps them pointing at the same rows when lines are added or moved."""
+    out = {}
+    for name, d in wb.defined_names.items():
+        if not name.lower().startswith(ROW_NAME) or not d.attr_text:
+            continue
+        rows = [int(r) for r in re.findall(r"!\$?[A-Z]+\$?(\d+)", d.attr_text)]
+        if rows and "#REF" not in d.attr_text:
+            out[name.lower()[len(ROW_NAME):]] = rows
+    return out
+
+
 def _sheet(wb, name: str, path: str):
     if name not in wb.sheetnames:
         raise ModelFormatError(f"{Path(path).name}: tab '{name}' not found. Tabs present: {wb.sheetnames}")
@@ -501,11 +528,22 @@ def load_team_model(source, name: Optional[str] = None, overrides: Optional[dict
     labels = {FMI: _row_labels(fmi), OUT: _row_labels(out)}
     sections = {FMI: _sections(labels[FMI]), OUT: _sections(labels[OUT])}
     overrides = overrides or {}
+    named = _named_rows(wb)
     for key, item in ITEMS.items():
         ws, cols = sheets[item.sheet]
         row, status = _find_row(ws, item, labels[item.sheet], sections[item.sheet], overrides.get(key), cols)
+        if key in named and status != CHOSEN:
+            row, status = named[key][-1], EXACT
+        elif key == "inventories" and "other_current_assets" in named and status != CHOSEN:
+            row, status = None, MISSING                          # a model built before: they are in other current assets
         label = dict(labels[item.sheet]).get(row, "") if row else ""
+        if row is None and not item.names:               # only a fleet company's model has it: nothing to report
+            lines[key] = {}
+            continue
         read.append(ReadLine(key, item.title, item.sheet, item.need, status, row, label))
+        if row is None and named and key == "current_debt":      # a model the app built, for a company with none
+            lines[key] = {pkey: 0.0 for pkey in cols.values()}
+            continue
         if row is None:
             if item.need == "core":
                 raise ModelFormatError(
@@ -527,6 +565,9 @@ def load_team_model(source, name: Optional[str] = None, overrides: Optional[dict
             else:
                 series[pkey] = abs(v) if item.outflow else item.sign * v if item.sign > 0 else v
         lines[key] = series
+        if status == EXACT and key in named:
+            lines[key] = {pkey: (item.sign * sum(vals) if (vals := [v for r in named[key] if (v := _num(
+                ws.cell(row=r, column=col).value)) is not None]) else None) for col, pkey in cols.items()}
 
     if all(v is None for v in lines["ebitda"].values()):
         raise ModelFormatError(
@@ -565,6 +606,7 @@ def load_team_model(source, name: Optional[str] = None, overrides: Optional[dict
         path=path, scenario_name=str(scenario).strip(), company=str(company or "").strip(),
         last_fiscal_year=last_fy, periods=periods, lines=lines,
         adj_tab=_read_adjusted_ebitda_tab(wb, name, last_fy),
+        year_end_month=fy_val.month,
         output_rows=output_rows, warnings=warnings, scalars=scalars, read=read,
         row_labels={k: [(r, t) for r, t in v] for k, v in labels.items()},
     )
@@ -622,7 +664,9 @@ def _read_adjusted_ebitda_tab(wb, name: str, last_fy: int) -> Optional[AdjustedE
             credit_value=_num(ws.cell(row=r, column=credit_col).value) if credit_col else None,
         ))
 
-    issuer_rows = [r for r in range(end + 1, ws.max_row + 1) if "reported adj" in _norm(label_of(r))]
+    # (the template also has "Porp of Reported Adj EBITDA to EBITDA": a ratio, not the company's EBITDA in dollars)
+    issuer_rows = [r for r in range(end + 1, ws.max_row + 1) if "reported adj" in _norm(label_of(r))
+                   and not re.match(r"p(or|ro)p|%|percent|ratio|share of", _norm(label_of(r)))]
     issuer = row_values(issuer_rows[0]) if issuer_rows else {}
     credit_total = _num(ws.cell(row=end, column=credit_col).value) if credit_col else None
     if credit_col is None:          # some models put CREDIT's total in its own row instead of a column
@@ -663,6 +707,54 @@ def _read_output_debt_table(ws, model: TeamModel) -> None:
 
 # --------------------------------------------------- extend to bond maturity
 
+def _tie_free_cash_flow(model: TeamModel, last: str, added: list) -> None:
+    """Free cash flow in the added years is worked out from the lines it is made of, when it was in the model's last year."""
+    fcf, cfo, cfi, capex = [model.lines.get(k, {}) for k in ("free_cash_flow", "cfo", "cfi", "capex")]
+    now, made = fcf.get(last), cfo.get(last)
+    if now is None or made is None:
+        return
+    for other, sign in ((capex, -1.0), (cfi, 1.0)):
+        x = other.get(last)
+        if x is not None and abs(made + sign * x - now) <= max(1.0, 0.001 * abs(made)):
+            for y in added:
+                fcf[f"{y}P"] = cfo[f"{y}P"] + sign * other[f"{y}P"]
+            return
+
+
+def _carry_cash(model: TeamModel, last: str, prev: Optional[str], added: list) -> None:
+    """Cash in the added years: the year before plus the year's cash flow (what operations, investing, debt, buybacks
+    and dividends leave). Growing the balance at its last rate made cash out of nothing. Without the cash flow lines,
+    last year's change is repeated."""
+    cash, move = model.lines.get("cash", {}), model.lines.get("net_change_cash", {})
+    have = cash.get(last)
+    if have is None:                                    # no cash row was found: only the change is carried on
+        if move.get(last) is not None:
+            move.update({f"{y}P": move[last] for y in added})
+        return
+    step = move.get(last)
+    if step is None:
+        step = have - cash[prev] if prev and cash.get(prev) is not None else 0.0
+
+    def flows(key):
+        fcf, cfo, cfi, bb, dv = [model.lines.get(k, {}).get(key) for k in ("free_cash_flow", "cfo", "cfi", "buybacks",
+                                                                           "dividends")]
+        made = fcf if fcf is not None else cfo + cfi if None not in (cfo, cfi) else None
+        return None if made is None else made - (bb or 0.0) - (dv or 0.0)
+    base, before = flows(last), last
+    for y in added:
+        now, owed, was = flows(f"{y}P"), model.total_debt(f"{y}P"), model.total_debt(before)
+        change = step
+        if now is not None and base is not None:       # last year's change, moved by what the flows themselves move
+            change = step + (now - base)
+            if owed is not None and was is not None and prev and None not in (model.total_debt(last), model.total_debt(prev)):
+                change += (owed - was) - (model.total_debt(last) - model.total_debt(prev))
+        have += change
+        cash[f"{y}P"] = have
+        if move:
+            move[f"{y}P"] = change
+        before = f"{y}P"
+
+
 def extend_to_year(model: TeamModel, target_year: int) -> list:
     """If the model stops before `target_year`, add the missing years by growing
     every line at its last projected year's growth rate. Returns the warnings."""
@@ -672,26 +764,45 @@ def extend_to_year(model: TeamModel, target_year: int) -> list:
     last, prev = projected[-1], (projected[-2] if len(projected) > 1 else None)
     added = list(range(last.year + 1, target_year + 1))
     flat_lines = []
+    # The debt lines grow together, at total debt's rate: a note moving into the current portion makes that one line jump
+    # (Hilton's by half) without the company owing a dollar more.
+    debt_last, debt_prev = model.total_debt(last.key), model.total_debt(prev.key) if prev else None
+    debt_growth = debt_last / debt_prev - 1.0 if debt_last and debt_prev else 0.0
     for key, series in model.lines.items():
         lv = series.get(last.key)
         pv = series.get(prev.key) if prev else None
         if lv is None:
             continue
-        if pv in (None, 0):
+        if key in ("current_debt", "long_term_debt", "revolver"):
+            growth = debt_growth
+        elif pv in (None, 0) or lv / pv < 0:          # (a line that changed sign has no growth rate)
             growth = 0.0
             if lv != 0:
                 flat_lines.append(key)
         else:
             growth = lv / pv - 1.0
         v = lv
+        if key in ("cash", "net_change_cash"):         # worked out below, from the cash flow
+            continue
+        # a line growing by more than a quarter (a small profit or cash flow) can't keep that rate: the same dollars are
+        # added each year instead. Sabre's free cash flow went 38, 102, 269 when it was compounded.
+        step = lv - pv if growth > 0.25 and pv and key not in ("current_debt", "long_term_debt", "revolver") else None
         for y in added:
-            v = v * (1.0 + growth)
+            v = v + step if step is not None else v * (1.0 + growth)
             series[f"{y}P"] = v
+    owed, paid = model.lines.get("interest", {}), model.total_debt(last.key)
+    if paid and owed.get(last.key):                    # interest follows the debt, not its own last growth rate: Match
+        rate = owed[last.key] / paid                   # Group's grew 10% a year on debt that didn't move
+        for y in added:
+            if model.total_debt(f"{y}P") is not None:
+                owed[f"{y}P"] = rate * model.total_debt(f"{y}P")
+    _tie_free_cash_flow(model, last.key, added)
+    _carry_cash(model, last.key, prev.key if prev else None, added)
     for y in added:
         model.periods.append(Period(f"{y}P", y, "P", extended=True))
     msg = (f"WARNING: the {model.scenario_name} model ends in {last.year}, before the bond matures in "
            f"{target_year}. The engine added {', '.join(str(y) for y in added)} by growing each line at its "
-           f"{last.year} growth rate. Treat those years as rough.")
+           f"{last.year} growth rate (the debt lines at total debt's, interest at {last.year}'s rate on that debt; cash follows the cash flow). Treat those years as rough.")
     if flat_lines:
         msg += f" Lines held flat (no prior-year base to grow from): {', '.join(flat_lines)}."
     model.warnings.insert(0, msg)

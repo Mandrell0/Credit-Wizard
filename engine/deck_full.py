@@ -383,6 +383,18 @@ def _clear_of(slide, box: tuple) -> tuple:
     return x, y, w, h
 
 
+# The formats' own industry measures: names only a trucker (1) or an oil and gas producer (2) would use. They stay for
+# a company of that industry (one the format itself names, or whose name says so).
+INDUSTRY_ROWS = {"1": re.compile(r"\bcwt\b|tonnage|shipments? per|cargo claims|\bOR (guide|delivered)\b", re.I),
+                 "2": re.compile(r"daily production|proved developed|\bPD reserves|full-cycle|^E&P debt", re.I)}
+INDUSTRY_NAMES = {"1": r"freight|truck|logistic|transport|express|\blines?\b",
+                  "2": r"energy|petrol|\boil\b|\bgas\b|resources|exploration|operating"}
+
+
+def _of_industry(fmt: str, company: str) -> bool:
+    return bool(re.search(f"{OLD_NAMES[fmt]}|{INDUSTRY_NAMES[fmt]}", company, re.I))
+
+
 def _label(text: str, fmt: str, company: str, numbers: bool = False, heading: bool = False) -> Optional[str]:
     """A table heading or row name as it can stay (the format's own company renamed), or None when it belongs to
     the old deck: it names another old company or an old bond ("XPO 7.125 '31"), or it is a number (numbers=True:
@@ -395,6 +407,8 @@ def _label(text: str, fmt: str, company: str, numbers: bool = False, heading: bo
     if (re.search(OLD_NAMES[fmt], re.sub(OWN_NAME[fmt], "", t)) or (BOND_OR_FIGURE.search(t) and not a_number)
             or (a_number and not numbers)):
         return None
+    if fmt in INDUSTRY_ROWS and INDUSTRY_ROWS[fmt].search(t) and not _of_industry(fmt, company):
+        return re.sub(r"^OR ", "Margin ", t) if t.startswith("OR ") else "[industry KPI]"
     return re.sub(OWN_NAME[fmt], company, t)
 
 

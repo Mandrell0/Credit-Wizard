@@ -28,7 +28,8 @@ from .portfolio import CREDIT_NAMES, Figure
 FIELDS = ("expected_loss", "fccr", "leverage")
 EXAMPLE_SOURCE = "example figure, made up (not the company's real number)"
 # Output tab rows of the CREDIT model, best first
-MODEL_ROWS = {"fccr": ("FCCR", "(Adj. EBITDA - Capex) / Interest"),
+# (Adj. EBITDA - Capex) / Interest is the fund's FCCR; the template's own "FCCR" row also takes off leases and debt due
+MODEL_ROWS = {"fccr": ("(Adj. EBITDA - Capex) / Interest", "FCCR"),
               "leverage": ("Debt / Adj. EBITDA", "Total Debt / Adj. EBITDA", "Net Debt / Adj. EBITDA")}
 # words that say nothing about which company a name means
 NOISE = {"inc", "incorporated", "corp", "corporation", "co", "company", "companies", "holdings", "holding", "group",
@@ -52,9 +53,11 @@ def _period_pick(row: dict) -> Optional[str]:
     if row.get("LTM") is not None:
         return "LTM"
     actual = sorted(k for k, v in row.items() if v is not None and str(k).endswith("A"))
+    projected = sorted(k for k, v in row.items() if v is not None and str(k).endswith("P"))
+    if actual and projected and int(projected[0][:4]) > int(actual[-1][:4]) + 1:
+        return projected[0]                  # the years between have no meaningful figure (EBITDA below zero): too old
     if actual:
         return actual[-1]
-    projected = sorted(k for k, v in row.items() if v is not None and str(k).endswith("P"))
     return projected[0] if projected else None
 
 

@@ -84,7 +84,7 @@ T = {
     "receivables": ["AccountsReceivableNetCurrent", "ReceivablesNetCurrent", "AccountsNotesAndLoansReceivableNetCurrent"],
     "inventory": ["InventoryNet", "InventoryFinishedGoodsNetOfReserves"],
     "assets_current": ["AssetsCurrent"],
-    "ppe": ["PropertyPlantAndEquipmentNet",
+    "ppe": ["PropertyPlantAndEquipmentNet", "PublicUtilitiesPropertyPlantAndEquipmentNet",
             "PropertyPlantAndEquipmentAndFinanceLeaseRightOfUseAssetAfterAccumulatedDepreciationAndAmortization"],
     "dta": ["DeferredIncomeTaxAssetsNet", "DeferredTaxAssetsNetNoncurrent"],
     "assets": ["Assets"],
@@ -116,7 +116,10 @@ T = {
               "PaymentsForProceedsFromProductiveAssets", "PaymentsToAcquireOtherPropertyPlantAndEquipment",
               "PaymentsToAcquireMachineryAndEquipment"],          # e.g. Knight-Swift's trucks and trailers
     "deferred_tax_cf": ["DeferredIncomeTaxExpenseBenefit", "DeferredIncomeTaxesAndTaxCredits"],
-    "dividends": ["PaymentsOfDividendsCommonStock", "PaymentsOfDividends"],
+    "dividends": ["PaymentsOfDividendsCommonStock", "PaymentsOfDividends", "PaymentsOfOrdinaryDividends"],
+    "pref_dividends": ["PaymentsOfDividendsPreferredStockAndPreferenceStock"],
+    "discontinued": ["IncomeLossFromDiscontinuedOperationsNetOfTax",
+                     "IncomeLossFromDiscontinuedOperationsNetOfTaxAttributableToReportingEntity"],
     "buybacks": ["PaymentsForRepurchaseOfCommonStock"],
     "debt_issued": ["ProceedsFromIssuanceOfLongTermDebt", "ProceedsFromIssuanceOfSeniorLongTermDebt",
                     "ProceedsFromIssuanceOfDebt", "ProceedsFromDebtNetOfIssuanceCosts"],
@@ -146,11 +149,14 @@ ONE_OFFS = [
     ("Restructuring", ["RestructuringCostsAndAssetImpairmentCharges", "RestructuringCharges", "RestructuringCosts"]),
     ("Goodwill impairment", ["GoodwillImpairmentLoss"]),
     ("Other impairments", ["AssetImpairmentCharges", "ImpairmentOfIntangibleAssetsExcludingGoodwill",
-                           "ImpairmentOfLongLivedAssetsHeldForUse", "ImpairmentOfLongLivedAssetsToBeDisposedOf"]),
+                           "ImpairmentOfLongLivedAssetsHeldForUse", "ImpairmentOfLongLivedAssetsToBeDisposedOf",
+                           "TangibleAssetImpairmentCharges"]),
     ("Acquisition and integration costs", ["BusinessCombinationAcquisitionRelatedCosts",
                                            "BusinessCombinationIntegrationRelatedCosts"]),
 ]
-ALL_TAGS = {t for v in T.values() for t in v} | {t for _, v in ONE_OFFS for t in v} | set(MATURITIES)
+AMORTIZE = ["FiniteLivedIntangibleAssetsAmortizationExpense" + x for x in
+            ("NextTwelveMonths", "YearTwo", "YearThree", "YearFour", "YearFive")]
+ALL_TAGS = set(AMORTIZE) | {t for v in T.values() for t in v} | {t for _, v in ONE_OFFS for t in v} | set(MATURITIES)
 
 
 @dataclass
@@ -186,6 +192,11 @@ class Build:
     cost_build: object = None         # the app's Cost build (cost_build.Costs): it then drives the model's costs
     checks: list = field(default_factory=list)       # (ok, text)
     notes: list = field(default_factory=list)
+    ytd: Optional[tuple] = None       # (quarter end, Adj. EBITDA earned so far this fiscal year in $000s) from the 10-Q
+    amortize: list = field(default_factory=list)     # the 10-K's own amortization of intangibles, next five years
+    ytd_free: Optional[float] = None  # cash from operations less capex and payouts so far this fiscal year, $000s
+    break_at: int = 0                 # index in years of the first restated one (_restated_from); 0: none
+    rev_long: dict = field(default_factory=dict)     # {fiscal year: total revenue, $000s}, every year SEC's data has
 
     @property
     def last_year(self) -> int:
@@ -218,6 +229,23 @@ def _pct(x: float, d: int = 1) -> str:
     return "n.a." if x is None else f"{x * 100:.{d}f}%"
 
 
+def _no_double_count(facts, items: dict, fy_end, fy_start, quarter) -> None:
+    """SEC's AssetImpairmentCharges includes goodwill, and RestructuringCostsAndAssetImpairmentCharges includes every
+    impairment, so a write-down filed under two or three of them is added back once. A total smaller than its part
+    was filed separately and is left as it is."""
+    def tagged(tag):
+        got = _flow(facts, [tag], fy_end, fy_start, quarter)
+        return got.value / 1000.0 if got is not None and got.value else None
+    gw, other = items.get("Goodwill impairment", 0.0), items.get("Other impairments", 0.0)
+    if gw > 0 and other >= gw and tagged("AssetImpairmentCharges") == other:
+        other = items["Other impairments"] = other - gw
+    both, rest = gw + other, items.get("Restructuring", 0.0)
+    if both > 0 and rest >= both and tagged("RestructuringCostsAndAssetImpairmentCharges") == rest:
+        items["Restructuring"] = rest - both
+    for k in [k for k, x in items.items() if not x]:
+        del items[k]
+
+
 def _period(facts, fy_end: str, bs_day: str, fy_start: str = "", quarter=None, use_sga: bool = True,
             use_cogs: bool = True) -> tuple:
     """(values, sources) for one column: every template line in $000s with the template's signs. Flows are the
@@ -239,6 +267,13 @@ def _period(facts, fy_end: str, bs_day: str, fy_start: str = "", quarter=None, u
     tax = get("tax", -1)
     ii = get("int_income") or 0.0
     ie = get("int_expense", -1)
+    # a restated year's interest can be under the other tag (Sabre's 2023: 448 as first filed, 397 without the business
+    # it sold): the newest filing's figure is on the same basis as the restated revenue
+    first = facts.annual(T["int_expense"], fy_end) if quarter is None else None
+    for tag, sign in [(t, -1.0) for t in T["int_expense"][:2]] + [(t, 1.0) for t in T["int_net"]]:
+        new = facts.annual(tag, fy_end) if first is not None else None
+        if new is not None and sign * new.value < 0 and new.filed > first.filed:
+            first, ie, src["int_expense"] = new, sign * new.value / 1000.0, new.source()
     if ie is None:
         net = get("int_net")
         ie = min(net, 0.0) if net is not None else 0.0
@@ -271,10 +306,11 @@ def _period(facts, fy_end: str, bs_day: str, fy_start: str = "", quarter=None, u
         v["dna"], src["dna"] = oil, src["dna_oil_gas"]
     items = {}
     for name, tags in ONE_OFFS:
-        got = _flow(facts, tags, fy_end, fy_start, quarter)
+        got = facts.annual(tags, fy_end) if quarter is None else facts.ltm(tags, fy_start, fy_end, quarter, one_off=True)
         if got is not None and got.value:
             items[name] = got.value / 1000.0
             src["one_off:" + name] = got.source()
+    _no_double_count(facts, items, fy_end, fy_start, quarter)
     v["one_offs"] = items
     cogs = get("cogs", -1) if use_cogs else None
     gp = get("gross_profit") if use_cogs else None
@@ -304,6 +340,12 @@ def _period(facts, fy_end: str, bs_day: str, fy_start: str = "", quarter=None, u
     v["depreciation"] = min(dep, v["dna"]) if v["dna"] else dep
     v["capex"] = get("capex") or 0.0
     v["dividends"] = -(get("dividends") or 0.0)
+    if "PaymentsOfDividends" not in (src.get("dividends") or "").replace("PaymentsOfDividendsCommonStock", ""):
+        pref = get("pref_dividends")                       # Sabre paid only preferred dividends in 2021-2023
+        if pref:
+            v["dividends"] -= pref
+            src["dividends"] = " + ".join(x for x in (src.get("dividends"), src["pref_dividends"]) if x)
+    v["discontinued"] = get("discontinued") or 0.0
     v["buybacks"] = -(get("buybacks") or 0.0)
     v["deferred_tax_cf"] = get("deferred_tax_cf") or 0.0
     v["cfo"] = get("cfo")
@@ -346,6 +388,9 @@ def _period(facts, fy_end: str, bs_day: str, fy_start: str = "", quarter=None, u
     drc, drn = bal("def_rev_current") or 0.0, bal("def_rev_noncurrent") or 0.0
     rev_ = bal("revolver") or 0.0
     ltd, dtl = bal("lt_debt"), bal("dtl") or 0.0
+    note = bal("debt_total")
+    if rev_ > 0 and std >= rev_ and ltd and note and abs(std + ltd - note) <= 0.01 * note < std + rev_ + ltd - note:
+        std -= rev_                                         # commercial paper is inside short-term debt (Newell's 2022)
     if ltd is None:
         # no long-term debt line tagged on the balance sheet: the debt note's total, less any current portion
         total = bal("debt_total")
@@ -377,6 +422,13 @@ def _add_years(end: str, n: int) -> str:
 
 def _cols(years: list) -> list:
     return HIST[len(HIST) - len(years):]
+
+
+def fiscal_end(day: str) -> str:
+    """A 52-week year that ends in the first days of January is the year before's (Darling's year to 3 January 2026 is
+    its fiscal 2025; its years to 1 January and 31 December 2022 were both "2022")."""
+    d = dt.date.fromisoformat(day[:10])
+    return dt.date(d.year - 1, 12, 31).isoformat() if d.month == 1 and d.day <= 7 else day
 
 
 def gather(facts, ticker: str = "", segments=None, sofr=None, market=None, today: Optional[dt.date] = None,
@@ -426,14 +478,30 @@ def gather(facts, ticker: str = "", segments=None, sofr=None, market=None, today
                 hist.setdefault(k, {})[LTM] = x
         for k, s_ in src.items():
             sources.setdefault(k, {})[LTM] = s_
+    for col in cols + [LTM]:
+        hist.setdefault("discontinued", {}).setdefault(col, 0.0)
     # the template's "EBITDA addbacks" line: the one-offs (SBC has its own line)
     hist["addbacks"] = {c: sum(d.get(c, 0.0) for d in one_offs.values()) for c in cols + [LTM]}
     b = Build(facts.name, ticker, str(facts.cik or ""), years, ltm_end, hist, sources,
               sorted(one_offs.items()), {}, [], "", {}, "")
+    b.break_at = _restated_from(facts, years)
+    b.ytd = _year_to_date(facts, quarter)
+    b.ytd_free = _free_so_far(facts, quarter)
+    if b.break_at:
+        b.notes.append(f"{years[b.break_at][:4]} onward is restated in a later 10-K (a business sold, say) and earlier "
+                       "years are not, so growth is measured from there.")
+    for end in facts.year_ends(25):                  # back to about 2009: the last recessions, for the downside
+        got = facts.annual(T["revenue"], end)
+        if got is not None and got.value > 0:
+            b.rev_long[int(fiscal_end(end)[:4])] = got.value / 1000.0
     for tag in MATURITIES:
         got = facts.instant(tag, years[-1])
         b.maturities.append(got.value / 1000.0 if got is not None else None)
+    b.amortize = [_k(facts.instant(tag, years[-1])) for tag in AMORTIZE]
     _checks(b, facts)
+    b.years = [fiscal_end(e) for e in years]         # from here on the fiscal year's name, not SEC's exact date
+    if b.ltm_end == years[-1]:
+        b.ltm_end = b.years[-1]
     _segments(b, segments)
     if b.segments and b.segments[0][0] != "Total company":         # the Revenue build was used
         b.rev_build = segments
@@ -500,6 +568,67 @@ def _units(text: str) -> float:
     return 1e6 if "billion" in t else 1000.0 if "million" in t else 1.0 if "thousand" in t else 1000.0
 
 
+def _year_to_date(facts, quarter) -> Optional[tuple]:
+    """(quarter end, operating income + D&A + stock pay so far this fiscal year, $000s), or None if not all tagged."""
+    if not quarter:
+        return None
+    end, start = quarter
+    got = [facts.duration(T[k], start, end) for k in ("op_income", "dna", "sbc")]
+    if got[0] is None or got[1] is None:
+        return None
+    return end, sum(x.value for x in got if x is not None) / 1000.0
+
+
+def _free_so_far(facts, quarter) -> Optional[float]:
+    """Cash from operations less capex, dividends and buybacks so far this fiscal year, $000s."""
+    if not quarter:
+        return None
+    end, start = quarter
+    got = {k: facts.duration(T[k], start, end) for k in ("cfo", "capex", "dividends", "buybacks")}
+    if got["cfo"] is None:
+        return None
+    return (got["cfo"].value - sum(got[k].value for k in ("capex", "dividends", "buybacks") if got[k])) / 1000.0
+
+
+def first_year_cash_warning(b, projected: Optional[float]) -> str:
+    """The first projected year's free cash flow ($000s) is far above the latest twelve months', or ""."""
+    h = b.hist
+    cfo, capex, rev = (h.get(k, {}).get(LTM) for k in ("cfo", "capex", "revenue"))
+    if projected is None or None in (cfo, capex, rev):
+        return ""
+    now = cfo - capex
+    if projected - now <= 0.015 * rev or projected <= 1.5 * now:
+        return ""
+    return (f"Check {b.last_year + 1}'s cash: the model projects {projected / 1000:,.0f}mm of free cash flow, against "
+            f"{now / 1000:,.0f}mm over the twelve months to {b.ltm_end}. The model can't see one-time cash costs, "
+            "pension payments or stock building up, so compare it with management's cash flow guidance.")
+
+
+def first_year_warning(b, projected: Optional[float]) -> str:
+    """The model's first projected year (Adj. EBITDA, $000s) is below what the company already earned in it, or ""."""
+    if not b.ytd or projected is None or b.ytd[1] <= 0 or projected >= b.ytd[1]:
+        return ""
+    return (f"Check {b.last_year + 1}: the model projects {projected / 1000:,.0f}mm of Adj. EBITDA, but the company "
+            f"already earned about {b.ytd[1] / 1000:,.0f}mm by {b.ytd[0]} (its 10-Q: operating income + D&A + stock "
+            "pay). The projection is probably too low: check the cost shares and one-offs.")
+
+
+def _restated_from(facts, years: list) -> int:
+    """The first of these years whose revenue a later 10-K restated by more than 2%, when the year before was not: the
+    two are not the same company (Sabre's 2021-2022 include the hotel business it sold, 2023 on do not). 0 if none."""
+    def moved(end):
+        got = facts.annual(T["revenue"], end)
+        xs = [x for x in facts._f.get(got.tag, []) if x.get("start") and x["end"] == got.end and x["start"] == got.start] \
+            if got else []
+        first = min(xs, key=lambda x: x.get("filed", ""), default=None)
+        return bool(first and float(first["val"]) and abs(got.value / float(first["val"]) - 1) > 0.02)
+    try:
+        flags = [moved(e) for e in years]
+    except (AttributeError, KeyError, ValueError):               # (a stand-in for the facts, in a test)
+        return 0
+    return next((i for i in range(1, len(flags)) if flags[i] and not flags[i - 1]), 0)
+
+
 def _segments(b: Build, a) -> None:
     """Up to four segments for the Segment analysis tab, from the app's revenue build; otherwise the whole company
     on one line growing at its recent rate, easing to the long-run rate."""
@@ -541,15 +670,40 @@ def _segments(b: Build, a) -> None:
     cols = _cols(b.years)
     ys = [rev.get(c) for c in cols]
     n = min(3, len(ys) - 1)
+    if 0 < b.break_at < len(ys) - 1:                 # not across a year whose business isn't the same one
+        n = min(n, len(ys) - 1 - b.break_at)
     cagr = (ys[-1] / ys[-1 - n]) ** (1 / n) - 1 if n > 0 and ys[-1 - n] and ys[-1] and ys[-1 - n] > 0 else 0.0
     start = _clamp(cagr, -0.05, 0.12)
     g = [start + (LONG_RUN_GROWTH - start) * i / 4 for i in range(5)]
+    known = _year_so_far(b)
+    if known is not None:
+        g[0] = known                                     # only the starting level moves: later years keep their rates
     b.segments = [("Total company", {c: rev.get(hc, 0.0) for c, hc in zip(seg_cols, cols)}, g)]
     span = f"{int(b.years[-1 - n][:4])}-{b.last_year}" if n > 0 else str(b.last_year)
+    if known is not None:
+        b.segment_why = (f"{b.last_year + 1}: the months already reported (to {b.ltm_end}) plus last year's remaining "
+                         f"months, {_pct(known)} on {b.last_year}. That pace is not carried on: later years start from the {n}-year "
+                         f"growth rate of {_pct(cagr)} a year ({span})"
+                         + (f", capped at {_pct(start)}" if start != cagr else "")
+                         + f", {'held at' if abs(start - LONG_RUN_GROWTH) < 0.0005 else 'easing to'} {_pct(LONG_RUN_GROWTH)} (about long-run nominal GDP growth) by "
+                           f"{b.last_year + 5}. Read the 10-Ks in the first tab for a segment build instead")
+        return
     b.segment_why = (f"the {n}-year revenue growth rate of {_pct(cagr)} a year ({span})"
+                     + (f", from the first year without the business sold since" if 0 < b.break_at < len(ys) - 1 else "")
                      + (f", capped at {_pct(start)}" if start != cagr else "")
-                     + f", easing to {_pct(LONG_RUN_GROWTH)} (about long-run nominal GDP growth) by "
+                     + f", {'held at' if abs(start - LONG_RUN_GROWTH) < 0.0005 else 'easing to'} {_pct(LONG_RUN_GROWTH)} (about long-run nominal GDP growth) by "
                        f"{b.last_year + 5}. Read the 10-Ks in the first tab for a segment build instead")
+
+
+def _year_so_far(b: Build) -> Optional[float]:
+    """This year's growth from what is already reported: the last twelve months over the last fiscal year is the
+    months reported plus last year's remaining ones. Only from half a year on, and not after a merger-sized jump."""
+    last, now = b.hist["revenue"].get(_cols(b.years)[-1]), b.hist["revenue"].get(LTM)
+    if not last or not now or last <= 0:
+        return None
+    days = (dt.date.fromisoformat(b.ltm_end[:10]) - dt.date.fromisoformat(b.years[-1][:10])).days
+    g = now / last - 1
+    return g if 150 <= days <= 300 and abs(g) <= 0.25 else None
 
 
 def _fy_average(s, start: str, end: str) -> Optional[float]:
@@ -592,6 +746,119 @@ def _ratio(num: dict, den: dict, cols: list, sign: float = 1.0) -> list:
     return [sign * num[c] / den[c] if c in num and den.get(c) else None for c in cols]
 
 
+def capex_assumptions(b: Build) -> None:
+    """Capex and depreciation against it, from the years whose capex is known (run again once the 10-K's own cash
+    flow statement has filled the years SEC's data feed misses: engine/model_fit.py)."""
+    h, cols = b.hist, _cols(b.years)
+    last3 = cols[-3:]
+    yrs = f"{int(b.years[-len(last3)][:4])}-{b.last_year}"
+    rev = h["revenue"]
+
+    def add(key, label, value, why):
+        b.assumptions[key] = Assumption(key, label, value if isinstance(value, list) else [value] * 5, why)
+
+    cx_years = [c for c in last3 if h["capex"].get(c)]
+    capex = _avg(_ratio(h["capex"], rev, cx_years)) or 0.0
+    if len(cx_years) == len(last3):
+        add("capex", "Capex % of revenue", capex, f"held at the middle of {yrs}'s share of revenue, {_pct(capex)}, "
+                                                 "so one year of unusual spending doesn't drive it")
+    elif cx_years:
+        got = ", ".join(b.years[cols.index(c)][:4] for c in cx_years)
+        add("capex", "Capex % of revenue", capex, f"held at the middle of the years whose capex is tagged ({got}), "
+                                                 f"{_pct(capex)}. Check it against the 10-K's cash flow statement")
+    else:                                                # zero capex would wipe out depreciation too (Avis)
+        capex = _avg(_ratio(h["depreciation"], rev, last3)) or 0.0
+        add("capex", "Capex % of revenue", capex,
+            f"no capex found in any recent year, so it is set equal to depreciation ({_pct(capex)} of revenue): check it "
+            "against the 10-K's cash flow statement" if capex else
+            "not tagged in any recent year: enter it from the 10-K's cash flow statement")
+    dep = h["depreciation"].get(cols[-1], 0.0)
+    cx = h["capex"].get(cols[-1], 0.0)
+    if cx:
+        r = _avg([x for x in (h["depreciation"].get(c, 0.0) / h["capex"][c] for c in cx_years) if x > 0]) or 1.0
+        add("dep_capex", "PP&E depreciation % of capex", r,
+            f"held at the middle of {yrs}'s ratios ({_pct(r)}; {b.last_year}: {_pct(dep / cx)}), so one year of faster "
+            "write-offs or unusual spending doesn't set it")
+    else:
+        with_cx = [c for c in last3 if h["capex"].get(c)]
+        r = _avg([h["depreciation"].get(c, 0.0) / h["capex"][c] for c in with_cx]) if with_cx else None
+        add("dep_capex", "PP&E depreciation % of capex", r or 1.0,
+            (f"the middle of the years with capex ({_pct(r)}): {b.last_year}'s capex isn't tagged" if r else
+             "100%, depreciation equal to capex: no year's capex is tagged to measure it"))
+
+
+def payout_assumptions(b: Build) -> None:
+    """Dividends and buybacks against net income (run again once the 10-K's own cash flow statement has shown every
+    payment to the owners: engine/model_fit.py). b.steady_dividend: a dividend paid every year that is more than net
+    income (a REIT's: Iron Mountain) grows with revenue instead."""
+    h, last3 = b.hist, _cols(b.years)[-3:]
+    yrs = f"{int(b.years[-len(last3)][:4])}-{b.last_year}"
+    net = {c: h["pretax"].get(c, 0.0) + h["tax"].get(c, 0.0) for c in last3}
+    good = [c for c in last3 if net[c] > 0]              # a payment can't be measured against a loss (Sirius's 2024)
+    ni = sum(net[c] for c in good)
+    paid = [-h["dividends"].get(c, 0.0) for c in last3]
+    div, bb = sum(-h["dividends"].get(c, 0.0) for c in good or last3), -sum(h["buybacks"].get(c, 0.0) for c in good or last3)
+    if good and len(good) < len(last3):
+        yrs += ", the years with a profit"
+    b.steady_dividend = min(paid) > 0 and max(paid) <= 1.5 * min(paid) and div > ni
+    pay = min(max(div / ni, 0.0), 5.0 if b.steady_dividend else 1.0) if ni > 0 else 0.0
+    now = -h["dividends"][LTM] if LTM in h["dividends"] else paid[-1]
+    lately = paid[-2:] + [now]
+    # paid through losses (Newell: $118mm, $120mm and $127mm after a cut in 2023), or begun last year (Match Group:
+    # $186mm in 2025, none before): a share of three years' net income would lose it
+    kept = not b.steady_dividend and ni <= 0 and min(lately) > 0 and max(lately) <= 1.5 * min(lately)
+    begun = (not b.steady_dividend and len(paid) == 3 and paid[-1] > 0 and max(paid[:-1]) <= 0.05 * paid[-1]
+             and paid[-1] / 1.5 <= now <= 1.5 * paid[-1])
+    if kept or begun:
+        b.steady_dividend = True
+        if net[last3[-1]] > 0:
+            pay = min(paid[-1] / net[last3[-1]], 1.0)
+    before = paid[:-1]
+    cut = (len(before) == 2 and min(before) > 0 and max(before) <= 1.5 * min(before) and ni > 0 and not b.steady_dividend
+           and 0 <= min(now, paid[-1]) < 0.6 * min(before))      # Organon: $296mm in 2024, $88mm in 2025, $21mm since
+    if cut:
+        now = min(now, paid[-1])
+        pay = min(now * len(good) / ni, 1.0)
+    rep = min(max(bb / ni, 0.0), 1.0) if ni > 0 else 0.0
+    # what was paid in one good year and has stopped since is not a habit (Avis: $951mm of buybacks and a $355mm
+    # dividend in 2023, next to nothing in 2024 and 2025)
+    stopped = pay > 0 and len(paid) == 3 and max(paid[-1], paid[-2], now) <= 0.05 * max(paid)
+    if stopped:
+        pay = 0.0
+    bbs = [-h["buybacks"].get(c, 0.0) for c in last3]
+    bb_now = -h["buybacks"][LTM] if LTM in h["buybacks"] else bbs[-1]
+    slowed = rep > 0 and len(bbs) == 3 and max(bbs[-1], bbs[-2], bb_now) < 0.3 * bbs[0]
+    if slowed:
+        rep = min(max(bbs[-1], bbs[-2], bb_now) * len(good) / ni, rep)
+
+    def add(key, label, value, why):
+        b.assumptions[key] = Assumption(key, label, [-value if value else 0.0] * 5, why)
+    if kept or begun:
+        why = (f"{now / 1000:,.0f}mm over the latest twelve months and {paid[-1] / 1000:,.0f}mm in {b.last_year}, " +
+               ("paid even in years with a loss" if kept else "its first year of dividends") +
+               ": last year's dollars, growing with revenue")
+    elif b.steady_dividend:
+        why = (f"more than net income in {yrs}" + (f" ({_pct(div / ni)} of it)" if ni > 0 else "") +
+               ", as a REIT's or a pipeline company's often is: last year's dollars, growing with revenue")
+    elif cut:
+        why = (f"the dividend was cut: {now / 1000:,.0f}mm over the latest twelve months against about "
+               f"{sum(before) / 2000:,.0f}mm a year before, so the new level is held ({_pct(pay)} of net income)")
+    elif stopped:
+        why = f"none: the last dividend of any size was in {b.years[-3][:4]}, and none has been paid since"
+    elif pay:
+        why = f"the dividends ÷ net income ({yrs}), {_pct(pay)}"
+        if div > ni:
+            why += ": one-time dividends took it above net income, so it is held at all of net income"
+    else:
+        why = "N/A: no dividends" if not div else f"none: net income was a loss over {yrs}"
+    add("payout", "Dividends % of net income", pay, why)
+    add("buybacks", "Repurchases % of net income", rep,
+        ("N/A: no share buybacks" if not bb else f"none: net income was a loss over {yrs}") if not rep else
+        (f"held near the {max(bbs[-1], bbs[-2], bb_now) / 1000:,.0f}mm bought back lately, not {b.years[-3][:4]}'s "
+         f"{bbs[0] / 1000:,.0f}mm" if slowed else f"the buybacks ÷ net income ({yrs}), {_pct(rep)}") + ": buybacks are discretionary, so a "
+        "cautious case can set this to zero")
+
+
 def _assumptions(b: Build) -> None:
     h, cols = b.hist, _cols(b.years)
     last3 = cols[-3:]
@@ -627,48 +894,17 @@ def _assumptions(b: Build) -> None:
     rate = taxes / pre if pre > 0 else None
     if rate is None or not 0.10 <= rate <= 0.35:
         add("tax", "Effective tax rate", 0.25, f"25%, about the US federal 21% plus state taxes: the company's own "
-                                               f"rate ({yrs}) {'was not meaningful' if rate is None else _pct(rate)} "
-                                               "is outside a normal 10-35% range")
+                                               f"rate ({yrs}) " + ("isn't meaningful (losses before tax)" if rate is
+                                               None else f"of {_pct(rate)} is outside a normal 10-35% range"))
     else:
         add("tax", "Effective tax rate", rate, f"the {len(last3)}-year effective tax rate ({yrs}): taxes ÷ pre-tax "
                                                f"profit = {_pct(rate)}")
-    cx_years = [c for c in last3 if h["capex"].get(c)]
-    capex = _avg(_ratio(h["capex"], rev, cx_years)) or 0.0
-    if len(cx_years) == len(last3):
-        add("capex", "Capex % of revenue", capex, f"held at the middle of {yrs}'s share of revenue, {_pct(capex)}, "
-                                                 "so one year of unusual spending doesn't drive it")
-    elif cx_years:
-        got = ", ".join(b.years[cols.index(c)][:4] for c in cx_years)
-        add("capex", "Capex % of revenue", capex, f"held at the middle of the years whose capex is tagged ({got}), "
-                                                 f"{_pct(capex)}. Check it against the 10-K's cash flow statement")
-    else:
-        add("capex", "Capex % of revenue", 0.0, "not tagged in any recent year: enter it from the 10-K's cash flow "
-                                               "statement")
-    dep = h["depreciation"].get(cols[-1], 0.0)
-    cx = h["capex"].get(cols[-1], 0.0)
-    if cx:
-        add("dep_capex", "PP&E depreciation % of capex", [None] * 5,
-            f"held at {b.last_year}'s ratio ({_pct(dep / cx)}): depreciation keeps its recent relationship to capex")
-    else:
-        with_cx = [c for c in last3 if h["capex"].get(c)]
-        r = _avg([h["depreciation"].get(c, 0.0) / h["capex"][c] for c in with_cx]) if with_cx else None
-        add("dep_capex", "PP&E depreciation % of capex", r or 1.0,
-            (f"the middle of the years with capex ({_pct(r)}): {b.last_year}'s capex isn't tagged" if r else
-             "100%, depreciation equal to capex: no year's capex is tagged to measure it"))
+    capex_assumptions(b)
     other_da = {c: h["dna"][c] - h["depreciation"].get(c, 0.0) for c in last3 if c in h["dna"]}
     oda = _avg(_ratio(other_da, rev, last3)) or 0.0
     add("other_da", "Other D&A % of revenue", oda, f"amortization of intangibles and other D&A, held at the "
                                                    f"middle of {yrs}'s share of revenue, {_pct(oda, 2)}")
-    ni = sum(h["pretax"].get(c, 0.0) + h["tax"].get(c, 0.0) for c in last3)
-    div = sum(h["dividends"].get(c, 0.0) for c in last3)
-    bb = sum(h["buybacks"].get(c, 0.0) for c in last3)
-    pay = _clamp(div / ni, -1.0, 0.0) if ni > 0 else 0.0
-    rep = _clamp(bb / ni, -1.0, 0.0) if ni > 0 else 0.0
-    add("payout", "Dividends % of net income", pay, "N/A: no dividends" if not pay else
-        f"the {len(last3)}-year dividends ÷ net income ({yrs}), {_pct(-pay)}")
-    add("buybacks", "Repurchases % of net income", rep, "N/A: no share buybacks" if not rep else
-        f"the {len(last3)}-year buybacks ÷ net income ({yrs}), {_pct(-rep)}: buybacks are discretionary, so a "
-        "cautious case can set this to zero")
+    payout_assumptions(b)
     for key, num, den, label in (("dso", "receivables", "revenue", "Days sales outstanding"),
                                  ("dio", "inventory", "cogs", "Days inventory outstanding"),
                                  ("dpo", "payables", "cogs", "Days payable outstanding")):
@@ -718,31 +954,61 @@ def _assumptions(b: Build) -> None:
                                                                   "below the minimum")
     add("amortization", "Debt amortization % of debt", 0.0, "none: the maturities below are refinanced. Add "
                                                             "scheduled term loan payments here")
-    # the 10-K's maturity schedule: each maturity is current debt a year before it's due, then refinanced
-    beg = h["lt_debt"].get(last, 0.0)
-    prev_cp = h["st_debt"].get(last, 0.0)
-    hold = (prev_cp / h["lt_debt"][prev]) if h["lt_debt"].get(prev) else 0.0
-    have = any(m is not None for m in b.maturities[1:])
+    owed = h.get("lt_debt", {}).get(LTM)
+    big = abs((h.get("assets", {}).get(LTM) or 0.0) / (h.get("assets", {}).get(last) or 1.0) - 1) >= 0.12
+    debt_path(b, h["lt_debt"].get(last, 0.0), h["st_debt"].get(last, 0.0),
+              None if owed is None or big else owed + h["st_debt"].get(LTM, 0.0),
+              hold=(h["st_debt"].get(last, 0.0) / h["lt_debt"][prev]) if h["lt_debt"].get(prev) else 0.0)
+
+
+def debt_path(b: Build, beg: float, prev_cp: float, now: Optional[float] = None, dues: Optional[list] = None,
+              hold: float = 0.0) -> None:
+    """Issuance and current portion of debt, as shares of long-term debt. beg and prev_cp: long-term and current debt at
+    the last year-end. now: debt on the newest 10-Q's balance sheet; when it moved by more than 3%, the first projected
+    year ends there (Match Group repaid $424mm of notes in June 2026: refinancing them on paper kept debt that is
+    gone). dues: what falls due in each of the five years after the first projected one, from the 10-Q's own list of
+    bonds; without it, the 10-K's maturity schedule."""
+    A = b.assumptions
+
+    def add(key, label, value, why):
+        A[key] = Assumption(key, label, value, why)
+    was = beg + prev_cp
+    moved = now is not None and now > 0 and was > 0 and abs(now / was - 1) > 0.03
+    b.debt_start = now / was if moved else 1.0              # where the first projected year starts from (_new_debt)
+    net = getattr(b, "debt_net", None) or [0.0] * 5         # your answer: how total debt changes each year
+    old = A.get("issuance")
+    have = dues is not None or any(m is not None for m in b.maturities[1:])
     cp_pct, iss_pct, due = [], [], []
     for t in range(5):
-        if have:
+        if dues is not None:
+            cp = dues[t]
+        elif have:
             cp = (b.maturities[t + 1] or 0.0) if t + 1 < len(b.maturities) else 0.0
         else:
             cp = beg * hold
-        cp = min(max(cp, 0.0), beg)
+        new = (now if moved and t == 0 else beg + prev_cp) * (1 + net[t]) - beg + \
+            (getattr(b, "debt_deals", None) or {}).get(t, 0.0)
+        cp = min(max(cp, 0.0), max(beg + min(new, 0.0), 0.0))
         cp_pct.append(cp / beg if beg else 0.0)
-        iss_pct.append(prev_cp / beg if beg else 0.0)
+        iss_pct.append(new / beg if beg else 0.0)
         due.append(cp)
-        beg, prev_cp = beg - cp + prev_cp, cp
+        beg, prev_cp = beg - cp + new, cp
     years = [b.last_year + 2 + t for t in range(5)]
     sched = ", ".join(f"{y}: {d / 1000:,.0f}mm" for y, d in zip(years[:4], due[:4]))
     add("current_portion", "Current portion as % of debt", cp_pct,
-        (f"from the 10-K's debt maturity schedule: each maturity becomes current debt a year before it's due "
+        (f"from the bonds and loans in the latest 10-Q: each becomes current debt a year before it's due (due in "
+         f"{sched})" if dues is not None else
+         f"from the 10-K's debt maturity schedule: each maturity becomes current debt a year before it's due "
          f"(due in {sched}); the schedule doesn't split the years after that" if have else
          f"held at {b.last_year}'s share ({_pct(hold)}): the 10-K tags no maturity schedule"))
     add("issuance", "Debt issuance / (retirement) % of debt", iss_pct,
-        "each maturity is refinanced when it comes due (new debt of the same amount), so total debt stays flat. "
+        (f"{b.last_year + 1} ends at the debt on the {b.ltm_end} balance sheet, {now / 1000:,.0f}mm, against "
+         f"{was / 1000:,.0f}mm at the {b.last_year} year-end. " + ("If the company always borrows more before its busy "
+         "season and repays by year-end, lower it. " if now > was else "") + "After that, each" if moved else "each") +
+        " maturity is refinanced when it comes due (new debt of the same amount), so total debt stays flat. "
         "Make it smaller to have the company repay instead")
+    if old is not None and getattr(old, "answered", False):       # your answer's own words stay
+        A["issuance"].why, A["issuance"].answered = old.why, True
 
 
 # ------------------------------------------------------------------------------------------------------------ writing
@@ -840,6 +1106,8 @@ def workbook(b: Build) -> bytes:
         ws[f"{c}42"].number_format = PCT
         p = get_column_letter(openpyxl.utils.column_index_from_string(c) - 1)
         ws[f"{c}72"] = f"={p}72+{c}141"                                   # treasury stock rolls forward
+        ws[f"{c}135"] = f"=MAX({c}134,0)*{c}138"                          # a loss pays out nothing: without this it
+        ws[f"{c}141"] = f"={c}142*MAX({c}29,0)"                           # brought cash in
         ws[f"{c}103"] = f"={c}72-{p}72"                                   # buybacks leave cash
         _put(ws, f"{c}34", 0, MONEY, blue=True)                           # one-offs are not projected
     A = b.assumptions
@@ -905,7 +1173,12 @@ def workbook(b: Build) -> bytes:
     return out.getvalue()
 
 
-def _segment_tab(wb, b: Build) -> None:
+def _segment_tab(wb, b: Build, margin_row: Optional[int] = 39) -> None:
+    """margin_row: the model's gross margin row. The fitted model's is not the template's row 39, and it has none
+    (None) when the 10-K shows no gross profit: the margin then comes from the same cost of sales as the projection's."""
+    def gross(c):                                    # c: the model's column
+        r, cost = b.hist["revenue"].get(c), b.hist.get("cogs", {}).get(c)
+        return round(1 + cost / r, 6) if r and cost is not None else 0
     ws = wb["Segment analysis"]
     hist_cols = ["C", "D", "E", "F", "G"]
     used = hist_cols[5 - len(b.years):]
@@ -921,7 +1194,8 @@ def _segment_tab(wb, b: Build) -> None:
             _put(ws, f"B{rr}", name, blue=True)
             for c in used:
                 _put(ws, f"{c}{rr}", round(vals.get(c, 0.0), 3), MONEY, blue=True)
-                ws[f"{c}{pr}"] = f"={c}{rr}*'{IN}'!{in_cols[c]}39"            # the company's own gross margin
+                ws[f"{c}{pr}"] = f"={c}{rr}*" + (f"'{IN}'!{in_cols[c]}{margin_row}" if margin_row else
+                                                    f"{gross(in_cols[c])}")           # the company's own gross margin
                 ws[f"{c}{pr}"].number_format = MONEY
             for i, c in enumerate(["H", "I", "J", "K", "L"]):
                 _put(ws, f"{c}{gr}", round(g[i], 5), PCT, blue=True)
@@ -1087,7 +1361,7 @@ def _output_tab(wb, b: Build) -> None:
     ws["F25"] = "='Adjusted EBITDA'!F18"
     for r in (77, 78, 79, 80):
         ws[f"F{r}"] = None                                                 # days need a full year
-    ws["G13"] = "=IFERROR(C9/C13,0)"
+    ws["G13"] = '=IF(N(C11)>0,IFERROR(C9/C13,0),"n.a.")'
 
 
 EXPLAIN_ROWS = [  # (row of the % line, what to show: formula on the input sheet's row, assumption key)

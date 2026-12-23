@@ -54,8 +54,48 @@ def _plain(v):
         return s
 
 
+_OFFSET = re.compile(r"OFFSET\(([A-Z]+)\$(\d+),(.+),0\)$")
+
+
+def _no_offset(data: bytes) -> bytes:
+    """The template picks its scenario rows with Excel's OFFSET, which this calculator doesn't have: every projection
+    came out blank. The same cell is found with INDEX here (the workbook people download keeps OFFSET)."""
+    wb = openpyxl.load_workbook(io.BytesIO(data))
+    hit = False
+    for ws in wb.worksheets:
+        for row in ws.iter_rows():
+            for c in row:
+                m = _OFFSET.match(c.value[1:]) if isinstance(c.value, str) and c.value.startswith("=OFFSET(") else None
+                if m:
+                    col, r, rows = m.group(1), int(m.group(2)), m.group(3)
+                    ends = [int(x) for x in re.findall(r":\$[A-Z]+\$(\d+)", rows)]   # only the scenario block:
+                    end = max(ends + [r])                                              # more rows make a loop
+                    c.value, hit = f"=INDEX({col}${r}:{col}${end},{rows}+1)", True
+    if not hit:
+        return data
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def unbalanced(values: bytes) -> dict:
+    """{year or "LTM": how far off, in the sheet's thousands} where the model's own Balance check is not zero (beyond
+    rounding). Lamar and Charter were built with balance sheets that didn't balance and nothing said so."""
+    ws = openpyxl.load_workbook(io.BytesIO(values), data_only=True)[FMI]
+    heads, out = {}, {}
+    for r in range(1, ws.max_row + 1):
+        name = str(ws.cell(r, 3).value or "").strip()
+        if name.startswith("Fiscal year") and not name.startswith("Fiscal year end"):
+            heads = {c: ws.cell(r, c).value for c in range(4, ws.max_column + 1)}
+        elif name == "Balance check":
+            out = {(int(h) if isinstance(h, (int, float)) else h): ws.cell(r, c).value for c, h in heads.items()
+                   if h and isinstance(ws.cell(r, c).value, (int, float)) and abs(ws.cell(r, c).value) > 1000}
+    return out
+
+
 def calculate(data: bytes, rounds: int = 40, tolerance: float = 0.5) -> bytes:
     """The workbook with every formula replaced by its value (formats and notes kept)."""
+    data = _no_offset(data)
     import formulas                                           # only needed here
 
     wb = openpyxl.load_workbook(io.BytesIO(data))
@@ -72,7 +112,9 @@ def calculate(data: bytes, rounds: int = 40, tolerance: float = 0.5) -> bytes:
     lab = _labels(ws)
     if TOTAL_INTEREST not in lab:
         raise CalcError("the interest schedule wasn't found")
-    refs = [f"I{lab[TOTAL_INTEREST]}"] + ([f"I{lab['Interest income']}"] if "Interest income" in lab else [])
+    earned = [r for r in range(1, ws.max_row + 1) if str(ws.cell(r, 3).value or "").strip() == "Interest income"]
+    refs = [f"I{lab[TOTAL_INTEREST]}"] + ([f"I{earned[-1]}"] if earned else [])    # the interest schedule's row: the
+    #                                       income statement above can have a line of the same name (Performance Food)
     loop = [r for r in range(1, lab[TOTAL_INTEREST])
             if isinstance(ws[f"I{r}"].value, str) and any(re.search(rf"\b{x}\b", ws[f"I{r}"].value) for x in refs)]
     shadow = {}
@@ -104,6 +146,11 @@ def calculate(data: bytes, rounds: int = 40, tolerance: float = 0.5) -> bytes:
             vals[(m.group(1), m.group(2))] = _plain(v)
     for a, v in guess.items():
         vals[(FMI.upper(), a)] = v
+    for name in ("EBITDA", "Net income"):                 # an error here would show as a blank projection on every slide
+        r = lab.get(name)
+        if r and all(isinstance(ws[f"{c}{r}"].value, str) and vals.get((FMI.upper(), f"{c}{r}")) is None for c in PROJ):
+            raise CalcError(f"every projected year of '{name}' (row {r}) comes out as an error, so the projections "
+                            "would be blank")
     out = openpyxl.load_workbook(io.BytesIO(data))
     for ws in out.worksheets:
         name = ws.title.upper()

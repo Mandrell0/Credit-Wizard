@@ -157,7 +157,7 @@ def release_document(cik, release: S.Filing, company: str = "", cache=None,
                      download: Optional[Callable[[str], bytes]] = None) -> Optional[D.Document]:
     """The earnings release (exhibit 99.1 of the results 8-K)."""
     cache = cache or S.CACHE
-    names = sorted(S._exhibits_all(int(cik), release, cache, download), key=S._RELEASE_FIRST)
+    names = S._exhibits_all(int(cik), release, cache, download)
     if not names:
         return None
     doc = S._exhibit_doc(int(cik), release, names[0], "earnings", cache, download)
@@ -614,7 +614,26 @@ def read_reply(text: str, docs: list) -> Update:
     if bad:
         problems.append(f"{len(bad)} of {len(sources)} quotes could not be found where the AI says: treat those "
                         "claims as unchecked.")
+    loose = [str(m.get("name") or "a figure") for m in raw.get("metrics") or [] if isinstance(m, dict) and
+             _not_quoted(m)]
+    if loose:
+        problems.append("The new figure is not in the quote given for it, so check it yourself (the AI may have worked "
+                        f"it out, or misread it): {', '.join(loose)}.")
     return Update(raw, sources, problems)
+
+
+def _not_quoted(metric: dict) -> bool:
+    """Whether a key number's new figure is missing from every quote given for it: a real quote can still sit beside a
+    wrong number. A figure given in another unit ($1.2bn for 1,204 million) counts when it is the same after rounding."""
+    first = re.search(r"\d[\d,]*\.?\d*", str(metric.get("now") or ""))
+    from_ = _sources_of(metric)
+    quotes = " ".join(str(s.get("quote") or "") for s in from_)
+    if not first or not quotes or any(re.match(r"web$|http", str(s.get("file") or ""), re.I) for s in from_):
+        return False                                         # (a web page's quote is marked as not checked already)
+    text = first.group(0).replace(",", "").rstrip(".")
+    want, places = float(text), len(text.partition(".")[2])
+    said = [float(x.replace(",", "").rstrip(".")) for x in re.findall(r"\d[\d,]*\.?\d*", quotes)]
+    return not any(abs(round(x * k, places) - want) < 1e-9 for x in said for k in (1, 1e-3, 1e3, 1e-6, 1e6))
 
 
 # ------------------------------------------------------------------------------------------- the memo

@@ -66,8 +66,14 @@ def money(v_thousands: Optional[float], decimals: int = 0) -> str:
     if v_thousands is None:
         return "n.a."
     v = v_thousands / 1000.0
-    sign = "-" if v < 0 else ""
+    sign = "-" if round(v, decimals) < 0 else ""             # (never "-$0mm")
     return f"{sign}${abs(v):,.{decimals}f}mm"
+
+
+def ordinal(n: float) -> str:
+    """93.2 -> "93rd"."""
+    k = int(round(n))
+    return f"{k}" + ("th" if 10 <= k % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(k % 10, "th"))
 
 
 def times(v: Optional[float], decimals: int = 2) -> str:

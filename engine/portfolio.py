@@ -226,7 +226,9 @@ def read_sheet(raw: bytes, name: str = "holdings.csv") -> tuple:
     """([Position], [problems]) from the holdings sheet: a header row, then one row per bond. Only the company
     is required; a missing figure stays empty and is shown as missing, never guessed."""
     try:
-        rows = [r for r in _rows(raw, name) if any(str(c).strip() for c in r)]
+        numbered = [(i, r) for i, r in enumerate(_rows(raw, name), start=1)      # the sheet's own row numbers
+                    if any(str(c if c is not None else "").strip() for c in r)]
+        rows = [r for _, r in numbered]
     except Exception:                         # noqa: BLE001  (damaged, password-protected, or another kind of file)
         return [], [f"{name} could not be read. Open it in Excel, save it as .xlsx or CSV without a password, and "
                     "upload it again."]
@@ -238,7 +240,10 @@ def read_sheet(raw: bytes, name: str = "holdings.csv") -> tuple:
     if "company" not in cols:
         return [], ["The sheet needs a Company column (download the template to see the columns)."]
     out, problems = [], []
-    for n, r in enumerate(rows[head_at + 1:], start=head_at + 2):
+    par_head = str(rows[head_at][cols["par"]]).lower() if "par" in cols else ""
+    par_unit = 1000.0 if re.search(r"\b000s?\b|thousand", par_head) else \
+        1e6 if re.search(r"million|\bmm\b", par_head) else 1.0
+    for n, r in numbered[head_at + 1:]:
         get = lambda f: r[cols[f]] if f in cols and cols[f] < len(r) else None     # noqa: E731
         company = str(get("company") or "").strip()
         if not company or company == EXAMPLE[0]:
@@ -248,6 +253,11 @@ def read_sheet(raw: bytes, name: str = "holdings.csv") -> tuple:
                      _num(get("purchase_price")), _date(get("purchase_date")), _num(get("price")),
                      _rating_text(get("rating")), str(get("industry") or "").strip(),
                      str(get("analyst") or "").strip(), _call_text(get("calls")), _date(get("confirmed")))
+        if re.match(r"(grand |sub-?|portfolio )?totals?\b|sum$|average|weighted", company, re.I) and p.coupon is None \
+                and p.maturity is None and not p.cusip:
+            continue                                             # the sheet's own total row, not a bond
+        if p.par is not None:
+            p.par *= par_unit
         if p.coupon is None and p.bond:
             m = re.search(r"(\d+(?:\.\d+)?)\s*%", p.bond)
             p.coupon = float(m.group(1)) if m else None
@@ -315,6 +325,7 @@ def template_csv() -> bytes:
 # SEC's deadlines (days after the quarter or year ends), by the filer category SEC lists for the company
 DEADLINES = {"large accelerated filer": (40, 60), "accelerated filer": (40, 75)}
 DEADLINE_OTHER = (45, 90)
+CONCEPT = "https://data.sec.gov/api/xbrl/companyconcept/CIK{cik:010d}/us-gaap/StockholdersEquity.json"
 
 
 @dataclass
@@ -323,6 +334,8 @@ class Company:
     category: str = ""                      # e.g. "Large accelerated filer" (SEC's submissions list)
     fiscal_year_end: str = ""               # "MMDD", e.g. "1231"
     website: str = ""                       # the company's own site as SEC's record lists it (investor site first)
+    year_before: bool = False               # its fiscal year is named for the year it starts in (Macy's: the year to
+                                            # January 2026 is "2025"; Walmart calls the same year "2026")
 
 
 def company_info(cik, cache=None, download: Optional[Callable[[str], bytes]] = None) -> Company:
@@ -330,8 +343,24 @@ def company_info(cik, cache=None, download: Optional[Callable[[str], bytes]] = N
     cache = cache or S.CACHE
     raw = json.loads(S._get(S.SUBMISSIONS.format(cik=int(cik)), cache / str(int(cik)) / "submissions.json", 1,
                             download))
-    return Company(int(cik), str(raw.get("category") or ""), str(raw.get("fiscalYearEnd") or ""),
-                   site_link(raw.get("investorWebsite") or raw.get("website") or ""))
+    fye = str(raw.get("fiscalYearEnd") or "")
+    return Company(int(cik), str(raw.get("category") or ""), fye,
+                   site_link(raw.get("investorWebsite") or raw.get("website") or ""),
+                   year_before=fye[:2] in ("01", "02", "03", "04", "05") and _year_before(cik, cache, download))
+
+
+def _year_before(cik, cache, download=None) -> bool:
+    """Whether the company's last 10-K calls its year by the calendar year before the one it ends in (each figure in
+    SEC's data carries the fiscal year the filing gives itself)."""
+    try:
+        raw = json.loads(S._get(CONCEPT.format(cik=int(cik)), cache / str(int(cik)) / "fiscal_year_name.json", 30,
+                                download))
+        rows = [r for v in raw["units"].values() for r in v if r.get("form") == "10-K" and r.get("fy")]
+        last = max(r["filed"] for r in rows)
+        end, fy = max((r["end"], int(r["fy"])) for r in rows if r["filed"] == last)
+        return int(end[:4]) - fy == 1
+    except (S.SecError, KeyError, ValueError, TypeError):
+        return False
 
 
 def site_link(v) -> str:
@@ -523,12 +552,13 @@ def next_period(fs: list, info: "Company") -> tuple:
         form = "10-K" if f"{end.month:02d}{end.day:02d}" == fye else "10-Q"
     else:
         form = "10-Q"
-    return end, form, basis, fiscal_label(end, form, year_ends)
+    return end, form, basis, fiscal_label(end, form, year_ends, info.year_before)
 
 
-def fiscal_label(end: dt.date, form: str, year_ends: list) -> str:
+def fiscal_label(end: dt.date, form: str, year_ends: list, year_before: bool = False) -> str:
     """"Fiscal Q1 2027": quarters counted from the last fiscal year end. A fiscal year is named for the calendar
-    year it ends in (an end in the first week of January counts as the year before, as companies name it)."""
+    year it ends in (an end in the first week of January counts as the year before, as companies name it), or the year before
+    for a company that names its years by their start (Company.year_before)."""
     if form == "10-K":
         q = 4
     elif year_ends:
@@ -540,7 +570,7 @@ def fiscal_label(end: dt.date, form: str, year_ends: list) -> str:
     else:
         return ""
     fy_end = end if form == "10-K" else end + dt.timedelta(days=round((4 - q) * 91.3))
-    year = fy_end.year - 1 if (fy_end.month == 1 and fy_end.day <= 7) else fy_end.year
+    year = fy_end.year - 1 if year_before or (fy_end.month == 1 and fy_end.day <= 7) else fy_end.year
     return f"Fiscal Q{q} {year}"
 
 
@@ -754,6 +784,10 @@ def value(positions: list, prices: Optional[dict] = None, today: Optional[dt.dat
             v.problem = "no price"
         else:
             v.problem = "no coupon or maturity"
+        if p.maturity is not None and p.maturity <= bm.settlement(today):
+            v.problem = f"matured on {p.maturity.isoformat()}, so it is left out of the totals"
+            out.append(v)
+            continue
         if p.par is None:
             v.problem = (v.problem + "; " if v.problem else "") + "no par held, so it is left out of the totals"
         matured = p.maturity is not None and p.maturity <= bm.settlement(today)

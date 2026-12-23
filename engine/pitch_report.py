@@ -29,6 +29,7 @@ from typing import Optional
 from . import credit_story as cstory
 from . import deck_writer as W
 from . import report_pdf as R
+from .commentary import VEHICLE_DEBT
 from .report_pdf import Chart, SmallTable, Tiles, Section, missing
 
 BUY_FCCR = {"base": 1.50, "downside": 1.25}   # the report's buy test, case by case (as engine/commentary.FCCR_BUY)
@@ -358,7 +359,7 @@ def fccr_view(res: Results) -> dict:
     return out
 
 
-def _short(text: str, n: int = 62) -> str:
+def _first_words(text: str, n: int = 62) -> str:
     """Cut at a word, not mid-word."""
     text = " ".join(str(text or "").split())
     if len(text) <= n:
@@ -387,7 +388,7 @@ def call_summary(text: str, maturity: Optional[str], today: Optional[dt.date] = 
             continue
     calls = bond_math.parse_calls(text, mat) if mat else []
     if not calls:
-        return _short(text)
+        return _first_words(text)
     price = lambda p: "par" if abs(p - 100) < 1e-9 else f"{p:g}%"
     now = [c for c in calls if c[0] <= today]
     later = [c for c in calls if c[0] > today]
@@ -470,12 +471,16 @@ def sections(export: Optional[dict], facts: Optional[dict] = None, story=None, w
     tight = [n for n, v in verdicts if v.lower().startswith("tighter")]
     paras = []
     if verdicts:
-        share = len(loose) / max(len(verdicts), 1)
-        word = "loose" if share >= 0.5 else ("mixed" if share >= 0.25 else "fairly strict")
+        rated = len(std) + len(loose) + len(tight)          # the rest couldn't be compared with a typical bond
+        share = len(loose) / max(rated, 1)
+        word = "loose" if share >= 0.5 else "mixed" if share >= 0.25 else "fairly strict"
+        if rated < 3:
+            word = "too few categories rated to say"
         paras.append(f"**How strict:** {word}. Of {len(verdicts)} covenant categories in the indenture, "
                      f"{len(std)} are standard, {len(loose)} looser than typical"
+                     + (f" ({', '.join(loose[:4])}{', ...' if len(loose) > 4 else ''})" if loose else "")
                      + (f" and {len(tight)} tighter" if tight else "")
-                     + (f" ({', '.join(loose[:4])}{', ...' if len(loose) > 4 else ''})." if loose else "."))
+                     + (f"; {len(verdicts) - rated} could not be rated." if rated < len(verdicts) else "."))
     else:
         paras.append(f"**How strict:** {missing('covenant scorecard')}")
     finds = res.note("Covenant terms | Covenants: key findings")
@@ -491,12 +496,16 @@ def sections(export: Optional[dict], facts: Optional[dict] = None, story=None, w
     # ---- 4. ratios, FCCR and the downside
     paras = []
     if base["low"] is not None or down["low"] is not None:
-        ok = lambda v, case: v is not None and v > BUY_FCCR[case]
-        verdict = ("passes" if ok(base["low"], "base") and ok(down["low"], "downside") else "fails")
+        have = [(v["low"], v["when"], name, key) for v, name, key in
+                ((base, "base", "base"), (down, "downside", "downside")) if v["low"] is not None]
+        verdict = ("fails" if any(v <= BUY_FCCR[key] for v, _, _, key in have)
+                   else "passes" if len(have) == 2 else "half done")
         paras.append(f"**FCCR test ({verdict}):** our FCCR, (EBITDA - capex) / interest, is lowest at "
-                     f"**{_x(base['low'])}** in {base['when']} in the base case and **{_x(down['low'])}** in "
-                     f"{down['when']} in the downside case, against CREDIT's floors for a buy: "
-                     f"{BUY_FCCR['base']:.2f}x in the base case and {BUY_FCCR['downside']:.2f}x in the downside.")
+                     + " and ".join(f"**{_x(v)}** in {when} in the {name} case" for v, when, name, _ in have)
+                     + f", against CREDIT's floors for a buy: {BUY_FCCR['base']:.2f}x in the base case and "
+                     f"{BUY_FCCR['downside']:.2f}x in the downside."
+                     + ("" if len(have) == 2 else " The buy test needs both cases: "
+                        + missing("base case" if base["low"] is None else "downside case") + "."))
     else:
         paras.append(f"**FCCR test:** {missing('FCCR by year')}")
     lev_cols, lev = res.series("Free cash flow", "Total net leverage", "Base case")
@@ -507,25 +516,31 @@ def sections(export: Optional[dict], facts: Optional[dict] = None, story=None, w
         last_a = max((k for k, c in enumerate(lev_cols) if str(c).endswith("A")), default=i)
         pk = max(((v, c) for c, v in zip(lev_cols, lev_d) if v is not None and str(c).endswith("P")),
                  default=(None, ""))
-        paras.append(f"**Key ratios:** net leverage {_x(lev[last_a])} ({lev_cols[last_a]}), peaking at "
-                     f"{_x(pk[0])} in {pk[1]} in the downside"
+        paras.append(f"**Key ratios:** net leverage {_x(lev[last_a])} ({lev_cols[last_a]})"
+                     + (f", peaking at {_x(pk[0])} in {pk[1]} in the downside" if pk[0] is not None else "")
                      + (f"; interest coverage {ltm_cov} LTM." if ltm_cov else "."))
+        cars = next((x for v in res.notes.values() if isinstance(v, list) for x in v
+                     if str(x).startswith(VEHICLE_DEBT)), None)
+        if cars:
+            paras.append(f"**Vehicle debt:** {cars}")
     fcf_cols, fcf_b = res.series("Free cash flow", "Free cash flow", "Base case")
     _, fcf_d = res.series("Free cash flow", "Free cash flow", "Downside case")
     p_idx = [k for k, c in enumerate(fcf_cols) if str(c).endswith("P")]
     if p_idx and fcf_d:
         worst = min(p_idx, key=lambda k: (fcf_d[k] if fcf_d[k] is not None else 1e18))
         gap = sum((fcf_b[k] or 0) - (fcf_d[k] or 0) for k in p_idx)
-        paras.append(f"**What a downside looks like:** our downside case cuts free cash flow to "
-                     f"{_mm(fcf_d[worst])} in {fcf_cols[worst]} (base {_mm(fcf_b[worst])}), "
-                     f"{_mm(gap)} less over the projection; FCCR bottoms at {_x(down['low'])}"
+        paras.append(f"**What a downside looks like:** " + (
+                     f"our downside case cuts free cash flow to {_mm(fcf_d[worst])} in {fcf_cols[worst]} (base "
+                     f"{_mm(fcf_b[worst])}), {_mm(gap)} less over the projection" if gap >= 0 else
+                     f"free cash flow is {_mm(-gap)} higher than in the base case over the projection, because lower "
+                     "sales free up working capital: check that before relying on it") + f"; FCCR bottoms at {_x(down['low'])}"
                      + (f" and stays above the {BUY_FCCR['downside']:.2f}x downside floor."
                         if (down["low"] or 0) > BUY_FCCR["downside"] else
                         f", below the {BUY_FCCR['downside']:.2f}x downside floor."))
     else:
         paras.append(f"**What a downside looks like:** {missing('downside case')}")
     chart = Chart("Our FCCR: base vs. downside", base["cols"] or down["cols"],
-                  [("Base", base["vals"]), ("Downside", down["vals"])], fmt="{:.1f}x",
+                  [(n, v["vals"]) for n, v in (("Base", base), ("Downside", down)) if v["vals"]], fmt="{:.1f}x",
                   refs=[(BUY_FCCR["base"], f"{BUY_FCCR['base']:.2f}x base floor"),
                         (BUY_FCCR["downside"], f"{BUY_FCCR['downside']:.2f}x downside floor")],
                   kind="bar", height=1.2 * R.inch,
@@ -555,7 +570,7 @@ def sections(export: Optional[dict], facts: Optional[dict] = None, story=None, w
         ser = [(n, [v or None for v in vs]) for n, vs in ch.get("series", [])]
         mat = Chart("Debt maturities ($mm)", ch["categories"], ser, fmt="${:,.0f}", kind="stacked",
                     colours=list(ch.get("colours") or []), height=1.15 * R.inch,
-                    note="Our bond in gold. Source: 10-Q debt table.")
+                    note="Our bond in gold. Source: the debt table.")
     paras = []
     nxt = res.row(res.table("Refinancing the next large maturity", column="Note"), "Next large maturity")
     if nxt:
@@ -596,7 +611,8 @@ def sections(export: Optional[dict], facts: Optional[dict] = None, story=None, w
         rounded = rounded_for_sp(rec_pct)
         paras.append(f"**Recovery:** **{rec_pct:.1f}%** in a default by S&P's method, which S&P would publish as "
                      f"{rounded}% ({res.cell('Recovery (S&P method)', 'Today', 1)}), "
-                     + (f"falling to {maxed} if the company uses all its secured debt room; " if maxed else "")
+                     + ((f"staying at {maxed} even" if number(maxed) is not None and abs(number(maxed) - rec_pct) < 0.05
+                         else f"falling to {maxed}") + " if the company uses all its secured debt room; " if maxed else "")
                      + "the typical senior unsecured bond recovers about 40%.")
     else:
         paras.append(f"**Recovery:** {missing('recovery')}")
@@ -607,9 +623,14 @@ def sections(export: Optional[dict], facts: Optional[dict] = None, story=None, w
     if z:
         zc = res.table("Altman Z-score")
         under = [c.get("under", "") for c in (Results.row(zc, "Base case") or {}).get("cells", [])]
-        k = next((i for i, c in enumerate(z_cols) if c == "LTM"), len(z) - 1)
-        paras.append(f"**Altman Z-score:** {z[k]:.2f} LTM (closest rating {under[k] if k < len(under) else 'n.a.'}),"
-                     f" {z[-1]:.2f} by {z_cols[-1]} in the base case.")
+        k = next((i for i, c in enumerate(z_cols) if c == "LTM" and z[i] is not None),       # no 10-Q since the
+                 next((i for i in reversed(range(len(z))) if z[i] is not None        # 10-K: no LTM score, so
+                       and str(z_cols[i]).endswith("A")),                               # the latest actual year
+                      next((i for i, v in enumerate(z) if v is not None), None)))
+        if k is not None:
+            paras.append(f"**Altman Z-score:** {z[k]:.2f} {z_cols[k]} (closest rating "
+                         f"{under[k] if k < len(under) and under[k] else 'n.a.'})"
+                         + (f", {z[-1]:.2f} by {z_cols[-1]} in the base case." if z[-1] is not None else "."))
     tiles = Tiles("Loss if it defaults", [("Recovery", f"{rec_pct:.1f}%" if rec_pct is not None else missing(), ""),
                                           ("Loss given default", lgd or missing(), ""),
                                           ("Default chance (1 yr)", pd_ or missing(), "Bloomberg DRSK"),
@@ -642,7 +663,7 @@ def sections(export: Optional[dict], facts: Optional[dict] = None, story=None, w
 
     # ---- 9. management and capital allocation
     yrs, buy = res.series("Free cash flow", "Total paid to shareholders", "Base case")
-    _, paid = res.series("Free cash flow", ("Debt change", "Paid down debt"), "Base case")
+    _, paid = res.series("Free cash flow", ("Debt paid down", "Debt change", "Paid down debt"), "Base case")
     p_yrs = [i for i, c in enumerate(yrs) if str(c).endswith("P")]
     cap_chart = None
     if p_yrs:
@@ -657,9 +678,16 @@ def sections(export: Optional[dict], facts: Optional[dict] = None, story=None, w
     if p_yrs:
         tot_buy = sum(buy[i] or 0 for i in p_yrs)
         tot_paid = sum(paid[i] or 0 for i in p_yrs if i < len(paid))
-        paras.append(f"**In our model:** {_mm(tot_buy)} goes to shareholders and {_mm(tot_paid)} to paying down "
-                     f"debt over {yrs[p_yrs[0]]} to {yrs[p_yrs[-1]]}"
-                     + (": shareholders come first." if tot_buy > tot_paid else ": bondholders come first."))
+        burn = sum(fcf_b[i] or 0 for i in p_yrs if i < len(fcf_b))
+        span = f"{yrs[p_yrs[0]]} to {yrs[p_yrs[-1]]}"
+        if tot_buy < 1 and tot_paid < 1:
+            paras.append(f"**In our model:** nothing goes to shareholders or to paying down debt over {span}"
+                         + (f": the company burns {_mm(-burn)}, so there is no cash to share and debt must be refinanced."
+                            if burn < 0 else ": the cash builds up."))
+        else:
+            paras.append(f"**In our model:** {_mm(tot_buy)} goes to shareholders and {_mm(tot_paid)} to paying down "
+                         f"debt over {span}"
+                         + (": shareholders come first." if tot_buy > tot_paid else ": bondholders come first."))
     out.append(Section("Management and Capital Allocation", paras, cap_chart))
 
     # ---- 10. outlook to maturity
@@ -668,11 +696,11 @@ def sections(export: Optional[dict], facts: Optional[dict] = None, story=None, w
         p = [i for i, c in enumerate(lev_cols) if str(c).endswith("P")]
         if p:
             paras.append(f"**By maturity:** net leverage goes from {_x(lev[p[0]])} in {lev_cols[p[0]]} to "
-                         f"{_x(lev[p[-1]])} in {lev_cols[p[-1]]} in the base case and {_x(lev_d[p[-1]])} in the "
-                         "downside.")
+                         f"{_x(lev[p[-1]])} in {lev_cols[p[-1]]} in the base case"
+                         + (f" and {_x(lev_d[p[-1]])} in the downside." if len(lev_d) > p[-1] else "."))
     lev_chart = None
     if lev:
-        lev_chart = Chart("Net leverage to maturity", lev_cols, [("Base", lev), ("Downside", lev_d)],
+        lev_chart = Chart("Net leverage to maturity", lev_cols, [("Base", lev)] + ([("Downside", lev_d)] if lev_d else []),
                           fmt="{:.1f}x", kind="line", height=0.9 * R.inch, note="(Total debt - cash) / EBITDA.")
     out.append(Section("How We Expect It to Perform Until Maturity", paras, lev_chart))
 
@@ -739,7 +767,8 @@ def fair_price_section(res: Results, facts: dict) -> Section:
             paras.append(f"**Our bond vs. the benchmark:** {oas} against {Results.cells(today)[0]}, "
                          f"{abs(a - b):.0f}bp {'wider' if a > b else 'tighter'}"
                          + (": we are paid extra for the risk." if a > b else
-                            ": we are paid less than the rating would suggest."))
+                            f": less than the {today['label'].replace(' today', '')}, which is fair only if this "
+                            "bond is safer than the average one in it."))
     else:
         paras.append(f"**Our bond vs. the benchmark:** {missing('OAS from Bloomberg YAS')}")
     if fair and mis:

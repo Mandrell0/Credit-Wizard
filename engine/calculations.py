@@ -147,7 +147,8 @@ def indenture_fccr(pdata: PeriodData, terms: CovenantTerms, basis: str = CREDIT,
         inputs={"EBITDA": money(ebitda), "Fixed charges (interest)": money(fixed_charges)},
         steps=steps,
         assumptions=["Fixed charges = model interest expense. The model does not split out deferred financing "
-                     "cost amortization (excluded by the definition), and the company has no preferred dividends.",
+                     "cost amortization (excluded by the definition) or preferred dividends. If the company pays any, add "
+                     "them: most indentures count them as fixed charges.",
                      "Red only if it fails the test; yellow if within 10% of the limit."],
         sources=sources,
     )
@@ -448,12 +449,16 @@ def liquidity_vs_maturities(model: TeamModel, cap: CapitalStructure, terms: Cove
     ext = assume_revolver_extended
     end_year = terms.bond_maturity.year
     years = [y for y in range(cap.as_of.year, end_year + 1)]
-    by_year = {p.year: p.key for p in model.periods if p.kind == "P"}
+    by_year = {p.year: p.key for p in model.periods if p.kind in ("A", "P")}
+    # a year ending in January to March (Macy's: 31 January 2027) is the balance going into that same calendar year
+    back = 0 if getattr(model, "year_end_month", 12) <= 3 else 1
 
     def start_period(y):          # balance sheet going into year y
         if y == cap.as_of.year:
-            return "LTM" if "LTM" in model.period_keys else by_year.get(y)
-        return by_year.get(y - 1)
+            if "LTM" in model.period_keys and model.value("cash", "LTM") is not None:
+                return "LTM"
+            return by_year.get(y - back) or by_year.get(y)      # no LTM was built: the last year end
+        return by_year.get(y - back)
 
     # TLA-style springing maturities
     sprung = {}

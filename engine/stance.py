@@ -28,6 +28,8 @@ UP_W = (r"increase|increases|increased|rise|rises|rising|grow|grows|growing|high
         r"expand\w*|up|faster|stronger|bigger|larger|exceed\w*|beat|outpace\w*|ramp\w*|boost\w*|step up|raise\w*")
 DOWN_W = (r"decrease|decreases|decreased|fall|falls|falling|decline\w*|drop\w*|lower|less|below|under|slow\w*|cut|cuts|"
           r"shrink\w*|reduc\w*|weaker|smaller|down|miss\w*|contract\w*|trim\w*|soften\w*|worse|deteriorat\w*")
+PAID_W = r"\b(pay\w*\s+(it\s+|debt\s+|its\s+debt\s+)?(down|off)|paydown\w*|repa(y|id)\w*|retir\w+|de-?lever\w*)\b"
+LOST = "model|down|margin"
 ZERO_W = (r"\b(zero|none|nothing|stop|stops|stopped|halt\w*|suspend\w*|eliminat\w*|no more|cease\w*|"
           r"no (buybacks?|dividends?|repurchases?|capex|growth))\b")
 FLAT_W = r"\b(flat|unchanged|the same|same as|steady|stable|hold|holds|held|maintain\w*|keep|keeps|in line)\b"
@@ -252,6 +254,13 @@ def _size(clause: str) -> float:
 def _dir(clause: str, q) -> tuple:
     up = bool(re.search(r"\b(" + UP_W + r")\b", clause))
     down = bool(re.search(r"\b(" + DOWN_W + r")\b", clause))
+    if q.id.endswith("|issuance"):                    # total debt: paying it down is a fall
+        paid = bool(re.search(PAID_W, clause))
+        down, up = down or paid, up or bool(re.search(r"\b(adds?|adding|borrow\w*|levers? up)\b", clause)) and not paid
+    if q.id == LOST:                                  # points of margin lost: "falls a lot", "worse" are a bigger number
+        if re.search(r"\b(fall\w*|drop\w*|declin\w*|worse\w*|deteriorat\w*|contract\w*|shrink\w*|los\w+)\b", clause) \
+                and not re.search(r"\b(less|smaller|lower)\b", clause):
+            return True, False
     if re.search(r"\bimprov\w*|\bbetter\b", clause):
         # a better cost share or days payable is lower for costs / receivables, higher for the rest
         if q.id.startswith("cost|") and q.kind == Q.SHARE or re.search(r"\|dso$|\|dio$", q.id):
@@ -299,8 +308,8 @@ def _to_kind(n: _Num, q, ref: Optional[float]) -> Optional[tuple]:
             return n.value / 100, "rel"
         return None
     if k == Q.MONEY:
-        if n.unit == "":
-            return n.value, None
+        if n.unit == "":                              # "500" on a line held in $000s means $500mm, as it is shown
+            return (n.value * 1000 if "thousand" in (q.unit or "") and abs(n.value) < 100000 else n.value), None
         if n.unit == "%":
             return n.value / 100, "rel"
         return None
@@ -378,6 +387,12 @@ def _one(clause: str, q, year: int, prev: Optional[float] = None) -> tuple:
         change = by or how in ("pts", "rel", "scalepct") and (up or down) or (
             q.kind in (Q.MONEY, Q.DAYS) and how is None and n.unit in ("$", "", "days") and than and (up or down)) or (
             n.unit == "$" and q.kind != Q.MONEY and (up or down)) or (n.unit == "$" and q.kind == Q.MONEY and by)
+        if (q.id.endswith("|issuance") or q.id == LOST) and not re.search(r"\bthan\b", clause):
+            change = False                            # "pays down 5%", "loses 3 points": the answer itself
+            if q.id == LOST:
+                v = abs(v)
+            elif down and not up:
+                v = -abs(v)
         if q.kind == Q.SCALE and how == "scalepct":
             v = (1 - v) if down else (1 + v) if up else v
             return v, f"{n.text} ({'cut' if down else 'more' if up else 'of the base case'})", "", None
@@ -413,6 +428,8 @@ def _one(clause: str, q, year: int, prev: Optional[float] = None) -> tuple:
         if q.kind == Q.GROWTH and not re.search(r"\b(as|with|to)\b", clause) and rname in ("app",) \
                 and re.search(r"\bflat\b", clause):
             return 0.0, "flat (0% growth)", "", None
+        if rname == "app" and (q.id.endswith("|issuance") or q.id == LOST):
+            return 0.0, "no change (0%)", "", None  # flat debt is no change in it, not last year's paydown again
         if rname == "app" and q.kind in (Q.SHARE, Q.DAYS, Q.MONEY) \
                 and not re.search(r"\b(" + REFS[-1][1] + r")\b", clause):
             last = _ref_value("last", q, year)       # "flat", "unchanged": last year's level, held

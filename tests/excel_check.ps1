@@ -14,10 +14,17 @@ try {
     $x.CalculateFull()
     foreach ($ws in $wb.Worksheets) {
         $used = $ws.UsedRange
-        foreach ($c in $used.Cells) {
-            $v = $c.Value2
-            if ($c.HasFormula -and ($v -is [int]) -and ($v -le -2146826246) -and ($v -ge -2146826281)) {
-                "ERROR`t$($ws.Name)`t$($c.Address($false, $false))`t$($c.Text)`t$($c.Formula)"
+        $all = $used.Value2                       # the whole sheet in one read: cell by cell took over a minute
+        if ($all -isnot [array]) { continue }
+        for ($i = 1; $i -le $all.GetLength(0); $i++) {
+            for ($j = 1; $j -le $all.GetLength(1); $j++) {
+                $v = $all[$i, $j]
+                if (($v -is [int]) -and ($v -le -2146826246) -and ($v -ge -2146826281)) {
+                    $c = $used.Cells.Item($i, $j)
+                    if ($c.HasFormula) {
+                        "ERROR`t$($ws.Name)`t$($c.Address($false, $false))`t$($c.Text)`t$($c.Formula)"
+                    }
+                }
             }
         }
     }

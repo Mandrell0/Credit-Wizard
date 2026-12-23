@@ -10,6 +10,7 @@ Rules (BUILD_PLAN section 4):
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -93,6 +94,8 @@ def suggest(item, fiscal_keys) -> tuple:
         if recurring:
             return 0.5, "Shows up every year, so treat half as a normal cost of doing business."
         return 1.0, "Appears only once in the years shown; a real one-off."
+    if re.search(r"impairment|write-?(down|off)", n) and not re.search(r"restructuring|inventor|receivable", n):
+        return 1.0, "A write-down of an asset's book value: no cash leaves the company, so all of it is added back."
     if any(w in n for w in ("environmental", "legal", "litigation", "settlement", "impairment")):
         if recurring:
             return 0.5, "Recurs across years; only half is treated as one-off."

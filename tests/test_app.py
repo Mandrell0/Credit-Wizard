@@ -216,8 +216,8 @@ def test_free_cash_flow_table_includes_payouts_and_debt_paid_down():
     t = find_table(at, "Total paid to shareholders")
     labels = [re.sub(r"<[^>]+>", "", x).replace("▸", "").strip()
               for x in re.findall(r"<td class='lab'>(.*?)</td>", re.sub(r"<span class='(tt|fx)'>.*?</span>", "", t))]
-    assert labels[0] == "Free cash flow" and "Debt change" in labels and "Share buybacks" in labels
-    debt = row_cells(t, "Debt change")[3]
+    assert labels[0] == "Free cash flow" and "Debt paid down" in labels and "Share buybacks" in labels
+    debt = row_cells(t, "Debt paid down")[3]
     assert debt.startswith("$275mm")                                   # 2026P
     raw = t.replace("&#36;", "$")
     assert "$3,313mm →" not in raw and "Paid down debt" not in raw     # just the year's change
@@ -1397,7 +1397,11 @@ def test_the_bond_function_can_build_the_model_from_the_filings(tmp_path, monkey
     everything = " ".join(str(x.value) for kind in (at.markdown, at.error, at.warning, at.info, at.caption) for x in kind)
     for wrong in ("FCCR does not match", "EBITDA + add-backs", "does not roll forward"):
         assert wrong not in everything, wrong         # a model the app built reads as cleanly as the team's
-    assert "past share repurchases" in everything                 # (the issue list itself is read)
+    assert "past share repurchases are $0" not in everything      # XPO's $125mm of 2025 comes from its cash flow statement
+    model = at.session_state["bond_built"][1]
+    ws = __import__("openpyxl").load_workbook(__import__("io").BytesIO(model), data_only=True)["Financial model input"]
+    paid = next(r for r in ws.iter_rows(min_col=3, max_col=8, values_only=True) if r[0] == "Share repurchases")
+    assert any(isinstance(v, (int, float)) and v < 0 for v in paid[1:])
     assert at.checkbox(key="use_samples").disabled                      # the built model is used, not the samples
     assert any("Base case (built by Credit Wizard)" in str(e.label) for e in at.expander) or \
         "Base case (built by Credit Wizard)" in " ".join(str(m.value) for m in at.sidebar.markdown)

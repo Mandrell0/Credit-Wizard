@@ -767,7 +767,9 @@ def pf_market(positions: list, points: list) -> None:
             return
         last = pts[-1]
         wider = sum(1 for _, v in pts if v > last[1]) / len(pts) * 100
-        st.caption(md(f"{tranche}: {last[1]:,.0f} bp on {last[0]}, tighter than {wider:.0f}% of the readings from "
+        tighter = sum(1 for _, v in pts if v < last[1]) / len(pts) * 100
+        where = f"tighter than {wider:.0f}%" if wider >= tighter else f"wider than {tighter:.0f}%"
+        st.caption(md(f"{tranche}: {last[1]:,.0f} bp on {last[0]}, {where} of the readings from "
                       f"{pts[0][0]} to {last[0]}."))
         pf_line({f"{tranche} spread": pts}, "Spread (bp)", fmt=",.0f")
         pf_explain("spreads")
@@ -918,6 +920,13 @@ def pf_what_if(positions: list, prices: dict) -> None:
             buy = pf.Position(name, bond=f"{cpn:.3f}% notes due {mat.year}", coupon=cpn, maturity=mat, par=par,
                               price=px, purchase_price=px, purchase_date=dt.date.today(), rating=rating.upper(),
                               industry=ind)
+        elif any((name, cpn is not None, mat, px, par)):
+            need = [w for w, has in (("company", name), ("coupon", cpn is not None), ("maturity", mat), ("price", px),
+                                     ("face value", par)) if not has]
+            st.caption(f"The buy is not counted yet. Still to fill in: {', '.join(need)}.")
+        held = positions[sell_i].par if sell_i is not None else None
+        if held is not None and sell_amt > held:
+            st.warning(md(f"You hold {_money(held)} of {labels[sell_i]}, so no more than that is sold here."))
         sell = {sell_i: sell_amt} if sell_i is not None and sell_amt else {}
         if not sell and buy is None:
             return

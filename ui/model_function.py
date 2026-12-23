@@ -218,16 +218,17 @@ def pb_question(q, company: str) -> None:
     with st.container(border=True):
         st.markdown(md(f"**{esc(q.text)}**"))
         if q.history:
-            st.caption("In the 10-Ks: " + ", ".join(f"{y}: {quest.show(q.kind, v, q.unit)}"
-                                                   for y, v in sorted(q.history.items()) if v is not None))
+            st.caption(md("In the 10-Ks: " + ", ".join(f"{y}: {quest.show(q.kind, v, q.unit)}"
+                                                      for y, v in sorted(q.history.items()) if v is not None)))
         st.caption(md(f"What to research: {q.research}"))
         if q.note:
-            st.caption(q.note)
-        ids = [o.id for o in q.options] + [quest.OTHER]
-        labels = {o.id: o.label for o in q.options}
+            st.caption(md(q.note))
+        shown = q.options + [o for o in q.retired if o.id == cur.get("pick")]   # an older answer stays visible
+        ids = [o.id for o in shown] + [quest.OTHER]
+        labels = {o.id: o.label for o in shown}
         labels[quest.OTHER] = "Other: write your own view"
         st.radio("Your answer", ids, index=ids.index(cur["pick"]) if cur.get("pick") in ids else None,
-                 format_func=lambda i: labels.get(i, i), key=f"pbr_{q.id}", label_visibility="collapsed",
+                 format_func=lambda i: md(labels.get(i, i)), key=f"pbr_{q.id}", label_visibility="collapsed",
                  on_change=_pb_pick, args=(company, q.id))
         pick = ss.get(f"pbr_{q.id}", cur.get("pick"))
         o = q.option(pick) if pick else None
@@ -1067,12 +1068,30 @@ def bond_build_box(have_uploads: bool) -> None:
                 st.warning(f"The model was built but its numbers couldn't be worked out here ({e}). Download it from "
                            "the Full Model Export tab, open and save it in Excel, and upload it above.")
                 return
+        ss["bond_unbalanced"] = model_values.unbalanced(values)
         ss["bond_built"] = (f"{b.ticker or 'Company'} Base case ({BUILT_TAG}).xlsx", values, data,
                             b.company)
+        try:
+            built_m = load_team_model(io.BytesIO(values), "check")
+            ss["bond_built_check"] = " ".join(x for x in (
+                mbuild.first_year_warning(b, built_m.lines["adj_ebitda"].get(f"{b.last_year + 1}P")),
+                mbuild.first_year_cash_warning(b, built_m.lines.get("free_cash_flow", {}).get(f"{b.last_year + 1}P")))
+                if x)
+        except Exception:                                # noqa: BLE001  (only a check; loading reports its own errors)
+            ss["bond_built_check"] = ""
         st.rerun()                                       # the page again, now with the built model loaded
     got = ss.get("bond_built")
     if got:
         st.success(md(f"Using the model built for **{got[3]}** as your Base case."))
+        off = ss.get("bond_unbalanced")
+        if off:
+            y, x = next(iter(off.items()))
+            st.warning(md(f"This model's balance sheet doesn't balance: it is off by ${abs(x) / 1000:,.0f}mm in {y}"
+                          + (f" and in {len(off) - 1} other column(s)" if len(off) > 1 else "") + ". A line of the 10-K was "
+                          "probably read as the wrong kind of item. Check the balance sheet rows before you rely on its "
+                          "cash and debt."))
+        if ss.get("bond_built_check"):
+            st.warning(md(ss["bond_built_check"]))
         st.download_button("Download it (.xlsx)", got[2], key="bm_download", file_name=got[0],
                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         if st.button("Stop using it", key="bm_clear"):

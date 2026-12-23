@@ -275,6 +275,9 @@ def pu_sec(b: dict) -> dict:
             if release is not None:
                 try:
                     got["release"] = pupdate.release_document(b["cik"], release, who)
+                    if got["release"] is None:
+                        got["problems"].append(f"The results 8-K filed {release.filed} has no earnings release "
+                                               "attached: add it on the left, under 4. The New Quarter.")
                 except (sec_filings.SecError, docs_engine.DocumentError) as e:
                     got["problems"].append(f"The earnings release could not be read ({e}).")
             got["events"] = events

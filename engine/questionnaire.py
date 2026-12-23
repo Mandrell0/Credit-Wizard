@@ -45,7 +45,14 @@ COUNT = "count"          # a number of years
 CHOICE = "choice"        # a pick with no number of its own
 
 ECONOMY = "The economy"
-CASH = "Cash, balance sheet and capital"
+TOTAL_REV = "Total revenue"
+MARGIN = "Costs and margins"
+INVEST = "Capex, D&A and tax"
+PAYOUTS = "Dividends and buybacks"
+DEBT = "Debt and cash"
+WORKING = "Working capital and other balance sheet lines"
+SMALL_LINES = "Small lines (each under 1% of revenue)"
+SMALL_SHARE = 0.01                            # a line this small, as a share of revenue, is asked last
 EVENTS = "Recent events"
 
 # the downturn's yearly weights by length (1 = the trough): CREDIT's XPO model is 75% / 125% / 40% of the worst year
@@ -65,6 +72,7 @@ class Option:
     values: dict                       # {projected year: value} in the question's kind; {} for a pure choice
     why: str                           # the reason that goes on Projection Explanations
     source: str = ""                   # page and quote, for guidance
+    old: bool = False                # no longer offered; kept so an answer saved with it still works
 
 
 @dataclass
@@ -84,9 +92,22 @@ class Question:
     unit: str = ""                     # for money: the build's units ("millions of US dollars")
     note: str = ""                     # one line under the question (e.g. what it can't do)
     one_value: bool = False            # the model holds this one number in every year
+    retired: list = field(default_factory=list)   # options no longer offered; answers saved with one still count
+
+    def __post_init__(self):
+        old = [o for o in self.options if o.old]
+        self.options, dropped = _tidy([o for o in self.options if not o.old], self.kind, self.years, self.unit)
+        self.retired = self.retired + old + dropped
+        lo, hi = self.band                            # every option offered counts as realistic for "Other" too
+        nums = [v for o in self.options for v in o.values.values() if isinstance(v, (int, float))
+                and not (self.kind == GROWTH and abs(v) > 0.5)]       # but nobody plans on 330% a year
+        if self.kind == GROWTH:
+            lo, hi = lo if lo is None else max(lo, -0.6), hi if hi is None else min(hi, 0.5)
+        if nums and self.kind != CHOICE:
+            self.band = (None if lo is None else min(lo, *nums, lo), None if hi is None else max(hi, *nums, hi))
 
     def option(self, oid: str) -> Optional[Option]:
-        return next((o for o in self.options if o.id == oid), None)
+        return next((o for o in self.options + self.retired if o.id == oid), None)
 
     @property
     def decide(self) -> Option:
@@ -118,6 +139,8 @@ def show(kind: str, v, unit: str = "") -> str:
         return str(int(v))
     if kind == COUNT:
         return f"{int(v)} year{'s' if int(v) != 1 else ''}"
+    if kind == MONEY and "thousand" in (unit or ""):
+        return _money(v)
     if kind == MONEY:
         return f"{v:,.0f}" + (f" ({short_unit(unit)})" if unit else "")
     return f"{v:,.2f}"
@@ -163,16 +186,50 @@ def _r(v: float) -> float:
 
 
 def _dedupe(options: list) -> list:
-    """Drop options that give the same numbers as one before them (the first label wins)."""
+    """Stop offering options that give the same numbers as one before them (the first label wins)."""
     seen, out = [], []
     for o in options:
         sig = tuple(round(v, 5) if isinstance(v, (int, float)) else repr(v)
                     for v in (o.values[y] for y in sorted(o.values))) if o.values else (o.id,)
         if o.id != DECIDE and not o.id.startswith("guide_") and sig in seen and o.values:
-            continue
-        seen.append(sig)
+            o.old = True
+        elif not o.old:
+            seen.append(sig)
         out.append(o)
     return out
+
+
+def _tidy(options: list, kind: str, years: list, unit: str) -> tuple:
+    """(options offered, options dropped). Dropped: one that shows the same numbers as an option before it, and days
+    below zero."""
+    keep, dropped, seen = [], [], set()
+    for o in options:
+        nums = [o.values[y] for y in sorted(o.values)]
+        if o.id != DECIDE and nums and all(isinstance(v, (int, float)) for v in nums) and kind != CHOICE:
+            sig = tuple(show(kind, v, unit) for v in nums)
+            if (sig in seen and not o.id.startswith("guide_")) or (kind == DAYS and min(nums) < 0):
+                dropped.append(o)
+                continue
+            seen.add(sig)
+        elif o.id == DECIDE and len(nums) == len(years) > 1 and all(isinstance(v, (int, float)) for v in nums):
+            seen.add(tuple(show(kind, v, unit) for v in nums))
+        keep.append(o)
+    return keep, dropped
+
+
+def _money(thousands: float) -> str:
+    """$000s as '$620mm' (or '$1.2bn')."""
+    m = thousands / 1000.0
+    return f"-{_money(-thousands)}" if m < 0 else f"${m / 1000:,.1f}bn" if m >= 1000 else \
+        f"${m:,.0f}mm" if m >= 10 or m == 0 else f"${m:,.1f}mm"
+
+
+def _in_dollars(options: list, base: Optional[float], what: str) -> None:
+    """Adds what a share comes to in dollars to each option's label ("4.3% (about $560mm a year)")."""
+    for o in options:
+        vs = [v for v in o.values.values() if isinstance(v, (int, float))]
+        if base and vs and max(vs) - min(vs) < 1e-9 and vs[0]:
+            o.label += f" (about {_money(abs(vs[0] * base))}{what})"
 
 
 def _yoy(hist: dict) -> dict:
@@ -286,7 +343,7 @@ def economy_questions(projected: list) -> list:
     length = [Option(DECIDE, f"{DECIDE_LABEL}: 3 years, as in CREDIT's XPO downside", {ys[0]: 3},
                      "Three years of downturn, as in CREDIT's XPO model.")]
     for n, words in ((1, "1 year (a short, sharp drop like 2020)"), (2, "2 years (like 2008-09)"),
-                     (3, "3 years (a long freight or industrial recession)"), (4, "4 years (a long slump)")):
+                     (3, "3 years (a long industry recession)"), (4, "4 years (a long slump)")):
         length.append(Option(f"n{n}", words, {ys[0]: n}, f"The downturn lasts {n} year{'s' if n > 1 else ''}."))
     qs.append(Question("eco|down|length", DOWN, ECONOMY, "How long does the downturn last?", RESEARCH["economy"],
                        COUNT, ys, length, targets=[("economy", "length")], band=(1, len(ys))))
@@ -460,7 +517,12 @@ def _guide_refs(opts: list) -> dict:
     return out
 
 
-def _growth_options(i, years: list) -> list:
+STEADY = (-0.03, 0.08)      # long-run growth outside this range is deals, price spikes or a rebound, not a trend
+
+
+def _growth_options(i, years: list, app: dict = None) -> tuple:
+    """app: the app's own path {year: growth}. When the long-run average isn't a trend to extend (STEADY), "faster" and
+    "slower" are measured from the app's path instead of from the average."""
     hist = {y: v for y, v in i.history.items() if v}
     yoy = _yoy(hist)
     out = []
@@ -473,12 +535,26 @@ def _growth_options(i, years: list) -> list:
             out.append(Option(oid, f"{label}: {pct(v)} a year", _flat(years, _r(v)),
                               f"{label} ({pct(v)} a year)."))
     ref = c_all if c_all is not None else (med or 0.0)
+    odd = bool(app) and not STEADY[0] <= ref <= STEADY[1]
+    for d in (0.02, 0.01, -0.01, -0.02) if odd and not _extends(app) else ():
+        out.append(Option(f"app{d:+.2f}", f"{abs(d) * 100:.0f} point{'s' if abs(d) >= 0.015 else ''} a year "
+                                          f"{'faster' if d > 0 else 'slower'} than Credit Wizard's path",
+                          {y: _r(app[y] + d) for y in years}, f"{abs(d) * 100:.0f} point(s) a year "
+                          f"{'faster' if d > 0 else 'slower'} than Credit Wizard's own path."))
+    if odd:
+        top = max(-0.12, min(0.12, ref))              # the same cap and landing point as the total-revenue projection
+        n = len(years)
+        vals = {y: _r(top + (0.03 - top) * k / max(1, n - 1)) for k, y in enumerate(years)}
+        if any(abs(vals[y] - (app or {}).get(y, 9)) > 0.002 for y in years):
+            out.append(Option("ease", f"Eases to 3% a year by {years[-1]} (about long-run growth of the economy), from "
+                                      f"{pct(top)}", vals, f"Starts at {pct(top)} and eases to 3% a year by {years[-1]}."))
     for d in (0.02, 0.01, -0.01, -0.02):
         v = ref + d
         word = "Faster" if d > 0 else "Slower"
         out.append(Option(f"ref{d:+.2f}", f"{word} than its history by {abs(d) * 100:.0f} point{'s' if abs(d) >= 0.015 else ''}"
                                           f": {pct(v)} a year", _flat(years, _r(v)),
-                          f"{word} than its history ({pct(ref)}) by {abs(d) * 100:.0f} point(s): {pct(v)} a year."))
+                          f"{word} than its history ({pct(ref)}) by {abs(d) * 100:.0f} point(s): {pct(v)} a year.",
+                          old=odd))
     if last is not None and c_all is not None and abs(last - c_all) > 0.005:
         n = len(years)
         vals = {y: _r(last + (c_all - last) * (k + 1) / n) for k, y in enumerate(years)}
@@ -486,6 +562,30 @@ def _growth_options(i, years: list) -> list:
                           f"Fades from last year's growth ({pct(last)}) to its long-run average ({pct(c_all)})."))
     out.append(Option("flat", "Flat: 0% a year", _flat(years, 0.0), "Held flat (0% growth)."))
     return out, {"history": ref, "last": last, "median": med}
+
+
+def _jumpy(yoy: dict) -> str:
+    """A warning when past growth holds years that shouldn't be extended."""
+    big = [str(y) for y, v in sorted(yoy.items()) if abs(v) > 0.15]
+    return (f"It moved more than 15% in {', '.join(big)}: find out why (an acquisition or sale, a price spike, a rebound) "
+            "before extending its average.") if big else ""
+
+
+def _extends(values: dict) -> str:
+    """A warning when the app's own path is a growth rate no business keeps up for five years."""
+    v = max(values.values(), key=abs, default=0.0)
+    return (f"Credit Wizard's number extends the average of a few 10-K years: {pct(v)} a year can't last. Pick an "
+            "easing path, or your own numbers. ") if abs(v) > 0.15 and len(set(values.values())) == 1 else ""
+
+
+def _step(level: float) -> float:
+    """A step that fits the line: half a point for a cost near 10% of revenue or more, less for a small one."""
+    a = abs(level or 0.0)
+    return 0.005 if a >= 0.08 else 0.0025 if a >= 0.03 else 0.001 if a >= 0.01 else 0.0005
+
+
+def _pts(v: float) -> str:
+    return f"{abs(v) * 100:.2f}".rstrip("0").rstrip(".")
 
 
 def _level_options(i, years: list, kind: str) -> list:
@@ -508,7 +608,7 @@ def _level_options(i, years: list, kind: str) -> list:
         step = (hist[ys[-1]] - hist[ys[-3]]) / (ys[-1] - ys[-3])
         if abs(step) > 1e-9:
             vals = {y: _r(last + step * (k + 1)) for k, y in enumerate(years)}
-            if kind in (SHARE,):
+            if kind == SHARE and last >= 0:
                 vals = {y: max(0.0, v) for y, v in vals.items()}
             st = f"{step * 100:+.2f} points" if kind == SHARE else show(kind, step)
             out.append(Option("trend", f"Its recent trend continues ({st} a year)", vals,
@@ -529,7 +629,7 @@ ROLE_TEXT = {
     "mix": "Where will {name} move each year?",
     "days": "What will {name} be each year?",
     "surcharge": "What share of revenue will {name_short} be?",
-    "piece": "How fast will {name} revenue grow each year?",
+    "piece": "How fast will {name} grow each year?",
 }
 
 
@@ -544,7 +644,7 @@ def revenue_questions(a, guides: list = None, down=None) -> list:
             decide = Option(DECIDE, f"{DECIDE_LABEL}: {show_values_kind(kind, i.values, ys)}", dict(i.values),
                             "The app's own projection: " + B.summary(i), i.source)
             if i.mode == B.GROWTH:
-                opts, refs = _growth_options(i, ys)
+                opts, refs = _growth_options(i, ys, dict(i.values))
                 opts = _guide_options(a, s, i, guides) + opts if role in ("volume", "piece") else opts
                 yoy = list(_yoy(i.history).values())
                 band = _band(GROWTH, yoy + [0.0], 0.03)
@@ -556,12 +656,16 @@ def revenue_questions(a, guides: list = None, down=None) -> list:
             refs["app"] = next(iter(i.values.values()), None)
             refs.update(_guide_refs(opts))
             name = i.name.lower() if role != "piece" else i.name
-            text = ROLE_TEXT.get(role, "Where will {name} move each year?").format(
+            whole = role == "piece" and i.name.lower() in ("revenue", s.name.lower())   # the segment as one line
+            if role == "piece" and not re.search(r"revenues?$|sales$", name, re.I):
+                name += " revenue"
+            text = "How fast will its revenue grow each year?" if whole else ROLE_TEXT.get(role, "Where will {name} move each year?").format(
                 name=name, name_short=re.sub(r" as a share of revenue before it", "", i.name.lower()))
             text = text[0].upper() + text[1:]
             qs.append(Question(f"rev|base|{i.key}", BASE, sec, f"{s.name}: {text}", RESEARCH[role], kind, ys,
                                _dedupe([decide] + opts), hist, [("rev", i.key)], band, refs, a.units,
-                               note=("Worked out from the 10-K (revenue ÷ the other drivers), so it absorbs anything "
+                               note=((_extends(i.values) + _jumpy(hist)).strip() if kind == GROWTH else "") or (
+                                     "Worked out from the 10-K (revenue ÷ the other drivers), so it absorbs anything "
                                      "the drivers miss." if i.worked_out else "")))
             if i.mode == B.GROWTH:
                 qs.append(_down_growth_q(a, s, i, role, down))
@@ -590,7 +694,7 @@ def _down_growth_q(a, s, i, role, down) -> Question:
     decide = Option(DECIDE, f"{DECIDE_LABEL}: the XPO-style downside" + (
         f", {pct(trough_app)} at the trough" if trough_app is not None else ""), {},
                     "CREDIT's XPO-style downside: " + (B.summary(di) if di else "sized from its worst year."))
-    opts = [decide]
+    opts, old = [decide], []
     price = role == "price" and w is not None and w > 0
     if w is not None:
         if price:
@@ -606,18 +710,25 @@ def _down_growth_q(a, s, i, role, down) -> Question:
                                   ("onehalf", "One and a half times its worst year", ww * 1.5),
                                   ("double", "Twice its worst year (2008-like)", ww * 2),
                                   ("flat", "It holds flat (0%)", 0.0)):
-                opts.append(Option(oid, f"{words}: {pct(v)} at the worst point", {ys[0]: _r(v)}, words + "."))
-            for v in (-0.05, -0.10, -0.15, -0.20):
+                # a line that never fell has no worst year to scale: those choices only stay for old answers
+                (old if w > B.MIN_FALL and oid != "flat" else opts).append(
+                    Option(oid, "It holds flat (0%)" if oid == "flat" else f"{words}: {pct(v)} at the worst point",
+                           {ys[0]: _r(v)}, words + "."))
+            for v in ((-0.02,) if w > B.MIN_FALL else ()) + (-0.05, -0.10, -0.15, -0.20):
                 opts.append(Option(f"fall{int(-v * 100)}", f"Falls {int(-v * 100)}% at the worst point",
                                    {ys[0]: v}, f"Falls {int(-v * 100)}% at the worst point of the downturn."))
-    text = (f"{s.name}: in the downturn, how much does {i.name.lower() if role != 'piece' else i.name + ' revenue'} "
+    whole = role == "piece" and i.name.lower() in ("revenue", s.name.lower())
+    piece = "its revenue" if whole else i.name if re.search(r"revenues?$|sales$", i.name, re.I) else i.name + " revenue"
+    text = (f"{s.name}: in the downturn, how much does {i.name.lower() if role != 'piece' else piece} "
             f"{'grow (or fall)' if price else 'fall'} in the worst year?")
     yoy = list(_yoy(i.history).values())
     return Question(f"rev|down|{i.key}", DOWN, sec, text, RESEARCH[role], GROWTH, ys, _dedupe(opts),
                     _yoy(i.history), [("rev", i.key)], _band(GROWTH, yoy + [0.0], 0.10),
                     {"worst": w, "history": _cagr(i.history), "app": trough_app}, a.units,
-                    note="The other downturn years are set from this one and the downturn's shape (the economy "
-                         "questions).")
+                    note=("It never fell more than 1% in these 10-Ks, so there is no bad year to copy: look at 2009 and "
+                          "2020, for this company or its peers. " if w is not None and w > B.MIN_FALL and not price
+                          else "") + "The other downturn years are set from this one and the downturn's shape (the "
+                                     "economy questions).", retired=old)
 
 
 def _down_level_q(s, i, kind, ys) -> Question:
@@ -708,17 +819,30 @@ def cost_questions(c, down_c=None, wage_trend: Optional[float] = None) -> list:
                 hv = [v for v in i.history.values() if v is not None]
                 if hv:
                     last = i.history[max(i.history)]
-                    for d in (-0.005, 0.005):
-                        vals = {y: _r(max(0.0, last + d * (k + 1))) for k, y in enumerate(ys)}
-                        opts.append(Option(f"step{d:+.3f}", f"{'Improves' if d < 0 else 'Worsens'} by half a point a "
-                                                            f"year from {pct(last)}", vals,
+                    st = _step(last)
+                    for d in (-st, st):
+                        vals = {y: _r(max(0.0, last + d * (k + 1)) if last >= 0 else last + d * (k + 1))
+                                for k, y in enumerate(ys)}
+                        w_ = ("Improves" if d < 0 else "Worsens") + (
+                            " by half a point a year" if st == 0.005 else f" by {_pts(d)} points a year")
+                        opts.append(Option(f"step{d:+.3f}" if st == 0.005 else f"step{d:+.4f}", f"{w_} from {pct(last)}",
+                                           vals, f"{'Falls' if d < 0 else 'Rises'} by {_pts(d)} points of revenue a "
+                                                 f"year from {pct(last)}."))
+                    for d in (-0.005, 0.005) if st != 0.005 else ():
+                        opts.append(Option(f"step{d:+.3f}", f"{'Improves' if d < 0 else 'Worsens'} by half a point a year "
+                                           f"from {pct(last)}", {y: _r(max(0.0, last + d * (k + 1)))
+                                                                 for k, y in enumerate(ys)},
                                            f"{'Falls' if d < 0 else 'Rises'} by 0.5 points of revenue a year from "
-                                           f"{pct(last)}."))
-                band = _band(SHARE, hv, max(0.02, 0.25 * (max(hv) if hv else 0)))
+                                           f"{pct(last)}.", old=True))
+                big = max((abs(x) for x in hv), default=0.0)
+                band = _band(SHARE, hv, max(4 * _step(big), 0.25 * big))
+                if hv and min(hv) >= 0:
+                    band = (max(0.0, band[0]), band[1])
                 if s.revenue:
                     ly = max(y for y in s.revenue if y in c.actual) if any(y in c.actual for y in s.revenue) else None
                     if ly and s.revenue.get(ly):
                         refs["per"] = (s.revenue[ly] * _unit_dollars(c.units), f"{s.name}'s {ly} revenue")
+                        _in_dollars([decide] + opts, refs["per"][0] / 1000.0, f" on {ly} revenue")
             else:
                 text = f"{s.name}: what will {line.lower()} be each year ({short_unit(c.units)})?"
                 o, refs2 = _level_options(i, ys, MONEY)
@@ -729,7 +853,7 @@ def cost_questions(c, down_c=None, wage_trend: Optional[float] = None) -> list:
                     last = i.history[max(i.history)]
                     opts.append(Option("infl", f"Last year's {last:,.0f} growing with inflation (3% a year)",
                                        {y: _r(last * 1.03 ** (k + 1)) for k, y in enumerate(ys)},
-                                       f"Last year's amount growing 3% a year with inflation."))
+                                       "Last year's amount growing 3% a year with inflation."))
                     opts.append(Option("zero", "Zero: it doesn't repeat", _flat(ys, 0.0), "Projected at zero: it "
                                                                                           "doesn't repeat."))
                     span = max(abs(x) for x in hv) or 1.0
@@ -778,18 +902,28 @@ def _down_cost_q(s, i, role, line, kind, ys) -> Optional[Question]:
         opts = [Option(DECIDE, f"{DECIDE_LABEL}: the same share as the base case", {}, "The same share of the "
                                                                                      "(smaller) revenue as the base "
                                                                                      "case.")]
-        for d in (0.005, 0.01, 0.02):
-            opts.append(Option(f"up{d}", f"{d * 100:.1f} points of revenue higher at the trough", {ys[0]: d},
-                               f"{d * 100:.1f} points of revenue higher at the downturn's trough."))
-        opts.append(Option("down0.005", "Half a point lower (it is cut in a downturn)", {ys[0]: -0.005},
-                           "Half a point of revenue lower: cut in a downturn."))
+        now = i.history.get(max(i.history)) if i.history else None
+        st = _step(now if now is not None else 0.1)
+        now_t = f" (it was {pct(now)} last year)" if now is not None else ""
+        for d in (st, 2 * st, 4 * st):
+            opts.append(Option(f"up{_r(d)}", f"{_pts(d)} point{'' if _pts(d) == '1' else 's'} of revenue higher at the trough", {ys[0]: _r(d)},
+                               f"{_pts(d)} point{'' if _pts(d) == '1' else 's'} of revenue higher at the downturn's trough."))
+        low_w = "Half a point" if st == 0.005 else f"{_pts(st)} points"
+        opts.append(Option(f"down{_r(st)}", f"{low_w} lower (it is cut in a downturn)", {ys[0]: -_r(st)},
+                           f"{low_w} of revenue lower: cut in a downturn."))
+        have = {o.id for o in opts}
+        for oid, d in (("up0.005", 0.005), ("up0.01", 0.01), ("up0.02", 0.02), ("down0.005", -0.005)):
+            if oid not in have:
+                opts.append(Option(oid, f"{_pts(d)} points of revenue {'higher' if d > 0 else 'lower'} at the trough",
+                                   {ys[0]: d}, f"{_pts(d)} points of revenue {'higher' if d > 0 else 'lower'} at the "
+                                               "downturn's trough.", old=True))
         if hv:
             hi = max(hv.values())
             opts.append(Option("high", f"Back to its highest share in the 10-Ks ({pct(hi)}) at the trough",
                                {ys[0]: ("level", hi)}, f"At its highest share in the 10-Ks ({pct(hi)}) at the trough."))
         return Question(f"cost|down|{i.key}", DOWN, sec,
-                        f"{s.name}: in the downturn, does {line.lower()} take a bigger share of revenue?",
-                        RESEARCH["cost_share"], SHARE, ys, opts, hv, [("cost", i.key)], (-0.05, 0.10),
+                        f"{s.name}: in the downturn, will {line.lower()} take a bigger share of revenue?{now_t}",
+                        RESEARCH["cost_share"], SHARE, ys, opts, hv, [("cost", i.key)], (-10 * st, 20 * st),
                         {"base": i.history.get(max(i.history)) if i.history else None})
     return None
 
@@ -820,11 +954,16 @@ MODEL_Q = {
     "dso": ("How many days of sales will receivables be (DSO)?", "wc", DAYS, (0.0, 180.0), 1),
     "dio": ("How many days of cost of sales will inventory be (DIO)?", "wc", DAYS, (0.0, 365.0), 1),
     "dpo": ("How many days of cost of sales will payables be (DPO)?", "wc", DAYS, (0.0, 180.0), 1),
-    "min_cash": ("How much cash will the company keep (below it, the revolver is drawn)?", "cash", MONEY,
+    "min_cash": ("How much cash will the company always keep on hand (below it, the revolver is drawn)?", "cash", MONEY,
                  (0.0, None), 1),
     "debt_rate": ("What interest rate will the company pay on its debt?", "debt", SHARE, (0.0, 0.15), 1),
-    "issuance": ("Will the company pay down debt or add debt each year (% of debt)?", "debt", SHARE, (-0.5, 0.5), 1),
+    "issuance": ("After refinancing what comes due, how much will total debt grow or shrink each year?", "debt", SHARE,
+                 (-0.25, 0.25), 1),
 }
+MODEL_PART = {"capex": INVEST, "dep_capex": INVEST, "other_da": INVEST, "tax": INVEST, "payout": PAYOUTS,
+              "buybacks": PAYOUTS, "dso": WORKING, "dio": WORKING, "dpo": WORKING, "min_cash": DEBT, "debt_rate": DEBT,
+              "issuance": DEBT}
+PARTS = (TOTAL_REV, MARGIN, INVEST, PAYOUTS, DEBT, WORKING, SMALL_LINES)
 MODEL_GUIDES = {"capex": ("capex_pct_revenue", "capex"), "tax": ("tax_rate",), "debt_rate": ("interest_expense",)}
 
 
@@ -836,6 +975,9 @@ def model_questions(b, guides: list = None, fit=None) -> list:
     A = b.assumptions
     qs = []
     fitted_has = {"tax", "dso", "dio", "dpo"} if fit is not None else set()   # asked on the fitted lines instead
+    if fit is not None and not any(i.tag == "gwi" and any(m.role == "intangibles" for m, _ in i.group.members)
+                                   for i in fit.bs_items if i.group):
+        fitted_has.add("other_da")                   # no intangibles to amortize: the answer would change nothing
     for key, (text, res, kind, band, sign) in MODEL_Q.items():
         if key in fitted_has:
             continue
@@ -849,9 +991,15 @@ def model_questions(b, guides: list = None, fit=None) -> list:
         if key == "buybacks" and not a.values[0] and not any(b.hist.get("buybacks", {}).values()):
             text = "Will the company start buying back shares? (share of net income)"
         vals = {y: sign * v for y, v in zip(ys, a.values) if v is not None}
+        note = ""
+        if key == "issuance":                        # the model's number is new debt before repayments: ask the net
+            vals = _flat(ys, 0.0)
+            due = [(y, v) for y, v in zip(ys, a.values) if v and v >= 0.05]
+            note = "0% means every maturity is refinanced and total debt stays the same." + (
+                " Coming due: " + ", ".join(f"{pct(v, 0)} of long-term debt in {y}" for y, v in due) + "." if due else "")
         unit = "thousands of US dollars" if kind == MONEY else ""
-        decide = Option(DECIDE, f"{DECIDE_LABEL}: " + show_values_kind(kind, vals, ys).replace(
-            " a year", "") + (f" ({short_unit(unit)})" if unit else ""), vals, a.why[0].upper() + a.why[1:] + ".")
+        decide = Option(DECIDE, f"{DECIDE_LABEL}: " + show_values(Question("", BASE, "", "", "", kind, ys, [], unit=unit), vals).replace(
+            " a year", ""), vals, a.why[0].upper() + a.why[1:] + ".")
         opts = _model_guides(key, b, guides, ys) + _model_options(key, b, vals, ys, kind)
         hist = _model_history(key, b)
         refs = {"app": next(iter(vals.values()), None), **_guide_refs(opts)}
@@ -859,18 +1007,38 @@ def model_questions(b, guides: list = None, fit=None) -> list:
         if hv:
             refs.update({"history": sum(hv) / len(hv), "last": hist[max(hist)], "high": max(hv), "low": min(hv)})
             pad = 0.25 * max(abs(x) for x in hv + [refs["app"] or 0.0]) or 0.05
+            if key in ("payout", "buybacks"):          # a start, or a year above all of net income, is realistic
+                pad = max(pad, 0.5)
+            elif key == "min_cash":
+                pad = max(hv)
+            elif key == "debt_rate":
+                pad = 0.03
+            elif key == "tax":
+                hv = [min(0.5, max(0.0, v)) for v in hv]
+        if hv and key != "issuance":
             band = (max(band[0], min(hv) - pad) if band[0] is not None else min(hv) - pad,
                     max(hv + [refs["app"] or 0.0]) + pad)
         per = _model_per(key, b)
         if per:
             refs["per"] = per                          # (dollars, what they are), as on the cost questions
-        qs.append(Question(f"model|base|{key}", BASE, CASH, text, RESEARCH[res], kind, ys, _dedupe([decide] + opts),
-                           hist, [("model", key)], band, refs, unit))
+            if key in ("capex", "payout", "buybacks", "issuance"):
+                _in_dollars([decide] + opts, per[0] / 1000.0, " a year")
+        if key == "debt_rate" and vals[ys[0]] > 0.11:
+            note = ("Interest ÷ debt looks too high to be the bonds' own rate: the interest line may include leases or "
+                    "financing obligations. Use the coupons in the 10-K's debt note.")
+        if key in ("payout", "buybacks") and len(hist) < len(b.years):
+            note = (f"Years with a loss are left out ({len(b.years) - len(hist)} of {len(b.years)}): payouts can't be "
+                    "measured against a loss.")
+        part = SMALL_LINES if key == "other_da" and max(hv + list(vals.values()), default=0) < SMALL_SHARE else \
+            MODEL_PART[key]
+        qs.append(Question(f"model|base|{key}", BASE, part, text, RESEARCH[res], kind, ys, _dedupe([decide] + opts),
+                           hist, [("model", key)], band, refs, unit, note))
     qs += _model_revenue(b, ys)
     qs += _model_down(b, ys)
     if fit is not None:
         qs += fitted_questions(fit, ys)
-    return qs
+    at = {name: n for n, name in enumerate(PARTS)}
+    return sorted(qs, key=lambda q: at.get(q.section, len(PARTS)))
 
 
 def _model_per(key, b) -> Optional[tuple]:
@@ -896,12 +1064,42 @@ def _model_per(key, b) -> Optional[tuple]:
     return None
 
 
+DAYS_OF = {"dso": ("receivables", "revenue"), "dio": ("inventory", "cogs"), "dpo": ("payables", "cogs")}
+
+
+def _day_steps(v0: float) -> tuple:
+    """Steps that make sense for the balance: 2 and 5 days around 60 days, a day around 5, 20 around 200."""
+    for top, steps in ((8, (1, 2)), (25, (2, 5)), (90, (5, 10)), (float("inf"), (10, 20))):
+        if v0 < top:
+            return steps
+
+
+def _old_days(v0: float, ys: list, steps: tuple) -> list:
+    return [Option(f"d{d:+d}", f"{abs(d)} days {'longer' if d > 0 else 'shorter'}: {max(0.0, v0 + d):,.1f} days",
+                   _flat(ys, _r(max(0.0, v0 + d))), f"{abs(d)} days {'longer' if d > 0 else 'shorter'}.", old=True)
+            for d in steps if abs(d) not in _day_steps(v0)]
+
+
 def _model_history(key, b) -> dict:
     from engine.model_build import _cols
     h, cols = b.hist, _cols(b.years)                    # the template's history columns, oldest first
     yr = {c: int(e[:4]) for c, e in zip(cols, b.years)}
     rev = h.get("revenue", {})
     out = {}
+    debt = {c: sum(h.get(k, {}).get(c, 0.0) for k in ("st_debt", "lt_debt", "revolver")) for c in cols}
+    for p, c in zip([None] + cols, cols):
+        if key == "min_cash" and h.get("cash", {}).get(c):
+            out[yr[c]] = h["cash"][c]
+        elif key == "debt_rate" and p and debt[p] and debt[c] and h.get("int_expense", {}).get(c):
+            out[yr[c]] = -h["int_expense"][c] / ((debt[p] + debt[c]) / 2)
+        elif key == "issuance" and p and debt[p] and debt[c]:
+            out[yr[c]] = debt[c] / debt[p] - 1
+        elif key in DAYS_OF and p:
+            num, den = (h.get(x, {}) for x in DAYS_OF[key])
+            if den.get(c) and c in num and p in num:
+                out[yr[c]] = 365 * (num[c] + num[p]) / 2 / abs(den[c])
+    if key in ("min_cash", "debt_rate", "issuance") or key in DAYS_OF:
+        return out
     for c in cols:
         r = rev.get(c)
         if not r:
@@ -928,7 +1126,7 @@ def _model_options(key, b, vals, ys, kind) -> list:
     hist = _model_history(key, b)
     out = []
     v0 = next(iter(vals.values()), 0.0) or 0.0
-    if hist:
+    if hist and key not in ("min_cash", "issuance"):
         hv = list(hist.values())
         last = hist[max(hist)]
         avg = sum(hv) / len(hv)
@@ -940,20 +1138,25 @@ def _model_options(key, b, vals, ys, kind) -> list:
                        f"Its highest year ({show(kind, max(hv))})."),
                 Option("low", f"Its lowest year: {show(kind, min(hv))}", _flat(ys, _r(min(hv))),
                        f"Its lowest year ({show(kind, min(hv))}).")]
+    if key == "tax":                                  # a one-off benefit or charge isn't a rate to project
+        out = [o for o in out if 0.0 <= o.values[ys[0]] <= 0.5]
     if key in ("payout", "buybacks"):
         out += [Option("zero", "None (0%)", _flat(ys, 0.0), "None."),
                 Option("more25", f"A quarter more than the app's {pct(v0)}: {pct(v0 * 1.25)}",
                        _flat(ys, _r(v0 * 1.25)), "A quarter more than recent years."),
                 Option("less50", f"Half the app's {pct(v0)}: {pct(v0 * 0.5)}", _flat(ys, _r(v0 * 0.5)),
-                       "Half of recent years.")]
+                       "Half of recent years.")] if v0 else [
+                Option(f"start{k}", f"{k}% of net income", _flat(ys, k / 100), f"{k}% of net income.")
+                for k in (10, 25, 50)]
         if key == "buybacks":
             out.append(Option("ramp", "Rising: 25% of net income growing to 75% by the last year",
                               {y: _r(0.25 + 0.5 * k / max(1, len(ys) - 1)) for k, y in enumerate(ys)},
                               "Buybacks rising from 25% to 75% of net income."))
     elif key in ("dso", "dio", "dpo"):
-        out += [Option(f"d{d:+d}", f"{abs(d)} days {'longer' if d > 0 else 'shorter'}: {v0 + d:,.1f} days",
+        out += [Option(f"d{d:+d}", f"{abs(d)} day{'s' if abs(d) != 1 else ''} {'longer' if d > 0 else 'shorter'}: {v0 + d:,.1f} days",
                        _flat(ys, _r(v0 + d)), f"{abs(d)} days {'longer' if d > 0 else 'shorter'} than recent years.")
-                for d in (-5, -2, 2, 5)]
+                for d in sorted((-_day_steps(v0)[1], -_day_steps(v0)[0]) + _day_steps(v0))]
+        out += _old_days(v0, ys, (-5, -2, 2, 5))
     elif key == "tax":
         out += [Option("t21", "The US federal rate plus state taxes: 25%", _flat(ys, 0.25), "25% (21% federal plus "
                                                                                             "state)."),
@@ -963,18 +1166,37 @@ def _model_options(key, b, vals, ys, kind) -> list:
                        _flat(ys, _r(v0 + d)), f"{abs(d) * 100:.1f} points {'higher' if d > 0 else 'lower'} than the "
                                               "recent rate (refinancing at today's yields).")
                 for d in (-0.01, -0.005, 0.005, 0.01, 0.02)]
+        ylds = getattr(getattr(b, "outlook", None), "yields", None) or {}
+        out += [Option(f"mkt_{r}", f"Today's average {r} bond yield (FRED, {ylds[r][0]}): {pct(ylds[r][1] / 100, 2)}",
+                       _flat(ys, _r(ylds[r][1] / 100)), f"Refinanced at today's average {r} bond yield "
+                                                        f"({pct(ylds[r][1] / 100, 2)}, {ylds[r][0]}).")
+                for r in ("BB", "B") if ylds.get(r)]
     elif key == "issuance":
         out += [Option(f"i{d:+.2f}", ("Pays down " if d < 0 else "Adds ") + f"{abs(d) * 100:.0f}% of its debt a year",
-                       _flat(ys, d), ("Pays down " if d < 0 else "Adds ") + f"{abs(d) * 100:.0f}% of its debt a year.")
-                for d in (-0.10, -0.05, 0.0, 0.05)]
+                       _flat(ys, d), ("Pays down " if d < 0 else "Adds ") + f"{abs(d) * 100:.0f}% of its debt a year, "
+                                                                           "after refinancing what comes due.")
+                for d in (-0.10, -0.05, -0.02, 0.02, 0.05, 0.10)]
+        out.append(Option("i+0.00", "Total debt stays the same", _flat(ys, 0.0), "Total debt stays the same.", old=True))
     elif key == "capex":
+        out += [Option(f"cx{d:+.2f}", f"{abs(d):.0%} {'more' if d > 0 else 'less'} than Credit Wizard's number: "
+                                      f"{pct(v0 * (1 + d))}", _flat(ys, _r(v0 * (1 + d))),
+                       f"{abs(d):.0%} {'more' if d > 0 else 'less'} than recent years.")
+                for d in (-0.25, -0.10, 0.10, 0.25)]
         out += [Option(f"c{d:+.3f}", f"{abs(d) * 100:.1f} points of revenue {'more' if d > 0 else 'less'}: "
-                                     f"{pct(v0 + d)}", _flat(ys, _r(max(0.0, v0 + d))),
-                       f"{abs(d) * 100:.1f} points of revenue {'more' if d > 0 else 'less'} than recent years.")
+                                     f"{pct(max(0.0, v0 + d))}", _flat(ys, _r(max(0.0, v0 + d))),
+                       f"{abs(d) * 100:.1f} points of revenue {'more' if d > 0 else 'less'} than recent years.", old=True)
                 for d in (-0.02, -0.01, 0.01, 0.02)]
     elif key == "min_cash":
-        out += [Option(f"m{k}", f"{k:.0%} of today's: {v0 * k:,.0f} ($000s)", _flat(ys, _r(v0 * k)),
+        out += [Option(f"m{k}", f"{k:.0%} of Credit Wizard's number: {_money(v0 * k)}", _flat(ys, _r(v0 * k)),
                        f"{k:.0%} of the app's minimum cash.") for k in (0.5, 1.5, 2.0)]
+        rev = b.hist.get("revenue", {}).get("H") or 0.0        # H: the last actual year
+        if v0 < 0.01 * rev:                            # almost no cash on the last balance sheet: shares of it say little
+            out += [Option(f"rev{k}", f"{k}% of last year's revenue: {_money(rev * k / 100)}", _flat(ys, _r(rev * k / 100)),
+                           f"{k}% of last year's revenue.") for k in (1, 2, 5)]
+        if hist:
+            low = min(hist, key=hist.get)
+            out.append(Option("lowcash", f"The least it has held at a year end ({low}): {_money(hist[low])}",
+                              _flat(ys, _r(hist[low])), f"Its lowest year-end cash ({low}, {_money(hist[low])})."))
     return out
 
 
@@ -1010,6 +1232,9 @@ def _model_guides(key, b, guides, ys) -> list:
     return out
 
 
+MILD_FALL = 0.05       # a downturn in which revenue falls by less than this hardly differs from the base case
+
+
 def _model_revenue(b, ys) -> list:
     """Without the Revenue build, the export grows the whole company's revenue on one line: a Base question for that
     growth and a Downside question for its worst year."""
@@ -1021,27 +1246,83 @@ def _model_revenue(b, ys) -> list:
     rev = b.hist.get("revenue", {})
     hist = {int(e[:4]): rev[c] for c, e in zip(_cols(b.years), b.years) if rev.get(c)}
     vals = {y: _r(v) for y, v in zip(ys, g)}
-    opts, refs = _growth_options(SimpleNamespace(history=hist), ys)
+    opts, refs = _growth_options(SimpleNamespace(history=hist), ys, vals)
     decide = Option(DECIDE, f"{DECIDE_LABEL}: {show_values_kind(GROWTH, vals, ys)}", vals,
                     (getattr(b, "segment_why", "") or "The app's own growth").rstrip(".") + ".")
     yoy = _yoy(hist)
     worst = min(yoy.values()) if yoy else -0.05
     refs = {**refs, "app": vals[ys[0]]}
-    qs = [Question("model|base|rev_total", BASE, CASH, "How fast will the company's total revenue grow each year? "
+    qs = [Question("model|base|rev_total", BASE, TOTAL_REV, "How fast will the company's total revenue grow each year? "
                    "(read the 10-Ks in the first tab for a segment-by-segment build instead)", RESEARCH["volume"],
                    GROWTH, ys, _dedupe([decide] + opts), {y: v for y, v in yoy.items()}, [("model_rev", "total")],
-                   (-0.25, 0.30), refs)]
-    down = [Option(DECIDE, f"{DECIDE_LABEL}: falls as much as its worst year in the 10-Ks ({pct(min(worst, 0.0))})",
-                   {ys[0]: _r(min(worst, 0.0))}, "The trough repeats the worst year in the 10-Ks.")]
+                   (-0.25, 0.30), refs, note=_jumpy(yoy))]
+    first = min(yoy) if yoy else ys[0]
+    trough = min(worst, -MILD_FALL)
+    down = [Option(DECIDE, f"{DECIDE_LABEL}: " + (
+        f"falls as much as its worst year since {first} ({pct(worst)})" if worst <= -MILD_FALL else
+        f"falls {MILD_FALL:.0%}, because " + (
+            f"its worst year since {first} ({pct(worst)}) is too mild to test the bond" if worst < 0 else
+            f"revenue rose every year since {first} and a downturn needs a fall")), {ys[0]: _r(trough)},
+                   "The trough repeats the worst year in the 10-Ks." if worst <= -MILD_FALL else
+                   f"Revenue falls {MILD_FALL:.0%} at the trough: the 10-Ks show no real downturn to copy.")]
+    long = {**_yoy(getattr(b, "rev_long", None) or {}), **yoy}        # back to about 2009
+    falls = sorted((v, y) for y, v in long.items() if v < 0)
+    old = [(v, y) for v, y in falls if y < first][:2]
+    down += [Option(f"yr{y}", f"As bad as {y}: {pct(v)}", {ys[0]: _r(v)}, f"The trough repeats {y}, when revenue fell "
+                                                                           f"{pct(-v)}.") for v, y in old]
     for f_ in (0.05, 0.10, 0.20, 0.30):
         down.append(Option(f"fall{int(f_ * 100)}", f"Falls {f_:.0%} in the worst year", {ys[0]: -f_},
                            f"Revenue falls {f_:.0%} in the worst year of the downturn."))
     down.append(Option("flat", "Flat in the worst year", {ys[0]: 0.0}, "Revenue flat in the worst year."))
-    qs.append(Question("model|down|rev_total", DOWN, CASH, "In the downturn's worst year, how much does total revenue "
-                       "fall?", RESEARCH["volume"], GROWTH, ys, down, {y: v for y, v in yoy.items()},
-                       [("model_rev", "total")], (-0.6, 0.1), {"worst": worst, "app": min(worst, 0.0)},
-                       one_value=True))
+    note = "" if not long else (
+        f"Years revenue fell since {min(long)}: " + ", ".join(f"{y} ({pct(v)})" for v, y in falls[:4]) +
+        ". A fall can also be a sale or spin-off, not a downturn: check the 10-K." if falls else
+        f"Revenue hasn't fallen in any year since {min(long)}: look at how its peers did in 2009 and 2020.")
+    qs.append(Question("model|down|rev_total", DOWN, TOTAL_REV, "In the downturn's worst year, how much does total "
+                       "revenue fall?", RESEARCH["volume"], GROWTH, ys, down, {y: v for y, v in yoy.items()},
+                       [("model_rev", "total")], (-0.6, 0.1), {"worst": falls[0][0] if falls else worst,
+                                                              "app": trough}, note=note, one_value=True))
+    if getattr(b, "cost_build", None) is None:
+        q = _margin_down(b, ys)
+        if q is not None:
+            qs.append(q)
     return qs
+
+
+def _margin_down(b, ys) -> Optional[Question]:
+    """Without the Cost build: how much of the profit margin a downturn takes. It moves the Weak case's costs."""
+    from engine.model_build import _cols
+    h = b.hist
+    m = {}
+    for c, e in zip(_cols(b.years), b.years):
+        r_ = h.get("revenue", {}).get(c)
+        if r_ and c in h.get("pretax", {}):
+            m[int(e[:4])] = (h["pretax"][c] - h.get("int_expense", {}).get(c, 0.0) - h.get("int_income", {}).get(c, 0.0)
+                             - h.get("other", {}).get(c, 0.0) + h.get("dna", {}).get(c, 0.0)
+                             + h.get("addbacks", {}).get(c, 0.0)) / r_
+    yrs = sorted(m)
+    if len(yrs) < 2:
+        return None
+    moves = {y: m[y] - m[p] for p, y in zip(yrs, yrs[1:]) if y - p == 1}
+    odd = sorted(y for y, v in moves.items() if v < -0.25)        # a merger or a start-up year, not a downturn
+    moves = {y: v for y, v in moves.items() if v >= -0.25}
+    wy = min(moves, key=moves.get) if moves else None
+    opts = [Option(DECIDE, f"{DECIDE_LABEL}: the template's Weak case, 1 point of revenue every year", {},
+                   "The template's Weak case: costs one point of revenue higher every year.")]
+    if wy and moves[wy] < -0.002:
+        opts.append(Option("worst", f"As much as its worst year ({wy}): {-moves[wy] * 100:.1f} points",
+                           {ys[0]: _r(-moves[wy])}, f"The margin falls as much as in {wy} ({-moves[wy] * 100:.1f} points) "
+                                                    "at the trough."))
+    for v in (0.0, 0.02, 0.03, 0.05, 0.08):
+        opts.append(Option(f"m{v}", "None: costs fall as fast as revenue" if not v else f"{v * 100:.0f} points at the "
+                                                                                       "trough", {ys[0]: v},
+                           f"The margin falls {v * 100:.0f} points of revenue at the trough."))
+    return Question("model|down|margin", DOWN, MARGIN, "In the downturn's worst year, how many points of EBITDA margin "
+                    "does the company lose?", RESEARCH["deleverage"], SHARE, ys, opts, m, [("model", "margin")],
+                    (0.0, 0.25), {"app": 0.01, **({"worst": -moves[wy]} if wy and moves[wy] < 0 else {})},
+                    note="The history is EBITDA margin (before one-offs). The other downturn years follow the downturn's "
+                         "shape." + (f" The fall in {', '.join(map(str, odd))} is too big to be a downturn (a merger, a "
+                                     "start-up year or one-offs), so it isn't offered." if odd else ""), one_value=True)
 
 
 def _model_down(b, ys) -> list:
@@ -1053,7 +1334,7 @@ def _model_down(b, ys) -> list:
                                                                                  "growth projects stop."),
              Option("cut40", "Cut by 40% (maintenance only)", {ys[0]: 0.6}, "Capex cut to maintenance (-40%) in the "
                                                                             "downturn.")]
-    qs.append(Question("model|down|capex", DOWN, CASH, "In the downturn, how much does the company cut capex?",
+    qs.append(Question("model|down|capex", DOWN, INVEST, "In the downturn, how much does the company cut capex?",
                        RESEARCH["capex"], SCALE, ys, capex, {}, [("model", "capex")], (0.3, 1.2)))
     if any(b.hist.get("buybacks", {}).values()) or (b.assumptions.get("buybacks") and b.assumptions["buybacks"].values[0]):
         bb = [Option(DECIDE, f"{DECIDE_LABEL}: buybacks stop in the downturn", {ys[0]: 0.0}, "Buybacks stop in the "
@@ -1061,61 +1342,104 @@ def _model_down(b, ys) -> list:
                                                                                            "discretionary."),
               Option("half", "Halved", {ys[0]: 0.5}, "Buybacks halved in the downturn."),
               Option("same", "Kept up", {ys[0]: 1.0}, "Buybacks kept at the base case's share of net income.")]
-        qs.append(Question("model|down|buybacks", DOWN, CASH, "In the downturn, what happens to share buybacks?",
+        qs.append(Question("model|down|buybacks", DOWN, PAYOUTS, "In the downturn, what happens to share buybacks?",
                            RESEARCH["buybacks"], SCALE, ys, bb, {}, [("model", "buybacks")], (0.0, 1.5)))
     return qs
 
 
 FIT_WAYS = {"pct_revenue": SHARE, "history_avg": MONEY, "days_sales": DAYS, "days_inventory": DAYS,
             "days_payable": DAYS, "grow_rate": GROWTH, "tax_avg": SHARE, "tax_last": SHARE}
+FIT_RESEARCH = {"receivables": "wc", "inventory": "wc", "payables": "wc", "operating_cost": "cost_share"}
+
+
+def _plain(name: str) -> str:
+    """A 10-K line's name as a person would write it: 'COST OF SALES' -> 'Cost of sales'."""
+    n = re.sub(r"\s+([,;])", r"\1", " ".join((name or "").split()))
+    if n.isupper() and len(n) > 5:
+        n = n[0] + n[1:].lower()
+    return n
+
+
+def _fit_text(i, kind: str, of_rev: bool, on_bs: bool) -> str:
+    """What the question asks, in words that fit the line."""
+    if kind == DAYS:
+        other = re.search(r"dividend|tax|interest|borrow|securiti|contract", i.name, re.I) or i.kind in ("cl", "ncl")
+        return ("how many days of sales will customers owe?" if i.role == "receivables" and not other else
+                "how many days of costs will it hold in stock?" if i.role == "inventory" else
+                "how many days of costs will it owe suppliers?" if re.search(r"accounts? payable|trade payable", i.name,
+                                                                             re.I) else
+                "how many days of sales will it be?" if i.way == "days_sales" else "how many days of costs will it be?")
+    if kind == SHARE:
+        return "what share of revenue will it be?" if of_rev else "what tax rate will it pay?"
+    if kind == MONEY:
+        return ("what amount each year ($mm)? Positive adds to profit, negative takes away from it." if not on_bs else
+                "what amount each year ($mm)?")
+    return "how fast will it grow each year?"
 
 
 def fitted_questions(fit, ys) -> list:
-    """Every line of the fitted model that is projected with its own number (a share, days, an average, a rate)."""
+    """Every line of the fitted model that is projected with its own number (a share, days, an average, a rate). Lines
+    under 1% of revenue come last, in a part of their own."""
     qs = []
-    rev = None
+    rev, costs, pre = {}, {}, {}
     try:
         from . import model_fit as F
-        rev = F._rev(fit)
+        rev, costs, pre = F._rev(fit), F._costs(fit), F._pretax(fit)
     except Exception:                                   # noqa: BLE001
-        rev = {}
+        pass
     yr = {c: int(e[:4]) for c, e in zip(fit.cols, fit.b.years)}
+    last_rev = abs(rev.get(fit.cols[-1]) or 0.0)
     for i in fit.is_items + fit.bs_items:
         kind = FIT_WAYS.get(i.way)
         on_bs = i in fit.bs_items
         last_c = max((c for c in i.hist if c in yr and i.hist[c]), key=lambda c: yr[c], default=None)
-        if (on_bs or i.kind == "below") and i.way in ("grow_revenue", "flat") and last_c is not None \
-                and (on_bs or i.way == "flat"):
+        qid = f"fit|base|{i.key}"
+        if i.kind == "below" and i.way == "flat" and last_c is not None:
+            kind, qid = MONEY, qid + "|amount"          # gains, swaps, equity income: an amount, not a growth rate
+        elif on_bs and i.way in ("grow_revenue", "flat") and last_c is not None:
             kind = SHARE if i.way == "grow_revenue" else GROWTH     # the line's own pace: asked, then a driver row
+            if kind == GROWTH and not i.hist.get(fit.cols[-1]):
+                continue                                # gone from the latest balance sheet: nothing to grow
         elif kind is None or not isinstance(i.value, (int, float)):
             continue
         if i.kind == "rev" or (i.kind in ("cogs", "cost") and i.key in fit.cost_map):
             continue                                    # driven by the Revenue / Cost builds: asked there
-        where = "income statement" if i in fit.is_items else "balance sheet"
+        where = "balance sheet" if on_bs else "income statement"
         of_rev = i.way in ("pct_revenue", "grow_revenue")
         hist = {}
-        for c, v in i.hist.items():
-            if c not in yr:
+        for p, c in zip([None] + fit.cols, fit.cols):
+            v = i.hist.get(c)
+            if v is None or c not in yr:
                 continue
             if kind == SHARE and of_rev and rev.get(c):
-                hist[yr[c]] = abs(v) / abs(rev[c])
+                # costs are stored negative: shown as positive shares, and a year of the opposite sign as negative
+                hist[yr[c]] = v / rev[c] * (1 if on_bs else -1)
+            elif kind == SHARE and not of_rev and (pre.get(c) or 0.0) > 0:
+                hist[yr[c]] = -v / pre[c]
             elif kind == MONEY:
                 hist[yr[c]] = v / 1000.0
-            elif kind == GROWTH and i.way == "flat":
-                prev = next((p_ for p_ in i.hist if p_ in yr and yr[p_] == yr[c] - 1), None)
-                if prev is not None and i.hist[prev]:
-                    hist[yr[c]] = v / i.hist[prev] - 1
+            elif kind == DAYS:
+                base = (rev if i.way == "days_sales" else costs).get(c)
+                if base:
+                    hist[yr[c]] = 365 * v / abs(base)      # on the year-end balance, as model_fit._days
+            elif kind == GROWTH and p in i.hist and i.hist[p] and v / i.hist[p] > 0:
+                hist[yr[c]] = v / i.hist[p] - 1
+        if kind == SHARE and of_rev and on_bs and sum(hist.values()) < 0:
+            hist = {y: -v for y, v in hist.items()}
         if i.way == "grow_revenue":
             v0 = hist.get(yr[last_c], 0.0)
-        elif i.way == "flat" and kind == GROWTH:
-            v0 = 0.0
+        elif i.way == "flat":
+            v0 = i.hist[last_c] / 1000.0 if kind == MONEY and last_c == fit.cols[-1] else 0.0
         else:
-            v0 = abs(i.value) if kind == SHARE and of_rev else (i.value / 1000.0 if kind == MONEY else i.value)
-        dlab = {"grow_revenue": " (grows with revenue)", "flat": " (held at last year's amount)"}.get(i.way, "")
-        decide = Option(DECIDE, f"{DECIDE_LABEL}: {show(kind, v0, 'millions of US dollars' if kind == MONEY else '')}"
+            v0 = (i.value if not on_bs else abs(i.value)) if kind == SHARE and of_rev else (
+                i.value / 1000.0 if kind == MONEY else i.value)
+        unit = "millions of US dollars" if kind == MONEY else ""
+        dlab = {"grow_revenue": ", growing with revenue", "flat": " (held at last year's amount)"}.get(i.way, "")
+        decide = Option(DECIDE, f"{DECIDE_LABEL}: {show(kind, v0, unit)}"
                         f"{dlab}", _flat(ys, _r(v0)), (i.why or "The app's own projection") + ".")
         opts = []
         hv = [v for v in hist.values() if v is not None]
+        note = "The model holds this one number in every year (an answer by year uses its average)."
         if hv:
             last = hist[max(hist)]
             avg = sum(hv) / len(hv)
@@ -1125,23 +1449,56 @@ def fitted_questions(fit, ys) -> list:
                             "Its highest year."),
                      Option("low", f"Its lowest year: {show(kind, min(hv))}", _flat(ys, _r(min(hv))),
                             "Its lowest year.")]
+        if kind == SHARE and not of_rev:                # a one-off benefit or charge isn't a rate to project
+            opts = [o for o in opts if 0.0 <= o.values[ys[0]] <= 0.5]
+            hv = [min(0.5, max(0.0, v)) for v in hv]
         if kind == MONEY:
-            opts.append(Option("zero", "Zero", _flat(ys, 0.0), "Projected at zero."))
+            opts.append(Option("zero", "Zero: it doesn't repeat", _flat(ys, 0.0), "Projected at zero."))
         if kind == DAYS:
-            opts += [Option(f"d{d:+d}", f"{abs(d)} days {'longer' if d > 0 else 'shorter'}", _flat(ys, _r(v0 + d)),
-                            f"{abs(d)} days {'longer' if d > 0 else 'shorter'}.") for d in (-5, 5)]
+            a_, b_ = _day_steps(v0)
+            opts += [Option(f"d{d:+d}", f"{abs(d)} day{'s' if abs(d) != 1 else ''} {'longer' if d > 0 else 'shorter'}: "
+                                        f"{show(kind, v0 + d)}", _flat(ys, _r(v0 + d)),
+                            f"{abs(d)} days {'longer' if d > 0 else 'shorter'}.") for d in (-b_, -a_, a_, b_)]
+            opts += _old_days(v0, ys, (-5, 5))
         if kind == GROWTH:
             opts += [Option(f"g{g_:+.0%}", f"{'Grows' if g_ > 0 else 'Shrinks'} {abs(g_):.0%} a year", _flat(ys, g_),
                             f"{'Grows' if g_ > 0 else 'Shrinks'} {abs(g_):.0%} a year.") for g_ in (0.02, 0.05, -0.05)]
-        text = (f"{i.name} ({where}): " + {SHARE: "what share of revenue will it be?" if of_rev
-                                           else "what rate?", MONEY: "what amount each year ($mm)?",
-                                           DAYS: "how many days?", GROWTH: "how fast will it grow?"}[kind])
-        band = _band(kind, hv + [v0], (0.05 if kind == SHARE else 10.0 if kind == DAYS else max(abs(v0), 1.0)))
-        qs.append(Question(f"fit|base|{i.key}", BASE, CASH, text, RESEARCH["line"], kind, ys,
+        there = [c for c in fit.cols if abs(i.hist.get(c) or 0.0) > 0]
+        if on_bs and len(there) == 1 and len(fit.cols) > 2:
+            opts.append(Option("zero", "Zero: it was a one-year item", _flat(ys, 0.0), "It was on the balance sheet in "
+                                                                                      "one year only: zero."))
+            note = (f"It is on the balance sheet in {yr[there[0]]} only: check whether it was paid or received since "
+                    "(then choose zero). " + note)
+        if kind == SHARE and not of_rev:
+            opts.append(Option("t25", "The US federal rate plus state taxes: 25%", _flat(ys, 0.25), "25% (21% federal "
+                                                                                                    "plus state)."))
+        text = f"{_plain(i.name)} ({where}): " + _fit_text(i, kind, of_rev, on_bs)
+        if kind == SHARE and of_rev and last_rev:
+            _in_dollars([decide] + opts, last_rev, f" on {fit.b.last_year} revenue")
+        # how far "Other" can go before Credit Wizard asks: in line with how much the line has moved
+        xs = hv + [v0]
+        if kind == SHARE:
+            pad = 0.10 if not of_rev else max(0.25 * max(abs(x) for x in xs), max(xs) - min(xs), 0.002)
+            band = (max(0.0, min(xs) - pad) if min(xs) >= 0 else min(xs) - pad, max(xs) + pad)
+        elif kind == DAYS:
+            pad = max(_day_steps(v0)[1], 0.25 * v0)
+            band = (max(0.0, min(xs) - pad), max(xs) + pad)
+        elif kind == GROWTH:
+            band = (max(-0.5, min(xs) - 0.10), min(0.5, max(xs) + 0.10))
+        else:
+            band = _band(kind, xs, max(max(abs(x) for x in xs), 1.0))
+        # how big the line is, to ask the small ones last
+        size = abs(i.hist.get(last_c) or 0.0) / last_rev if last_c and last_rev else 1.0
+        size = max([size] + [abs(v) / abs(rev[c]) for c, v in i.hist.items() if rev.get(c) and v])
+        part = (SMALL_LINES if size < SMALL_SHARE else WORKING if on_bs else
+                INVEST if i.kind == "tax" else MARGIN)
+        qs.append(Question(qid, BASE, part, text, RESEARCH[FIT_RESEARCH.get(i.role, "line") if i.kind != "tax" else
+                                                          "tax"], kind, ys,
                            _dedupe([decide] + opts), hist, [("fit", i.key)], band,
-                           {"app": v0, **({"history": sum(hv) / len(hv), "last": hist[max(hist)]} if hv else {})},
-                           "millions of US dollars" if kind == MONEY else "", one_value=True,
-                           note="The model holds this one number in every year (an answer by year uses its average)."))
+                           {"app": v0, **({"history": sum(hv) / len(hv), "last": hist[max(hist)]} if hv else {}),
+                            **({"per": (last_rev * 1000.0, f"{fit.b.last_year} revenue")} if kind == SHARE and of_rev
+                               and last_rev else {})},
+                           unit, one_value=True, note=note))
     return qs
 
 
@@ -1417,6 +1774,24 @@ def downside_costs(down_c, base_c, qs: list, answers: dict) -> list:
     return changed
 
 
+def _new_debt(b, net: list) -> list:
+    """New debt each year as a share of long-term debt (what the model takes), so that total debt, long-term plus the
+    part coming due, changes by `net` after every maturity is refinanced."""
+    last = "H"                                             # the last actual year's column
+    lt, cur = b.hist.get("lt_debt", {}).get(last, 0.0), b.hist.get("st_debt", {}).get(last, 0.0)
+    due = b.assumptions["current_portion"].values if "current_portion" in b.assumptions else [0.0] * len(net)
+    out = []
+    start = getattr(b, "debt_start", 1.0)                  # the first year starts from the newest 10-Q's debt
+    for k, (g, d) in enumerate(zip(net, due)):
+        if lt <= 0:
+            out.append(g)
+            continue
+        new = (lt + cur) * (start if k == 0 else 1.0) * (1 + g) - lt
+        out.append(new / lt)
+        cur, lt = (d or 0.0) * lt, lt * (1 - (d or 0.0)) + new
+    return out
+
+
 def apply_model(b, qs: list, answers: dict) -> list:
     """Base answers onto the Full model export's assumptions (engine/model_build.Build.assumptions)."""
     changed = []
@@ -1440,7 +1815,10 @@ def apply_model(b, qs: list, answers: dict) -> list:
             sign = MODEL_Q.get(key, (None, None, None, None, 1))[4]
             a = b.assumptions[key]
             ys = q.years
-            a.values = [sign * got[0].get(y, got[0].get(ys[0])) for y in ys]
+            new = [sign * got[0].get(y, got[0].get(ys[0])) for y in ys]
+            if key == "issuance":
+                b.debt_net = list(new)                     # model_fit works it out again from the 10-Q's own bonds
+            a.values = _new_debt(b, new) if key == "issuance" else new
             a.why = "Projection building: " + got[1].rstrip(".")
             a.answered = True
             changed.append(key)
@@ -1457,6 +1835,12 @@ def weak_case(b, qs: list, answers: dict) -> dict:
         if q.case != DOWN or not q.id.startswith("model|down|"):
             continue
         key = q.targets[0][1]
+        if key == "margin":
+            got = resolve(q, answers.get(q.id))
+            if got and got[0]:                           # no answer: the template's own step
+                w, v = dict(zip(sh.years, sh.weights)), next(iter(got[0].values()))
+                out["margin"] = [round(v * w.get(y, 0.0), 6) for y in ys]
+            continue
         if q.id == "model|down|rev_total" and getattr(b, "segments", None):
             got = resolve(q, answers.get(q.id))
             trough = next(iter((got[0] if got else q.decide.values).values()))
@@ -1495,8 +1879,10 @@ def apply_fitted(fit, qs: list, answers: dict) -> list:
                 i.way = "pct_revenue"
             elif i.way == "flat" and q.kind == GROWTH:            # its own growth: a driver row
                 i.way = "grow_rate"
-            if q.kind == SHARE and i.way == "pct_revenue":
-                v = math.copysign(v, i.value) if i.value else v
+            elif i.way == "flat" and q.kind == MONEY:             # its own amount, the same every year
+                i.way = "history_avg"
+            if q.kind == SHARE and i.way == "pct_revenue" and i in fit.bs_items:
+                v = -v if (i.value or 0.0) < 0 else v             # asked as a positive share
             elif q.kind == MONEY:
                 v = v * 1000.0
             i.value = v

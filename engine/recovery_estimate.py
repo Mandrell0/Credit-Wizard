@@ -94,13 +94,20 @@ def estimate(cap, model=None, industry: Optional[str] = None, today: Optional[dt
              (f"Maintenance capital spending ({MAINTENANCE_SHARE:.0%} of the latest year's capex, the rest assumed "
               "to be growth spending that stops)", maint)]
     ebitda = interest + amort + maint
+    now = _ltm(model, "adj_ebitda") or _ltm(model, "ebitda")
+    capped = bool(now and 0 < now < ebitda)                # Sabre doesn't cover its fixed charges even today
+    if capped:
+        ebitda = now
     mult = MULTIPLES.get(industry or "", DEFAULT_MULTIPLE)
     a = {"default_year": today.year + YEARS_TO_DEFAULT, "default_scenario": "Estimated by the app (S&P method)",
          "ebitda_at_emergence": ebitda, "ebitda_multiple": mult, "discrete_asset_value": 0.0,
          "discrete_asset_note": "", "admin_cost_pct": ADMIN, "priority_claims": leases,
          "revolver_draw_at_default": draw}
     how = {
-        "ebitda_at_emergence": f"{_money(ebitda)}: the EBITDA that only just covers fixed charges at default "
+        "ebitda_at_emergence": f"{_money(ebitda)}: the latest twelve months' EBITDA. Fixed charges at default "
+                               f"({_money(interest + amort + maint)}) are already above it, and a company in default "
+                               "wouldn't be earning more than today." if capped else
+                               f"{_money(ebitda)}: the EBITDA that only just covers fixed charges at default "
                                "(interest + required repayments + maintenance capex), as S&P does.",
         "ebitda_multiple": (f"{mult:.1f}x: a typical distressed multiple for {industry}" if industry in MULTIPLES
                             else f"{mult:.1f}x: a middle-of-the-range multiple (industry not known)")

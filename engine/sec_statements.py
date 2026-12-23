@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import datetime as dt
 import html as _html
+import itertools
 import json
 import re
 import time
@@ -182,6 +183,9 @@ def parse(text: str) -> Optional[Page]:
         tag = re.search(r"defref_([\w\-]+)", lab.group(1))
         label = _html.unescape(re.sub(r"<.*?>", "", lab.group(1))).strip()
         label = re.sub(r"\s+", " ", label)
+        blank = SEC_TOTAL.match(label)                   # the 10-K leaves the label blank: SEC shows its own name
+        if blank:
+            label = "Total " + ("current " if blank.group(2) else "") + blank.group(1).lower()
         cells = re.findall(r"<td class=\"(?:nump|num|text|numn)[^\"]*\"[^>]*>(.*?)</td>", tr, re.S)
         vals = [_number(c) for c in cells][:len(heads)]
         vals += [None] * (len(heads) - len(vals))
@@ -215,7 +219,7 @@ def _members(rows: list) -> list:
         if r.tag.endswith("Abstract"):
             abstract = r.tag
             continue
-        if member is None or not any(v is not None for v in r.values) or PER_SHARE.search(r.label):
+        if member is None or not any(v is not None for v in r.values) or _per_share(r.label):
             continue
         extra.append((member, abstract, r))
     if not extra:
@@ -260,6 +264,9 @@ def _members(rows: list) -> list:
     return out
 
 
+SEC_TOTAL = re.compile(r"^(Assets|Liabilities|Liabilities and equity)(, Current)?, Total$", re.I)
+
+
 def clean_member(label: str) -> str:
     return re.sub(r"\s*\[member\]$", "", label.strip(), flags=re.I)
 
@@ -272,7 +279,12 @@ def _insert(out: list, named: list, abstract: Optional[str]) -> list:
     start = 0
     if abstract:
         start = next((k for k, r in enumerate(out) if r.tag == abstract), 0)
-    prev_total, since = None, 0.0
+    prev_total, since, after = None, 0.0, start
+    if first is not None:                                    # the total just above the heading these lines sit under
+        prev_total = next((r.values[first] for r in reversed(out[:start]) if first < len(r.values) and
+                           r.values[first] is not None and (r.total or SUBTOTAL_LABEL.match(r.label))), None)
+        if start and out[start].tag == abstract:
+            after = start + 1
     for k in range(start, len(out)):
         r = out[k]
         v = r.values[first] if first is not None and first < len(r.values) else None
@@ -280,7 +292,9 @@ def _insert(out: list, named: list, abstract: Optional[str]) -> list:
         if is_total and v is not None:
             if _close_to(since + add, v) or (prev_total is not None and _close_to(prev_total + since + add, v)):
                 return out[:k] + named + out[k:]
-            prev_total, since = v, 0.0
+            if prev_total is not None and abs(add) > 2 and _close_to(prev_total - since - add, v):
+                return out[:after] + named + out[after:]     # costs taken off revenue (Charles River): first in the block
+            prev_total, since, after = v, 0.0, k + 1
             continue
         if v is not None and not r.tag.endswith("Abstract"):
             since += v
@@ -305,14 +319,26 @@ SUBTOTAL_TAGS = {
     "NetIncomeLossAvailableToCommonStockholdersBasic", "Assets", "AssetsCurrent", "AssetsNoncurrent", "Liabilities",
     "LiabilitiesCurrent", "LiabilitiesNoncurrent", "LiabilitiesAndStockholdersEquity", "StockholdersEquity",
     "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest", "Revenues"}
-SUBTOTAL_LABEL = re.compile(r"^(total\b|gross (profit|margin)|operating (income|loss|profit)|income \(loss\) from "
+SUBTOTAL_LABEL = re.compile(r"^(total\b|gross (profit|margin)|operating (income|loss|profit)|operating \((income|loss)\) "
+                            r"(income|loss|profit)|(income|earnings|profit)( \(loss\))? before interest( expense)?"
+                            r"(,| and) (income )?tax(es)?$|income \(loss\) from "
                             r"operations|(loss|income|earnings) (\(loss\) )?from operations|(net )?(income|earnings|"
                             r"loss)( \(loss\))? (from continuing operations )?before (the )?(provision for |benefit "
                             r"from )?(income )?tax|net (income|"
-                            r"earnings|loss)\b|(income|earnings|loss)( \(loss\))? from continuing operations$|"
-                            r"operating profit)", re.I)
-PER_SHARE = re.compile(r"per share|\(in shares\)|\(in dollars per share\)|weighted|shares outstanding|"
+                            r"earnings|loss)\b(?! (on|from (the )?(sale|disposal)))|(income|earnings|loss)( \(loss\))? from "
+                            r"continuing operations$|\(loss\) (income|earnings) (before|from (continuing )?operations)|"
+                            r"operating profit|consolidated net (income|loss|earnings))", re.I)
+PER_SHARE = re.compile(r"^(?!.*par value).*per share|\(in shares\)|\(in dollars per share\)|weighted|shares outstanding|"
                        r"earnings per|EPS", re.I)
+
+
+def _per_share(label: str) -> bool:
+    """A figure per share or a count of shares, not dollars. "Common shares - par value $0.125 per share" is dollars
+    (Cleveland-Cliffs: leaving it out put its balance sheet $76mm out)."""
+    if re.search(r"\b(par|stated) value\b", label or "", re.I) and \
+            not re.search(r"\(in (dollars|usd|\$)[^)]*per share\)|\(in shares\)|\(shares\)|per share\)$", label, re.I):
+        return False
+    return bool(PER_SHARE.search(label or ""))
 TAG_ROLE = [  # (pattern on the tag, role)
     (r"^(Revenues|RevenueFromContract|SalesRevenue|Revenue\b|OperatingLeasesIncomeStatementLeaseRevenue|"
      r"OilAndGasRevenue|RegulatedAndUnregulatedOperatingRevenue|HealthCareOrganizationRevenue)", "revenue"),
@@ -365,18 +391,23 @@ class Fetched:
     ltm: dict = field(default_factory=dict)          # {(statement, item): value} the last twelve months / latest BS
     ltm_end: str = ""
     ltm_why: str = ""                                # why the LTM was not built ("" = it was)
+    ltm_added: dict = field(default_factory=dict)    # {item: [(name, amount)]}: lines only the 10-Q has, put there
     ltm_plan: object = None                          # the LtmPlan used
     cf: dict = field(default_factory=dict)           # {key: {year: value}} from the cash flow statement, $000s,
     #                                                  as reported (cash out negative): see CF_ROWS
+    cf_ltm: dict = field(default_factory=dict)       # {key: value} the same for the last twelve months
     sources: list = field(default_factory=list)      # the filings used
     problems: list = field(default_factory=list)
 
 
 def _role(tag: str, label: str, statement: str) -> str:
     name = tag.split("_", 1)[-1].split("#")[0]
-    if name.startswith("IncomeLossFromContinuingOperationsBefore"):
+    if name.startswith(("IncomeLossFromContinuingOperationsBefore", "NetIncomeLossAvailableToCommonStockholders")):
         return "subtotal"
-    if statement == T.IS and re.search(r"exclud\w* (of )?depreciation|before depreciation", label, re.I):
+    if statement == T.IS and re.match(r"((net )?(\(?(income|loss|earnings|gain)\)?[ ,]*)+ (from|on) )?(the )?"
+                                      r"(disposal of )?discontinued operations", label, re.I):
+        return "discontinued"
+    if statement == T.IS and T.NOT_DA.search(label):
         return "operating_cost"                     # "Cost of equipment rentals, excluding depreciation"
     if "#" in tag and statement == T.IS and re.match(r"(Revenue|SalesRevenue)", name):
         return "revenue"
@@ -402,8 +433,8 @@ def _role(tag: str, label: str, statement: str) -> str:
 def clean(label: str) -> str:
     """The line's name without the amounts some 10-Ks put in it ("net of $40 and $50 allowances", "$0.001 par
     value; 300 shares authorized; ...")."""
-    x = re.sub(r",?\s*(net of|less)\b[^,;]*\$[\d,.]+.*$", "", label, flags=re.I)
-    x = re.sub(r"\s*\((net of|less)[^)]*\)", "", x, flags=re.I)
+    x = re.sub(r"\s*\((net of|less)[^)]*\)", "", label, flags=re.I)
+    x = re.sub(r",?\s*(net of|less)\b[^,;]*\$[\d,.]+.*$", "", x, flags=re.I)
     x = re.sub(r",?\s*\$?[\d.]+ par value.*$", "", x, flags=re.I)
     x = re.sub(r";.*$", "", x)
     x = re.sub(r"\s*[—–]\s*([\$\d].*)?$", "", x)          # "Treasury stock at cost—52,258,620 shares at ..."
@@ -425,7 +456,7 @@ def _merge(found: list, statement: str) -> list:
         labels_here = [T.S._key(clean(r.label)) for r in rows if any(v is not None for v in r.values)]
         filled = set()                                       # lines this filing has already given numbers to
         for r in rows:
-            if not any(v is not None for v in r.values) or PER_SHARE.search(clean(r.label)) or \
+            if not any(v is not None for v in r.values) or _per_share(clean(r.label)) or \
                     r.label.endswith("]"):
                 continue
             label = clean(r.label)
@@ -484,7 +515,7 @@ def _which(tag: str, label: str) -> str:
     return " (2)"
 
 
-NET_INCOME = re.compile(r"^net (income|earnings|loss)\b(?!.*(attributable to non|noncontrolling|per share))", re.I)
+NET_INCOME = re.compile(r"^(consolidated )?net (income|earnings|loss)\b(?! on\b)(?!.*(attributable to non|noncontrolling|per share))", re.I)
 
 
 def _face(rows: list, statement: str) -> list:
@@ -494,7 +525,7 @@ def _face(rows: list, statement: str) -> list:
         return rows
     out = []
     for r in rows:
-        if PER_SHARE.search(r.label) and not any(v is not None for v in r.values):
+        if _per_share(r.label) and not any(v is not None for v in r.values):
             break                                            # the "Earnings per share" heading
         if re.search(r"preferred (stock )?dividends?|series [a-z] preferred|attributable to non", r.label, re.I):
             continue                                         # after net income: owners' shares, not the business
@@ -504,7 +535,7 @@ def _face(rows: list, statement: str) -> list:
     return out
 
 
-PPE_TOTAL = re.compile(r"^(total )?(net )?property(, plant)?(,)? and equipment(,)? net$|^total (net )?property|"
+PPE_TOTAL = re.compile(r"^(total )?(net )?property(, plant)?(,)? and equipment(,)? net$|^total (net )?property|^property[a-z, ]*(at cost|gross)$|"
                        r"^(total )?(net )?(oil and gas )?properties(, net)?$|^net property|"
                        r"^total (revenue earning |rental )?(vehicles|equipment|fleet)(, net)?$", re.I)
 
@@ -519,6 +550,54 @@ def _revenue_block(lines: list) -> None:
     for x in lines:
         if x.order < tot.order and x.role in ("operating_cost", "other_income"):
             x.role = "revenue"
+
+
+def _revenue_parts(lines: list) -> None:
+    """A revenue line that is the total of the other ones shown beside it (Hilton: "Total revenues excluding
+    reimbursable revenues", tagged as one of them) is taken out: it would count them twice."""
+    rev = sorted((x for x in lines if x.role == "revenue"), key=lambda x: x.order)
+    for t in [x for x in rev if re.match(r"total\b", x.item, re.I)]:
+        others = [x for x in rev if x is not t]
+        ys = [y for y, v in t.values.items() if v]
+        for i in range(len(others)):
+            for j in range(i + 2, len(others) + 1):
+                if ys and all(_close_to(sum(x.values.get(y, 0.0) for x in others[i:j]), t.values[y]) for y in ys):
+                    lines.remove(t)
+                    break
+            else:
+                continue
+            break
+
+
+def _bare_revenue(lines: list) -> list:
+    """A year whose 10-K shows only total revenue, before the company split it into lines (Sunoco's 2021): the total
+    goes on the largest line, so the year still adds up, and the model says so."""
+    rev = [x for x in lines if x.role == "revenue"]
+    tot = next((x for x in sorted(lines, key=lambda x: x.order) if x.role == "subtotal" and
+                re.match(r"^total [a-z ,]*(revenues?|sales)\b", x.item, re.I)), None)
+    if tot is None or not rev:
+        return []
+    out = []
+    for y, v in sorted(tot.values.items()):
+        if v and not any(x.values.get(y) for x in rev):
+            big = max(rev, key=lambda x: abs(x.values.get(max(x.values), 0.0)) if x.values else 0.0)
+            big.values[y] = v
+            out.append(f"{y}: the 10-K shows only total revenue for this year, so all of it is on the line "
+                       f"\"{big.item}\"")
+    return out
+
+
+def _depreciation_taken_off(lines: list) -> None:
+    """"Less accumulated depreciation" shown as a positive number (O-I Glass) is taken off: the line after it is the
+    one before it less this one."""
+    for a, d, n in zip(lines, lines[1:], lines[2:]):
+        ys = [y for y, v in n.values.items() if v]
+        if re.search(r"accumulated (depreciation|depletion|amortization)", d.item, re.I) and len(ys) >= 2 and \
+                all(d.values.get(y, 0.0) > 0 and _close_to(a.values.get(y, 0.0) - d.values[y], n.values[y])
+                    for y in ys):
+            d.values = {y: -v for y, v in d.values.items()}
+            if a.role == "subtotal":
+                a.of_lines = 1                           # its lines are part of the next total too
 
 
 def _ppe_block(lines: list) -> None:
@@ -537,6 +616,37 @@ def _ppe_block(lines: list) -> None:
             j -= 1
 
 
+# Avis: "Total assets exclusive of assets under vehicle programs" comes before the real total
+PART_TOTAL = re.compile(r"\b(exclusive of|excluding|before|under|of) .*(program|vehicle|securiti|fund|entit|operation|segment)", re.I)
+TOTAL_ASSETS = re.compile(r"total assets(?!.*\b(exclusive of|excluding|under|before|of)\b)", re.I)
+
+
+def _programs(lines: list) -> None:
+    """Avis keeps its fleet and the debt that pays for it in blocks of their own ("assets under vehicle programs"),
+    where the lines are called just "Debt" and "Other". Name them for what they are, so the fleet is read as PP&E and
+    its debt as debt."""
+    lines = sorted(lines, key=lambda x: x.order)
+    ends = [k for k, x in enumerate(lines) if x.role == "subtotal" and
+            re.match(r"total (assets|liabilities) under vehicle programs?", x.item, re.I)]
+    for k in ends:
+        debt_side = "liabilities" in lines[k].item.lower()
+        j = k - 1
+        while j >= 0 and lines[j].role != "subtotal":
+            x = lines[j]
+            if debt_side:
+                if re.match(r"debt\b", x.item, re.I):
+                    x.role, x.item = "debt", "Vehicle " + x.item[0].lower() + x.item[1:]
+                elif re.match(r"deferred (income )?tax", x.item, re.I):
+                    x.role, x.item = "deferred_tax", "Vehicle deferred income taxes"
+                else:
+                    x.role, x.item = "other_liability", "Vehicle programs: " + x.item[0].lower() + x.item[1:]
+            elif re.match(r"vehicles\b", x.item, re.I):
+                x.role = "ppe"
+            elif x.role != "receivables":
+                x.role = "other_asset"
+            j -= 1
+
+
 def sections(lines: list) -> dict:
     """{item: "ca" | "nca" | "cl" | "ncl" | "eq"} for the balance sheet lines, from where they sit between the
     10-K's subtotals. A balance sheet without current subtotals has its lines as non-current ("nca", "ncl")."""
@@ -550,29 +660,116 @@ def sections(lines: list) -> dict:
         if ln.role == "subtotal":
             if n.startswith("total current assets"):
                 stage = "nca"
-            elif n.startswith("total assets"):
+            elif TOTAL_ASSETS.match(n):
                 stage = "cl" if cl else "ncl"
             elif n.startswith("total current liabilities"):
                 stage = "ncl"
-            elif re.match(r"total liabilities\b(?! and)", n):
+            elif re.match(r"total liabilities\b(?! and)", n) and not PART_TOTAL.search(n):
                 stage = "eq"
             continue
         if stage in ("cl", "ncl") and (ln.role in ("equity", "retained_earnings") or
                                        re.search(r"stockholders|shareholders|noncontrolling|paid-in|common stock",
                                                  n)):
             stage = "eq"
-        out[ln.item] = stage
+        out[ln.item] = "eq" if ln.role in ("equity", "retained_earnings") else stage
     return out
+
+
+BARE_TOTAL = {"current assets": "Total current assets", "noncurrent assets": "Total noncurrent assets",
+              "non-current assets": "Total noncurrent assets", "current liabilities": "Total current liabilities",
+              "noncurrent liabilities": "Total noncurrent liabilities",
+              "non-current liabilities": "Total noncurrent liabilities", "assets": "Total assets",
+              "liabilities": "Total liabilities"}
+
+
+def _equity_total(lines: list) -> None:
+    """"Stockholders' equity" without the word total (Lamar) is the total of the equity lines when they add up to it,
+    with or without the minority's share. Read as one more line, it put the equity in the model twice."""
+    eq = [x for x in lines if x.role in ("equity", "retained_earnings")]
+    for t in [x for x in eq if re.match(r"(stock|share)holders\W{0,2}s?\W{0,2}\s*\(?(equity|deficit)\b", x.item, re.I)]:
+        ys = [y for y, v in t.values.items() if v]
+        rest = [x for x in eq if x is not t and any(x.values.values())]
+        own = [x for x in rest if not re.search(r"non-?\s?controlling|minority", x.item, re.I)]
+        for parts in (rest, own):
+            if ys and len(own) >= 2 and all(abs(sum(x.values.get(y, 0.0) for x in parts) - t.values[y]) <=
+                                            max(1.0, 0.005 * abs(t.values[y])) for y in ys):
+                t.item, t.role, t.of_lines = "Total " + t.item[0].lower() + t.item[1:], "subtotal", len(parts)
+                break
+
+
+ASSET_ROLES = ("ppe", "goodwill", "intangibles", "receivables", "inventory", "lease_asset", "cash")
+OWED_ROLES = ("payables", "debt", "accrued", "lease_liability")
+
+
+def _right_side(lines: list, stage: dict) -> None:
+    """A line's place on the balance sheet decides over a word in its name: Charter's "Equipment installment plan
+    financing facility" is a loan, not equipment; notes receivable are not debt."""
+    for ln in lines:
+        side = stage.get(ln.item)
+        if side in ("cl", "ncl") and ln.role in ASSET_ROLES:
+            ln.role = ("debt" if re.search(r"financing|facility|\bnotes?\b|\bloans?\b|borrowing|\bdebt\b", ln.item, re.I)
+                       else "other_liability")
+        elif side in ("ca", "nca") and ln.role in OWED_ROLES:
+            ln.role = "other_current_asset" if side == "ca" else "other_asset"
+
+
+def _find_totals(lines: list) -> None:
+    """A line that is the sum of the lines right above it in every year is their total, whatever it is called: "Property
+    and equipment, net" under the gross amount and the accumulated depreciation (Iron Mountain, HCA), "Other expense,
+    net" under the interest and other lines (Performance Food). Counted as a line of its own, it was in the statement
+    twice."""
+    lines = sorted(lines, key=lambda x: x.order)
+    _depreciation_taken_off(lines)
+    for x in lines:
+        bare = BARE_TOTAL.get(x.item.lower())
+        if re.match(r"liabilities(, [a-z ]+)?,? and [a-z' \u2019]*equity$", x.item, re.I):
+            bare = "Total " + x.item[0].lower() + x.item[1:]
+        if bare and not any(y.item == bare for y in lines):
+            x.item, x.role = bare, "subtotal"
+    for a, b in zip(lines, lines[1:]):                       # one total under two names ("Loss from continuing
+        if a.role == b.role == "subtotal" and a.values and b.values and not set(a.values) & set(b.values):
+            new, old = (a, b) if max(a.values) > max(b.values) else (b, a)          # operations before income taxes",
+            new.values.update(old.values)                    # later "Loss before income taxes"): Caesars
+            new.sources.update(old.sources)
+            old.values = {}
+    for k, ln in enumerate(lines):
+        ys = [y for y, v in ln.values.items() if v]
+        if ln.role in ("subtotal", "revenue", "cash", "equity", "retained_earnings", "tax") or len(ys) < 2:
+            continue
+        above = []
+        for x in reversed(lines[:k]):
+            if x.role == "subtotal":
+                if getattr(x, "of_lines", 0) or not x.values or \
+                        re.match(r"total [a-z ]*(costs|expenses)$", x.item, re.I):
+                    continue                                 # a smaller total: its lines are here too
+                break
+            above.append(x)
+            real = [a for a in above if any(a.values.get(y) for y in ys)]
+            if len(real) < 2 or x is not real[-1]:
+                continue
+            tol = max(1.0, 0.5 * len(real)) * (1000.0 if all(v % 1000 == 0 for v in ln.values.values()) else 1.0)
+            if all(abs(sum(a.values.get(y, 0.0) for a in real) - ln.values[y]) <= tol for y in ys) and \
+                    max(abs(ln.values[y]) for y in ys) > 5 * tol:
+                ln.role, ln.of_lines = "subtotal", len(real)
+                if re.search(r"propert|equipment|plant", ln.item, re.I):
+                    for a in real:
+                        if a.role in ("other_asset", "other_current_asset", "d_and_a"):
+                            a.role = "ppe"
+                break
 
 
 def _signs(lines: list) -> dict:
     """How each income statement line adds up into the next subtotal: work out, block by block, which signs make
     the lines add up to the subtotal the 10-K shows (costs are shown positive and taken off)."""
     out, start = {}, None
+    lines = [x for x in lines if x.role != "subtotal" or x.values]
     years = sorted({y for x in lines for y in x.values})
-    block = []
+    block, first, spent = [], None, {}
+    newest = max((max(x.values) for x in lines if x.role == "subtotal" and x.values), default=None)
     for ln in lines:
-        if ln.role != "subtotal":
+        if ln.role == "subtotal" and newest not in ln.values:
+            continue                                         # a subtotal only an older 10-K has (Tenet): the lines
+        if ln.role != "subtotal":                            # of the newer years don't stop there
             if start is None and ln.role == "revenue":
                 out[ln.item] = 1
                 continue
@@ -582,9 +779,23 @@ def _signs(lines: list) -> dict:
             continue                                         # inside a bigger block; the block goes on
         if block and COST_TOTAL.match(ln.item):              # "Total cost of revenues": a sum of costs, not a
             signs = {}                                       # running total; the costs come off revenue
+            below = sum(ln.values.values()) < 0              # costs shown negative (Cleveland-Cliffs): they add in
             _solve([], block, ln, years, signs, positive=True)
             for x in block:
-                out[x.item] = -signs[x.item]
+                out[x.item] = signs[x.item] if below else -signs[x.item]
+            # what is left after these costs is where the next lines start from (Darling: its share of a joint venture's
+            # income comes between total costs and operating income)
+            rev = [x for x in lines if x.role == "revenue" and x.order < ln.order]
+            if first is None:
+                first = (start.values if start is not None else
+                         {y: sum(x.values.get(y, 0.0) for x in rev) for y in ln.values} if rev else None)
+            if first is not None:
+                own = {y: sum(signs[x.item] * x.values.get(y, 0.0) for x in block) for y in ln.values}
+                whole = spent and all(_close_to(spent.get(y, 0.0) + own[y], v) for y, v in ln.values.items())
+                spent = dict(ln.values) if whole or not spent else {y: spent.get(y, 0.0) + v
+                                                                    for y, v in ln.values.items()}
+                start = T.Line(T.IS, "", "subtotal", {y: first[y] + (v if below else -v)
+                                                             for y, v in spent.items() if y in first})
             block = []
             continue
         if start is None:                                    # the first subtotal: total revenue or gross profit
@@ -594,10 +805,14 @@ def _signs(lines: list) -> dict:
             else:
                 for x in block:
                     out[x.item] = 1
-            start, block = ln, []
+            start, block, first, spent = ln, [], None, {}
             continue
+        if len(block) > 1:                                   # "Total other expense": these lines' own total, not a
+            alone, running = {}, {}                          # running one; the block goes on to the next subtotal
+            if _solve([], block, ln, years, alone) < 0.25 * _solve([start], block, ln, years, running):
+                continue
         _solve([start], block, ln, years, out)
-        start, block = ln, []
+        start, block, first, spent = ln, [], None, {}
     for x in block:                                          # after the last subtotal (e.g. attributable to ...)
         out[x.item] = -1
     return out
@@ -617,23 +832,30 @@ COST_TOTAL = re.compile(r"^total (costs? of|cost and|costs and|operating (costs|
 
 
 def _solve(base: list, block: list, end, years: list, out: dict, base_sum: bool = False,
-           positive: bool = False) -> None:
+           positive: bool = False) -> float:
+    """Fills out with the signs, and gives back what is still missing (the sum over the years)."""
     if not block:
-        return
+        return 0.0
     ys = [y for y in years if y in end.values and all(y in b.values for b in base)]
     target = {y: end.values[y] - sum(b.values[y] * (out.get(b.item, 1) if base_sum else 1) for b in base)
               for y in ys}
+    for x in block:
+        out[x.item] = 1 if positive or x.role == "revenue" else -1
+    block = [x for x in block if any(x.values.get(y) for y in ys)]         # the empty ones can't be told, or matter
+    if not block:
+        return sum(abs(v) for v in target.values())
     n = len(block)
     best = None
-    defaults = [(1 if positive else -1 if x.role != "revenue" else 1) for x in block]
-    for mask in range(2 ** min(n, 12)):
-        signs = [(-d if (mask >> i) & 1 else d) for i, d in enumerate(defaults[:12])] + defaults[12:]
+    defaults = [out[x.item] for x in block]
+    for mask in range(2 ** min(n, 13)):
+        signs = [(-d if (mask >> i) & 1 else d) for i, d in enumerate(defaults[:13])] + defaults[13:]
         err = sum(abs(sum(s * x.values.get(y, 0.0) for s, x in zip(signs, block)) - target[y]) for y in ys)
         flips = bin(mask).count("1")
-        if best is None or (err, flips) < best[0]:
+        if best is None or (round(err, 0), flips) < best[0]:
             best = ((round(err, 0), flips), signs)
     for s, x in zip(best[1], block):
         out[x.item] = s
+    return best[0][0]
 
 
 def annual(cik, fiscal_ends: list, fetch: bool = True, cache: Path = CACHE) -> Optional[Fetched]:
@@ -679,8 +901,13 @@ def annual(cik, fiscal_ends: list, fetch: bool = True, cache: Path = CACHE) -> O
     if not found["IS"] or not found["BS"]:
         return None
     is_lines = _merge(found["IS"], T.IS)
+    _revenue_parts(is_lines)
+    _find_totals(is_lines)
     _revenue_block(is_lines)
+    bare = _bare_revenue(is_lines)
     bs_lines = _merge(found["BS"], T.BS)
+    _programs(bs_lines)
+    _find_totals(bs_lines)
     _ppe_block(bs_lines)
     stage = sections(bs_lines)
     for ln in bs_lines:                                   # a line the names don't place: its side of the balance sheet
@@ -695,10 +922,13 @@ def annual(cik, fiscal_ends: list, fetch: bool = True, cache: Path = CACHE) -> O
             ln.role = "other_current_asset" if side == "ca" else "other_asset"
         elif side == "eq" and ln.role not in ("equity", "retained_earnings", "subtotal"):
             ln.role = "equity"
+    _right_side(bs_lines, stage)
+    _equity_total(bs_lines)
     st = T.Statements("thousands of US dollars", sorted({y for x in is_lines + bs_lines for y in x.values}),
                       is_lines + bs_lines)
     T._add_up(st)
     out = Fetched(st, sources=[f"{f.form} for the year to {f.period} (filed {f.filed})" for f in used])
+    out.problems += bare
     signs = _signs(sorted(is_lines, key=lambda x: x.order))
     for ln in is_lines:
         out.signs[(T.IS, ln.item)] = signs.get(ln.item, -1)
@@ -717,13 +947,27 @@ CF_ROWS = {  # key: (pattern on the tag, pattern on the label); a row counts whe
     "cff": (r"^NetCashProvidedByUsedInFinancingActivities", r"^net cash (provided by|from|used in)[a-z() ]*financing"),
     "capex": (r"^(PaymentsToAcquire(PropertyPlantAndEquipment|ProductiveAssets|OtherPropertyPlantAndEquipment|"
               r"OilAndGas)|PaymentsForCapitalImprovements|PaymentsToExploreAndDevelop)",
+              r"^property (and equipment )?additions|^investments? in (vehicles|rental (vehicles|equipment)|property)|"
               r"^(purchases? of|payments for|additions to|acquisitions? of) [a-z\-, ]*(equipment|property|properties|"
               r"vehicles|fixed assets)|^capital expenditures|^[a-z\-, ]*(vehicles?|capital asset|fleet) expenditures"),
     "asset_sales": (r"^ProceedsFromSale(OfPropertyPlantAndEquipment|OfProductiveAssets|OfOtherPropertyPlant|"
                     r"AndMaturityOfOther)?(?!.*(Investment|Business))",
-                    r"^proceeds from (the )?(sales?|disposals?|disposition) of [a-z\-, ]*(equipment|property|"
+                    r"^proceeds (received )?(from|on) (the )?(sales?|disposals?|disposition) of [a-z\-, ]*(equipment|property|"
                     r"properties|vehicles|assets)"),
+    # every cash payment to the owners: common, preferred, and to the minority owners of subsidiaries (Tenet's surgery
+    # centers); not the dividends the company receives, or those declared and not yet paid
+    "dividends": (r"^(PaymentsOf(Ordinary)?Dividends|PaymentsOfDistributionsToAffiliates|PaymentsOfCapitalDistribution)",
+                  r"^(?!.*\b(received|from|payable|declared|accrued|net of|reinvest\w*|proceeds|unpaid|equity in|"
+                  r"repurchase\w*)\b)(?=.*\b(dividends?|distributions?)\b)"),
+    "buybacks": (r"^PaymentsForRepurchaseOf(CommonStock|Equity)$",
+                 r"^(?!.*\b(withh\w*|excise|debt|notes|proceeds|accrued|unsettled|contracts?|amounts)\b)"
+                 r"(?=.*\b(re)?purchased?s?\b)(?=.*(\b(treasury|common) (stock|shares|units)\b|\bshare repurchases))"),
 }
+# the vehicles' own rows are also kept apart ("fleet_capex"...), so a fleet company's own spending can be told from it
+FLEET_CASH = re.compile(r"(?<!non-)(?<!non )(?<!non)\bvehicles?\b", re.I)
+FLEET_FLOWS = {"fleet_inv": re.compile(r"InvestingActivities(Of|From)VehiclePrograms?$"),
+               "fleet_fin": re.compile(r"FinancingActivities(Of|From)VehiclePrograms?$")}
+PAID_OUT = ("dividends", "buybacks")                     # cash out only: a positive number there is something else
 
 
 def _cash_flows(out: Fetched, cik: int, tens: list, year_of, want: set, fetch: bool, cache: Path) -> None:
@@ -737,21 +981,10 @@ def _cash_flows(out: Fetched, cik: int, tens: list, year_of, want: set, fetch: b
         if p is None:
             continue
         years = [year_of(d) if (m is None or m >= 12) else None for m, d in p.heads]
-        for r in p.rows:
-            if "#" in r.tag or r.tag.endswith("Abstract"):
-                continue
-            name = r.tag.split("_", 1)[-1]
-            for key, (tp, lp) in CF_ROWS.items():
-                if not (re.match(tp, name) or re.match(lp, r.label, re.I)):
-                    continue
-                for v, y in zip(r.values, years):
-                    if v is None or y is None:
-                        continue
-                    slot = got.setdefault(key, {}).setdefault(y, {})
-                    if f.acc not in slot:
-                        slot[f.acc] = 0.0
-                    slot[f.acc] += v * p.scale / 1000.0
-                break
+        for key, vals in _cash_rows(p, list(range(len(p.heads)))).items():
+            for v, y in zip(vals, years):
+                if v is not None and y is not None:
+                    got.setdefault(key, {}).setdefault(y, {}).setdefault(f.acc, v)
     for key, by_year in got.items():
         out.cf[key] = {}
         for y, by_filing in by_year.items():
@@ -774,7 +1007,8 @@ class LtmPlan:
 
 
 def _months(fiscal_end: str, period: str) -> int:
-    return (int(period[:4]) - int(fiscal_end[:4])) * 12 + int(period[5:7]) - int(fiscal_end[5:7])
+    days = (dt.date.fromisoformat(period[:10]) - dt.date.fromisoformat(fiscal_end[:10])).days
+    return round(days / 30.44)                           # (a 52-week year can end on 3 January)
 
 
 def _quarter_name(fiscal_end: str, period: str) -> str:
@@ -847,7 +1081,8 @@ def _ltm(out: Fetched, cik: int, fs: list, fiscal_ends: list, fetch: bool, cache
     if plan.missing:
         out.ltm_why = "it needs " + ", ".join(plan.missing) + ", which SEC doesn't have"
         return
-    got, totals = {}, {}
+    fresh = {}                                       # income statement lines only the 10-Q has: {tag: [name, move, prior]}
+    got, totals, moved, loose = {}, {}, {}, {"ca": [], "nca": [], "cl": [], "ncl": [], "eq": []}
     for kind, statement in (("IS", T.IS), ("BS", T.BS)):
         lines = st.of(statement)
         by_tag = {getattr(x, "tag", ""): x for x in lines if getattr(x, "tag", "")}
@@ -869,72 +1104,245 @@ def _ltm(out: Fetched, cik: int, fs: list, fiscal_ends: list, fetch: bool, cache
                 cur = max(range(len(p.heads)), key=lambda i: p.heads[i][1] or "")
             rows = _face(p.rows, statement)
             tags_here = [r.tag for r in rows]
+            zone = "ca"
             for r in rows:
-                if PER_SHARE.search(clean(r.label)):
+                if _per_share(clean(r.label)):
                     continue
                 ln = (by_tag.get(r.tag) if r.tag and tags_here.count(r.tag) == 1 else None) or \
                     by_label.get(T.S._key(clean(r.label)))
+                if ln is not None and ln.role == "subtotal":     # a total tagged like the one line it had this time
+                    same = by_label.get(T.S._key(clean(r.label)))                    # (Murphy: "Revenue from production")
+                    ln = same if same is not None and same.role != "subtotal" else ln
                 if kind == "IS":
                     a_, b_ = r.values[cur], r.values[prior]
-                    if a_ is None or b_ is None:
+                    if a_ is None and b_ is None:
                         continue
+                    a_, b_ = a_ or 0.0, b_ or 0.0            # an empty cell: none of it in that period
                     move = (a_ - b_) * p.scale / 1000.0
-                    if (ln is not None and ln.role == "subtotal" and
-                            re.match(r"net (income|earnings|loss)", ln.item, re.I)):
-                        totals["ni"] = totals.get("ni", 0.0) + move
+                    if re.search(r"(^|_)(ProfitLoss|NetIncomeLoss)$", r.tag):
+                        name = r.tag.split("_")[-1]          # under the tag: a 10-Q often words the line differently
+                        if (f.acc, name) not in totals:
+                            totals[(f.acc, name)] = move
+                            moved[name] = moved.get(name, 0.0) + move
                     if ln is not None:
                         got[(statement, ln.item)] = got.get((statement, ln.item), 0.0) + move
+                    elif not r.total and _role(r.tag, clean(r.label), statement) != "subtotal" and \
+                            not SUBTOTAL_LABEL.match(clean(r.label)) and \
+                            not re.search(r"(^|_)(ProfitLoss|NetIncomeLoss|WeightedAverage)|Shares|PerShare", r.tag):
+                        new = fresh.setdefault(r.tag, [clean(r.label), 0.0, 0.0])
+                        new[1] += move
+                        new[2] += b_ * p.scale / 1000.0
                 else:
                     v = r.values[cur]
                     if v is None:
                         continue
-                    if re.match(r"total assets$", clean(r.label), re.I):
+                    if re.match(r"(total )?assets$", clean(r.label), re.I):
                         totals["ta"] = v * p.scale / 1000.0
-                    if re.match(r"total liabilities(,)? (and|&)", clean(r.label), re.I):
+                    if re.match(r"(total )?liabilities\b.* (and|&) .*(equity|deficit|capital)", clean(r.label), re.I):
                         totals["tle"] = v * p.scale / 1000.0
                     if ln is not None:
                         got[(statement, ln.item)] = v * p.scale / 1000.0
+                        for k in range(2, len(loose[zone]) + 1):     # its parts were listed above it (Goodyear's
+                            if _close_to(sum(x for _, x in loose[zone][-k:]), v * p.scale / 1000.0):   # inventories)
+                                del loose[zone][-k:]
+                                break
+                    name = clean(r.label)
+                    if re.match(r"total\b.*\bequity$", name, re.I) and not re.search(r"liabilit", name, re.I):
+                        totals["equity"] = v * p.scale / 1000.0
+                    if zone in ("cl", "ncl") and EQUITY_NAME.search(name):
+                        zone = "eq"
+                    if ln is None and "Shares" not in r.tag and not r.total and not SUBTOTAL_LABEL.match(name) and \
+                            not re.match(r"total\b", name, re.I) and name.lower() not in BARE_TOTAL:
+                        loose[zone].append((name, v * p.scale / 1000.0))
+                    zone = _next_zone(zone, name)
     for (statement, item), v in got.items():
+        if statement == T.BS and totals.get("ta") and abs(v) > 3 * totals["ta"]:
+            v = 0.0                                          # a share count in the dollar column (Charter's stock)
         ln = next(x for x in st.lines if x.statement == statement and x.item == item)
         if statement == T.IS:
-            if fy in ln.values:
-                out.ltm[(statement, item)] = ln.values[fy] + v
+            if ln.values:                                    # (none of it in the fiscal year itself: nothing + v)
+                out.ltm[(statement, item)] = ln.values.get(fy, 0.0) + v
         else:
             out.ltm[(statement, item)] = v
     # does it tie out? A line the 10-Qs don't show is taken as unchanged (income statement) or zero (balance
     # sheet); the 10-Qs' own net income and totals then say whether that was right.
     why = []
     lost_is = [x for x in st.of(T.IS) if x.role != "subtotal" and fy in x.values and (T.IS, x.item) not in out.ltm]
+    share = (3 * len(plan.filings) if plan.by_quarter else _months(last_end, plan.end)) / 12.0
+    for x in list(lost_is):                          # the same line under another name and tag (WESCO's cost of goods)
+        words = set(re.findall(r"[a-z]{4,}", x.item.lower()))
+        for tag, (name, move, before) in list(fresh.items()):
+            if x.values[fy] and len(words & set(re.findall(r"[a-z]{4,}", name.lower()))) >= 2 and \
+                    0.75 * share < before / x.values[fy] < 1.25 * share:
+                out.ltm[(T.IS, x.item)] = x.values[fy] + move
+                lost_is.remove(x)
+                del fresh[tag]
+                break
     for x in lost_is:
         out.ltm[(T.IS, x.item)] = x.values[fy]
     sec = sections(st.of(T.BS))
     lost_bs = [x for x in st.of(T.BS) if x.role != "subtotal" and (T.BS, x.item) not in out.ltm]
     for x in lost_bs:
         out.ltm[(T.BS, x.item)] = 0.0
+    # the 10-Q shows some lines together (HCA: one line for land, buildings and equipment): their total is spread
+    # over the lines the 10-K has, by their size in the 10-K. The totals below say whether that was right.
+    def words_of(name):
+        return set(re.findall(r"[a-z]{4,}", name.lower()))
+    for side in loose:
+        if totals.get("ta"):                         # (share counts in the dollar column: Sunoco's units)
+            loose[side] = [(n, v) for n, v in loose[side] if abs(v) <= 3 * totals["ta"]]
+        for n, v in list(loose[side]):               # O-I Glass: "Short-term loans and long-term debt due within one
+            same = [x for x in lost_bs if sec.get(x.item) == side and x.values.get(fy) and   # year", two lines in
+                    len(words_of(x.item) & words_of(n)) >= 2]                                # its 10-K
+            base = sum(x.values[fy] for x in same)
+            if len(same) > 1 and base and 0.25 < v / base < 4:
+                for x in same:
+                    out.ltm[(T.BS, x.item)] = v * x.values[fy] / base
+                loose[side].remove((n, v))
+        here = [x for x in lost_bs if sec.get(x.item) == side and not out.ltm.get((T.BS, x.item))]
+        base = sum(x.values.get(fy, 0.0) for x in here)
+        gap = sum(v for _, v in loose[side])
+        if here and gap and base and 0.4 < gap / base < 2.5:
+            for x in here:
+                out.ltm[(T.BS, x.item)] = gap * x.values.get(fy, 0.0) / base
+        elif gap:                                    # a new line (Antero Midstream's leases): with the other items
+            other = [x for x in st.of(T.BS) if x.role != "subtotal" and sec.get(x.item) == side and
+                     (x.role in ("other_asset", "other_current_asset", "other_liability", "accrued") or
+                      side == "eq" and x.role == "equity")]
+            if other:
+                at = (T.BS, other[-1].item)
+                out.ltm[at] = out.ltm.get(at, 0.0) + gap
+                lost_bs = lost_bs or [other[-1]]     # (so the totals below are checked)
+    eq = [x for x in st.of(T.BS) if x.role != "subtotal" and sec.get(x.item) == "eq"]
+    if totals.get("equity") is not None and eq and all(x in lost_bs for x in eq):    # a 10-Q with only total equity:
+        keep = next((x for x in eq if x.role == "retained_earnings"), eq[-1])        # the change is in what was earned
+        for x in eq:
+            out.ltm[(T.BS, x.item)] = x.values.get(fy, 0.0)
+        out.ltm[(T.BS, keep.item)] += totals["equity"] - sum(x.values.get(fy, 0.0) for x in eq)
+    # lines the 10-Q has only inside a subtotal (Caesars' equity, HCA's property): what is missing from the total
+    for sides, total in ((("ca", "nca"), totals.get("ta")), (("cl", "ncl", "eq"), totals.get("tle"))):
+        here = [x for x in lost_bs if sec.get(x.item) in sides and not out.ltm.get((T.BS, x.item))]
+        base = sum(x.values.get(fy, 0.0) for x in here)
+        gap = (total or 0.0) - sum(v for (s_, it), v in out.ltm.items() if s_ == T.BS and sec.get(it) in sides)
+        if total and base and abs(gap) > max(1000.0, 0.001 * total) and 0.6 < gap / base < 1.7:
+            for x in here:
+                out.ltm[(T.BS, x.item)] = gap * x.values.get(fy, 0.0) / base
     if lost_bs:
         assets = sum(v for (s_, it), v in out.ltm.items() if s_ == T.BS and sec.get(it) in ("ca", "nca"))
         rest = sum(v for (s_, it), v in out.ltm.items() if s_ == T.BS and sec.get(it) in ("cl", "ncl", "eq"))
         if not (totals.get("ta") and abs(assets - totals["ta"]) <= max(1000.0, 0.001 * totals["ta"]) and
                 (not totals.get("tle") or abs(rest - totals["tle"]) <= max(1000.0, 0.001 * totals["tle"]))):
+            live = [x for x in lost_bs if x.values.get(fy)]      # not a line only an older year has
             why.append("the 10-Q doesn't show these balance sheet lines: " +
-                       ", ".join(x.item for x in lost_bs[:4]) + (" and more" if len(lost_bs) > 4 else ""))
-    if lost_is and "ni" not in totals:
+                       ", ".join(x.item for x in (live or lost_bs)[:4]) +
+                       (" and more" if len(live or lost_bs) > 4 else ""))
+    if lost_is and not moved:
         why.append("the 10-Q doesn't show these income statement lines: " +
                    ", ".join(x.item for x in lost_is[:4]) + (" and more" if len(lost_is) > 4 else ""))
     ni_line = next((x for x in reversed(st.of(T.IS)) if x.role == "subtotal" and
                     re.match(r"net (income|earnings|loss)", x.item, re.I) and fy in x.values), None)
-    if ni_line is not None and "ni" in totals and not why:
+    wants = []                                       # the 10-K's net income, before or after minority interests
+    for x in st.of(T.IS):
+        name = getattr(x, "tag", "").split("_")[-1]
+        if x.role == "subtotal" and fy in x.values and name in moved:
+            wants.append(x.values[fy] + moved[name])
+    if not wants and ni_line is not None and moved:
+        wants = [ni_line.values[fy] + v for v in moved.values()]
+    if wants and not why:
         have = sum(out.ltm.get((T.IS, x.item), 0.0) * out.signs.get((T.IS, x.item), 1)
                    for x in st.of(T.IS) if x.role != "subtotal")
-        want = ni_line.values[fy] + totals["ni"]
+        want = min(wants, key=lambda w: abs(w - have))
+        tol = max(1000.0, 0.005 * abs(want))
+        extra = [(n, m) for n, m, _ in fresh.values() if abs(m) > 1]
+        if abs(have - want) > tol and extra and len(extra) <= 4:     # new lines since the 10-K (DaVita's impairment,
+            home = next((x for r_ in ("one_off", "other_income") for x in st.of(T.IS) if x.role == r_ and     # Tenet's
+                         fy in x.values), None)                                       # contract termination)
+            fits = [s_ for s_ in itertools.product((1, -1, 0), repeat=len(extra))
+                    if abs(have + sum(k * m for k, (_, m) in zip(s_, extra)) - want) <= tol]
+            if home is not None and fits:
+                best = min(fits, key=lambda s_: s_.count(0))
+                add = sum(k * m for k, (_, m) in zip(best, extra))
+                out.ltm[(T.IS, home.item)] += add * out.signs.get((T.IS, home.item), 1)
+                out.ltm_added[home.item] = [(n, k * m) for k, (n, m) in zip(best, extra) if k]
+                have += add
         if abs(have - want) > max(1000.0, 0.005 * abs(want)):
             why.append(f"its lines add up to {have / 1000:,.0f}mm of net income, not the 10-Q's {want / 1000:,.0f}mm")
     ta_fy = next((x.values.get(fy) for x in st.of(T.BS) if x.role == "subtotal" and
-                  re.match(r"total assets", x.item, re.I)), None)
+                  TOTAL_ASSETS.match(x.item)), None)
     if totals.get("ta") and ta_fy:
         ratio = totals["ta"] / ta_fy
-        if ratio > 1.35 or ratio < 0.7:
+        if ratio > 2.0 or ratio < 0.5:                   # (between: kept, with a warning: model_fit._grew_since)
             why.append(f"total assets went from {ta_fy / 1000:,.0f}mm at the 10-K to {totals['ta'] / 1000:,.0f}mm "
                        "(a merger, acquisition or sale), so a twelve-month total would mix two different companies")
     if why:
         out.ltm, out.ltm_why = {}, "; ".join(why)
+        return
+    _ltm_cash(out, cik, plan.filings[0], fy, fetch, cache)
+
+
+EQUITY_NAME = re.compile(r"treasury stock|common stock|preferred stock|paid-in|accumulated (deficit|other compre)|"
+                         r"retained earnings", re.I)
+
+
+def _next_zone(zone: str, name: str) -> str:
+    """Which part of the balance sheet the next line is in, after the line called `name`."""
+    low = name.lower()
+    if re.match(r"total current assets|current assets$", low) and zone == "ca":
+        return "nca"
+    if re.match(r"(total )?assets$", low):
+        return "cl"
+    if re.match(r"total current liabilities", low):
+        return "ncl"
+    if re.match(r"total liabilities$|total [a-z' \u2019]*equity|commitments and contingencies", low):
+        return "eq"
+    return zone
+
+
+def _ltm_cash(out: Fetched, cik: int, q: Filing, fy: int, fetch: bool, cache: Path) -> None:
+    """Capex, asset sales and the cash flow totals for the last twelve months: the 10-K's year + this year's months
+    so far - the same months last year. 10-Qs always show the cash flow for the year to date."""
+    p = _page(cik, q, "CF", fetch, cache)
+    if p is None or len(p.heads) < 2:
+        return
+    spans = [m or 0 for m, _ in p.heads]
+    span = max((m for m in spans if spans.count(m) > 1), default=0)      # (Hertz adds a 12-month column of its own)
+    cols = sorted([i for i, (m, _) in enumerate(p.heads) if m == span], key=lambda i: p.heads[i][1] or "",
+                  reverse=True)
+    if len(cols) < 2:
+        return
+    cur, prior = cols[:2]
+    for key, (a, b) in _cash_rows(p, [cur, prior]).items():
+        base = out.cf.get(key, {}).get(fy)
+        if base is not None or key in ("asset_sales",) + PAID_OUT:
+            out.cf_ltm[key] = (base or 0.0) + (a or 0.0) - (b or 0.0)
+
+
+def _cash_rows(p: Page, cols: list) -> dict:
+    """{key of CF_ROWS: [the total in each of these columns, $000s]}"""
+    whole = {r.tag for r in p.rows if "#" not in r.tag and any(v is not None for v in r.values)}
+    hits = [(k, r, False) for r in p.rows for k, pat in FLEET_FLOWS.items() if pat.search(r.tag.split("#")[0])]
+    for r in p.rows:
+        tag = r.tag.split("#")[0]
+        if tag.endswith("Abstract") or ("#" in r.tag and tag in whole):      # parts of a line that is there too
+            continue
+        name = tag.split("_", 1)[-1]
+        if re.match(r"net cash", r.label, re.I) and re.search(
+                r"(exclusive of|excluding|before|of) [a-z ]*vehicle programs", r.label, re.I):
+            continue                                         # Avis's part totals, inside the real one
+        for key, (tp, lp) in CF_ROWS.items():
+            if re.match(tp, name) or re.match(lp, r.label, re.I):
+                hits.append((key, r, bool(re.match(r"(payments for )?acquisitions? of(?!.*capital expenditure)", r.label,
+                                                re.I))))
+                break
+    hits += [("fleet_" + key, r, bought) for key, r, bought in hits
+             if key in ("capex", "asset_sales") and FLEET_CASH.search(r.label)]
+    spent = any(key == "capex" and not bought for key, _, bought in hits)
+    got = {}
+    for key, r, bought in hits:
+        if key == "capex" and bought and spent:              # a deal (SM: oil and gas properties bought), not the
+            continue                                         # yearly spending, which has a line of its own
+        slot = got.setdefault(key, [None] * len(cols))
+        for n, i in enumerate(cols):
+            if r.values[i] is not None and not (key in PAID_OUT and r.values[i] > 0):
+                slot[n] = (slot[n] or 0.0) + r.values[i] * p.scale / 1000.0
+    return got

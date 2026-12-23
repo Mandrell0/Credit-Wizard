@@ -199,14 +199,24 @@ def _name(company: str, f: Filing) -> str:
     return f"{who} 8-K {f.filed} (SEC EDGAR)"
 
 
+def _typed(cik: int, f: Filing, cache: Path, download) -> list:
+    """[(exhibit type, file name)] of a filing's web pages from SEC's own list of it, as printed (EX-99.1, EX-10.2).
+    A file's name often does not say what it is (Goodyear's release: "a2026q3earningsrelease.htm")."""
+    name = f"{f.accession}-index-headers.html"
+    page = _get(ARCHIVE.format(cik=cik, acc=f.acc, name=name), cache / str(cik) / f.acc / name, None, download)
+    return typed_pages(page.decode("utf-8", "ignore"))
+
+
+def typed_pages(page: str) -> list:
+    """[(exhibit type, file name)] of the web pages in SEC's "-index-headers.html" list of a filing."""
+    import html as _html
+    text = _html.unescape(page)
+    return [(m.group(1), m.group(2)) for m in re.finditer(r"<TYPE>\s*([^\s<]+).*?<FILENAME>\s*([^\s<]+)", text, re.S)
+            if m.group(2).lower().endswith((".htm", ".html"))]
+
+
 def _exhibits(cik: int, f: Filing, cache: Path, download) -> list:
-    try:
-        idx = json.loads(_get(INDEX.format(cik=cik, acc=f.acc), cache / str(cik) / f.acc / "index.json", None,
-                              download))
-    except (SecError, ValueError):
-        return []
-    names = [x.get("name", "") for x in (idx.get("directory", {}).get("item") or [])]
-    return sorted(n for n in names if EXHIBIT.search(n) and n.lower().endswith((".htm", ".html")))[:MAX_EXHIBITS]
+    return _exhibits_all(cik, f, cache, download)[:MAX_EXHIBITS]
 
 
 AGREEMENT = re.compile(r"^EX-((?:2|4|10)(?:\.[0-9A-Za-z.()]+)?)$", re.I)    # merger, indenture and other agreements
@@ -217,16 +227,11 @@ def agreements(cik, f: Filing, cache: Optional[Path] = None,
     """[(exhibit number, file name)] of the agreements filed with an 8-K: exhibits 2 (mergers and purchases), 4
     (indentures and notes) and 10 (credit and other agreements), in number order. The numbers come from SEC's own
     list of the filing, as a file's name often does not say (Iron Mountain: "amendmentno8toarcreditagre.htm")."""
-    import html as _html
-    cik, cache = int(cik), cache or CACHE
-    name = f"{f.accession}-index-headers.html"
-    page = _get(ARCHIVE.format(cik=cik, acc=f.acc, name=name), cache / str(cik) / f.acc / name, None, download)
-    text = _html.unescape(page.decode("utf-8", "ignore"))
     out = []
-    for m in re.finditer(r"<TYPE>\s*([^\s<]+).*?<FILENAME>\s*([^\s<]+)", text, re.S):
-        number = AGREEMENT.match(m.group(1))
-        if number and m.group(2).lower().endswith((".htm", ".html")):
-            out.append((number.group(1), m.group(2)))
+    for kind, file in _typed(int(cik), f, cache or CACHE, download):
+        number = AGREEMENT.match(kind)
+        if number:
+            out.append((number.group(1), file))
     return sorted(out, key=lambda x: [int(n) for n in re.findall(r"\d+", x[0])])
 
 
@@ -578,11 +583,10 @@ def guidance_documents(cik, fs: list, company: str = "", cache: Optional[Path] =
     if results is None:
         return docs, ["SEC lists no results 8-K (item 2.02) for the company, so no earnings release was pulled."]
     who = company.strip() or "Company"
-    names = sorted(_exhibits_all(cik, results, cache, download), key=_RELEASE_FIRST)
+    names = _exhibits_all(cik, results, cache, download)
     wanted = [(results, n, "earnings" if i == 0 else "presentation") for i, n in enumerate(names[:2])]
     if deck is not None:
-        wanted += [(deck, n, "presentation") for n in sorted(_exhibits_all(cik, deck, cache, download),
-                                                            key=_RELEASE_FIRST)[:1]]
+        wanted += [(deck, n, "presentation") for n in _exhibits_all(cik, deck, cache, download)[:1]]
     for f, n, kind in wanted:
         label = "earnings release" if kind == "earnings" else "investor presentation"
         try:
@@ -602,11 +606,19 @@ def guidance_documents(cik, fs: list, company: str = "", cache: Optional[Path] =
 
 
 def _exhibits_all(cik: int, f: Filing, cache: Path, download) -> list:
-    """Every exhibit 99.x web page of an 8-K."""
+    """Every exhibit 99.x web page of an 8-K, 99.1 (the release) first: from SEC's list of the filing, else by the
+    files' names."""
+    try:
+        got = [(k, n) for k, n in _typed(cik, f, cache, download) if re.match(r"EX-99", k, re.I)]
+        if got:
+            return [n for k, n in sorted(got, key=lambda x: [int(d) for d in re.findall(r"\d+", x[0])])]
+    except SecError:
+        pass
     try:
         idx = json.loads(_get(INDEX.format(cik=cik, acc=f.acc), cache / str(cik) / f.acc / "index.json", None,
                               download))
     except (SecError, ValueError):
         return []
     names = [x.get("name", "") for x in (idx.get("directory", {}).get("item") or [])]
-    return sorted(n for n in names if EXHIBIT.search(n) and n.lower().endswith((".htm", ".html")))
+    return sorted((n for n in names if EXHIBIT.search(n) and n.lower().endswith((".htm", ".html"))),
+                  key=_RELEASE_FIRST)

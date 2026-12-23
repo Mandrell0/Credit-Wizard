@@ -185,7 +185,7 @@ def test_sofr_follows_the_feds_projections_and_the_debt_its_own_rates(xpo):
     assert "FEDTARMD" in b.sofr_why and "FEDTARMDLR" in b.sofr_why
     d = xpo.debt
     assert d["used"] and len(d["instruments"]) == 5 and 0.9 < d["cover"] < 1.0
-    assert abs(d["revolver"] - 0.01625) < 1e-9 and d["band"] == "BB" and abs(d["refi"] - 0.0707) < 1e-9
+    assert abs(d["revolver"] - 0.01625) < 1e-9 and d["band"] == "BB" and abs(d["refi"] - 0.067) < 1e-9 and abs(d["refi_market"] - 0.0707) < 1e-9
     ws = openpyxl.load_workbook(io.BytesIO(mf.workbook(xpo)))["Financial model input"]
     row = _rows(ws)
     sofr = row["SOFR (Secured Overnight Financing Rate) (S)"]
@@ -196,7 +196,7 @@ def test_sofr_follows_the_feds_projections_and_the_debt_its_own_rates(xpo):
     avg = row["Weighted average rate"]
     rates = [r for r in range(13, ws.max_row) if ws.cell(r, 3).value == "Weighted average interest rate"]
     assert any(str(ws[f"I{r}"].value).startswith(f"=I{avg}") for r in rates)      # the schedule uses the table
-    assert any(t == "Refinancing yield: the rating is a guess" for t, _ in xpo.judgment)
+    assert any(t == "Refinancing yield: the company's newest bond" for t, _ in xpo.judgment)
 
 
 def test_debt_names_and_coupons_are_read_from_xbrl_members():
@@ -291,3 +291,97 @@ def test_without_the_builds_total_revenue_and_the_other_lines_are_asked_too(tmp_
     bal = next(r for r in range(13, ws.max_row + 1) if ws.cell(r, 3).value == "Balance check")
     vals = _excel(path, "Financial model input|" + ",".join(f"{x}{bal}" for x in "IJKLM"))
     assert all(abs(vals[f"{x}{bal}"]) < 1 for x in "IJKLM"), vals
+
+
+def test_the_net_debt_and_lost_margin_answers_do_what_they_say(tmp_path):
+    """"Pays down 5% a year" is after refinancing what comes due (it once replaced the refinancing), and the lost-margin
+    answer sizes the Weak case."""
+    from engine import questionnaire as Q
+    b, *_ = _gather(False)
+    ys = [b.last_year + n for n in range(1, 6)]
+    mq = {q.id: q for q in Q.model_questions(b, [], None)}
+    due = list(b.assumptions["issuance"].values)
+    assert max(due) > 0.05 and "Coming due" in mq["model|base|issuance"].note
+    down = list(mq.values()) + Q.economy_questions(ys)
+    assert "margin" not in Q.weak_case(b, down, {})                         # no answer: the template's own step
+    ans = {"model|base|issuance": {"pick": "i-0.05"}, "model|down|margin": {"pick": "m0.05"},
+           "eco|down|start": {"pick": f"y{ys[1]}"}, "eco|down|length": {"pick": "n2"}}
+    Q.apply_model(b, list(mq.values()), ans)
+    assert Q._new_debt(b, [0.0] * 5) == pytest.approx(due)                  # no change = the app's own refinancing
+    b.weak = Q.weak_case(b, down, ans)
+    assert max(b.weak["margin"]) == 0.05 and b.weak["margin"][0] == 0.0
+    got = ss.annual(1166003, b.years, fetch=False, cache=PAGES)
+    f = mf.build(b, got, T.layout(got.statements, None), None, None, stack=ds.read(1166003, fetch=False, cache=PAGES))
+    path = tmp_path / "net.xlsx"
+    path.write_bytes(mf.workbook(f))
+    ws = openpyxl.load_workbook(path)["Financial model input"]
+    rows = {ws.cell(r, 3).value: r for r in range(ws.max_row, 12, -1) if ws.cell(r, 3).value}
+    debt, cur, bal = (rows[n] for n in ("Ending long term debt", "Current portion of LT debt", "Balance check"))
+    vals = _excel(path, "Financial model input|" + ",".join([f"{x}{bal}" for x in "IJKLM"] +
+                                                            [f"{x}{r}" for r in (debt, cur) for x in "IJKLM"]))
+    assert all(abs(vals[f"{x}{bal}"]) < 1 for x in "IJKLM"), vals
+    total = [vals[f"{x}{debt}"] + vals[f"{x}{cur}"] for x in "IJKLM"]
+    assert all(y == pytest.approx(x * 0.95, 1e-3) for x, y in zip(total, total[1:])), total
+
+
+def test_gone_lines_amounts_and_tidy_names():
+    from engine import questionnaire as Q
+    f = fitted(False)
+    ys = [f.b.last_year + n for n in range(1, 6)]
+    for q in Q.fitted_questions(f, ys):
+        assert not q.text.split(" (")[0].isupper() and q.section in Q.PARTS
+        assert q.options[0].id == Q.DECIDE and len(q.options) >= 2
+    assert Q._plain("COST OF SALES") == "Cost of sales" and Q._plain("SG&A") == "SG&A"
+    order = [Q.PARTS.index(q.section) for q in Q.model_questions(f.b, [], f)]
+    assert order == sorted(order)                                       # small lines come last
+
+
+def test_net_property_is_not_taken_for_accumulated_depreciation():
+    """DaVita's one property line is "net of accumulated depreciation": its capex must reach the balance sheet."""
+    from types import SimpleNamespace as NS
+    net = NS(name="Property and equipment, net of accumulated depreciation", hist={"G": 2900.0, "H": 2800.0})
+    less = NS(name="Less: accumulated depreciation", hist={"G": -1200.0, "H": -1300.0})
+    assert not mf._is_accum(net) and mf._is_accum(less)
+
+
+def test_a_balance_sheet_total_with_sec_s_own_label_is_recognised():
+    for sec, ours in (("Assets, Total", "Total assets"), ("Assets, Current, Total", "Total current assets"),
+                      ("Liabilities and Equity, Total", "Total liabilities and equity")):
+        m = ss.SEC_TOTAL.match(sec)
+        assert m and "Total " + ("current " if m.group(2) else "") + m.group(1).lower() == ours
+    assert not ss.SEC_TOTAL.match("Other assets, Total")
+
+
+def test_without_a_total_assets_line_the_fit_is_refused(xpo):
+    from types import SimpleNamespace as NS
+    st = xpo.got.statements
+    lines = [x for x in st.lines if not x.item.lower().startswith("total assets")]
+    got = NS(statements=NS(lines=lines, of=lambda s: [x for x in lines if x.statement == s]))
+    f = NS(got=got, b=xpo.b, cols=xpo.cols, is_items=xpo.is_items, bs_items=xpo.bs_items, checks=[])
+    mf._check(f)
+    assert f.checks[-1][0] is False and "no total assets" in f.checks[-1][1]
+
+
+def test_only_one_cash_line_takes_the_year_s_cash_flow():
+    from types import SimpleNamespace as NS
+    old = NS(name="Cash and cash equivalents", role="cash", kind="ca", hist={"G": 846.0})
+    new = NS(name="Cash, cash equivalents and restricted cash", role="cash", kind="ca", hist={"G": 1006.0, "H": 411.0})
+    over = NS(name="Cash overdraft liability", role="cash", kind="cl", hist={"H": 900.0})
+    assert mf._main_cash([old, over, new], "H") is new and mf._main_cash([over], "H") is None
+
+
+@pytest.mark.parametrize("key,text,want", [
+    ("model|base|issuance", "pay down 5% a year", -0.05), ("model|base|issuance", "it repays 3% of its debt", -0.03),
+    ("model|base|issuance", "pays its debt down 4%", -0.04), ("model|base|issuance", "deleveraging, 2% a year", -0.02),
+    ("model|base|issuance", "debt grows 4% a year", 0.04), ("model|base|issuance", "adds 2%", 0.02),
+    ("model|base|issuance", "-3%", -0.03), ("model|base|issuance", "flat", 0.0),
+    ("model|down|margin", "3 points", 0.03), ("model|down|margin", "margins fall by 3 points", 0.03),
+    ("model|down|margin", "loses 4%", 0.04), ("model|base|min_cash", "500", 500000.0),
+    ("model|base|min_cash", "$300mm", 300000.0),
+])
+def test_debt_margin_and_cash_answers_typed_in_words(key, text, want):
+    from engine import questionnaire as Q, stance
+    b, *_ = _gather(False)
+    q = next(x for x in Q.model_questions(b, [], None) if x.id == key)
+    got = stance.read(text, q)
+    assert got.ok and next(iter(got.values.values())) == pytest.approx(want), got.how

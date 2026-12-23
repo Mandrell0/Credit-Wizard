@@ -193,7 +193,7 @@ def run_recovery(cap: CapitalStructure, sp: dict, case: str = "today", extra_sec
     unsecured = sum(v for _, v in unsecured_parts)
     recovery = min(100.0, 100.0 * left / unsecured) if unsecured else 0.0
     raw_grade, _ = sp_grade(recovery)
-    pub = sp["published"]
+    pub = sp.get("published") or {}
     grade, notches, capped_at = capped_grade(raw_grade, pub.get("issuer_rating", ""), bool(a.get("asset_heavy")))
     issue_rating = notch_rating(pub.get("issuer_rating", ""), notches)
 
@@ -215,9 +215,9 @@ def run_recovery(cap: CapitalStructure, sp: dict, case: str = "today", extra_sec
     ]
     if pub.get("net_enterprise_value"):
         steps.append(
-            f"S&P's published view ({sp['source']['date']}): unsecured '{pub['unsecured_recovery_grade']}' "
-            f"({pub['unsecured_recovery_pct']}%), net EV {money(pub['net_enterprise_value'])}, first-lien claims "
-            f"{money(pub['first_lien_claims'])}. Secured debt is now about {money(cap.secured_debt)} (10-Q); "
+            f"S&P's published view ({sp['source']['date']}): unsecured '{pub.get('unsecured_recovery_grade', 'n.a.')}' "
+            f"({pub.get('unsecured_recovery_pct', 'n.a.')}%), net EV {money(pub['net_enterprise_value'])}, first-lien claims "
+            f"{money(pub.get('first_lien_claims'))}. Secured debt is now about {money(cap.secured_debt)} (10-Q); "
             f"this estimate points to about '{grade}'.")
     stale = stale_note(sp, getattr(cap, "as_of", None))
     if stale:

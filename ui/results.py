@@ -495,6 +495,8 @@ def show_fccr(s, terms, p, choice) -> None:
             intro=f"How many times earnings cover the interest bill. Your FCCR takes capex out first. "
                   f"The indenture's version is the bond's ratio debt test: below {limit} {terms.company} cannot "
                   "borrow more under it, but it is not a default.")
+    if cm.vehicle_debt(s):
+        note(cm.vehicle_debt(s), small=True)
     key = f"{p}_fccr"
     bp, mode = shock_values(key)
     credit_cells, ind_cells, extra_cells = [], [], []
@@ -563,6 +565,8 @@ def show_covenant_tests(s, terms, p, choice) -> None:
     if not tests0:
         note("No covenant tests were entered.")
         return
+    if cm.vehicle_debt(s):
+        note(cm.vehicle_debt(s), small=True)
     for i, t in enumerate(tests0):
         c, fam = t.covenant, t.family
         key = f"{p}_cov_{fam}"
@@ -789,7 +793,10 @@ def show_maturities(cap_) -> None:
     EXPORT["charts"][MATURITY_TITLE] = prof.chart()
     due = {y: prof.total(y) for y in prof.years if y != maturities.NO_DATE}
     peak = max(due, key=due.get)
-    bullets = [f"Most debt comes due in {peak}: {money(due[peak])} ({', '.join(prof.items[peak])})."]
+    names = prof.items[peak]
+    listed = ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+    bullets = [(f"Most debt comes due in {peak}" if due[peak] > 0.5 * sum(due.values()) else
+                f"{peak} is the largest single year") + f": {money(due[peak])} ({listed})."]
     ours = prof.amounts[maturities.OUR_BOND]
     if any(ours):
         y = prof.years[next(j for j, v in enumerate(ours) if v)]
@@ -933,7 +940,7 @@ def show_payout(s, terms) -> None:
                                    f"Free cash flow {money(y.free_cash_flow)} − payouts {money(y.total)}")
                                  for y in rows], "Free cash flow − payouts",
           "Negative means the payouts need cash on hand or new borrowing."),
-        R("Debt change", [C(money(y.debt_repaid), flags.RED if (y.debt_repaid or 0) < 0 else "",
+        R("Debt paid down", [C(money(y.debt_repaid), flags.RED if (y.debt_repaid or 0) < 0 else "",
                             debt_hover(y)) for y in rows],
           "(negative = new borrowing)", "How much debt the company paid down in the year. Paying down debt lowers "
           "leverage and helps bondholders."),
@@ -1228,8 +1235,11 @@ def z_setup(company: str):
     found = dh.lookup_sic(company)
     sic = found["sic"] if found else None
     auto, why = zind.formula_for_sic(sic)
-    if ss.get("z_formula") not in (zs.Z_DOUBLE_PRIME, zs.Z_ORIGINAL):
+    if ss.get("z_formula") not in (zs.Z_DOUBLE_PRIME, zs.Z_ORIGINAL) or ss.get("z_formula_for", company) != company:
         ss["z_formula"] = auto or zs.Z_DOUBLE_PRIME
+        if auto == zs.Z_ORIGINAL and models and all(m.market_cap is None for m in models):
+            ss["z_formula"] = zs.Z_DOUBLE_PRIME      # the original needs a share price: without one it would be blank
+    ss["z_formula_for"] = company                    # another company starts from its own industry's formula
     return auto, why, dh.industry_of_sic(sic), found
 
 
@@ -1295,7 +1305,10 @@ def show_zscore(result, sp) -> None:
     safe, distress = (lines_.safe, lines_.distress) if lines_ else zs.ZONES[formula]
     zone_of = lines_.zone if lines_ else (lambda v: zs.zone(v, formula))
     used = zs.FORMULA_LABELS[formula]
+    no_price = auto == zs.Z_ORIGINAL and formula != auto and all(s.model.market_cap is None for s in result.scenarios)
     label = (f"**Used for {terms.company}: {used}**, because {why}." if formula == auto else
+             f"**Used for {terms.company}: {used}**. By its industry it would be {zs.FORMULA_LABELS[auto]}, but that "
+             "needs the share price and shares outstanding, and your model has none." if no_price else
              f"**Used for {terms.company}: {used}** (your choice; by its industry it would be "
              f"{zs.FORMULA_LABELS.get(auto, 'none')}).")
     ks = first.periods
@@ -1398,7 +1411,7 @@ def show_zscore(result, sp) -> None:
 
 def show_recovery(result, sp, terms) -> None:
     s = result.scenarios[0]
-    a, pub = sp["assumptions"], sp["published"]
+    a, pub = sp["assumptions"], sp.get("published") or {}
     section("Recovery (S&P method)", [r.explanation for r in s.recovery], estimate=True)
     note(f"If {terms.company} defaulted, how much of our bond would we get back? S&P imagines a default in "
          f"{a.get('default_year', 'a future year')} ({str(a.get('default_scenario', '')).lower() or 'a downturn'}). "
@@ -1508,7 +1521,7 @@ def show_spread_benchmark(terms) -> None:
     items += [card(f"Last {fred.SPREAD_YEARS} years" + (" (estimate)" if estimated else ""),
                    f"{fred_bp(lo)} to {fred_bp(hi)}", f"median {fred_bp(med)}", "plain",
                    f"FRED publishes the last {fred.SPREAD_YEARS} years of ICE BofA data."),
-              card("Today in that range", f"{pctl:.0f}th percentile", level, "plain",
+              card("Today in that range", f"{ordinal(pctl)} percentile", level, "plain",
                    f"{pctl:.0f}% of the trading days in the last {fred.SPREAD_YEARS} years had a lower spread.")]
     if ours is not None:
         gap = ours - today_bp

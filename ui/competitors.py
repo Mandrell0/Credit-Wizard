@@ -448,7 +448,7 @@ def show_refinancing(result) -> None:
                     format="%.3f", key="refi_own", placeholder="e.g. 6.50",
                     help="Any rate you prefer; it replaces all of the above and every number follows.")
     if not r:
-        nxt = next_large_maturity(edited_cap)
+        nxt = next_large_maturity(capital_structure_from_dict(edited_cap))
         if nxt is not None and nxt.rate is None:
             note(f"The next large maturity is {nxt.name}, but its interest rate was not found in the documents, so "
                  "the cost of refinancing it cannot be worked out. Enter its coupon in the Rate % column of the debt table above to "
@@ -457,7 +457,8 @@ def show_refinancing(result) -> None:
             note("No large maturity found in the debt table.")
         return
     i = r.instrument
-    when = f"{i.maturity_date:%b %Y}" if i.maturity_date else "n.a."
+    when = "n.a." if not i.maturity_date else \
+        f"{i.maturity_date:%Y}" if getattr(i, "maturity_year_only", False) else f"{i.maturity_date:%b %Y}"
     is_bbg = "Bloomberg" in r.used_source
     cards(card("Next large maturity", money(i.principal), f"{i.name} · due {when} · {pct(i.rate, 3)} today", "plain",
                "The first maturity that is at least 10% of total debt."),

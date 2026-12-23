@@ -138,7 +138,7 @@ class Facts:
                         best = (x["end"], x["start"])
         return best
 
-    def ltm(self, tags, fy_start: str, fy_end: str, quarter: Optional[tuple]) -> Optional[Value]:
+    def ltm(self, tags, fy_start: str, fy_end: str, quarter: Optional[tuple], one_off: bool = False) -> Optional[Value]:
         """Fiscal year + year to date - the same months a year earlier. With no newer 10-Q, the fiscal year."""
         fy = self.annual(tags, fy_end)
         if quarter is None or fy is None:
@@ -149,6 +149,11 @@ class Facts:
         prior_start = (dt.date.fromisoformat(q_start) - dt.timedelta(days=364)).isoformat()
         prior_end = (dt.date.fromisoformat(q_end) - dt.timedelta(days=364)).isoformat()
         before = self.duration([now.tag] + tags if now else tags, prior_start, prior_end, slack=12)
+        if one_off and now is None and before is None:       # this year's 10-Qs don't show it, nor last year's: all
+            return fy                                        # of it fell in last year's fourth quarter
+        if one_off and (now is None or before is None):
+            return Value(fy.value + (now.value if now else -before.value), fy.tag, fy.form + " + 10-Q", fy.start, q_end,
+                         fy.filed, fy.accn) if now or fy.value >= before.value else None
         if now is None or before is None:
             return None
         return Value(fy.value + now.value - before.value, fy.tag, f"{fy.form} + {now.form}", prior_end, q_end,

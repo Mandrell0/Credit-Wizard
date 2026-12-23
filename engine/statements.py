@@ -29,16 +29,23 @@ ROLES = ("revenue", "operating_cost", "d_and_a", "one_off", "interest", "other_i
 # a role guessed from the line's name, when the reading gives none
 GUESS = [
     (r"^total|^income from continuing operations|before income tax|^net income|^operating income|gross profit", "subtotal"),
-    (r"^revenue|^net sales|^sales", "revenue"),
+    (r"^revenue|^net sales|^sales(?!( and|,| &) (marketing|general|administrative|distribution)| commissions?\b| "
+     r"incentives?\b| expenses?\b)", "revenue"),
+    (r"^(\(?(gain|loss)\)?[a-z() ]*) (on|from) [a-z ]*(retirement|repurchase|redemption|modification)[a-z ]* of [a-z ]*"
+     r"(debt|notes)", "one_off"),
     (r"depreciation|amortization", "d_and_a"),
-    (r"restructuring|transaction|integration|impairment|litigation|legal matter|environmental|acquisition", "one_off"),
-    (r"extinguishment|reorganization|bankruptcy|legal settlement|(gain|loss|\(gain\)|\(gain\) loss)( \(loss\))? on "
-     r"(the )?sale of (a )?(business|non-vehicle|assets|capital assets|propert)|fair value of (public )?warrants", "one_off"),
-    (r"interest expense", "interest"),
+    (r"restructuring|business consolidation|transaction|integration|impairment|litigation|legal matter|environmental|"
+     r"(?<!subscriber )(?<!customer )(?<!policy )acquisition(?! of (customers|subscribers))", "one_off"),
+    (r"extinguishment|reorganization|bankruptcy|legal settlement|(gains?|loss(?:es)?|\(gain\)|\(gain\) loss)( \(loss\))? on "
+     r"(asset sales?\b|(the )?sale of (a )?(business|non-vehicle|assets|capital assets|propert|real estate))|fair value of (public )?warrants", "one_off"),
+    (r"^(net )?(\(?gains?\)?|\(?loss(es)?\)?)( ?\(?(gains?|loss(es)?)\)?)?,?( net,?)? (on|from) (the )?"
+     r"(sales?|disposals?|dispositions?|divestitures?|deconsolidation)\b[a-z, ]*"
+     r"(facilit|hospital|business|subsidiar|deconsolidation)", "one_off"),        # Tenet's $2.9bn from selling hospitals
+    (r"interest expense|^(non-?)?vehicle interest", "interest"),
     (r"other income|other expense|other \(income\)", "other_income"),
     (r"income tax", "tax"),
     (r"discontinued", "discontinued"),
-    (r"^cash", "cash"),
+    (r"^cash(?!.*(collateral|margin|deposits? (paid|posted)))", "cash"),       # NRG's collateral for its hedges
     (r"receivable", "receivables"),
     (r"inventor", "inventory"),
     (r"property|equipment", "ppe"),
@@ -103,12 +110,17 @@ class Statements:
         return sorted([x for x in self.lines if x.statement == statement], key=lambda x: x.order)
 
 
+NOT_DA = re.compile(r"(exclud|exclusive)\w* (of )?(items|[a-z, ]*(depreciation|amortization))|before depreciation", re.I)
+
+
 def role_of(item: str, given: str = "", statement: str = IS) -> str:
     g = (given or "").strip().lower()
     if g in ROLES:
         return g
+    if statement == IS and NOT_DA.search(item):
+        return "operating_cost"                       # Lamar: "Corporate expenses (exclusive of depreciation ...)"
     for pat, role in GUESS:
-        either = role in ("subtotal", "discontinued", "deferred_tax", "debt")
+        either = role in ("subtotal", "discontinued", "deferred_tax") or (role == "debt" and statement == BS)
         if re.search(pat, item, re.I) and (either or (statement == BS) == (role in BS_ROLES)):
             return role
     return "operating_cost" if statement == IS else "other_asset"
@@ -552,7 +564,11 @@ def layout(st: Statements, source) -> list:
                 if big:
                     parent = max(big, key=lambda m: abs(m.values.get(max(m.values), 0)))
             if parent is None and ln.role == "one_off" and below_oi(ln):
-                parent = next((m for m, _ in lines if m.role == "other_income" and S._key(m.item) in kept), None)
+                near = [m for m, _ in lines if m.role == "other_income" and S._key(m.item) in kept]
+                near = [m for m in near if not re.search(r"interest income", m.item, re.I)] or \
+                    [m for m, _ in lines if S._key(m.item) in kept and below_oi(m) and re.match(r"other\b", m.item, re.I)
+                     and m.role in ("operating_cost", "other_income")]
+                parent = near[0] if near else None           # (a gain on bought-back debt isn't interest: Transocean)
             if parent is None and ln.role not in NEW_LINE:
                 same = [m for m, _ in lines if S._key(m.item) in kept and section(m) == section(ln)
                         and re.match(r"other\b", m.item, re.I)]

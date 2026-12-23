@@ -125,7 +125,7 @@ def payout_table(model, rp_status: dict, total_net_leverage: dict, cap=None) -> 
             sbc = None
         else:
             cfo, cfi, chg = v("cfo"), v("cfi"), v("net_change_cash")
-            gen = None if cfo is None or cfi is None else cfo + cfi
+            gen = None if cfo is None or cfi is None else cfo + cfi + (v("vehicle_debt_flow") or 0.0)
             flows = [x for x in (v("debt_flow"), v("revolver_flow")) if x is not None]
             repaid = -sum(flows) if flows else None
             sbc = v("sbc")

@@ -161,6 +161,62 @@ def test_events_found_in_the_documents_and_their_effects():
     assert abs(ce.ebitda[2028]) < 1e-6 and ce.ebitda[2026] > 0
 
 
+# ------------------------------------------------------------------------- lessons from trying it on 20 companies
+
+def _hist(segs, rows, years=(2023, 2024, 2025)):
+    from engine import segments as SG
+    return SG.History("Co", "millions of US dollars", list(years), segs,
+                      [SG.Line(s, i, k, "$ millions", dict(zip(years, v))) for s, i, k, v in rows])
+
+
+def _segment_questions(h):
+    a = B.build(h)
+    d = B.downside(a)
+    c = C.build(h, a)
+    return a, by_id(Q.revenue_questions(a, [], d) + Q.cost_questions(c, C.downside(c, d)))
+
+
+def test_a_segment_that_never_fell_is_not_offered_a_worst_year_but_old_answers_still_work():
+    a, qs = _segment_questions(_hist(["Digital"], [("Digital", "Revenue", "revenue", (900, 1000, 1150))]))
+    q = qs["rev|down|Digital|Revenue"]
+    ids = [o.id for o in q.options]
+    assert "worst" not in ids and "double" not in ids and {"fall2", "fall10"} <= set(ids)
+    assert "never fell" in q.note and "Revenue revenue" not in q.text and "its revenue" in q.text
+    assert q.option("worst") is not None and Q.resolve(q, {"pick": "worst"})
+
+
+def test_growth_that_cannot_last_is_flagged_and_an_easing_path_offered():
+    a, qs = _segment_questions(_hist(["New basin"], [("New basin", "Revenue", "revenue", (None, 200, 800))]))
+    q = qs["rev|base|New basin|Revenue"]
+    ease = q.option("ease")
+    assert "can't last" in q.note and list(ease.values.values())[0] == 0.12 and list(ease.values.values())[-1] == 0.03
+    assert q.band[1] <= 0.5
+
+
+def test_small_costs_get_small_steps_and_dollars():
+    a, qs = _segment_questions(_hist(["Casinos"], [("Casinos", "Revenue", "revenue", (4000, 4000, 4000)),
+                                                   ("Casinos", "Gaming taxes", "cost", (120, 121, 120)),
+                                                   ("Casinos", "Labor expense", "cost", (1100, 1150, 1200))]))
+    small, big = (next(q for k, q in qs.items() if k.startswith("cost|down|") and n in k)
+                  for n in ("Gaming taxes", "Labor expense"))
+    assert [o.values[2026] for o in small.options if o.id.startswith("up")] == [0.0025, 0.005, 0.01]
+    assert [o.values[2026] for o in big.options if o.id.startswith("up")] == [0.005, 0.01, 0.02]
+    assert small.option("up0.02").old and Q.resolve(small, {"pick": "up0.02"})
+    base = next(q for k, q in qs.items() if k.startswith("cost|base|") and "Gaming taxes" in k)
+    assert "about $1" in base.options[0].label
+
+
+def test_every_question_offers_distinct_choices_inside_its_own_band():
+    *_, qs = built()
+    for q in qs:
+        labels = [o.label for o in q.options]
+        assert len(labels) == len(set(labels)), q.id
+        assert not any(o.old for o in q.options), q.id
+        lo, hi = q.band or (None, None)
+        if q.kind == Q.GROWTH and lo is not None:
+            for o in q.options:
+                for v in o.values.values():
+                    assert abs(v) > 0.5 or lo - 1e-9 <= v <= hi + 1e-9, (q.id, o.id)
 def test_other_answers_read_like_people_write_them():
     *_, qs = built()
     q = by_id(qs)

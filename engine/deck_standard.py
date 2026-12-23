@@ -144,25 +144,39 @@ def free_cash_flow(secs: list) -> Optional[old.Section]:
     if lows and min(fd[i] or 0 for i in proj) > 0:
         notes.append(f"**Good for us: free cash flow stays positive in both cases** ({span}: {_money(sb)} Base, "
                      f"{_money(sd)} Downside), so interest and capex never need new borrowing.")
+    elif lows and min(fb[i] or 0 for i in proj) <= 0:
+        notes.append(f"**Free cash flow is negative in some years in both cases** ({span}: {_money(sb)} Base, "
+                     f"{_money(sd)} Downside in all): the gap is funded with cash or debt, a risk for us.")
     else:
         notes.append(f"**Free cash flow turns negative in the Downside** ({span}: {_money(sd)} in all vs "
                      f"{_money(sb)} Base): the gap is funded with cash or debt, a risk for us.")
     left = next((r for r in rows if r["label"].startswith("Left after")), None)
-    if left:
+    pays = _get(down, "Total paid to shareholders")
+    if left and pays and any((_num(c) or 0) > 0 for c in pick(pays)[-len(proj):]):
         v = [(series(left)[i], cols[i]) for i in proj if series(left)[i] is not None]
         if v:
             lo = min(v)
             notes.append(f"**Downside, after buybacks: a shortfall of {_money(-lo[0])} in {lo[1]}**: payouts would "
                          "have to stop or be paid with debt, which hurts us." if lo[0] < 0 else
                          f"**Thin cushion in the Downside:** only {_money(lo[0])} is left after payouts in "
-                         f"{lo[1]}; a deeper recession means cutting buybacks, or the debt stops falling.")
+                         f"{lo[1]}; a deeper recession means cutting buybacks or using up cash.")
     lev = {r["label"]: series(r) for r in rows if r["label"].startswith("Total net leverage")}
     lb, ld = lev.get("Total net leverage: Base"), lev.get("Total net leverage: Downside")
     if lb and ld:
         peak = max(((ld[i], cols[i]) for i in proj if ld[i] is not None), default=None)
         if peak:
-            notes.append(f"**Leverage stays manageable:** at worst {peak[0]:.2f}x ({peak[1]}, Downside), and "
-                         f"{lb[proj[-1]]:.2f}x by {cols[proj[-1]]} in the Base. Deleveraging supports the bond.")
+            end, now = lb[proj[-1]], next((lb[i] for i in range(len(cols)) if lb[i] is not None), None)
+            path = (f"at worst {peak[0]:.2f}x ({peak[1]}, Downside)"
+                    + (f", and {end:.2f}x by {cols[proj[-1]]} in the Base" if end is not None else ""))
+            falls = end is not None and now is not None and end < now
+            if peak[0] <= 4.5 and falls:
+                notes.append(f"**Leverage stays manageable:** {path}. Deleveraging supports the bond.")
+            elif falls:
+                notes.append(f"**Leverage falls in the Base but gets high in the Downside:** {path}. The bond relies on "
+                             "the recovery the Base assumes.")
+            else:
+                notes.append(f"**Leverage doesn't come down:** {path}, against {now:.2f}x at the last year-end. That weakens "
+                             "the bond." if now is not None else f"**Leverage:** {path}.")
     b_t = base
     fcf_r, paid_r = _get(b_t, "Free cash flow"), _get(b_t, "Total paid to shareholders")
     if fcf_r and paid_r:
@@ -240,7 +254,7 @@ def maturities(secs: list) -> Optional[old.Section]:
         lo = min((x for x in (old._number(vb), old._number(vd)) if x is not None), default=None)
         what = ("cash and the revolver can't repay it: it must be refinanced, a real risk if markets close"
                 if lo is not None and lo < 1.0 else
-                "covered, but thin: expect a refinancing, so market access matters" if lo is not None and lo < 1.3
+                "covered, but thin: expect a refinancing, so market access matters" if lo is not None and lo < 1.5
                 else "comfortably covered")
         notes.append(f"**{y}, {due['cells'][i]['text']} due:** liquidity covers it {vb} (Base)"
                      + (f" / {vd} (Downside)" if vd else "") + f": {what}.")
@@ -250,7 +264,10 @@ def maturities(secs: list) -> Optional[old.Section]:
         notes.insert(0, f"**{m.group(0)} comes due before our bond:** it is repaid first, so a failed "
                         "refinancing hurts us before our own maturity.")
     rate, change = (_get(rc, "New rate"), _get(rc, "Interest change")) if rc else (None, None)
-    if change:
+    if change and abs(_num(change["cells"][0]) or 0) < 0.05:
+        notes.append("**Refinancing at today's coupon leaves interest unchanged:** treat that as the low end, since the "
+                     "market may ask for more.")
+    elif change:
         v = _num(change["cells"][0])
         r = rate["cells"][0]["text"] if rate else "today's rates"
         notes.append(f"**Refinancing at {r} {'cuts' if v is not None and v < 0 else 'adds to'} interest by "
@@ -279,9 +296,10 @@ def capacity_recovery(secs: list) -> Optional[old.Section]:
             v = [_num(c) for c in cells]
             vals = [(x, c) for x, c in zip(v, cols) if x is not None]
             if vals:
-                rising = all(b[0] >= a[0] for a, b in zip(vals, vals[1:]))
+                rising = all(b[0] >= a[0] for a, b in zip(vals, vals[1:])) and vals[-1][0] > 1.01 * min(vals)[0]
                 lo = min(vals)
-                notes.append(f"**More room is worse for us:** the company could add at least {_money(lo[0])} of new "
+                notes.append("**No room for new debt in some years:** the tests shut new borrowing off, which protects us."
+                             if lo[0] <= 0 else f"**More room is worse for us:** the company could add at least {_money(lo[0])} of new "
                              f"debt every year{' (rising to ' + _money(vals[-1][0]) + ' by ' + vals[-1][1] + ')' if rising else ''}"
                              ", debt that could rank beside or ahead of us. What keeps leverage down is management's "
                              "policy, not the indenture.")
@@ -290,8 +308,8 @@ def capacity_recovery(secs: list) -> Optional[old.Section]:
             dv = [(x, c) for x, c in zip((_num(c) for c in dt["cells"][start:]), cols) if x is not None]
             if dv:
                 lo = min(dv)
-                tail = (f", then recovers to {_money(dv[-1][0])} by {dv[-1][1]}" if lo[1] != dv[-1][1] else "")
-                notes.append(f"**Even in the Downside** the room bottoms at {_money(lo[0])} ({lo[1]}){tail}: the "
+                tail = (f", then recovers to {_money(dv[-1][0])} by {dv[-1][1]}" if dv[-1][0] > 1.01 * lo[0] else "")
+                notes.append(f"**Even in the Downside** the room {f'bottoms at {_money(lo[0])} ({lo[1]})' if max(dv)[0] > 1.01 * lo[0] else f'stays at {_money(lo[0])}'}{tail}: the "
                              "covenants won't stop borrowing in a downturn, when it would hurt us most.")
     rc = _cards(rec)
     if rc:
@@ -300,15 +318,24 @@ def capacity_recovery(secs: list) -> Optional[old.Section]:
         if today:
             v = _num(today["cells"][0])
             notes.append(f"**Recovery {today['cells'][0]['text']} today vs ~40% typical for unsecured bonds:** "
-                         + ("in a default we would lose most of our money, so the call rests on default being "
+                         + ("close to typical, so more than half would be lost in a default: the call rests on default "
+                            "being unlikely." if v is not None and abs(v - 40) < 2 else
+                            "in a default we would lose most of our money, so the call rests on default being "
                             "unlikely (coverage, leverage), not on what we get back." if v is not None and v < 40 else
                             "a solid cushion if things go wrong."))
         if worst:
-            notes.append(f"**If the secured room is used, recovery falls to {worst['cells'][0]['text']}:** priming "
-                         "by new secured debt is the main way this bond goes wrong.")
+            if today and worst["cells"][0]["text"] == today["cells"][0]["text"]:
+                notes.append(f"**If the secured room is used, recovery stays at {worst['cells'][0]['text']}** in our "
+                             "estimate.")
+            else:
+                notes.append(f"**If the secured room is used, recovery falls to {worst['cells'][0]['text']}:** priming "
+                             "by new secured debt is the main way this bond goes wrong.")
         if sp:
-            notes.append(f"S&P's own estimate ({sp['cells'][0]['text']}, {sp['cells'][1]['text']}) points the same "
-                         "way: little value is left for unsecured holders after the secured debt.")
+            pv, v = _num(sp["cells"][0]), _num(today["cells"][0]) if today else None
+            notes.append(f"S&P's own estimate ({sp['cells'][0]['text']}, {sp['cells'][1]['text']}) "
+                         + ("points the same way: little value is left for unsecured holders after the secured debt."
+                            if pv is not None and v is not None and pv < 40 and v < 40 else
+                            "is the outside check on ours." if pv is not None else "is not published."))
     return old.Section(CAPACITY, "Debt capacity and recovery", "Debt Capacity and Recovery", "", tables,
                        default=False, commentary=notes[:6])
 

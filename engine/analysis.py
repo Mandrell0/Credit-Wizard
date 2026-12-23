@@ -7,7 +7,8 @@ Any number of scenario files can be passed (Base, Downside, and later more).
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import re
+from dataclasses import dataclass, field, replace
 from typing import Optional
 
 from . import calculations as calc
@@ -108,10 +109,10 @@ def open_items(terms: CovenantTerms, cap: CapitalStructure, sp: dict, opts: Opti
     """What was not found in the documents or models. Values the user types in (Bloomberg DRSK and yield, the S&P
     report) are not listed: their own boxes ask for them."""
     out = []
-    no_rate = [i.name for i in cap.instruments if i.rate is None]
+    no_rate = [i.name for i in cap.instruments if i.rate is None and i.principal]      # (not an undrawn revolver)
     if no_rate:
         out.append("No interest rate found for " + ", ".join(no_rate) + ". Enter them in the Rate % column of the "
-                   "debt table; until then refinancing and anything built on these rates is skipped.")
+                   "debt table; until then the cost of refinancing that debt can't be worked out.")
     if not any(c.kind == "maintenance" and c.active for c in terms.covenants):
         out.append("No bank maintenance test was found. If the company has a revolver or term loan, read its credit "
                    "agreement too.")
@@ -158,7 +159,9 @@ def analyze_scenario(model: TeamModel, terms: CovenantTerms, cap: CapitalStructu
     res.liquidity = _attempt(P, "Liquidity vs. maturities", lambda: calc.liquidity_vs_maturities(
         model, cap, terms, opts.assume_revolver_extended), [])
 
-    ltm = "LTM" if "LTM" in pdata else periods[0]
+    actual = [p.key for p in model.periods if p.kind == "A" and p.key in res.capacity]
+    ltm = next((k for k in ["LTM"] + actual[::-1] if res.capacity.get(k) and res.capacity[k].secured is not None),
+               periods[0])                            # (a blank LTM would read as no room at all)
     extra_secured = (res.capacity[ltm].secured if res.capacity.get(ltm) else 0.0) or 0.0
     res.recovery = _attempt(P, "Recovery (S&P method)", lambda: [
         run_recovery(cap, sp, "today", 0.0, opts.recovery_ebitda, opts.recovery_multiple),
@@ -186,12 +189,42 @@ def analyze_scenario(model: TeamModel, terms: CovenantTerms, cap: CapitalStructu
     return res
 
 
+def _named_apart(models: list) -> tuple:
+    """(models, notes): two files with the same case in their scenario box would share one name, one set of colour
+    bands and one line in every table. The one whose file name says downside or stress is taken as the downside;
+    any other is numbered."""
+    out, notes, seen = [], [], set()
+    for m in models:
+        name = m.scenario_name
+        same = [k for k in models if k is not m and k.scenario_name.lower() == name.lower()]
+        file = re.sub(r".*[\\/]", "", str(m.path or ""))
+        if same and re.search(r"down|stress|bear|weak", file, re.I) and m.scenario_kind == "base" and \
+                not any(re.search(r"down|stress|bear|weak", re.sub(r".*[\\/]", "", str(k.path or "")), re.I)
+                        for k in same):
+            notes.append(f"{file}: its scenario box says '{name}', the same as your other model. Its file name says "
+                         "it is the downside, so it is shown as the Downside case. Change the scenario box on the "
+                         "'Financial model input' tab to make this note go away.")
+            name = "Downside case"
+        elif name.lower() in seen:
+            n = 2
+            while f"{name} ({n})".lower() in seen:
+                n += 1
+            notes.append(f"{file or 'Your second model'}: its scenario box says '{name}', the same as your other "
+                         f"model, so it is shown as '{name} ({n})' and graded as a base case. If it is the downside, "
+                         "choose the downside in the scenario box on the 'Financial model input' tab.")
+            name = f"{name} ({n})"
+        seen.add(name.lower())
+        out.append(m if name == m.scenario_name else replace(m, scenario_name=name))
+    return out, notes
+
+
 def analyze(models_or_paths: list, terms: CovenantTerms, cap: CapitalStructure, sp: dict,
             opts: Optional[Options] = None) -> AnalysisResult:
     opts = opts or Options()
     models = [m if isinstance(m, TeamModel) else load_team_model(m) for m in models_or_paths]
     if not models:
         raise ValueError("At least one of your models is needed.")
+    models, named_apart = _named_apart(models)
 
     first = models[0]
     sofr = opts.sofr
@@ -231,7 +264,7 @@ def analyze(models_or_paths: list, terms: CovenantTerms, cap: CapitalStructure, 
         "No springing covenant in the documents provided. The banks test their covenants every quarter "
         "(maintenance), so there is no springing section.")
 
-    data_notes = []
+    data_notes = list(named_apart)
     for m in models:
         if m.output_debt_total and abs(m.output_debt_total - cap.total_debt) > 0.005 * cap.total_debt:
             data_notes.append(
@@ -273,7 +306,7 @@ def analyze(models_or_paths: list, terms: CovenantTerms, cap: CapitalStructure, 
             "ltm_total_net_leverage": rp.display.split(" ")[0] if rp else "n.a.",
             "rp_limit": times(rp_cov.limit) if rp_cov else "n.a.",
             "secured_debt": money(cap.secured_debt),
-            "sp_recovery_grade": sp["published"]["unsecured_recovery_grade"],
+            "sp_recovery_grade": (sp.get("published") or {}).get("unsecured_recovery_grade") or "n.a.",
             "general_debt_basket": money(terms.baskets["general_debt"].size(ltm_ebitda)) if "general_debt" in terms.baskets else "n.a.",
             "general_rp_basket": money(terms.baskets["general_rp"].size(ltm_ebitda)) if "general_rp" in terms.baskets else "n.a.",
             "jv_basket": money(terms.baskets["jv_unrestricted_investments"].size(ltm_ebitda))

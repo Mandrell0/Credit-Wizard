@@ -1,9 +1,219 @@
 {
+ "american airlines": {
+  "cik": "0000006201",
+  "edgar_name": "American Airlines Group Inc.",
+  "sic": "4512",
+  "sic_name": "Air Transportation, Scheduled"
+ },
+ "antero midstream": {
+  "cik": "0001623925",
+  "edgar_name": "Antero Midstream Corp",
+  "sic": "4922",
+  "sic_name": "Natural Gas Transmission"
+ },
+ "avis budget": {
+  "cik": "0000723612",
+  "edgar_name": "AVIS BUDGET GROUP, INC.",
+  "sic": "7510",
+  "sic_name": "Services-Auto Rental & Leasing (No Drivers)"
+ },
+ "ball": {
+  "cik": "0000009389",
+  "edgar_name": "BALL Corp",
+  "sic": "3411",
+  "sic_name": "Metal Cans"
+ },
+ "bath body works": {
+  "cik": "0000701985",
+  "edgar_name": "Bath & Body Works, Inc.",
+  "sic": "5990",
+  "sic_name": "Retail-Retail Stores, NEC"
+ },
+ "carnival": {
+  "cik": "0000815097",
+  "edgar_name": "Carnival Corp Ltd.",
+  "sic": "4400",
+  "sic_name": "Water Transportation"
+ },
+ "charles river laboratories international": {
+  "cik": "0001100682",
+  "edgar_name": "CHARLES RIVER LABORATORIES INTERNATIONAL, INC.",
+  "sic": "8731",
+  "sic_name": "Services-Commercial Physical & Biological Research"
+ },
+ "charter communications mo": {
+  "cik": "0001091667",
+  "edgar_name": "CHARTER COMMUNICATIONS, INC. /MO/",
+  "sic": "4841",
+  "sic_name": "Cable & Other Pay Television Services"
+ },
+ "chord energy": {
+  "cik": "0001486159",
+  "edgar_name": "Chord Energy Corp",
+  "sic": "1311",
+  "sic_name": "Crude Petroleum & Natural Gas"
+ },
+ "cleveland cliffs": {
+  "cik": "0000764065",
+  "edgar_name": "CLEVELAND-CLIFFS INC.",
+  "sic": "1000",
+  "sic_name": "Metal Mining"
+ },
+ "darling ingredients": {
+  "cik": "0000916540",
+  "edgar_name": "DARLING INGREDIENTS INC.",
+  "sic": "2070",
+  "sic_name": "Fats & Oils"
+ },
+ "davita": {
+  "cik": "0000927066",
+  "edgar_name": "DAVITA INC.",
+  "sic": "8090",
+  "sic_name": "Services-Misc Health & Allied Services, NEC"
+ },
+ "gen digital": {
+  "cik": "0000849399",
+  "edgar_name": "Gen Digital Inc.",
+  "sic": "7372",
+  "sic_name": "Services-Prepackaged Software"
+ },
+ "goodyear tire rubber oh": {
+  "cik": "0000042582",
+  "edgar_name": "GOODYEAR TIRE & RUBBER CO /OH/",
+  "sic": "3011",
+  "sic_name": "Tires & Inner Tubes"
+ },
+ "hca healthcare": {
+  "cik": "0000860730",
+  "edgar_name": "HCA Healthcare, Inc.",
+  "sic": "8062",
+  "sic_name": "Services-General Medical & Surgical Hospitals, NEC"
+ },
+ "hertz global": {
+  "cik": "0001657853",
+  "edgar_name": "HERTZ GLOBAL HOLDINGS, INC",
+  "sic": "7510",
+  "sic_name": "Services-Auto Rental & Leasing (No Drivers)"
+ },
+ "hilton worldwide": {
+  "cik": "0001585689",
+  "edgar_name": "Hilton Worldwide Holdings Inc.",
+  "sic": "7011",
+  "sic_name": "Hotels & Motels"
+ },
+ "kinetik": {
+  "cik": "0001692787",
+  "edgar_name": "Kinetik Holdings Inc.",
+  "sic": "4922",
+  "sic_name": "Natural Gas Transmission"
+ },
+ "lamar advertising new": {
+  "cik": "0001090425",
+  "edgar_name": "LAMAR ADVERTISING CO/NEW",
+  "sic": "6798",
+  "sic_name": "Real Estate Investment Trusts"
+ },
+ "lumen technologies": {
+  "cik": "0000018926",
+  "edgar_name": "Lumen Technologies, Inc.",
+  "sic": "4813",
+  "sic_name": "Telephone Communications (No Radiotelephone)"
+ },
+ "macy s": {
+  "cik": "0000794367",
+  "edgar_name": "Macy's, Inc.",
+  "sic": "5311",
+  "sic_name": "Retail-Department Stores"
+ },
+ "match": {
+  "cik": "0000891103",
+  "edgar_name": "Match Group, Inc.",
+  "sic": "7370",
+  "sic_name": "Services-Computer Programming, Data Processing, Etc."
+ },
+ "murphy oil": {
+  "cik": "0000717423",
+  "edgar_name": "MURPHY OIL CORP",
+  "sic": "1311",
+  "sic_name": "Crude Petroleum & Natural Gas"
+ },
+ "newell brands": {
+  "cik": "0000814453",
+  "edgar_name": "NEWELL BRANDS INC.",
+  "sic": "3089",
+  "sic_name": "Plastics Products, NEC"
+ },
+ "norwegian cruise line": {
+  "cik": "0001513761",
+  "edgar_name": "Norwegian Cruise Line Holdings Ltd.",
+  "sic": "4400",
+  "sic_name": "Water Transportation"
+ },
+ "nrg energy": {
+  "cik": "0001013871",
+  "edgar_name": "NRG ENERGY, INC.",
+  "sic": "4911",
+  "sic_name": "Electric Services"
+ },
+ "organon": {
+  "cik": "0001821825",
+  "edgar_name": "Organon & Co.",
+  "sic": "2834",
+  "sic_name": "Pharmaceutical Preparations"
+ },
+ "performance food": {
+  "cik": "0001618673",
+  "edgar_name": "Performance Food Group Co",
+  "sic": "5141",
+  "sic_name": "Wholesale-Groceries, General Line"
+ },
+ "post": {
+  "cik": "0001530950",
+  "edgar_name": "Post Holdings, Inc.",
+  "sic": "2040",
+  "sic_name": "Grain Mill Products"
+ },
+ "sabre": {
+  "cik": "0001597033",
+  "edgar_name": "Sabre Corp",
+  "sic": "7370",
+  "sic_name": "Services-Computer Programming, Data Processing, Etc."
+ },
+ "sirius xm": {
+  "cik": "0000908937",
+  "edgar_name": "SIRIUS XM HOLDINGS INC.",
+  "sic": "4832",
+  "sic_name": "Radio Broadcasting Stations"
+ },
  "sm energy": {
   "cik": "0000893538",
   "edgar_name": "SM Energy Co",
   "sic": "1311",
   "sic_name": "Crude Petroleum & Natural Gas"
+ },
+ "tenet healthcare": {
+  "cik": "0000070318",
+  "edgar_name": "TENET HEALTHCARE CORP",
+  "sic": "8062",
+  "sic_name": "Services-General Medical & Surgical Hospitals, NEC"
+ },
+ "transocean": {
+  "cik": "0001451505",
+  "edgar_name": "Transocean Ltd.",
+  "sic": "1381",
+  "sic_name": "Drilling Oil & Gas Wells"
+ },
+ "united rentals": {
+  "cik": "0001067701",
+  "edgar_name": "UNITED RENTALS, INC.",
+  "sic": "7359",
+  "sic_name": "Services-Equipment Rental & Leasing, NEC"
+ },
+ "wynn resorts": {
+  "cik": "0001174922",
+  "edgar_name": "WYNN RESORTS LTD",
+  "sic": "7011",
+  "sic_name": "Hotels & Motels"
  },
  "xpo": {
   "cik": "0001166003",
