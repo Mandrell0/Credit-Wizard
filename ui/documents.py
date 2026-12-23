@@ -688,7 +688,7 @@ pitch.
 
 *Pitch report*
 - The whole pitch on two pages (PDF) in CREDIT's standard format: thesis, terms, covenants, FCCR against the
-  1.50x buy floor, risks, maturities, recovery, peers, management, outlook and the scorecard.
+  buy floors (1.50x base, 1.25x downside), risks, maturities, recovery, peers, management, outlook and the scorecard.
 
 Each result has a "how" box with the inputs, the math and the source."""
 

@@ -98,7 +98,9 @@ def test_the_full_xpo_report_is_two_pages_with_every_section(export, story, writ
     assert "Page 1 of 2" in text and "Page 2 of 2" in text
     assert "Virginia Tech CREDIT" in text
     assert "A. Analyst" in text and "Trucking: LTL" in text
-    assert "FCCR test (passes)" in text and "1.50x" in text
+    flat = " ".join(text.split())                           # the PDF breaks lines anywhere
+    assert "FCCR test (passes)" in text and "1.50x in the base case and 1.25x in the downside" in flat
+    assert "1.25x downside floor" in flat                   # the downside judged on its own floor, not 1.50x
     assert "24.3%" in text and "publish as 20%" in text     # recovery, from the app's results; S&P rounds down to 5%
     assert "Callable now at 103.563%" in text or "No call until" in text   # the call schedule as it stands, not cut
     assert "Ba1" in text and "high yield" in text           # the scorecard and what it means
@@ -205,3 +207,9 @@ def test_the_call_schedule_box_says_where_the_calls_stand_today():
     assert P.call_summary(text, "06/01/2031", dt.date(2029, 1, 1)) == "Callable now at par"
     words = P.call_summary("Make-whole at T+50 until the first call date, then a declining premium as set out", "")
     assert words.endswith("then a...") and len(words) <= 65          # no dates: cut at a word, not mid-word
+
+
+def test_the_downside_is_judged_against_1_25x_and_the_base_against_1_50x():
+    assert P.BUY_FCCR == {"base": 1.50, "downside": 1.25}
+    from engine import commentary
+    assert P.BUY_FCCR == commentary.FCCR_BUY                # the same floors as every other tab

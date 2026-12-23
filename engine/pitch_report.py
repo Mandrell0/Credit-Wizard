@@ -14,7 +14,8 @@ Where each part comes from (nothing is made up; what is not there says "Missing 
   - what only the team knows, typed on the tab: the analysts, the industry, the company logo, the scorecard rating
     and the call.
 
-The rule the report tests: CREDIT buys only if the FCCR stays above 1.50x, in the downside case as well.
+The rule the report tests: CREDIT buys only if the FCCR stays above 1.50x in the base case and above 1.25x in the
+downside case, the same floors as the rest of the app (engine/commentary.FCCR_BUY).
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ from . import deck_writer as W
 from . import report_pdf as R
 from .report_pdf import Chart, SmallTable, Tiles, Section, missing
 
-BUY_FCCR = 1.50                     # the report's buy test: FCCR above this in the base AND downside cases
+BUY_FCCR = {"base": 1.50, "downside": 1.25}   # the report's buy test, case by case (as engine/commentary.FCCR_BUY)
 PROMPT_VERSION = 1
 
 # ------------------------------------------------------------------------------------------------ the app's results
@@ -426,7 +427,7 @@ def sections(export: Optional[dict], facts: Optional[dict] = None, story=None, w
         ("Recommendation", (team.call or "").upper() or missing(), ""),
         ("Scorecard", team.scorecard or missing(), ""),
         ("Lowest FCCR, downside", _x(down["low"]) if down["low"] is not None else missing(),
-         f"{down['when']} (buy needs > {BUY_FCCR:.2f}x)" if down["when"] else ""),
+         f"{down['when']} (buy needs > {BUY_FCCR['downside']:.2f}x)" if down["when"] else ""),
         ("Recovery", f"{rec_pct:.1f}%" if rec_pct is not None else missing(), "S&P method"),
     ])
     paras += scorecard_text(res, facts, team)
@@ -490,11 +491,12 @@ def sections(export: Optional[dict], facts: Optional[dict] = None, story=None, w
     # ---- 4. ratios, FCCR and the downside
     paras = []
     if base["low"] is not None or down["low"] is not None:
-        ok = lambda v: v is not None and v > BUY_FCCR
-        verdict = ("passes" if ok(base["low"]) and ok(down["low"]) else "fails")
+        ok = lambda v, case: v is not None and v > BUY_FCCR[case]
+        verdict = ("passes" if ok(base["low"], "base") and ok(down["low"], "downside") else "fails")
         paras.append(f"**FCCR test ({verdict}):** our FCCR, (EBITDA - capex) / interest, is lowest at "
                      f"**{_x(base['low'])}** in {base['when']} in the base case and **{_x(down['low'])}** in "
-                     f"{down['when']} in the downside case, against CREDIT's {BUY_FCCR:.2f}x floor for a buy.")
+                     f"{down['when']} in the downside case, against CREDIT's floors for a buy: "
+                     f"{BUY_FCCR['base']:.2f}x in the base case and {BUY_FCCR['downside']:.2f}x in the downside.")
     else:
         paras.append(f"**FCCR test:** {missing('FCCR by year')}")
     lev_cols, lev = res.series("Free cash flow", "Total net leverage", "Base case")
@@ -517,12 +519,16 @@ def sections(export: Optional[dict], facts: Optional[dict] = None, story=None, w
         paras.append(f"**What a downside looks like:** our downside case cuts free cash flow to "
                      f"{_mm(fcf_d[worst])} in {fcf_cols[worst]} (base {_mm(fcf_b[worst])}), "
                      f"{_mm(gap)} less over the projection; FCCR bottoms at {_x(down['low'])}"
-                     + (" and stays above the floor." if (down["low"] or 0) > BUY_FCCR else ", below the floor."))
+                     + (f" and stays above the {BUY_FCCR['downside']:.2f}x downside floor."
+                        if (down["low"] or 0) > BUY_FCCR["downside"] else
+                        f", below the {BUY_FCCR['downside']:.2f}x downside floor."))
     else:
         paras.append(f"**What a downside looks like:** {missing('downside case')}")
     chart = Chart("Our FCCR: base vs. downside", base["cols"] or down["cols"],
                   [("Base", base["vals"]), ("Downside", down["vals"])], fmt="{:.1f}x",
-                  refs=[(BUY_FCCR, f"{BUY_FCCR:.2f}x buy floor")], kind="bar", height=1.2 * R.inch,
+                  refs=[(BUY_FCCR["base"], f"{BUY_FCCR['base']:.2f}x base floor"),
+                        (BUY_FCCR["downside"], f"{BUY_FCCR['downside']:.2f}x downside floor")],
+                  kind="bar", height=1.2 * R.inch,
                   note="(EBITDA - capex) / interest expense, CREDIT model.")
     out.append(Section("FCCR, Key Ratios and the Downside", paras, chart))
 

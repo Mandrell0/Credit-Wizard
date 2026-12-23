@@ -10,7 +10,7 @@ from engine import report_docx
 
 REPORT_INTRO = """**The pitch report**: the whole pitch on two pages, in CREDIT's standard format and Virginia Tech
 colours: what the company is and where its revenue comes from, our thesis, the bond's terms, how strict the
-covenants are, FCCR in the base and downside cases against the **1.50x** buy floor, the risks and their mitigants,
+covenants are, FCCR against the buy floors (**1.50x** in the base case, **1.25x** in the downside), the risks and their mitigants,
 maturities, recovery and expected loss, the industry and peers, management and capital allocation, how we expect it
 to do until maturity, and our scorecard rating.
 
