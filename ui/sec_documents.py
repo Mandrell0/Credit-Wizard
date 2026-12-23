@@ -1254,7 +1254,7 @@ def segment_editor(a, s, prefix: str = "") -> dict:
     df = pd.DataFrame.from_dict(rows, orient="index")
     cfg = {str(y): st.column_config.NumberColumn(f"{y}E", format="%.2f", step=0.1) for y in a.projected}
     got = st.data_editor(df, key=f"sb_ed_{tag}_{ss.get(f'sb_ver_{tag}', 0)}", column_config=cfg,
-                         use_container_width=True)
+                         width="stretch")
     edits = {}
     for i in s.inputs:
         for y in a.projected:
@@ -1284,7 +1284,7 @@ def revenue_chart(a) -> None:
         color=alt.Color("Segment:N", legend=alt.Legend(orient="top", title=None)),
         opacity=alt.condition(alt.datum.Kind == "Projected", alt.value(0.6), alt.value(1.0)),
         tooltip=["Segment", "Year", alt.Tooltip("Revenue:Q", format=",.0f")])
-    st.altair_chart(chart.properties(height=260), use_container_width=True)
+    st.altair_chart(chart.properties(height=260), width="stretch")
 
 
 def build_inputs(tenks: list, sample: bool, guide_ups: list, gd_sample: bool, what: str):
