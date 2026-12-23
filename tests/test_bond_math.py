@@ -281,3 +281,13 @@ def test_the_reviews_two_examples_checked_by_hand():
     want = ((103.563 + 3.5625 * 50 / 180) / (105 + 3.5625 * 21 / 180) - 1) * 2 / (29 / 180)
     assert y.worst_price == 103.563 and y.ytw == pytest.approx(want) and round(y.ytw * 100, 2) == -10.16
     assert b.yields(101, 7.125, D(2031, 6, 1), xpo, day).worst == "call 2028-06-01 at 100.00"   # below every call price
+
+
+def test_price_files_from_a_european_excel_a_screen_copy_or_bid_and_ask_only():
+    semi = b.read_price_file("Date;Price;Size\n2026-12-18;105,25;1.000.000\n2026-12-11;104,90;250.000\n".encode())
+    assert [(p.day, p.price, p.size) for p in semi] == [("2026-12-11", 104.90, 250000.0),
+                                                         ("2026-12-18", 105.25, 1000000.0)]
+    assert b.read_price_file(b"Date\tPrice\n2026-12-18\t105.25\n")[0].price == 105.25      # tab separated
+    assert b.read_price_file(b"Date,Price\n2026-12-18,105.25%\n")[0].price == 105.25       # a % sign after it
+    mid = b.read_price_file(b"Date,PX_BID,PX_ASK\n2026-12-18,105.0,105.5\n")              # no price column
+    assert mid[0].price == 105.25

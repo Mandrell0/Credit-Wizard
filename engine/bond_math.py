@@ -397,20 +397,41 @@ def _col(heads: list, words: tuple, avoid: tuple = ()) -> Optional[int]:
     return None
 
 
-def _header(rows: list) -> tuple:
+def _header(rows: list, avoid: tuple = NOT_PRICE) -> tuple:
     """(header row index, date column, price column): Bloomberg exports often put a few title rows on top."""
     for k, r in enumerate(rows[:15]):
-        di, pi = _col(r, DATE_WORDS, NOT_DATE), _col(r, PRICE_WORDS, NOT_PRICE)
+        di, pi = _col(r, DATE_WORDS, NOT_DATE), _col(r, PRICE_WORDS, avoid)
         if di is not None and pi is not None and di != pi:
             return k, di, pi
     raise PriceFileProblem("it needs a date column and a price column (e.g. 'Date' and 'Price')")
 
 
-def _number(v: str) -> Optional[float]:
+def _bid_ask_header(rows: list) -> tuple:
+    """(header row, date column, (bid column, ask column)) for a file with bid and ask but no price column."""
+    for k, r in enumerate(rows[:15]):
+        di = _col(r, DATE_WORDS, NOT_DATE)
+        bi, ai = _col(r, ("px_bid", "bid"), NOT_PRICE), _col(r, ("px_ask", "ask", "offer"), NOT_PRICE)
+        if di is not None and bi is not None and ai is not None and len({di, bi, ai}) == 3:
+            return k, di, (bi, ai)
+    raise PriceFileProblem("it needs a date column and a price column (e.g. 'Date' and 'Price')")
+
+
+def _number(v: str, decimal_comma: bool = False) -> Optional[float]:
+    v = (v or "").replace("$", "").replace("%", "").strip()
+    if decimal_comma:                                  # "105,25" in a semicolon file saved by a European Excel
+        v = v.replace(".", "").replace(",", ".")
     try:
-        return float((v or "").replace(",", "").replace("$", "").strip())
+        return float(v.replace(",", ""))
     except ValueError:
         return None
+
+
+def _delimiter(text: str) -> str:
+    """',' as usual; ';' (a European Excel) or a tab (copied from a screen) when the first lines use that instead."""
+    head = [ln for ln in text.splitlines()[:15] if ln.strip()]
+    counts = {d: sum(ln.count(d) for ln in head) for d in (",", ";", "\t")}
+    best = max(counts, key=counts.get)
+    return best if counts[best] > counts[","] else ","
 
 
 def _excel_rows(raw: bytes) -> list:
@@ -426,29 +447,45 @@ def _excel_rows(raw: bytes) -> list:
 
 def read_price_file(raw: bytes, name: str = "", cusip: str = "") -> list:
     """[PricePoint], oldest first, from a CSV or .xlsx with a date column and a price column (Bloomberg export, TRACE via
-    WRDS, a broker sheet). Optional CUSIP column (rows for other bonds are dropped when our CUSIP is known; the
+    WRDS, a broker sheet), or bid and ask columns (their middle is used). Commas, semicolons (a European Excel, with
+    decimal commas) and tabs all work. Optional CUSIP column (rows for other bonds are dropped when our CUSIP is known; the
     first 8 characters are compared, so a 9-character CUSIP with its check digit matches) and size column.
     Raises PriceFileProblem with a plain message when nothing can be read."""
     if not raw:
         raise PriceFileProblem("the file is empty")
+    decimal_comma = False
     if raw[:4] == b"PK\x03\x04":                              # an Excel workbook (.xlsx): its first sheet
         rows = _excel_rows(raw)
     else:
         text = raw.decode("utf-8-sig", errors="replace")
+        delim = _delimiter(text)
+        decimal_comma = delim == ";"
         try:
-            rows = [r for r in csv.reader(io.StringIO(text)) if any(c.strip() for c in r)]
+            rows = [r for r in csv.reader(io.StringIO(text), delimiter=delim) if any(c.strip() for c in r)]
         except csv.Error:
             raise PriceFileProblem("it is not a CSV file (save it from Excel as 'CSV UTF-8')")
     if len(rows) < 2:
         raise PriceFileProblem("the file has no rows of prices")
-    k, di, pi = _header(rows)
+    bid_ask = None
+    try:                                              # a price column that isn't a bid or an ask
+        k, di, pi = _header(rows, NOT_PRICE + ("bid", "ask", "offer"))
+    except PriceFileProblem:
+        try:                                          # bid and ask columns: their middle is the price
+            k, di, bid_ask = _bid_ask_header(rows)
+            pi = bid_ask[0]
+        except PriceFileProblem:                      # a bid (or ask) column alone
+            k, di, pi = _header(rows)
     heads = rows[k]
     ci = _col(heads, CUSIP_WORDS)
     si = _col(heads, SIZE_WORDS)
     want = (cusip or "").strip().upper()[:8]
     out, other = [], 0
     for r in rows[k + 1:]:
-        price = _number(r[pi]) if pi < len(r) else None
+        if bid_ask:
+            b, a = (_number(r[j], decimal_comma) if j < len(r) else None for j in bid_ask)
+            price = (b + a) / 2 if b is not None and a is not None else None
+        else:
+            price = _number(r[pi], decimal_comma) if pi < len(r) else None
         day = _day(r[di]) if di < len(r) else None
         if price is None or day is None or not 1 <= price <= 300:
             continue
@@ -456,7 +493,7 @@ def read_price_file(raw: bytes, name: str = "", cusip: str = "") -> list:
         if want and cu and cu[:8] != want:
             other += 1
             continue
-        size = _number(r[si]) if si is not None and si < len(r) else None
+        size = _number(r[si], decimal_comma) if si is not None and si < len(r) else None
         out.append(PricePoint(day, price, cu, size, name))
     if not out:
         extra = f" for CUSIP {cusip}" + (f" ({other} rows were for other bonds)" if other else "") if want else ""
