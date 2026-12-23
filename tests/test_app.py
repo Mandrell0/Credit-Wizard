@@ -1480,3 +1480,47 @@ def test_free_cash_flow_note_says_where_money_beyond_free_cash_flow_comes_from()
     assert "more than the free cash flow, which comes from cash on hand or new borrowing" in base
     down = next(n for n in notes if "2,000" in n)                    # downside: 38% + 57%, within free cash flow
     assert "cash on hand" not in down
+
+
+def _pb_session():
+    at = run_app()
+    at.radio(key="function").set_value("Build and Improve the Model").run()
+    at.checkbox(key="seg_sample").check().run()
+    at.checkbox(key="gd_sample").check().run()
+    assert not at.exception, at.exception
+    return at
+
+
+def test_two_people_on_the_same_company_keep_their_own_projection_answers():
+    one, two = _pb_session(), _pb_session()
+    one.button(key="pb_all").click().run()                              # person one: Credit Wizard decides all
+    assert not one.exception, one.exception
+    assert one.session_state["pb_ans"]["xpo_inc"]
+    two.run()
+    assert not (two.session_state["pb_ans"].get("xpo_inc") or {})        # person two still has none
+    assert any("yours alone" in str(c.value) for c in one.caption)        # and person one is told so
+
+
+def test_answers_are_shared_only_when_saved_with_the_company():
+    import os
+    import streamlit as st
+    from engine import saved_docs as S
+    folder = Path(os.environ["CREDIT_SAVED_DIR"])
+    model = Path(APP).parent / "XPO_CREDIT_Underwriting_Model Base.xlsx"
+    S.LocalStore(folder).save("Answers Co", [("model", model.name, model.read_bytes())])
+    st.cache_data.clear()
+
+    def session():
+        at = _pb_session()
+        at.selectbox(key="saved_company").set_value("Answers Co").run()
+        assert not at.exception, at.exception
+        return at
+    one = session()
+    one.button(key="pb_all").click().run()
+    assert not [n for n in S.LocalStore(folder).listing().get("Answers Co", {}).get(S.READINGS, [])
+                if "answers" in n]                                       # nothing shared yet
+    one.button(key="pb_share").click().run()                            # shared on purpose
+    assert not one.exception, one.exception
+    assert any("Saved with Answers Co" in str(c.value) for c in one.caption)
+    two = session()                                                      # the next person starts from them
+    assert (two.session_state["pb_ans"].get("xpo_inc@Answers Co") or {})

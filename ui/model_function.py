@@ -31,31 +31,45 @@ def pb_slug(company: str) -> str:
 
 
 def pb_answers(company: str) -> dict:
-    """This company's answers (kept in the session, and on disk so they come back)."""
+    """This person's answers for the company, kept in their own session, so two people working on the same company
+    never share or overwrite each other's answers. They start from the answers saved with the company, when a saved
+    company is loaded and someone saved its answers."""
     store = ss.setdefault("pb_ans", {})
     k = pb_slug(company)
-    if k not in store:
-        try:
-            store[k] = json.loads((SEG_CACHE / f"answers_{k}.json").read_text("utf-8"))
-        except (OSError, ValueError):
-            store[k] = {}
-    return store[k]
+    c = ss.get("saved_company")
+    c = c if c and c != NONE_SAVED else ""
+    key = f"{k}@{c}" if c else k
+    if key not in store:
+        got = {}
+        if c:
+            try:
+                got = json.loads(_saved_file(c, saved_docs.READINGS, f"seg__answers_{k}.json",
+                                             ss.get("saved_version", 0), saved_docs.store_key(SAVED_DIR)))
+            except Exception:                           # noqa: BLE001  (none saved yet, or the store is down)
+                got = {}
+        store[key] = got or dict(store.get(k, {}))      # nothing saved with it: keep what this person answered
+    return store[key]
 
 
 def pb_save(company: str) -> None:
+    """Answers stay in this person's session: nothing is written where others would read it (see pb_share)."""
+    pb_answers(company)
+
+
+def pb_share(company: str) -> str:
+    """Save this person's answers with the loaded saved company, so whoever loads it next starts from them.
+    Returns what happened, in a line for the screen."""
+    c = ss.get("saved_company")
+    if not c or c == NONE_SAVED:
+        return ""
     k = pb_slug(company)
     data = json.dumps(pb_answers(company), indent=1, default=str)
     try:
-        cache_files.write(SEG_CACHE / f"answers_{k}.json", data)
-    except OSError:
-        pass
-    c = ss.get("saved_company")
-    if c and c != NONE_SAVED:                           # saved with the company, like its readings
-        try:
-            saved_store().save(c, [(saved_docs.READINGS, f"seg__answers_{k}.json", data.encode("utf-8"))])
-            ss["saved_version"] = ss.get("saved_version", 0) + 1
-        except Exception:                               # noqa: BLE001  (see saved_store)
-            pass
+        saved_store().save(c, [(saved_docs.READINGS, f"seg__answers_{k}.json", data.encode("utf-8"))])
+        ss["saved_version"] = ss.get("saved_version", 0) + 1
+    except Exception as e:                              # noqa: BLE001  (see saved_store)
+        return f"Could not save the answers with {c}: {e}"
+    return f"Saved with {c}: whoever loads it next starts from these answers."
 
 
 def pb_core(key: tuple, h, guides: list, lists: list = None) -> tuple:
@@ -329,6 +343,19 @@ def show_pb_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -> 
             del ss[k]
         pb_save(h.company)
         st.rerun()
+    c = ss.get("saved_company")
+    if done["answered"]:
+        if c and c != NONE_SAVED:
+            if st.button(f"Save these answers with {c}", key="pb_share",
+                         help="Your answers are yours alone until you press this: then everyone who loads "
+                              f"{c} from Saved Companies starts from them."):
+                ss["pb_share_msg"] = pb_share(h.company)
+            if ss.get("pb_share_msg"):
+                st.caption(ss["pb_share_msg"])
+        else:
+            st.caption("Your answers are yours alone and last while this page is open. To keep them or share them "
+                       "with the team, save the company under Saved Companies on the left, then save the answers "
+                       "with it here.")
     rows = quest.explanations(allq, ans)
     if rows:
         st.markdown("**Your answers** (they go on the export's Projection Explanations tab)")
@@ -730,6 +757,8 @@ def _restore_readings(company: str, kinds: dict) -> None:
         prefix, _, file = name.partition("__")
         folder = {"extract": EXTRACT_CACHE, "seg": SEG_CACHE}.get(prefix)
         if folder is None or Path(file).name != file or (folder / file).exists():
+            continue
+        if file.startswith("answers_"):     # answers are read per person from the store (pb_answers), never shared
             continue
         try:
             data = _saved_file(company, saved_docs.READINGS, name, ss.get("saved_version", 0), saved_docs.store_key(SAVED_DIR))
