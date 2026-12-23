@@ -128,7 +128,7 @@ def test_call_likelihood_high_when_the_bond_trades_above_its_call_price():
     m = U.market_change(COUPON, MAT, CALLS, dt.date(2026, 10, 15), 101.0, 104.5, today=dt.date(2027, 2, 20))
     odds = U.call_odds(COUPON, MAT, m.calls, m.now, m.today)
     assert odds.level == "High"
-    assert "callable now at 103.56" in odds.reasons[0]
+    assert "callable now at 103.563;" in odds.reasons[0]                # the call price as the indenture writes it
     assert odds.call_date == dt.date(2028, 6, 1) and odds.call_price == 100.0      # par: the best time to call
 
 
@@ -137,6 +137,7 @@ def test_call_likelihood_low_when_refinancing_would_cost_more():
     odds = U.call_odds(COUPON, MAT, m.calls, m.now, m.today)
     assert odds.level == "Low"
     assert odds.saving_pts < 0
+    assert "above its 7.125% coupon" in " ".join(odds.reasons)                # not 7.12%
     before = U.call_odds(COUPON, MAT, m.calls, U.market_change(COUPON, MAT, CALLS, dt.date(2026, 10, 15), 104.5,
                                                                None).pitch, dt.date(2026, 10, 15))
     assert "fell from High to Low" in U.call_reading(before, odds)

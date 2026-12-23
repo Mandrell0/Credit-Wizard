@@ -319,16 +319,16 @@ def call_odds(coupon: float, maturity: dt.date, calls: list, y: Optional[bm.Yiel
     best = max(options, key=net)
     c_date, c_price = best
     benefit = net(best) + (c_price - 100)
-    when = (f"callable now at {callable_now[-1][1]:.2f}" if callable_now else
-            f"first callable {ahead[0][0].isoformat()} at {ahead[0][1]:.2f}")
+    when = (f"callable now at {callable_now[-1][1]:g}" if callable_now else
+            f"first callable {ahead[0][0].isoformat()} at {ahead[0][1]:g}")
     reasons = [f"The bond is {when}; it trades at {y.clean:.2f}."]
     if saving > 0:
         on = "now" if c_date == y.settle else f"on {c_date.isoformat()}"
         reasons.append(f"Refinancing at the bond's own yield ({y.ytm * 100:.2f}%) saves about {saving:.2f}% a year. "
-                       f"The best time to call is {on} at {c_price:.2f}: about {benefit:.1f} points saved against "
+                       f"The best time to call is {on} at {c_price:g}: about {benefit:.1f} points saved against "
                        f"{c_price - 100:.2f} points of call premium.")
     else:
-        reasons.append(f"The bond's own yield ({y.ytm * 100:.2f}%) is above its {coupon:.3g}% coupon: new debt "
+        reasons.append(f"The bond's own yield ({y.ytm * 100:.2f}%) is above its {coupon:g}% coupon: new debt "
                        "would cost the company more, so it has no reason to call.")
     worst_is_call = y.worst.startswith("call")
     worst_price = y.worst_price if worst_is_call else None
