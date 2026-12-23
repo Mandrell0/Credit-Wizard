@@ -172,7 +172,14 @@ def _rows(raw: bytes, name: str) -> list:
             out.append(row)
         return out
     text = raw.decode("utf-8-sig", errors="replace")
-    return list(csv.reader(io.StringIO(text)))
+    from .bond_math import _delimiter
+    delim = _delimiter(text)
+    rows = list(csv.reader(io.StringIO(text), delimiter=delim))
+    if delim == ";":                          # a European Excel: "7,125" is 7.125 and "100.000" is 100000
+        fix = lambda c: (c.replace(".", "").replace(",", ".") if re.fullmatch(r"-?\d{1,3}(\.\d{3})+(,\d+)?%?", c.strip())
+                         else c.replace(",", ".") if re.fullmatch(r"-?\d+,\d+%?", c.strip()) else c)
+        rows = [[fix(c) for c in r] for r in rows]
+    return rows
 
 
 def _map(heads: list) -> dict:
@@ -191,6 +198,11 @@ def _map(heads: list) -> dict:
                 out[fld] = i
                 used.add(i)
                 break
+    if "price" not in out:                    # a column called just "Price" (or Bloomberg's PX_LAST) is today's price
+        i = next((i for i, h in enumerate(low) if i not in used and h in ("price", "clean price", "px_last", "px last",
+                                                                          "last", "mark")), None)
+        if i is not None:
+            out["price"] = i
     return out
 
 

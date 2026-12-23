@@ -182,3 +182,15 @@ def test_a_sheet_in_the_teams_own_words_is_read():
     assert perfs[2].total_return is None                                     # no coupons after maturity
     best, worst = F.best_worst(perfs)
     assert "Tiny" not in worst.label and "Tiny" not in best.label           # no par held: not a holding
+
+
+def test_a_sheet_from_a_european_excel_and_a_plain_price_column():
+    from engine import portfolio as PF
+    raw = ("Company;Ticker;CUSIP;Coupon;Maturity;Par;Purchase price;Purchase date;Price\n"
+           "XPO;XPO;98379KAB8;7,125;2031-06-01;100.000;104,50;2026-01-15;105,25\n").encode()
+    p = PF.read_sheet(raw, "h.csv")[0][0]
+    assert (p.coupon, p.par, p.purchase_price, p.price) == (7.125, 100000.0, 104.5, 105.25)
+    p = PF.read_sheet(b'Company,Coupon,Par,Price\nXPO,7.125,"100,000",105.25\n', "h.csv")[0][0]
+    assert p.price == 105.25 and p.par == 100000.0             # "Price" alone is today's price
+    p = PF.read_sheet(b"Company,Coupon,Par,Market value\nXPO,7.125,100000,105250\n", "h.csv")[0][0]
+    assert p.price is None                                      # a market value is never read as a price
