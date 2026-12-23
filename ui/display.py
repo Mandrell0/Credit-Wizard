@@ -492,7 +492,7 @@ with st.container(key="cw_head"):
                        "opens the same way.")
     head_l, head_r = st.columns([1, 6], vertical_alignment="center")
     if LOGO.exists():
-        head_l.image(str(LOGO), width=110)
+        head_l.image(str(LOGO), width=150)
     head_r.markdown(brand_html(is_dark()), unsafe_allow_html=True)
 ss.setdefault("function", MODEL_FUNCTION)
 FUNCTION = st.radio("Which function do you want to use?", [MODEL_FUNCTION, BOND_FUNCTION, POSITION_FUNCTION],

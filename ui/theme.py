@@ -7,7 +7,7 @@ alerts, the app's HTML tables and cards. Altair charts get dark axes and labels 
 data tables (drawn on a canvas, out of CSS's reach) are shown with their colours flipped. Pictures (logos, the report
 previews) keep their own colours, so a page preview still looks like the printed page.
 
-The wordmark is HTML and SVG: "Credit Wizard" in a maroon-to-gold gradient, a wizard hat hanging off the top of the
+The wordmark is HTML and SVG: "Credit Wizard", large, in a moving purple-and-gold gradient (the wizard's colours), a wizard hat hanging off the top of the
 final d, sparkles around it and a magic stream under it. Sizes are in em, so it scales with the screen, and the font
 is one every computer has (Palatino or Georgia), so the hat lands on the d everywhere."""
 from __future__ import annotations
@@ -195,15 +195,16 @@ THEME_CSS = """
 .st-key-cw_theme [data-testid="stWidgetLabel"] p {font-size:.85rem; white-space:nowrap}
 .st-key-cw_theme [data-testid="stElementContainer"] {width:auto !important}
 /* ---- the wordmark ---- */
-.cw-brand {position:relative; display:inline-block; padding:.55em .9em .5em .35em; line-height:1.05;
-    font-size:clamp(2.1rem, 5.4vw, 3.5rem); text-align:center}
+.cw-brand {position:relative; display:inline-block; padding:.62em .7em .3em .25em; line-height:.98;
+    font-size:clamp(2.9rem, 8.2vw, 5.6rem); text-align:center}
 .cw-word {position:relative; z-index:2; font-family:"Palatino Linotype", Palatino, "Book Antiqua", Georgia,
-    "Noto Serif", "DejaVu Serif", serif; font-weight:700; letter-spacing:.045em; white-space:nowrap;
-    background:linear-gradient(100deg, #5C1530 0%, #861F41 30%, #A8325F 52%, #C8A13A 78%, #E9B92E 100%);
-    background-size:220% 100%; -webkit-background-clip:text; background-clip:text; color:transparent;
-    -webkit-text-fill-color:transparent; animation:cw-sheen 9s ease-in-out infinite alternate;
-    filter:drop-shadow(0 1px 0 rgba(255,255,255,.6)) drop-shadow(0 2px 6px rgba(134,31,65,.18))}
-.cw-d {position:relative; -webkit-text-fill-color:#E3B030; color:#E3B030}   /* the gradient's gold end */
+    "Noto Serif", "DejaVu Serif", serif; font-weight:700; letter-spacing:-.005em; white-space:nowrap;
+    background:linear-gradient(100deg, #34196E 0%, #5B3FA8 18%, #8E6BDB 34%, #D9A92A 52%, #F5CF4E 62%,
+    #A487E8 80%, #4A2D8C 100%);
+    background-size:240% 100%; -webkit-background-clip:text; background-clip:text; color:transparent;
+    -webkit-text-fill-color:transparent; animation:cw-sheen 7s ease-in-out infinite alternate;
+    filter:drop-shadow(0 1px 0 rgba(255,255,255,.65)) drop-shadow(0 3px 8px rgba(74,45,140,.22))}
+.cw-d {position:relative}               /* the gradient moves through the d with the rest of the word */
 .cw-hat {position:absolute; width:.86em; height:.86em; left:.18em; top:-.66em; transform-origin:30% 88%;
     animation:cw-sway 4.5s ease-in-out infinite; overflow:visible;
     filter:drop-shadow(0 2px 2px rgba(40,20,60,.28))}
@@ -213,28 +214,23 @@ THEME_CSS = """
 .cw-spark {position:absolute; z-index:3; width:.3em; height:.3em; pointer-events:none;
     animation:cw-twinkle 3s ease-in-out infinite}
 .cw-spark path {fill:#E9B92E}
-.cw-spark.pk path {fill:#D9789C}
+.cw-spark.pk path {fill:#9C7BE3}
 .cw-spark.s1 {left:-.05em; top:.1em; animation-delay:.2s}
 .cw-spark.s2 {left:38%; top:-.05em; width:.2em; height:.2em; animation-delay:1.1s}
 .cw-spark.s3 {right:-.15em; top:-.55em; width:.24em; height:.24em; animation-delay:1.9s}
 .cw-spark.s4 {right:.15em; bottom:.05em; width:.18em; height:.18em; animation-delay:.6s}
 .cw-spark.s5 {left:22%; bottom:-.12em; width:.16em; height:.16em; animation-delay:2.4s}
-.cw-tag {position:relative; z-index:2; margin-top:.5rem; font-size:.78rem; letter-spacing:.28em; text-transform:uppercase;
-    color:#8A7378; font-weight:600}
-.cw-tag b {color:#861F41; font-weight:700}
 @keyframes cw-sheen {from {background-position:0% 50%} to {background-position:100% 50%}}
 @keyframes cw-sway {0%, 100% {transform:rotate(20deg)} 50% {transform:rotate(28deg)}}
 @keyframes cw-flow {to {stroke-dashoffset:-32}}
 @keyframes cw-twinkle {0%, 100% {opacity:.25; transform:scale(.6) rotate(0)} 50% {opacity:1; transform:scale(1) rotate(25deg)}}
 @media (prefers-reduced-motion:reduce) {.cw-word, .cw-hat, .cw-stream .flow, .cw-spark {animation:none}}
-@media (max-width:520px) {.cw-tag {letter-spacing:.14em; font-size:.68rem}}
 /* dark mode: a lighter gradient, a glow instead of a shadow */
-.cw-dark .cw-word {background-image:linear-gradient(100deg, #F0A3BF 0%, #E58AAB 30%, #F3B4CA 52%, #F2C230 80%,
-    #FFE08A 100%); filter:drop-shadow(0 0 10px rgba(229,138,171,.28))}
-.cw-dark .cw-d {-webkit-text-fill-color:#FFD866; color:#FFD866}
+.cw-dark .cw-word {background-image:linear-gradient(100deg, #A98BFF 0%, #C4AEFF 18%, #E2D6FF 34%, #F2C230 52%,
+    #FFE08A 62%, #C4AEFF 80%, #9478F0 100%); filter:drop-shadow(0 0 12px rgba(160,130,255,.30))}
+.cw-dark .cw-spark.pk path {fill:#C4AEFF}
 .cw-dark .cw-stream {filter:brightness(1.6) saturate(1.2)}
 .cw-dark .cw-hat {filter:drop-shadow(0 0 6px rgba(160,130,255,.45))}
-.cw-dark .cw-tag {color:#B9AEBC} .cw-dark .cw-tag b {color:#F2C230}
 </style>
 """
 
@@ -260,8 +256,8 @@ _HAT = ("<svg class='cw-hat' viewBox='0 0 100 100' aria-hidden='true'>"
 # The magic stream: two swoops under the word, from the left up towards the hat, in maroon to gold.
 _STREAM = ("<svg class='cw-stream' viewBox='0 0 600 100' preserveAspectRatio='none' aria-hidden='true'>"
            "<defs><linearGradient id='cwStream' x1='0' y1='0' x2='1' y2='0'>"
-           "<stop offset='0' stop-color='#861F41' stop-opacity='0'/><stop offset='.25' stop-color='#A8325F' "
-           "stop-opacity='.75'/><stop offset='.75' stop-color='#C8A13A' stop-opacity='.9'/>"
+           "<stop offset='0' stop-color='#4A2D8C' stop-opacity='0'/><stop offset='.25' stop-color='#7B5CC4' "
+           "stop-opacity='.8'/><stop offset='.75' stop-color='#E3B030' stop-opacity='.9'/>"
            "<stop offset='1' stop-color='#F2C230' stop-opacity='.2'/></linearGradient></defs>"
            "<path d='M4 80 C150 104 330 100 470 88 C530 82 575 62 598 24' fill='none' stroke='url(#cwStream)' "
            "stroke-width='3.2' stroke-linecap='round'/>"
@@ -280,7 +276,7 @@ def brand_html(dark: bool = False) -> str:
             f"{_STREAM}{sparks}"
             f"<span class='cw-word' aria-hidden='true'>Credit Wizar<span class='cw-d'>d{_HAT}</span></span>"
             "</div>"
-            "<div class='cw-tag'>Models · Covenants · Portfolios &nbsp;for <b>Virginia Tech CREDIT</b></div></div>")
+            "</div>")
 
 
 _ensure_dark_state()
