@@ -346,6 +346,16 @@ def _one(clause: str, q, year: int, prev: Optional[float] = None) -> tuple:
         v = INFLATION + (0.01 if up and not down and re.search(r"\b(above|plus|over)\b", clause) else
                          -0.01 if down and re.search(r"\b(below|minus|under)\b", clause) else 0.0)
         return v, f"inflation ({Q.pct(INFLATION)})" + ("" if v == INFLATION else f", so {Q.pct(v)}"), "", None
+    if re.search(r"\binflation\b", clause) and not nums and q.kind == Q.MONEY:
+        start = _ref_value("last", q, year) if rname == "app" else ref
+        first = min(q.years) if q.years else year
+        if start is not None:                       # "grows with inflation": last year's amount, up 3% a year
+            v = start * (1 + INFLATION) ** (year - first + 1)
+            return v, (f"up with inflation ({Q.pct(INFLATION)} a year) from {REF_WORDS['last'] if rname == 'app' else rwords}"
+                       f" ({Q.show(q.kind, start, q.unit)})"), "", None
+    if re.search(r"\binflation\b", clause) and not nums and q.kind in (Q.SHARE, Q.DAYS, Q.COUNT, Q.SCALE):
+        return None, ("inflation is a growth rate, so it doesn't fit this question: write a number or a direction "
+                      "(e.g. \"a little more than last year\")"), "", None
     m = re.search(r"\b(double|doubles|doubled|twice|triple|triples|tripled|halve|halves|halved|half)\b", clause)
     if m and ref is not None and not (nums and by):
         k = 3.0 if m.group(1).startswith("tripl") else 0.5 if m.group(1).startswith("hal") else 2.0
@@ -364,7 +374,9 @@ def _one(clause: str, q, year: int, prev: Optional[float] = None) -> tuple:
         v, how = got
         if q.kind == Q.GROWTH and how == "rel" and rname in ("app", "prev"):
             how = None
+        than = bool(re.search(r"\b(more|less|higher|lower|above|below|over|under)\s+than\b|\bon top of\b", clause))
         change = by or how in ("pts", "rel", "scalepct") and (up or down) or (
+            q.kind in (Q.MONEY, Q.DAYS) and how is None and n.unit in ("$", "", "days") and than and (up or down)) or (
             n.unit == "$" and q.kind != Q.MONEY and (up or down)) or (n.unit == "$" and q.kind == Q.MONEY and by)
         if q.kind == Q.SCALE and how == "scalepct":
             v = (1 - v) if down else (1 + v) if up else v
@@ -401,6 +413,11 @@ def _one(clause: str, q, year: int, prev: Optional[float] = None) -> tuple:
         if q.kind == Q.GROWTH and not re.search(r"\b(as|with|to)\b", clause) and rname in ("app",) \
                 and re.search(r"\bflat\b", clause):
             return 0.0, "flat (0% growth)", "", None
+        if rname == "app" and q.kind in (Q.SHARE, Q.DAYS, Q.MONEY) \
+                and not re.search(r"\b(" + REFS[-1][1] + r")\b", clause):
+            last = _ref_value("last", q, year)       # "flat", "unchanged": last year's level, held
+            if last is not None:
+                return last, f"held at {REF_WORDS['last']} ({Q.show(q.kind, last, q.unit)})", "", None
         if ref is not None:
             return ref, f"the same as {rwords} ({Q.show(q.kind, ref, q.unit)})", "", None
     if (up or down) and ref is not None:
@@ -448,10 +465,12 @@ def _choice(text: str, q) -> Reading:
         if q.option(oid) and re.search(r"\b(" + pat + r")", t):
             o = q.option(oid)
             return Reading(dict(o.values), o.label, ok=True, pick=oid)
-    words = set(re.findall(r"[a-z]{4,}", t))
+    filler = {"year", "years", "than", "that", "this", "more", "less", "last", "next", "with", "from", "each",
+              "will", "about", "same", "they", "then", "into", "over", "much", "very", "some", "what"}
+    words = set(re.findall(r"[a-z]{4,}", t)) - filler
     best, score = None, 0
     for o in q.options:
-        s = len(words & set(re.findall(r"[a-z]{4,}", o.label.lower())))
+        s = len(words & (set(re.findall(r"[a-z]{4,}", o.label.lower())) - filler))
         if s > score:
             best, score = o, s
     if best is not None and score > 0:

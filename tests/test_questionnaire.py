@@ -159,3 +159,20 @@ def test_events_found_in_the_documents_and_their_effects():
     C.compute(c, a)
     ce = next(s for s in c.segments if s.name == "European Transportation")
     assert abs(ce.ebitda[2028]) < 1e-6 and ce.ebitda[2026] > 0
+
+
+def test_other_answers_read_like_people_write_them():
+    *_, qs = built()
+    q = by_id(qs)
+    money = next(x for x in qs if x.kind == Q.MONEY and x.refs.get("last") is not None)
+    last = money.refs["last"]
+    r = S.read("$200mm more than last year", money)                 # the placeholder's own example
+    assert r.ok and all(abs(r.values[y] - (last + 200)) < 1e-6 for y in money.years)
+    r = S.read("grows with inflation", money)                      # last year's amount, up 3% a year
+    first = min(money.years)
+    assert abs(r.values[first] - last * 1.03) < 1e-6 and abs(r.values[first + 1] - last * 1.03 ** 2) < 1e-6
+    sh = q["rev|base|North American LTL|Fuel surcharge revenue"]
+    assert abs(S.read("flat", sh).values[min(sh.years)] - sh.refs["last"]) < 1e-5   # held at last year's level
+    nope = S.read("grows with inflation", sh)                       # a share of revenue doesn't grow with prices
+    assert not nope.ok and "inflation is a growth rate" in nope.how
+    assert not S.read("$200mm more than last year", q["eco|base|slowdown"]).ok   # no match on 'year' alone
