@@ -185,3 +185,11 @@ def test_never_changes_the_deck_and_handles_no_call():
     assert r.ok and r.score.endswith("(no call set)")
     assert [(s.title, list(s.commentary), list(s.row_commentary)) for s in deck] == before
     assert len(r.bullets) == 12
+
+
+def test_a_longer_formula_line_only_explains():
+    """A takeaway that defines a measure ('... = (total debt − cash) ÷ EBITDA') judges nothing, however long its name."""
+    from engine import call_check as cc
+    assert cc.lean("Unlimited payouts depend on total net leverage = (total debt − cash) ÷ EBITDA: at or below "
+                   "3.50x the bond places no cap on dividends and buybacks.") == 0
+    assert cc.lean("**Payouts are barely limited:** the company can pay out without limit") == -1

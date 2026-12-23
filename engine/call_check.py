@@ -49,7 +49,7 @@ BAD = [
 NEGATIONS = {"not", "no", "never", "without", "nor", "don't", "doesn't", "isn't", "won't", "cannot", "can't"}
 
 # Bullets that explain a measure rather than judge it (a formula, or the opening line of a slide).
-EXPLAINERS = re.compile(r"^(?:[^:=]{1,45}\s[=≈]\s|these tests never cause a default|the altman z-score combines|"
+EXPLAINERS = re.compile(r"^(?:[^:=]{1,70}\s[=≈]\s|these tests never cause a default|the altman z-score combines|"
                         r"our bond ranks with the unsecured claims)", re.I)
 
 # Milestone 18's default lessons: "**Risk:** ...", "**Mitigant:** ...", "**Context:** ..."
