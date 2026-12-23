@@ -706,7 +706,7 @@ Saved this company before? Go straight to step 5.
 4. **Company:** if the documents are for more than one company, pick which one to show.
 5. **Saved companies** (at the bottom of the left side):
    - **To load a company saved before:** pick it under **Load a company's saved documents**. Every upload box
-     above fills itself with its documents, already read, in both functions, so you can skip steps 1 to 4.
+     above fills itself with its documents, already read, in all three functions, so you can skip steps 1 to 4.
      A file you upload yourself is used instead of the saved one.
    - **To save a new company:** once its documents are uploaded, open **Save my uploads for next time**, type
      the company's name and press **Save**. What your AI chat reads later is added to it on its own. Everyone

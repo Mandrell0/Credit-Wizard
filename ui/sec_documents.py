@@ -83,6 +83,19 @@ To compare the model with the company's numbers (optional, but most of the check
 - **The latest investor presentation**: management's targets.
 - **The latest 10-Q**: the newest quarter and any updated outlook."""
 
+DOCS_POSITION = """**Monitor a Position**
+
+Needed:
+- **The holdings sheet** (.csv or .xlsx): one row per bond (download the template on the left). The example
+  portfolio works without one.
+
+Optional:
+- **A price file** with dates (Bloomberg, TRACE through WRDS or a broker sheet), for returns over time.
+- **Your pitch deck and pitch report**, and **the new quarter's** earnings call transcript, investor presentation
+  and 10-Q or 10-K, for a bond's quarterly report.
+- **Your holdings file** (.json, saved from the Home tab of Interpret the Results), to check each bond against
+  its pitch."""
+
 
 MODEL_STEPS = """**Follow the steps on the left-hand side:**
 
@@ -101,7 +114,7 @@ Saved this company before? Go straight to step 5.
    reply**, then type "next" in the chat. Each document is read once and saved.
 5. **Saved companies** (at the bottom of the left side):
    - **To load a company saved before:** pick it under **Load a company's saved documents**. Every upload box
-     above fills itself with its documents, already read, in both functions, so you can skip steps 1 to 4.
+     above fills itself with its documents, already read, in all three functions, so you can skip steps 1 to 4.
      A file you upload yourself is used instead of the saved one.
    - **To save a new company:** once its documents are uploaded, open **Save my uploads for next time**, type
      the company's name and press **Save**. What your AI chat reads later is added to it on its own. Everyone
@@ -112,13 +125,15 @@ To try the app first, tick **Use the XPO sample model**, **Use the XPO sample 10
 
 
 def documents_needed() -> None:
-    """Both functions' documents, side by side, on the start page."""
+    """The three functions' documents, side by side, on the start page."""
     st.markdown("**The documents each function needs**")
-    left, right = st.columns(2)
+    left, mid, right = st.columns(3)
     with left.container(border=True):
         st.markdown(DOCS_MODEL)
-    with right.container(border=True):
+    with mid.container(border=True):
         st.markdown(DOCS_BOND)
+    with right.container(border=True):
+        st.markdown(DOCS_POSITION)
 
 
 @st.cache_data(show_spinner=False)

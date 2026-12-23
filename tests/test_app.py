@@ -1455,3 +1455,12 @@ def test_projection_building_asks_about_every_line_and_its_answers_reach_the_bui
     rev = " ".join(str(m.value) for m in at.tabs[3].markdown)
     assert "10,319" not in rev and "10,345" in rev                      # total revenue 2030E from the answer
     assert any("Your answers" in str(m.value) for m in at.tabs[5].markdown)
+
+
+def test_the_start_page_lists_what_each_of_the_three_functions_needs():
+    at = run_app(xpo=False)
+    assert not at.exception, at.exception
+    text = all_text(at)
+    for name in ("**Build and Improve the Model**", "**Interpret the Results**", "**Monitor a Position**"):
+        assert name in text, name
+    assert "in both functions" not in text and "in all three functions" in text
