@@ -208,6 +208,8 @@ def bond_return(p: P.Position, price: Optional[float], today: dt.date) -> BondPe
     out.price_change = (price / p.purchase_price - 1) * 100
     if p.purchase_date is None or p.coupon is None or p.maturity is None:
         return out
+    if p.maturity <= bm.settlement(today):           # repaid already: no coupons or accrued interest after maturity
+        return out
     try:
         a0 = bm.accrued(p.coupon, p.maturity, bm.settlement(p.purchase_date))
         a1 = bm.accrued(p.coupon, p.maturity, bm.settlement(today))
@@ -230,7 +232,9 @@ def performance(valued: list, today: Optional[dt.date] = None) -> list:
 
 
 def best_worst(perfs: list) -> tuple:
-    ranked = [b for b in perfs if b.total_return is not None] or [b for b in perfs if b.price_change is not None]
+    """The best and worst bond held (a line with no par held is not a holding, so it is never named)."""
+    held = [b for b in perfs if b.cost] or perfs
+    ranked = [b for b in held if b.total_return is not None] or [b for b in held if b.price_change is not None]
     if not ranked:
         return None, None
     key = (lambda b: b.total_return) if ranked[0].total_return is not None else (lambda b: b.price_change)

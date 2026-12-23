@@ -155,3 +155,30 @@ def test_a_trade_on_paper_moves_the_portfolio():
     assert after.count == before.count
     same, _ = P.what_if(held, {}, None, {}, TODAY)
     assert same.market_value == pytest.approx(before.market_value)
+
+
+def test_a_sheet_in_the_teams_own_words_is_read():
+    """Headers as a Bloomberg export or a broker sheet has them (Px, S&P, Cpn, Face, Cost), Moody's ratings, a bond
+    that has matured and a line with no par held."""
+    import datetime as dt
+    from engine import portfolio_perf as F
+    sheet = ("Issuer,Ticker,CUSIP,Security,Cpn,Maturity Date,Face,Cost,Trade Date,Px,S&P,Sector\n"
+             "Carnival Corp,CCL,143658BR2,6% Senior Notes due 2029,6.000%,05/01/2029,\"$250,000\",98.25,3/15/2026,"
+             "101.5,BB+/Ba1,Consumer\n"
+             "Moody Only Inc,MOO,000000MOO,6.5% Notes due 2031,6.5,2031-03-15,100000,100,2026-03-15,101,Ba2,TMT\n"
+             "Matured Co,MAT,000000MAT,5% Notes due 2026,5,2026-06-01,100000,100,2025-01-02,100,bb,Industrials\n"
+             "Tiny Position,TNY,000000TNY,7% Notes due 2030,7,2030-08-01,0,100,2026-08-01,100,B+,Energy\n")
+    positions, problems = P.read_sheet(sheet.encode(), "export.csv")
+    ccl, moo, mat, tiny = positions
+    assert ccl.price == 101.5 and ccl.purchase_price == 98.25 and ccl.par == 250000 and ccl.rating == "BB+/Ba1"
+    assert moo.rating == "Ba2" and P.bucket(moo.rating) == "BB" and mat.rating == "BB"
+    assert [P.notch(r) for r in ("Ba2", "B3", "Baa3", "Caa1", "BB-")] == [P.SCALE.index(x) for x in
+                                                                         ("BB", "B-", "BBB-", "CCC+", "BB-")]
+    today = dt.date(2026, 12, 20)
+    v = P.value(positions, {}, today)
+    assert v[2].market_value is None and "matured" in v[2].problem          # repaid: not in the portfolio's value
+    assert P.summary(v).market_value == pytest.approx(sum(x.market_value for x in v if x.market_value))
+    perfs = F.performance(v, today)
+    assert perfs[2].total_return is None                                     # no coupons after maturity
+    best, worst = F.best_worst(perfs)
+    assert "Tiny" not in worst.label and "Tiny" not in best.label           # no par held: not a holding

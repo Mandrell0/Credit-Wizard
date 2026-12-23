@@ -616,7 +616,7 @@ def pf_performance(valued: list, perfs: list, positions: list, points: list) -> 
         val = best.total_return if best.total_return is not None else best.price_change
         c1.success(md(f"**Best performing:** {best.label}, {_pct(val)}"))
         val = worst.total_return if worst.total_return is not None else worst.price_change
-        c2.error(md(f"**Worst performing:** {worst.label}, {_pct(val)}"))
+        (c2.error if (val or 0) < 0 else c2.warning)(md(f"**Worst performing:** {worst.label}, {_pct(val)}"))
     hist = perf.history(positions, points)
     growth = perf.periods(perf.growth_line(positions, points))
     since = next((g for g in growth if g.name == "Since the first purchase"), None)

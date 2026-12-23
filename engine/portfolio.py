@@ -41,12 +41,16 @@ EXAMPLE = ["Example Co.", "EXMP", "123456AB7", "6.500% Senior Notes due 2030", "
            "", "1.2%", "2.8x", "3.4x"]
 # which header words fill which field (first match wins)
 HEADS = {"company": ("company", "issuer", "name"), "ticker": ("ticker", "symbol"), "cusip": ("cusip",),
-         "bond": ("bond", "security", "description", "issue"), "coupon": ("coupon",),
-         "maturity": ("maturity",), "par": ("par", "face", "amount", "quantity", "position"),
-         "purchase_price": ("purchase price", "cost", "price paid", "buy price"),
-         "purchase_date": ("purchase date", "bought", "trade date", "date bought"),
-         "price": ("price now", "current price", "market price", "last price"),
-         "rating": ("rating",), "industry": ("industry", "sector"), "analyst": ("analyst",),
+         "bond": ("bond", "security", "description", "issue"), "coupon": ("coupon", "cpn"),
+         "maturity": ("maturity", "matures", "due date"), "par": ("par", "face", "amount", "quantity", "position",
+                                                                "notional"),
+         "purchase_price": ("purchase price", "cost", "price paid", "buy price", "purchase px", "price at purchase",
+                            "entry price"),
+         "purchase_date": ("purchase date", "bought", "trade date", "date bought", "date acquired", "acquired"),
+         "price": ("price now", "current price", "market price", "last price", "px", "mark price", "bid price",
+                   "latest price", "price today", "today's price"),
+         "rating": ("rating", "s&p", "moody", "fitch", "rtg"), "industry": ("industry", "sector"),
+         "analyst": ("analyst",),
          "calls": ("call",), "confirmed": ("confirmed",),
          "expected_loss": ("expected loss", "exp. loss", "exp loss"),
          "fccr": ("fccr", "fixed charge", "fixed-charge"),
@@ -190,6 +194,15 @@ def _map(heads: list) -> dict:
     return out
 
 
+MOODYS_TOKEN = re.compile(r"\b(?:Aaa|Aa[123]|A[123]|Baa[123]?|Ba[123]?|B[123]|Caa[123]?|Ca)\b")
+
+
+def _rating_text(v) -> str:
+    """The rating as typed, S&P's letters in capitals ("bb-" -> "BB-"); a Moody's rating keeps its own case ("Ba2")."""
+    t = str(v or "").strip()
+    return t if MOODYS_TOKEN.search(t) else t.upper()
+
+
 def _call_text(v) -> str:
     """The call schedule as typed, with the % sign people leave out put back ("2028: 103.563" -> "2028: 103.563%")
     and "at par" as 100%, so the dates and prices can be read."""
@@ -221,7 +234,7 @@ def read_sheet(raw: bytes, name: str = "holdings.csv") -> tuple:
         p = Position(company, str(get("ticker") or "").strip().upper(), str(get("cusip") or "").strip().upper(),
                      str(get("bond") or "").strip(), _num(get("coupon")), _date(get("maturity")), _num(get("par")),
                      _num(get("purchase_price")), _date(get("purchase_date")), _num(get("price")),
-                     str(get("rating") or "").strip().upper(), str(get("industry") or "").strip(),
+                     _rating_text(get("rating")), str(get("industry") or "").strip(),
                      str(get("analyst") or "").strip(), _call_text(get("calls")), _date(get("confirmed")))
         if p.coupon is None and p.bond:
             m = re.search(r"(\d+(?:\.\d+)?)\s*%", p.bond)
@@ -731,7 +744,10 @@ def value(positions: list, prices: Optional[dict] = None, today: Optional[dt.dat
             v.problem = "no coupon or maturity"
         if p.par is None:
             v.problem = (v.problem + "; " if v.problem else "") + "no par held, so it is left out of the totals"
-        if p.par is not None and v.price is not None:
+        matured = p.maturity is not None and p.maturity <= bm.settlement(today)
+        if matured:                                  # repaid already: listed, but not part of the portfolio's value
+            v.problem = f"it matured on {p.maturity.isoformat()}, so it is left out of the totals (take it off the sheet)"
+        if p.par is not None and v.price is not None and not matured:
             v.market_value = p.par * (v.price + (v.accrued or 0.0)) / 100
             if p.purchase_price is not None:
                 v.gain = p.par * (v.price - p.purchase_price) / 100
@@ -825,8 +841,15 @@ def calls_unpriced(valued: list) -> list:
     return out
 
 
+# Moody's scale to S&P's, for a sheet that gives Moody's rating only ("Ba2" reads as BB)
+MOODYS = {"AAA": "AAA", "AA1": "AA+", "AA2": "AA", "AA3": "AA-", "A1": "A+", "A2": "A", "A3": "A-", "BAA1": "BBB+",
+          "BAA2": "BBB", "BAA3": "BBB-", "BAA": "BBB", "BA1": "BB+", "BA2": "BB", "BA3": "BB-", "BA": "BB", "B1": "B+",
+          "B2": "B", "B3": "B-", "CAA1": "CCC+", "CAA2": "CCC", "CAA3": "CCC-", "CAA": "CCC", "CA": "CC"}
+
+
 def notch(rating: str) -> Optional[int]:
-    r = re.sub(r"[^A-Z+\-]", "", (rating or "").upper().split("/")[0])
+    first = re.sub(r"[^A-Z0-9+\-]", "", (rating or "").upper().split("/")[0])
+    r = MOODYS.get(first, first) if re.search(r"\d|^BAA$|^BA$|^CAA$|^CA$", first) else first
     return SCALE.index(r) if r in SCALE else None
 
 

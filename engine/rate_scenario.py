@@ -112,7 +112,7 @@ def run(valued: list, rate_bp: float, spread_bp: float = 0.0, today: Optional[dt
         p = v.p
         if v.price is None or p.coupon is None or p.maturity is None or not p.par or v.market_value is None:
             why = "no price" if v.price is None else "no coupon or maturity" if p.coupon is None or \
-                p.maturity is None else "no par held"
+                p.maturity is None else "no par held" if not p.par else (v.problem or "no market value")
             out.left_out.append(f"{p.label}: {why}")
             continue
         try:
