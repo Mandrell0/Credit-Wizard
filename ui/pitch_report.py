@@ -4,6 +4,7 @@ Run by app.py in its own namespace, in order (see ui/__init__.py): names from th
 available here as they were when this was one file."""
 from __future__ import annotations
 
+from engine import default_history as dh
 from engine import pitch_report as preport
 from engine import report_docx
 
@@ -83,6 +84,15 @@ def show_pitch_report_tab(company: str, bond: str, terms: dict, cap: dict, read_
         analysts = c1.text_input("Analysts", key="report_analysts", placeholder="e.g. Firstname Lastname, Firstname Lastname",
                                  help="Every analyst on the pitch, as they should appear on the report.")
         industry = c2.text_input("Industry", key="report_industry", placeholder="e.g. Trucking: less-than-truckload")
+        if not (industry or "").strip() and company:
+            try:
+                found = dh.lookup_sic(company, online=False) or dh.lookup_sic(company)
+            except Exception:                      # noqa: BLE001  (SEC not answering: the box stays empty)
+                found = None
+            if found and found.get("sic_name"):
+                industry = found["sic_name"]
+                c2.caption(md(f"Left empty, so the report uses SEC's industry for {company}: **{industry}**. Type "
+                              "your own to replace it."))
         c3, c4 = st.columns(2)
         scorecard = c3.text_input("Our scorecard rating", key="report_scorecard", placeholder="e.g. Ba1",
                                   help="The rating from the team's scorecard. The report explains what it means.")
