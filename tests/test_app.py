@@ -1031,7 +1031,7 @@ def test_the_segment_analysis_builds_xpo_revenue_and_takes_edits():
     assert not at.exception, at.exception
     seg = at.tabs[3]
     assert [s.value for s in seg.subheader] == ["Revenue Build"]
-    assert any("needs your model" in str(i.value) and "Full model export" in str(i.value) for i in at.tabs[1].info)
+    assert any("needs your model" in str(i.value) and "Full Model Export" in str(i.value) for i in at.tabs[1].info)
     html_ = " ".join(str(m.value) for m in seg.markdown)
     assert "#### North American LTL" in html_ and "#### European Transportation" in html_
     assert "Working days" in html_ and "2030E" in html_ and "10,319" not in html_   # no guidance yet

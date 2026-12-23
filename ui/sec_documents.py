@@ -14,7 +14,7 @@ A credit call is only as good as the model behind it. This function puts your te
 company's own filings and management's guidance, and lists what to fix, what to combine and how to project each
 line, so every actual year matches what the company reported and every projection can be defended. Each
 suggestion names the tab and cells, what looks wrong and a suggested fix.
-It never changes your model. **No model yet?** The Full model export tab builds a full one from the
+It never changes your model. **No model yet?** The Full Model Export tab builds a full one from the
 company's filings, and the bond function can use it in place of yours.
 
 **What it checks, tab by tab**
@@ -37,19 +37,19 @@ company's filings, and the bond function can use it in place of yours.
   could not check, or in line. Hover for management's page and quote; projections with no guidance are compared
   with the company's own past years.
 
-*Revenue build*
+*Revenue Build*
 - Each segment's revenue built from **volume × price** where the 10-Ks give both (otherwise from the growth of
   each piece they report), started from history and management's guidance, with a sentence on what each segment
   does. Change any input, switch to the downside case or a simpler version, and hover over a line for what it
   is and how it is projected.
 
-*Cost build*
+*Cost Build*
 - Each segment's costs line by line as the 10-K reports them (salaries from wage inflation and volume, other
   costs as a share of revenue), adding up to each segment's adjusted EBITDA, margin and operating ratio.
-- Download the revenue and cost builds as an Excel file to bring into your model, or let the Full model export
+- Download the revenue and cost builds as an Excel file to bring into your model, or let the Full Model Export
   build them into a full model.
 
-*Full model export*
+*Full Model Export*
 - A full model in CREDIT's underwriting template, fitted to any US-listed company: its own 10-K lines, five years
   from its 10-Ks, the last twelve months from its latest 10-Q, a cash flow statement built from them, and five
   projected years with the reason for each (SOFR from the Fed's projections, the debt's own rates from the 10-K).
@@ -74,8 +74,8 @@ Only for the full slide presentation (optional):
 DOCS_MODEL = """**Build and Improve the Model**
 
 Needed:
-- **Your model** (.xlsx), for the Model Check and Projections tabs. No model yet? The Revenue build, Cost build and
-  Full model export tabs work without one: the export builds the full model from the company's filings.
+- **Your model** (.xlsx), for the Model Check and Projections tabs. No model yet? The Revenue Build, Cost Build and
+  Full Model Export tabs work without one: the export builds the full model from the company's filings.
 
 To compare the model with the company's numbers (optional, but most of the checks need them):
 - **The 10-Ks**: the latest and the one from two years before, for five years of numbers.
@@ -101,8 +101,8 @@ MODEL_STEPS = """**Follow the steps on the left-hand side:**
 
 Saved this company before? Go straight to step 5.
 
-1. **Your model:** upload your model file (.xlsx). No model yet? Skip it: the Revenue build, Cost build and
-   Full model export tabs work from the documents alone, and the export builds the full model.
+1. **Your model:** upload your model file (.xlsx). No model yet? Skip it: the Revenue Build, Cost Build and
+   Full Model Export tabs work from the documents alone, and the export builds the full model.
 2. **The company's 10-Ks:** upload the latest 10-K and the one from two years before (.pdf), for five years of
    numbers.
 3. **Management's guidance:** upload the latest earnings call transcript, investor presentation and 10-Q (.pdf).

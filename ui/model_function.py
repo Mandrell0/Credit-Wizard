@@ -17,7 +17,7 @@ Each question offers **management's guidance** when the documents give it, **ran
 **the history** itself, **Let Credit Wizard decide** (the app's own rule: guidance first, then history) and
 **Other**, where you write your view in your own words ("buybacks $200mm a year above guidance", "price slows to
 inflation after 2027") and Credit Wizard turns it into numbers, with a realistic alternative when the number looks
-far out. Your answers set the starting numbers in the **Revenue build**, **Cost build** and **Full model export**
+far out. Your answers set the starting numbers in the **Revenue Build**, **Cost Build** and **Full Model Export**
 tabs (its Weak case comes from your Downside answers), and every answer and its reason goes on the export's
 Projection Explanations tab. Changes you make by hand in the build tabs still win."""
 PB_BEFORE = """**Before you start**, research the company and its industry: the questions are hard on purpose, and an
@@ -334,7 +334,7 @@ def show_pb_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -> 
         st.markdown("**Your answers** (they go on the export's Projection Explanations tab)")
         st.dataframe(pd.DataFrame([{"Part": a, "Question": b_, "Answer": c_, "Reason": d_} for a, b_, c_, d_ in rows]),
                      hide_index=True, width="stretch")
-        st.caption(tab_links("The Revenue build, Cost build and Full model export tabs now start from these answers."),
+        st.caption(tab_links("The Revenue Build, Cost Build and Full Model Export tabs now start from these answers."),
                    unsafe_allow_html=True)
 
 
@@ -1019,7 +1019,7 @@ def bond_build_box(have_uploads: bool) -> None:
         return
     st.caption("Builds a full Base case model from the company's 10-Ks and 10-Qs (and your Revenue and Cost builds, "
                "if you made them in the model function), the same model as the Full model export, and uses it "
-               "here as your model. It's recommended to build your own: see the Full model export tab.")
+               "here as your model. It's recommended to build your own: see the Full Model Export tab.")
     pick = company_picker("bm")
     if pick is None:
         return
@@ -1036,7 +1036,7 @@ def bond_build_box(have_uploads: bool) -> None:
                 values = model_values.calculate(data)
             except Exception as e:                       # noqa: BLE001
                 st.warning(f"The model was built but its numbers couldn't be worked out here ({e}). Download it from "
-                           "the Full model export tab, open and save it in Excel, and upload it above.")
+                           "the Full Model Export tab, open and save it in Excel, and upload it above.")
                 return
         ss["bond_built"] = (f"{b.ticker or 'Company'} Base case ({BUILT_TAG}).xlsx", values, data,
                             b.company)

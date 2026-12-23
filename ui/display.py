@@ -419,7 +419,7 @@ def show_modeling_function() -> None:
     if data is None and not tenks and not ss.get("seg_sample"):
         with check_tab:
             st.info("Upload your model on the left to see the suggestions, or the company's 10-Ks for the segment "
-                    "analysis. No model yet? The Full model export tab builds a full one from the company's filings. "
+                    "analysis. No model yet? The Full Model Export tab builds a full one from the company's filings. "
                     "The Home tab explains each tab and the steps.")
         for tab, k in ((proj_tab, "nomodel_proj"), (rev_tab, "nomodel_rev"), (cost_tab, "nomodel_cost")):
             with tab:
@@ -452,7 +452,7 @@ def show_modeling_function() -> None:
             with tab:
                 st.info("This tab checks your own model against the filings, so it needs your model (upload it on "
                         "the left). No model yet? The Revenue build and Cost build tabs need only the 10-Ks, and the "
-                        "Full model export tab builds the full model from the company's filings (the bond function can "
+                        "Full Model Export tab builds the full model from the company's filings (the bond function can "
                         "use it too).")
         return
     with st.spinner("Checking the model..."):
