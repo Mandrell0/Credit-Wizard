@@ -1018,7 +1018,7 @@ def bond_build_box(have_uploads: bool) -> None:
         st.caption("Your uploaded models are used. Remove them to use a built model instead.")
         return
     st.caption("Builds a full Base case model from the company's 10-Ks and 10-Qs (and your Revenue and Cost builds, "
-               "if you made them in the model function), the same model as the Full model export, and uses it "
+               "if you made them in the model function), the same model as the Full Model Export tab makes, and uses it "
                "here as your model. It's recommended to build your own: see the Full Model Export tab.")
     pick = company_picker("bm")
     if pick is None:
