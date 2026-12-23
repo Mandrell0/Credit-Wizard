@@ -443,9 +443,10 @@ def edgar_box(prefix: str, where) -> dict:
         sec_hint(f"{prefix}_edgar_q")
         q = st.text_input("Ticker or company name", key=f"{prefix}_edgar_q", placeholder="e.g. XPO")
         if q.strip():
-            hits = sec_facts.find(q, sec_company_list())
+            rows = sec_company_list()
+            hits = sec_facts.find(q, rows)
             if not hits:
-                st.caption("No SEC filer by that ticker or name.")
+                st.caption(sec_miss(rows))
             else:
                 pick = st.selectbox("Company", hits, format_func=lambda r: f"{r[0]}: {r[1]}",
                                     key=f"{prefix}_edgar_pick")
@@ -587,9 +588,10 @@ def sec_debt_box() -> None:
         sec_hint("bd_sec_q", ss.get("bond_company_hint", ""))
         q = st.text_input("Ticker or company name", key="bd_sec_q", placeholder="e.g. XPO")
         if q.strip():
-            hits = sec_facts.find(q, sec_company_list())
+            rows = sec_company_list()
+            hits = sec_facts.find(q, rows)
             if not hits:
-                st.caption("No SEC filer by that ticker or name.")
+                st.caption(sec_miss(rows))
             else:
                 pick = st.selectbox("Company", hits, format_func=lambda r: f"{r[0]}: {r[1]}", key="bd_sec_pick")
                 if st.button("Find the indentures and credit agreements", key="bd_sec_find"):

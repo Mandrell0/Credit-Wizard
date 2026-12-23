@@ -152,7 +152,8 @@ def pb_model_questions(h, guides: list) -> list:
         hits = sec_facts.find(h.company, rows) or sec_facts.find(re.sub(r",? (inc|corp|corporation|co|ltd|plc)\.?$",
                                                                       "", h.company, flags=re.I), rows)
         if not hits:
-            st.caption("The company isn't found on SEC by its name, so the model export's questions can't be added.")
+            st.caption(sec_miss(rows, "The company isn't found on SEC by its name, so the model export's questions "
+                                      "can't be added."))
             return []
         ticker, name, cik = hits[0]
         st.markdown(md(f"**The model export's questions** (capex, D&A, dividends, buybacks, cash, debt and every "
@@ -866,6 +867,14 @@ def sec_company_list() -> list:
     return sec_facts.companies()
 
 
+SEC_DOWN = "SEC EDGAR's company list could not be reached just now, so the company can't be looked up. Try again in a minute."
+
+
+def sec_miss(rows: list, normal: str = "No SEC filer by that ticker or name.") -> str:
+    """Why a lookup found nothing: SEC didn't answer (no list at all), or the name really isn't there."""
+    return normal if rows else SEC_DOWN
+
+
 def _mm(x) -> str:
     return "n.a." if x is None else f"{x / 1000:,.0f}"
 
@@ -931,7 +940,7 @@ def company_picker(key: str, hint: str = "", label: str = "Company name or ticke
         return None
     rows = sec_company_list()
     if not rows:
-        st.warning("SEC EDGAR's company list could not be reached. Try again in a minute.")
+        st.warning(SEC_DOWN)
         return None
     found = sec_facts.find(q, rows)
     if not found:

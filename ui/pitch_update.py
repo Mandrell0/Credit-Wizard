@@ -105,12 +105,13 @@ def pu_bond_inputs(guess: str | None) -> dict:
     sec_hint("pu_company_q")
     q = st.text_input("Ticker or company name (as SEC lists it)", key="pu_company_q", placeholder="e.g. a ticker")
     if q.strip():
-        hits = sec_facts.find(q, sec_company_list())
+        rows = sec_company_list()
+        hits = sec_facts.find(q, rows)
         if hits:
             pick = st.selectbox("Company", hits, format_func=lambda r: f"{r[0]}: {r[1]}", key="pu_company_pick")
             out["ticker"], out["name"], out["cik"] = pick[0], pick[1], int(pick[2])
         else:
-            st.caption("No SEC filer by that ticker or name.")
+            st.caption(sec_miss(rows))
     c1, c2, c3 = st.columns(3)
     out["bond"] = c1.text_input("Bond", key="pu_bond", placeholder="e.g. 7.125% senior notes due 2031")
     out["coupon"] = c2.number_input("Coupon (%)", min_value=0.0, max_value=25.0, value=None, step=0.125,
