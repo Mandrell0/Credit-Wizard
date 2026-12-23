@@ -486,12 +486,9 @@ with st.container(key="cw_head"):
     head_r.title("Credit Wizard")
 ss.setdefault("function", MODEL_FUNCTION)
 FUNCTION = st.radio("Which function do you want to use?", [MODEL_FUNCTION, BOND_FUNCTION, POSITION_FUNCTION],
-                    key="function",
-                    horizontal=True, captions=["Checks your model against the filings, or builds a full model "
-                                               "from them.",
-                                               "Covenants, debt capacity, recovery and value, from your model (or "
-                                               "one the app builds) and the company's documents.",
-                                               POSITION_CAPTION])
+                    key="function", horizontal=True, width="stretch",       # drawn as three cards (ui/common.py)
+                    captions=["Check your model, or build one from filings.",
+                              "Test covenants, debt capacity and recovery.", POSITION_CAPTION])
 early_token_warning()
 if FUNCTION == MODEL_FUNCTION:
     show_modeling_function()

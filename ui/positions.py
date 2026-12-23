@@ -12,8 +12,7 @@ from engine import bond_math
 from engine import positions
 
 POSITION_FUNCTION = "Monitor a Position"
-POSITION_CAPTION = ("The whole portfolio: every bond's return, diversification, the market's spreads and benchmarks, "
-                    "where to improve, the quarterly release dates and the quarterly update report.")
+POSITION_CAPTION = "Track the portfolio's returns, spreads and news."
 HOLDINGS = "holdings"                 # session: the holdings on screen (a list of positions.Holding)
 HOLDING_CHECKS = "holding_checks"     # session: file name -> (Check, problems, price line)
 

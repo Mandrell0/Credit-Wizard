@@ -284,6 +284,35 @@ div[class*="st-key-cat_"] [data-testid="stHeading"] h3::before,
 [data-testid="stExpander"] [data-testid="stHeading"] h3::before {content:none}
 div[class*="st-key-cat_"] [data-testid="stHeading"] h3 a,
 [data-testid="stExpander"] [data-testid="stHeading"] h3 a {color:#861F41}
+/* The function picker: three equal cards (the whole card is clickable), an icon each, the chosen one in maroon */
+.st-key-function [data-testid="stRadio"] {width:100%; container-type:inline-size}
+.st-key-function [data-testid="stRadioGroup"] {display:grid; align-items:stretch; gap:.8rem; width:100%; padding-top:.3rem;
+    grid-template-columns:repeat(3, minmax(0, 1fr))}
+@container (max-width:28rem) {.st-key-function [data-testid="stRadioGroup"] {grid-template-columns:1fr}}
+.st-key-function [data-testid="stRadioGroup"] > div {position:relative; margin:0; padding:3.7rem 1rem 1rem 1rem;
+    border:1px solid rgba(134,31,65,.25); border-radius:12px; background:#fff;
+    box-shadow:0 1px 3px rgba(0,0,0,.06); transition:border-color .15s, box-shadow .15s, background .15s}
+.st-key-function [data-testid="stRadioGroup"] > div:hover {border-color:#861F41; box-shadow:0 4px 12px rgba(134,31,65,.15)}
+.st-key-function [data-testid="stRadioGroup"] > div[data-selected="true"] {border-color:#861F41; background:#F6EDF0;
+    box-shadow:inset 0 0 0 1px #861F41}
+.st-key-function [data-testid="stRadioGroup"] > div:has(input:focus-visible) {outline:3px solid #F2C230; outline-offset:2px}
+.st-key-function [data-testid="stRadioOption"] {position:static; margin:0; padding:0; cursor:pointer}
+.st-key-function [data-testid="stRadioOption"]::after {content:""; position:absolute; inset:0; border-radius:12px}
+.st-key-function [data-testid="stRadioOption"] > div > div:first-child {display:none}   /* the round radio dot */
+.st-key-function [data-testid="stRadioOption"] p {font-weight:700; color:#3D0E21; line-height:1.3}
+.st-key-function [data-testid="stRadioCaption"] {margin:.2rem 0 0 0; padding:0}
+.st-key-function [data-testid="stRadioCaption"] [data-testid="stCaptionContainer"] {opacity:1}
+.st-key-function [data-testid="stRadioCaption"] p {font-size:.875rem; line-height:1.35; color:#5F5358; opacity:1}
+.st-key-function [data-testid="stRadioGroup"] > div::before {content:""; position:absolute; left:1rem; top:.95rem;
+    width:2.2rem; height:2.2rem; border-radius:9px; background:#F6EDF0}
+.st-key-function [data-testid="stRadioGroup"] > div::after {content:""; position:absolute; left:1.5rem; top:1.45rem;
+    width:1.2rem; height:1.2rem; background:#861F41; pointer-events:none;
+    -webkit-mask:var(--icon) center/contain no-repeat; mask:var(--icon) center/contain no-repeat}
+.st-key-function [data-testid="stRadioGroup"] > div[data-selected="true"]::before {background:#861F41}
+.st-key-function [data-testid="stRadioGroup"] > div[data-selected="true"]::after {background:#F2C230}
+.st-key-function [data-testid="stRadioGroup"] > div:nth-child(1) {--icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 4h16v16H4z M4 10h16 M4 15h16 M10 4v16'/%3E%3C/svg%3E")}
+.st-key-function [data-testid="stRadioGroup"] > div:nth-child(2) {--icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3v18 M7 21h10 M4 6h16 M6 6l-3 8h6z M18 6l-3 8h6z'/%3E%3C/svg%3E")}
+.st-key-function [data-testid="stRadioGroup"] > div:nth-child(3) {--icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 17l6-6 4 4 8-9 M15 6h6v6'/%3E%3C/svg%3E")}
 .st-key-tab_script {display:none}
 .st-key-model_tab_script {display:none}
 a.tablink {font-weight:600; text-decoration:none; color:#861F41; white-space:nowrap}
