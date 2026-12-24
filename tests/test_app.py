@@ -819,6 +819,85 @@ def test_one_sec_pull_serves_the_whole_app(monkeypatch, tmp_path):
     assert at.text_input(key="slide_edgar_q").value == "XPO"
 
 
+def test_filings_pulled_from_sec_are_saved_with_the_company_and_load_without_a_click(monkeypatch, tmp_path):
+    import streamlit as st
+    from engine import sec_facts, sec_filings
+    from test_sec_filings import CIK, FakeSec
+    monkeypatch.setenv("CREDIT_SAVED_DIR", str(tmp_path / "saved"))
+    monkeypatch.setattr(sec_filings, "_download", FakeSec())
+    monkeypatch.setattr(sec_filings, "CACHE", tmp_path / "sec")
+    monkeypatch.setattr(sec_facts, "companies", lambda *a, **k: [("XPO", "XPO, Inc.", CIK)])
+    st.cache_data.clear()
+    st.cache_resource.clear()
+    at = run_app()
+    at.radio(key="function").set_value("Build and Improve the Model").run()
+    at.text_input(key="mr_edgar_q").set_value("XPO").run()
+    at.button(key="mr_edgar_go").click().run()
+    at.text_input(key="save_as").set_value("Pull Test").run()
+    at.button(key="save_uploads").click().run()                            # nothing uploaded: the pull alone is saved
+    assert not at.exception, at.exception
+    assert any("Saved 4 documents for Pull Test" in s.value for s in at.success), [s.value for s in at.success]
+    want = [d.fingerprint for d in at.session_state["sec_core"]["tenks"]]
+
+    def no_sec(*a, **k):
+        raise AssertionError("SEC was asked again")
+    monkeypatch.setattr(sec_filings, "_download", no_sec)
+    monkeypatch.setattr(sec_filings, "CACHE", tmp_path / "empty")
+    st.cache_data.clear()                                                  # the list of companies is kept a minute
+    new = run_app()
+    new.radio(key="function").set_value("Build and Improve the Model").run()
+    new.selectbox(key="saved_company").set_value("Pull Test").run()
+    assert not new.exception, new.exception
+    got = new.session_state["sec_core"]
+    assert [d.fingerprint for d in got["tenks"]] == want and len(got["guides"]) == 2 and got["eight_list"]
+    assert any("Loaded with the saved company Pull Test" in c.value for c in new.caption)
+    new.selectbox(key="saved_company").set_value(new.selectbox(key="saved_company").options[0]).run()
+    assert not new.exception and not new.session_state["sec_core"]         # another company never sees them
+
+
+def test_ten_ks_without_checked_segment_numbers_give_a_message_in_every_build_tab(monkeypatch):
+    from engine import segments
+    real = segments.check_reading
+
+    def none_found(answer, doc):
+        r = real(answer, doc)
+        for i in r.items:
+            if i.kind not in segments.STATEMENT_KINDS:
+                i.checked, i.problem = False, "quote not found"
+        return r
+    monkeypatch.setattr(segments, "check_reading", none_found)
+    at = run_app()
+    at.radio(key="function").set_value("Build and Improve the Model").run()
+    at.checkbox(key="seg_sample").check().run()
+    assert not at.exception, at.exception
+    said = [w.value for w in at.warning if "needs each segment's revenue" in w.value]
+    assert len(said) == 3 and all("Read again" in w for w in said)
+    at.radio(key="function").set_value("Interpret the Results").run()
+    at.checkbox(key="slide_seg_sample").check().run()
+    assert not at.exception, at.exception
+
+
+def test_the_build_tabs_and_slides_work_when_a_segment_has_ended(monkeypatch):
+    from engine import segments
+    real = segments.check_reading
+
+    def ended(answer, doc):
+        r = real(answer, doc)
+        for i in r.items:
+            if i.segment == "North American LTL":
+                i.values = {y: v for y, v in i.values.items() if y < 2025}
+        return r
+    monkeypatch.setattr(segments, "check_reading", ended)
+    at = run_app()
+    at.radio(key="function").set_value("Build and Improve the Model").run()
+    at.checkbox(key="seg_sample").check().run()
+    assert not at.exception, at.exception
+    assert "export_rev_build" in at.session_state
+    at.radio(key="function").set_value("Interpret the Results").run()
+    at.checkbox(key="slide_seg_sample").check().run()
+    assert not at.exception, at.exception
+
+
 def test_slides_tab_adds_the_revenue_and_cost_build_slides():
     import io
     from pptx import Presentation
@@ -1004,7 +1083,7 @@ def test_the_income_statement_and_balance_sheet_calls_use_the_xpo_sample():
     at = run_app()
     at.radio(key="function").set_value("Build and Improve the Model").run()
     at.checkbox(key="review_sample").check().run()
-    assert any("needs the 10-K readings above first" in str(i.value) for i in at.info)
+    assert any("needs the 10-K numbers above first" in str(i.value) for i in at.info)
     at.checkbox(key="seg_sample").check().run()
     assert not at.exception, at.exception
     labels = [e.label for e in at.expander]
@@ -1032,7 +1111,7 @@ def test_the_segment_analysis_builds_xpo_revenue_and_takes_edits():
     assert not at.exception, at.exception
     seg = at.tabs[3]
     assert [s.value for s in seg.subheader] == ["Revenue Build"]
-    assert any("needs your model" in str(i.value) and "Full Model Export" in str(i.value) for i in at.tabs[1].info)
+    assert any("checks a model against the filings" in str(i.value) and "Full Model Export" in str(i.value) for i in at.tabs[1].info)
     html_ = " ".join(str(m.value) for m in seg.markdown)
     assert "#### North American LTL" in html_ and "#### European Transportation" in html_
     assert "Working days" in html_ and "2030E" in html_ and "10,319" not in html_   # no guidance yet
@@ -1105,6 +1184,62 @@ def test_a_transcript_can_be_pasted_instead_of_uploaded(monkeypatch, tmp_path):
     rm = next(b for b in at.button if b.key.startswith("gd_prm_"))
     rm.click().run()
     assert at.session_state["gd_pasted"] == []
+
+
+def test_a_pasted_call_is_saved_with_the_uploads_and_loads_next_time(monkeypatch, tmp_path):
+    import streamlit as st
+    monkeypatch.setenv("CREDIT_SAVED_DIR", str(tmp_path / "saved"))
+    monkeypatch.setenv("CREDIT_SEGMENT_CACHE", str(tmp_path / "seg"))
+    words = "\n\n".join(f"Paragraph {i}. For 2027 we expect revenue growth of 4% to 6%." for i in range(80))
+    st.cache_data.clear()
+    st.cache_resource.clear()
+    at = run_app()
+    at.radio(key="function").set_value("Build and Improve the Model").run()
+    at.checkbox(key="gd_pshow").check().run()
+    at.text_input(key="gd_pname").set_value("Q3: 2026 call?")          # characters a file name can't have
+    at.text_area(key="gd_ptext").set_value(words).run()                # pasted, "Add the pasted text" never pressed
+    at.text_input(key="save_as").set_value("Paste Test").run()
+    at.button(key="save_uploads").click().run()
+    assert not at.exception, at.exception
+    assert any("Saved 1 document" in str(s.value) for s in at.success), [e.value for e in at.error]
+    first = at.session_state["gd_pasted"][0]
+    assert [p.name for p in (tmp_path / "saved" / "Paste Test" / "pasted").iterdir()] == ["Q3_ 2026 call_.json"]
+
+    st.cache_data.clear()
+    again = run_app()
+    again.radio(key="function").set_value("Build and Improve the Model").run()
+    again.checkbox(key="review_sample").check().run()
+    again.checkbox(key="seg_sample").check().run()
+    again.selectbox(key="saved_company").set_value("Paste Test").run()
+    assert not again.exception, again.exception
+    assert any("Using the saved pasted text: Q3: 2026 call?" in str(x.value) for x in again.caption)
+    keys = [b.key for b in again.get("download_button") if b.key]
+    assert any(first.fingerprint[:12] in k for k in keys), keys         # the same document: its reading box is there
+    again.radio(key="function").set_value("Monitor a Position").run()   # and in the other functions
+    assert not again.exception, again.exception
+    assert any("✓ Q3: 2026 call? (transcript" in str(x.value) for x in again.caption)
+
+
+def test_every_paste_box_says_to_press_ctrl_enter():
+    import ast
+    missing = []
+    for f in sorted((ROOT / "ui").glob("*.py")):
+        for n in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+            if isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "text_area" and n.args:
+                label = ast.unparse(n.args[0])
+                if "Paste" in label and "Ctrl + Enter" not in label:
+                    missing.append((f.name, label))
+    assert not missing, missing
+
+
+def test_the_left_column_can_be_made_twice_as_wide():
+    at = run_app()
+    wide = lambda: any("min(600px" in str(m.value) for m in at.markdown)     # noqa: E731
+    assert not wide()
+    at.button(key="cw_widen_btn").click().run()
+    assert wide()
+    at.button(key="cw_widen_btn").click().run()
+    assert not wide() and not at.exception
 
 
 def test_the_intro_plays_once_per_visit(monkeypatch):
@@ -1370,7 +1505,12 @@ def test_full_model_export_builds_the_template_for_any_company(tmp_path, monkeyp
     assert "Recommended: build the model yourself" in text and "What to read** (0 of 5 read)" in text
     assert "fitted to the company" not in text and "Numbers: SEC EDGAR" not in " ".join(str(c.value) for c in at.caption)
     assert any("Industry: **Transportation**" in str(c.value) and "TRUCKD11" in str(c.value) for c in at.caption)
-    assert not at.warning                                                   # the fitted model, not the template
+    assert not [w for w in at.warning if "No share price" not in str(w.value)]     # the fitted model, not the template
+    assert any("No segment analysis available" in str(i.value) for i in at.info)
+    built = at.session_state["mx_result"][2]                                # its numbers are in the file, and it is checked
+    from engine import model_values
+    assert not model_values.no_numbers(built)
+    assert "Suggestions for XPO, Inc. (built by the app)" in " ".join(str(h.value) for h in at.subheader)
     assert any("LTM column:" in str(i.value) and "Q3" in str(i.value) for i in at.info)   # said before the build
     assert "Where this model needed the most judgment" in text
     got = at.get("download_button")[0]

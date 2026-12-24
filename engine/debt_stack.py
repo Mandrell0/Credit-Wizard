@@ -85,6 +85,9 @@ class Stack:
     instruments: list = field(default_factory=list)
     revolver_spread: Optional[float] = None
     revolver_why: str = ""
+    revolver_size: Optional[float] = None            # $000s: the most its (largest) revolver lets the company borrow
+    revolvers: dict = field(default_factory=dict)    # {revolver: (date, size)}
+    leases_in_debt: bool = False                     # the filing says its finance leases are inside its debt lines (XPO)
     term_spread: Optional[float] = None
     notes: list = field(default_factory=list)
     fleet: list = field(default_factory=list)        # the vehicles' own debt: not the company's bonds and loans
@@ -150,7 +153,7 @@ def readable(member: str) -> str:
     n = re.sub(r"(\d+(?:\.\d+)?)(?=[A-Z])", r"\1 ", n)
     n = re.sub(r"(?<=[a-z])(?=[A-Z0-9])", " ", n)
     n = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z])", " ", n)
-    n = re.sub(r"(\d+(?:\.\d+)?) (?=[A-Z])(?!%)", lambda m: m.group(1) + ("% " if not re.match(r"\d{4}$", m.group(1)) and
+    n = re.sub(r"(?<![A-Z\d.])(\d+(?:\.\d+)?) (?=[A-Z])(?!%)", lambda m: m.group(1) + ("% " if not re.match(r"\d{4}$", m.group(1)) and
                                                                          float(m.group(1)) < 20 else " "), n)
     n = n.replace("% %", "%").replace(" %", "%")
     return re.sub(r"\s+", " ", n).strip()
@@ -245,8 +248,30 @@ def _facts(x: str) -> tuple:
         if not c or c.group(1) not in ctx:
             continue
         end, mem = ctx[c.group(1)]
+        unit = re.search(r'unitRef="([^"]*)"', m.group(3))
+        if m.group(2).endswith("BorrowingCapacity") and unit and re.search(r"HKD|AED|EUR|GBP|CAD|CNY|MOP|JPY|AUD", unit.group(1), re.I):
+            continue                                         # a facility in another currency (Wynn's in Macau)
         out.append((m.group(2), end, mem, m.group(4).strip()))
     return out
+
+
+PLAIN_REVOLVER = re.compile(r"(RevolvingCreditFacility|LineOfCredit|SecuredDebt|UnsecuredDebt)Member$")
+
+
+def _revolver_sizes(facts: list, fiscal_end: str) -> dict:
+    """{revolver: (date, how much it lets the company borrow, $000s)}, the newest figure for each. A figure on no
+    facility by name is used only when there is no other: Goodyear tags all its credit arrangements together, $10.9bn."""
+    named, plain = {}, {}
+    for tag, end, mem, val in facts:
+        joined = " ".join(readable(v.split(":")[-1]) for v in mem)
+        if tag in ("LineOfCreditFacilityMaximumBorrowingCapacity", "LineOfCreditFacilityCurrentBorrowingCapacity") and (end or "") <= fiscal_end and \
+                (_num(val) or 0) >= 5e6 and \
+                re.search(r"revolv|abl facility", joined, re.I) and \
+                not re.search(r"term loan|letters? of credit|swing|receivable|subsequent|bridge|vehicle|fleet", joined, re.I):
+            own = sorted(v.split(":")[-1] for v in mem if not PLAIN_REVOLVER.search(v))
+            into, key = (named, "/".join(own)) if own else (plain, "")
+            into[key] = max(into.get(key, ("", 0.0)), (end or "", _num(val) / 1000.0))
+    return named or plain
 
 
 def _instrument(mem: list) -> Optional[str]:
@@ -489,7 +514,7 @@ def _own_margin(st: Stack, facts: list) -> None:
         got = [(end or "", _num(val)) for tag, end, mem, val in facts
                if tag == "DebtInstrumentBasisSpreadOnVariableRate1" and i.member in [v.split(":")[-1] for v in mem]
                and not any(OTHER_INDEX.search(v) or re.search(r"Minimum|Maximum|Floor|Adjust", v, re.I) for v in mem)]
-        got = [g for g in got if g[1] is not None and 0 < g[1] < 0.15 and g[0] <= st.fiscal_end]
+        got = [g for g in got if g[1] is not None and 0.005 <= g[1] < 0.15 and g[0] <= st.fiscal_end]
         newest = {v for e, v in got if e == max(g[0] for g in got)} if got else set()
         if len(newest) == 1:
             i.spread, i.source = newest.pop(), "the loan's margin in the 10-K (over SOFR: no other index is named)"
@@ -683,6 +708,10 @@ def parse(x: str, fiscal_end: str, acc: str = "", labels: str = "") -> Stack:
     facts = _facts(x)
     said = _labels(labels) if labels else {}
     st = Stack(fiscal_end, acc)
+    st.revolvers = _revolver_sizes(facts, fiscal_end)
+    st.revolver_size = max((v for _, v in st.revolvers.values()), default=None)
+    st.leases_in_debt = any(re.match(r"(FinanceLeaseLiability|CapitalLeaseObligations)\w*StatementOfFinancialPosition", tag) and
+                            re.search(r"#\w*(Debt|Borrowings)", val) for tag, _, _, val in facts)
     amounts, coupons, spreads, dues, rev_spreads, loan_spreads = {}, {}, {}, {}, [], []
     plain, parents, schedule = {}, {}, {}
     # (date, instrument) with a base rate spelled out: "the Fed funds rate + 0.50% or one-month SOFR + 1.00%"
@@ -801,13 +830,35 @@ def parse(x: str, fiscal_end: str, acc: str = "", labels: str = "") -> Stack:
         st.revolver_why = (f"SOFR + {st.revolver_spread * 100:.2f}%: the revolver's margin in the 10-K" +
                            (f" (its pricing grid runs {lo * 100:.2f}%–{hi * 100:.2f}%: the middle is used)"
                             if hi > lo else ""))
+    _parts_of(st)
     for i in st.instruments:                          # floating loans with no margin of their own
+        if i.floating and i.spread is None and re.search(r"Term Loan A\b", i.name) and st.term_spread is None and \
+                st.revolver_spread:
+            i.spread, i.source = st.revolver_spread, "the revolver's margin: a bank's Term Loan A is priced with it"
         if i.floating and i.spread is None:
             own = st.revolver_spread if REVOLVER.search(i.name) else st.term_spread
             if own is not None:
                 i.spread, i.source = own, ("the revolver's margin" if REVOLVER.search(i.name) else
                                            "the term loans' margin")
     return st
+
+
+def _parts_of(st: Stack) -> None:
+    """A bond tagged whole and by its parts: the parts' coupon, and only the whole is counted. Churchill Downs' 2028
+    notes ("Due2028", 700mm) have the 4.75% only on "Due2028Existing", 500mm, beside "Due2028Additional", 200mm."""
+    for i in [i for i in st.instruments if not i.floating]:
+        stem = re.sub(r"Member$", "", i.member)
+        parts = [k for k in st.instruments if k is not i and k.member.startswith(stem) and k.due == i.due and not k.floating]
+        rates = {k.coupon for k in parts if k.coupon is not None}
+        if not parts or len(rates) > 1 or (rates and i.coupon is not None and i.coupon not in rates) or \
+                abs(sum(k.amount for k in parts) - i.amount) > 0.01 * i.amount:
+            continue
+        if i.coupon is None and rates:
+            i.coupon, i.source = rates.pop(), "the stated rate of its parts"
+            i.name = _name(i)
+        for k in parts:
+            i.sold = i.sold or k.sold
+            st.instruments.remove(k)
 
 
 def read(cik, fetch: bool = True, cache: Path = ss.CACHE) -> Optional[Stack]:
@@ -841,10 +892,14 @@ def _fill_from_annual(interim: Stack, annual: Optional[Stack]) -> None:
             i.spread, i.source = k.spread, k.source + ", from the 10-K"
         if not i.floating and i.coupon is None and k.coupon is not None:
             i.coupon, i.source = k.coupon, k.source + ", from the 10-K"
+        if not i.floating and k.coupon is None and i.coupon is not None and k.due == i.due:      # and the other way round
+            k.coupon, k.source, k.name = i.coupon, i.source + ", from the 10-Q", i.name
         if k.first_coupon is not None and i.first_coupon is None and i.coupon == k.first_coupon:
             i.first_coupon, i.coupon, i.source = k.first_coupon, k.coupon, k.source
         if k.sold and (not i.sold or k.sold < i.sold):
             i.sold = k.sold
+    if annual:                                       # NRG's 10-Q gives only the size of a company it bought: 0.6bn, not 4.6bn
+        interim.revolver_size = max((v for _, v in {**annual.revolvers, **interim.revolvers}.values()), default=None)
     if annual and interim.revolver_spread is None:
         interim.revolver_spread, interim.revolver_why = annual.revolver_spread, annual.revolver_why
 

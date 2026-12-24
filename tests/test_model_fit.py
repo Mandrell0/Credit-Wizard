@@ -117,7 +117,7 @@ def test_without_the_builds_revenue_grows_on_its_own():
     assert all(i.way != "cost_build" for i in f.is_items)
 
 
-def test_the_template_look_and_a_cash_flow_with_no_actual_years(xpo):
+def test_the_template_look_and_a_cash_flow_that_ties_to_the_10k(xpo):
     wb = openpyxl.load_workbook(io.BytesIO(mf.workbook(xpo)))
     ws = wb["Financial model input"]
     tmpl = openpyxl.load_workbook(mb.TEMPLATE)["Financial model input"]
@@ -134,8 +134,9 @@ def test_the_template_look_and_a_cash_flow_with_no_actual_years(xpo):
     assert ws.cell(row["Growth rates & margins"], 3).font.u == "single"
     first = row["CASH FLOW STATEMENT"]
     cfo = next(r for r in range(first, ws.max_row) if ws.cell(r, 3).value == "Cash from operating activities")
-    for r in range(first + 3, cfo + 1):                                             # actual years left blank
-        assert all(ws[f"{c}{r}"].value is None for c in "DEFGH"), r
+    for r in range(first + 3, cfo + 1):                                             # every year filled, or n.a.
+        if not str(ws.cell(r, 3).value or ":").endswith(":"):
+            assert all(ws[f"{c}{r}"].value is not None for c in "DEFGHO"), r
         assert ws[f"I{r}"].value is not None or str(ws.cell(r, 3).value or ":").endswith(":"), r  # filled
 
 
@@ -385,3 +386,26 @@ def test_debt_margin_and_cash_answers_typed_in_words(key, text, want):
     q = next(x for x in Q.model_questions(b, [], None) if x.id == key)
     got = stance.read(text, q)
     assert got.ok and next(iter(got.values.values())) == pytest.approx(want), got.how
+
+
+def test_december_2026_template_days_keep_balances_smooth(xpo):
+    """The balance rows use the template's average-balance formula; the average days are worked out from year-end days,
+    so receivables end every year at the days typed in (no jump up one year and down the next)."""
+    from engine import model_values as mv
+    data = mv.calculate(mf.workbook(xpo))
+    raw = openpyxl.load_workbook(io.BytesIO(mf.workbook(xpo)))["Financial model input"]
+    ws = openpyxl.load_workbook(io.BytesIO(data), data_only=True)["Financial model input"]
+    row = {}
+    for r in range(14, ws.max_row + 1):
+        row.setdefault(str(ws.cell(r, 3).value or "").strip(), r)
+    ar = next(i for i in xpo.bs_items if i.way == "days_sales")
+    bal = row[ar.name]
+    end = next(r for k, r in row.items() if k.startswith("Trade A/R") and k.endswith("at year end"))
+    avg = next(r for k, r in row.items() if k.startswith("Trade A/R") and not k.endswith("at year end"))
+    rev = next(row[k] for k in ("Total revenue", "Revenue", "Revenues", "Net sales") if k in row)
+    assert raw[f"I{bal}"].value.startswith("=2*I") and "-N(H" in raw[f"I{bal}"].value
+    for p, c in zip("HIJKL", "IJKLM"):
+        assert ws[f"{c}{bal}"].value == pytest.approx(ws[f"{c}{end}"].value * ws[f"{c}{rev}"].value / 365, rel=1e-6)
+        mean = (ws[f"{p}{bal}"].value + ws[f"{c}{bal}"].value) / 2
+        assert ws[f"{c}{avg}"].value == pytest.approx(365 * mean / ws[f"{c}{rev}"].value, rel=1e-6)
+    assert ws[f"I{row['Total repurchases']}"].value >= 0 >= ws[f"I{row['Share repurchases']}"].value

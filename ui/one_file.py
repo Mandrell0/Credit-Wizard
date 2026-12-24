@@ -304,7 +304,7 @@ def one_box(box: str, entries: dict, heading: str, help_: str, file_stem: str, i
         st.markdown("**(2) Attach it in a new conversation with your AI (Claude preferred) and send this:**")
         st.code(one_engine.first_message(n), language=None, wrap_lines=True)
         st.caption(f"Then, while answers are left, just type: {one_engine.NEXT_MESSAGE}")
-        st.text_area("(3) Paste the AI's reply here (one message or several, one after the other)",
+        st.text_area("(3) Paste the AI's reply here, then press Ctrl + Enter (one message or several, one after the other)",
                      key=f"one_reply_{box}", height=110,
                      placeholder=f"The reply starts with {one_engine.start(blocks[0].labels()[0])}")
         st.button("Fill the boxes", key=f"one_fill_{box}", type="primary", on_click=one_fill, args=(box, entries),

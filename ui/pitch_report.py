@@ -129,7 +129,7 @@ def show_pitch_report_tab(company: str, bond: str, terms: dict, cap: dict, read_
                                    key="report_file")
                 st.markdown("Attach it in your AI (Claude preferred) with this message:")
                 st.code(preport.first_message(), language=None, wrap_lines=True)
-                reply = st.text_area("Paste the AI's reply here", key="report_reply", height=100)
+                reply = st.text_area("Paste the AI's reply here, then press Ctrl + Enter", key="report_reply", height=100)
                 if (reply or "").strip():
                     got = check_report_reply(reply, (zlib.crc32(reply.encode()),), docs, allowed)
                     if isinstance(got, cstory.ReplyError):

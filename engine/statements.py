@@ -46,6 +46,7 @@ GUESS = [
     (r"income tax", "tax"),
     (r"discontinued", "discontinued"),
     (r"^cash(?!.*(collateral|margin|deposits? (paid|posted)))", "cash"),       # NRG's collateral for its hedges
+    (r"\btax(es)?\b[a-z ,]*(receivable|refundable)|refundable [a-z ]*tax", "other_current_asset"),   # not owed by customers
     (r"receivable", "receivables"),
     (r"inventor", "inventory"),
     (r"property|equipment", "ppe"),
@@ -53,6 +54,14 @@ GUESS = [
     (r"lease liabilit", "lease_liability"),
     (r"goodwill", "goodwill"),
     (r"intangible|trade ?names?|trademarks?|customer relationships", "intangibles"),
+    # borrowings that are called "payable": Churchill Downs' $3.1bn of senior notes is its "Notes payable" line
+    (r"^(?!.*\b(accounts|trade|vendor|supplier)\b).*\b(notes?|loans?|bonds?|mortgages?|debentures?|borrowings?)"
+     r"( and (notes?|loans?|bonds?|mortgages?))? payable", "debt"),
+    (r"^(?!.*\b(costs?|fees|issuance|receivable)\b).*(\b(senior|convertible|exchangeable|subordinated|secured|unsecured)\b"
+     r"[a-z -]*\bnotes?\b|\bterm loans?\b|\bcredit facilit)", "debt"),
+    # owed to the tax office, shareholders, lenders or staff, not to suppliers: no days of cost of sales in them
+    (r"^(?!accounts|revenues?).*\b(dividends?|distributions?|tax(es)?|interest|compensation|wages|salaries|payroll)\b[a-z ,]*payable",
+     "accrued"),
     (r"payable", "payables"),
     (r"accrued", "accrued"),
     (r"debt|borrowing|notes payable", "debt"),

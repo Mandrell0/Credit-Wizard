@@ -137,7 +137,12 @@ def _all_years_formula(b: _Book, row, y, here: str) -> Optional[str]:
     f = row.f
     kind = f[0]
     if kind == "growth":
-        return f"={b.ref(f[1], y, here)}/{b.ref(f[1], y - 1, here)}-1" if y - 1 in f[1].values else None
+        return f"={b.ref(f[1], y, here)}/{b.ref(f[1], y - 1, here)}-1" \
+            if f[1].values.get(y - 1) and f[1].values.get(y) is not None else None
+    if kind == "div" and not f[2].values.get(y):          # e.g. a segment that has ended: no revenue to divide by
+        return None
+    if kind == "or" and not f[3].values.get(y):
+        return None
     if kind == "div":
         return f"={b.ref(f[1], y, here)}/{b.ref(f[2], y, here)}"
     if kind == "or":

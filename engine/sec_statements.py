@@ -338,6 +338,8 @@ def _per_share(label: str) -> bool:
     if re.search(r"\b(par|stated) value\b", label or "", re.I) and \
             not re.search(r"\(in (dollars|usd|\$)[^)]*per share\)|\(in shares\)|\(shares\)|per share\)$", label, re.I):
         return False
+    if re.search(r"\bincluding (additional )?paid[- ]in capital\b", label or "", re.I):
+        return False                                 # Avantor: "Common stock including paid-in capital, 609.7 shares outstanding"
     return bool(PER_SHARE.search(label or ""))
 TAG_ROLE = [  # (pattern on the tag, role)
     (r"^(Revenues|RevenueFromContract|SalesRevenue|Revenue\b|OperatingLeasesIncomeStatementLeaseRevenue|"

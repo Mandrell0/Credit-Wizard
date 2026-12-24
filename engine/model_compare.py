@@ -179,7 +179,7 @@ def _source(line: S.Line, years: list) -> str:
         if (doc, page) in seen or not doc:
             continue
         seen.add((doc, page))
-        out.append(f"{doc}, p.{page}: \"{quote}\"")
+        out.append(f"{doc}{f', p.{page}' if page else ''}: \"{quote}\"")
     return " | ".join(out)
 
 

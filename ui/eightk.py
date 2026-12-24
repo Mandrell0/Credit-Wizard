@@ -22,7 +22,8 @@ EIGHTK_HELP = """**New 8-Ks: what the companies we hold told SEC lately, and how
    left out and listed under "Not checked", and a grade with no checked quote is not shown.
 4. **Grades are kept.** They are saved with the team's saved companies, so next time everyone sees them and the AI
    file holds only the 8-Ks nobody has graded yet."""
-EIGHTK_COLOURS = {eightk.RED: "#b42318", eightk.GOLD: "#a86b00", eightk.GREY: "#7a7a7a"}
+EIGHTK_COLOURS = {eightk.RED: "#b42318", eightk.GOLD: "#a86b00", eightk.GREY: "#6f6f6f"}
+EIGHTK_ON_DARK = {eightk.RED: "#F28B82", eightk.GOLD: "#F2C230", eightk.GREY: "#B9AEBC"}      # the word beside the badge
 EIGHTK_WORDS = {eightk.RED: "read it now", eightk.GOLD: "worth reading", eightk.GREY: "routine"}
 
 
@@ -31,8 +32,9 @@ def eightk_badge(g) -> str:
         return ("<span style='background:#e8e8e8;color:#333;border-radius:6px;padding:1px 8px;font-weight:600'>"
                 "Not graded</span>")
     c = EIGHTK_COLOURS[g.colour]
+    word = (EIGHTK_ON_DARK if is_dark() else EIGHTK_COLOURS)[g.colour]
     return (f"<span style='background:{c};color:#fff;border-radius:6px;padding:1px 8px;font-weight:700'>"
-            f"{g.grade}/10</span> <span style='color:{c};font-weight:600'>{EIGHTK_WORDS[g.colour]}</span>")
+            f"{g.grade}/10</span> <span style='color:{word};font-weight:600'>{EIGHTK_WORDS[g.colour]}</span>")
 
 
 def eightk_fetch(positions: list, days: int) -> None:
@@ -219,7 +221,7 @@ def eightk_ai_box(entries: list, grades: dict) -> None:
         st.code(eightk.FIRST_MESSAGE, language=None, wrap_lines=True)
         if n > 1:
             st.caption(f"With each next part: {eightk.NEXT_MESSAGE}")
-        st.text_area("(3) Paste the AI's reply here (several replies one after the other are fine)",
+        st.text_area("(3) Paste the AI's reply here, then press Ctrl + Enter (several replies one after the other are fine)",
                      key="pf_8k_reply", height=110, placeholder="The reply starts with ```json")
         st.button("Grade the 8-Ks", key="pf_8k_grade", type="primary", on_click=eightk_grade, args=(every,),
                   help="Reads the reply, checks every quote against its page in the filing, and shows the grades.")

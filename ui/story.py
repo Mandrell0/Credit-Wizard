@@ -22,7 +22,7 @@ STORY_CSS = """<style>
 .cs-numbers{background:#E6EEF8;color:#1F4E79}.cs-business{background:#E7F3E8;color:#1E5B2A}
 .cs-industry{background:#EEE7F6;color:#4B2C7A}.cs-events{background:#FFF1D6;color:#7A4B00}
 .cs-people{background:#FBE3EA;color:#861F41}.cs-bond{background:#E5F2F2;color:#0F5555}.cs-other{background:#EEE;color:#444}
-.cs-src{color:#9A8F85;cursor:help;font-size:.8rem}
+.cs-src{color:#7A6F66;cursor:help;font-size:.8rem}
 .cs-check{color:#B54708;font-weight:600;cursor:help;font-size:.8rem}
 .cs-box{border-radius:8px;padding:.55rem .8rem;margin:.4rem 0}
 .cs-down{background:#FDF0EE;border:1px solid #F1C9C2}.cs-change{background:#FFF8E5;border:1px solid #F0DDA8}
@@ -324,7 +324,7 @@ def show_story_tab(company: str, bond: str, terms: dict, cap: dict, read_docs: l
                        "full presentation's step 5.")
         for i in range(1, cstory.N_PARTS + 1):
             what = "the story, events, risks and BUY" if i == 1 else "HOLD and SELL"
-            reply = st.text_area(f"**Step {i + 2}.** Paste the AI's reply to part {i} ({what}) here",
+            reply = st.text_area(f"**Step {i + 2}.** Paste the AI's reply to part {i} ({what}) here, then press Ctrl + Enter",
                                  key=f"story_reply_{i}", height=100, disabled=not docs)
             if not (reply or "").strip():
                 break

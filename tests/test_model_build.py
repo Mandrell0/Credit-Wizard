@@ -64,9 +64,10 @@ def test_every_tab_is_filled():
     assert wb.sheetnames == ["Financial model input", "Segment analysis", "Adjusted EBITDA", "Output",
                              "Projection Explanations"]
     ws = wb["Financial model input"]
-    assert ws["F5"].value == "XPO, Inc." and ws["F6"].value == "XPO" and ws["F7"].value == 1
+    assert ws["F5"].value == "XPO, Inc." and ws["F6"].value == "XPO" and ws["F7"].value == 0           # no interest loop
+    assert ws["I178"].value == "=IF($F$7=1,AVERAGE(H177:I177),H177)*I176" and ws["I164"].value == "=SUM(I161:I163)"
     assert ws["H18"].value == 8157000 and ws["H18"].font.color.rgb == mb.BLUE           # inputs in blue
-    assert ws["I42"].value == "=G220" and ws["I72"].value == "=H72+I141"               # the template's open links
+    assert ws["I42"].value == "=G220" and ws["I72"].value == "=H72-I141"               # the template's open links
     assert ws["I24"].value == "=IFERROR(I197,0)" and ws["I196"].value == "=MAX(0,I173+$P$196)"
     assert ws["H173"].value == pytest.approx(0.04243, abs=1e-4) and ws["I173"].value == 0.0415
     seg = wb["Segment analysis"]
@@ -74,14 +75,23 @@ def test_every_tab_is_filled():
     adj = wb["Adjusted EBITDA"]
     assert adj["C7"].value == "Stock-based compensation" and adj["D18"].value == "=SUM(D6:D16)"
     out = wb["Output"]
-    assert out["C6"].value.endswith("O61") and out["G40"].value.startswith("=IFERROR(")
+    assert "O63" in out["C6"].value and out["G40"].value.startswith("=IFERROR(")
+    # the December 2026 template: average-balance days, buybacks positive, every Output label beside its own number
+    assert ws["I50"].value == "=2*I79*I18/365-H50" and "N(H50)" in ws["I79"].value and ws["C63"].value.startswith("Short term debt")
+    assert ws["H141"].value > 0 and ws["I103"].value == "=-I141" and ws["I142"].value >= 0
+    assert all(out.column_dimensions[c].width >= 13 for c in "CDEFGHIJK") and out["C23"].number_format == mb.PCT  # no ####
+    for r, label, part in ((39, "Net Debt / Adj. EBITDA", "I49"), (40, "FCF / Total Debt", "G32"),
+                           (42, "Adj. EBITDA / Interest", "G25/"), (45, "Current Ratio", "I60"),
+                           (48, "FCCR", "G50"), (49, "Debt Service Coverage", "I29"), (54, "Cash & equivalents", "I49"),
+                           (66, "Long term debt", "I63"), (73, "Total equity", "I75"), (78, "Cash Conversion", "I82")):
+        assert out[f"B{r}"].value.startswith(label) and part in out[f"G{r}"].value, (r, out[f"B{r}"].value)
     ex = wb["Projection Explanations"]
     assert "unusual" in ex["D36"].value and "SOFR" in ex["D76"].value
-    notes = sum(1 for s in wb.worksheets for r in s.iter_rows() for c in r if c.comment)
-    blank = openpyxl.load_workbook(mb.TEMPLATE)
-    assert notes == sum(1 for s in blank.worksheets for r in s.iter_rows() for c in r if c.comment)   # none added
+    noted = lambda w: {(s.title, c.coordinate) for s in w.worksheets for r in s.iter_rows() for c in r if c.comment}
+    assert noted(wb) - noted(openpyxl.load_workbook(mb.TEMPLATE)) == {      # only what isn't usual gets a note
+        ("Financial model input", "C7"), ("Output", "G3"), ("Output", "J3")}
     assert ws["I192"].value == "=H192+$O$192" and isinstance(ws["J189"].value, float)
-    assert wb["Output"]["B52"].value.startswith("Lease payments") and "52" in wb["Output"]["G50"].value
+    assert wb["Output"]["B50"].value.startswith("Lease payments") and "G50" in wb["Output"]["G48"].value
 
 
 @pytest.mark.skipif(not shutil.which("powershell"), reason="needs Windows")

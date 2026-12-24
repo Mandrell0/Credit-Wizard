@@ -258,7 +258,7 @@ def _sheet_checks(ws, wv, sheet: Sheet, year_rows: dict, first_year: Optional[in
                     averages[re.sub(r"[^a-z]+", " ", name.lower()).strip()].append(
                         (ws.title, name, ws.cell(r, c).coordinate, f"{span[0]}-{span[-1]}"))
                 break
-        if not name or not projected:
+        if not name or not projected or name.lower().startswith("fiscal year"):
             continue
         # 3. actual years come from other tabs, projections are typed-in growth on the row itself
         hist_tabs = set()

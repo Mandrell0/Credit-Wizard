@@ -172,7 +172,7 @@ def slide_picker(secs: list, company: str) -> list:
                 if key is not None:
                     standard.append(have[key])
             else:
-                lines.append(f"- <span style='color:#9a9a9a'>{esc(name)}: not yet ({esc(needs)})</span>")
+                lines.append(f"- <span style='opacity:.75'>{esc(name)}: not yet ({esc(needs)})</span>")
         st.markdown("\n".join(lines), unsafe_allow_html=True)
         secs = [x for x in secs if x.key not in deck_standard.STANDARD_KEYS]     # no second row for them
     hd = st.columns([5.4, 1.15, 1.7, 1.25])

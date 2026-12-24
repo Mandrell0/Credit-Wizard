@@ -348,7 +348,7 @@ def pu_ai(pitch_docs: list, b: dict, mk, got: dict, transcript, quarter: dict = 
     st.caption(f"About {len(text) // 4000:,}k tokens. Attach it in your AI chat (Claude preferred; web search on if "
                "there is no transcript) and send this message:")
     st.code(pupdate.PASTE_MESSAGE, language=None, wrap_lines=True)
-    reply = st.text_area("Paste the AI's reply here", key="pu_reply", height=120)
+    reply = st.text_area("Paste the AI's reply here, then press Ctrl + Enter", key="pu_reply", height=120)
     if not (reply or "").strip():
         return
     docs_given = pitch_docs + [d for d in [filing, got.get("release"), transcript] if d is not None] \

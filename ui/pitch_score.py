@@ -50,7 +50,7 @@ def _old_pitch_box() -> None:
             st.warning("Add the model, the ticker and the pitch date first.")
             return
         try:
-            plan = pscore.plan_from_models([load_team_model(io.BytesIO(u.getvalue()), u.name) for u in ups])
+            plan = pscore.plan_from_models([load_model_bytes(u.name, u.getvalue()) for u in ups])
         except (ModelFormatError, ValueError, KeyError) as e:
             st.error(md(f"The model could not be read: {plain_reason(e)}"))
             return

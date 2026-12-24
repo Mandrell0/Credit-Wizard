@@ -381,7 +381,7 @@ def show_modeling_function() -> None:
         tenks = st.file_uploader("Upload the 10-Ks (.pdf)", type=["pdf"], accept_multiple_files=True,
                                  key="seg_upload")
         pulled = edgar_box("mr", st)
-        if not tenks and pulled.get("tenks"):
+        if not tenks and pulled.get("tenks") and not (pulled.get("from_saved") and saved("tenks")):
             tenks = pulled["tenks"]
         elif not tenks:
             tenks = saved("tenks")
@@ -401,10 +401,13 @@ def show_modeling_function() -> None:
         guides = with_outlook(guides, tenks or [], bool(ss.get("gd_sample")))
         st.caption("The most recent ones: guidance changes every quarter.")
         saved_companies_box()
+    built = ss.get("mx_result")
     if up is not None:
-        data, name = up.getvalue(), up.name
+        data, name = model_numbers(up.getvalue()), up.name
     elif ss.get("review_sample") and SAMPLE_MODEL.exists():
         data, name = SAMPLE_MODEL.read_bytes(), SAMPLE_MODEL.name
+    elif built and len(built) == 5 and not ss.get("seg_sample"):
+        data, name = built[2], f"{built[1].company} (built by the app)"
     else:
         data, name = None, None
     with st.container(key="model_tabs"):
@@ -418,9 +421,8 @@ def show_modeling_function() -> None:
         st.markdown(MODEL_STEPS)
     if data is None and not tenks and not ss.get("seg_sample"):
         with check_tab:
-            st.info("Upload your model on the left to see the suggestions, or the company's 10-Ks for the segment "
-                    "analysis. No model yet? The Full Model Export tab builds a full one from the company's filings. "
-                    "The Home tab explains each tab and the steps.")
+            st.info("No model needed to start: build one in the Full Model Export tab and it is checked here, against the "
+                    "10-K numbers SEC publishes. Or upload your own on the left.")
         for tab, k in ((proj_tab, "nomodel_proj"), (rev_tab, "nomodel_rev"), (cost_tab, "nomodel_cost")):
             with tab:
                 st.info("Upload your model or the company's 10-Ks on the left first.")
@@ -450,10 +452,8 @@ def show_modeling_function() -> None:
                 show_analysts(build_lines(), {}, "your Revenue build")
         for tab in (check_tab, proj_tab):
             with tab:
-                st.info("This tab checks your own model against the filings, so it needs your model (upload it on "
-                        "the left). No model yet? The Revenue build and Cost build tabs need only the 10-Ks, and the "
-                        "Full Model Export tab builds the full model from the company's filings (the bond function can "
-                        "use it too).")
+                st.info("This tab checks a model against the filings. Build one in the Full Model Export tab (it is then "
+                        "used here), or upload your own on the left.")
         return
     with st.spinner("Checking the model..."):
         res = review_model(data, name)

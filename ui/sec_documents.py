@@ -51,8 +51,8 @@ company's filings, and the bond function can use it in place of yours.
 
 *Full Model Export*
 - A full model in CREDIT's underwriting template, fitted to any US-listed company: its own 10-K lines, five years
-  from its 10-Ks, the last twelve months from its latest 10-Q, a cash flow statement built from them, and five
-  projected years with the reason for each (SOFR from the Fed's projections, the debt's own rates from the 10-K).
+  from its 10-Ks, the last twelve months from its latest 10-Q, a cash flow statement built from them, and projections until
+  the bond matures, with the reason for each (SOFR from the Fed's projections, the debt's own rates from the 10-K).
   Needs nothing uploaded: type the company's name or ticker. The bond function can use it in place of your model.
   It's still recommended to build the model yourself: the tab lists what to read first."""
 
@@ -268,7 +268,7 @@ def show_tenk_paste(pending: list) -> None:
                                file_name=f"{Path(d.name).stem}_segments_for_ai.txt")
             c1.caption(f"{len(segs.relevant_pages(d))} pages, about {len(text) // 4:,} tokens. (2) Attach it, with "
                        "the other files, in one new conversation.")
-            c2.text_area("(3) Paste the AI's answer for this 10-K here", key=f"seg_paste_{tag}", height=110,
+            c2.text_area("(3) Paste the AI's answer for this 10-K here, then press Ctrl + Enter", key=f"seg_paste_{tag}", height=110,
                          placeholder='The reply starts with {"company": ...')
             c2.button("Check the reply", key=f"seg_check_{tag}", on_click=check_tenk_reply, args=(d,))
             if ss.get(f"seg_err_{tag}"):
@@ -349,18 +349,41 @@ def remove_pasted(prefix: str, i: int) -> None:
         have.pop(i)
 
 
+PASTE_UPLOADS = {"gd": "gd_upload", "pf": "pf_guides", "slide_gd": "slide_gd_upload"}   # each paste box's upload box
+
+
+def saved_pasted() -> list:
+    """The picked company's saved pasted texts, as documents."""
+    docs = [docs_engine.from_json(f.data.decode("utf-8", "replace")) for f in saved(saved_docs.PASTED_KIND)]
+    return [d for d in docs if d is not None]
+
+
+def pasted_docs(prefix: str) -> list:
+    """The texts pasted in this box, then the picked company's saved ones. As with the upload boxes, your own come
+    first: a file uploaded here replaces all the saved ones, a pasted text the saved ones of its type."""
+    have = list(ss.get(f"{prefix}_pasted") or [])
+    if ss.get(PASTE_UPLOADS[prefix]):
+        return have
+    own = {d.doc_type for d in have}
+    return have + [d for d in saved_pasted() if d.doc_type not in own]
+
+
 def paste_box(prefix: str, where) -> list:
     """'Paste the text instead': for a transcript or presentation that cannot be downloaded as a PDF."""
     have = ss.setdefault(f"{prefix}_pasted", [])
-    if not where.checkbox("Or paste the text instead (no PDF needed)", key=f"{prefix}_pshow") and not have:
-        return []
+    shown = where.checkbox("Or paste the text instead (no PDF needed)", key=f"{prefix}_pshow")
+    every = pasted_docs(prefix)
+    if every[len(have):]:
+        where.caption(md("Using the saved pasted text: " + ", ".join(d.name for d in every[len(have):]) + "."))
+    if not shown and not have:
+        return every
     with where.container(border=True):
         st.caption("For an earnings call transcript or investor presentation you can only read online: select all "
                    "its text on the web page (Ctrl+A), copy it and paste it here. It is split into numbered parts "
                    "that work like pages, and every quote is checked against its part.")
         st.selectbox("What is it?", list(PASTE_TYPES), format_func=PASTE_TYPES.get, key=f"{prefix}_ptype")
         st.text_input("Name (optional)", key=f"{prefix}_pname", placeholder="e.g. XPO Q3 2026 earnings call")
-        st.text_area("The text", key=f"{prefix}_ptext", height=140)
+        st.text_area("Paste the text here, then press Ctrl + Enter", key=f"{prefix}_ptext", height=140)
         st.button("Add the pasted text", key=f"{prefix}_padd", on_click=add_pasted, args=(prefix,))
         if ss.get(f"{prefix}_perr"):
             st.error(ss[f"{prefix}_perr"])
@@ -368,7 +391,9 @@ def paste_box(prefix: str, where) -> list:
             c1, c2 = st.columns([3, 1], vertical_alignment="center")
             c1.markdown(md(f"✓ **{d.name}** ({PASTE_TYPES.get(d.doc_type, d.doc_type)}, {d.page_count} parts)"))
             c2.button("Remove", key=f"{prefix}_prm_{d.fingerprint[:10]}", on_click=remove_pasted, args=(prefix, i))
-    return list(have)
+        if have:
+            st.caption("To keep it for next time: Saved Companies, Save my uploads (at the end of the left column).")
+    return every
 
 
 # ----------------------------------------------------------------------------------------------- SEC EDGAR
@@ -405,6 +430,60 @@ def sec_hint(key: str, hint: str = "") -> None:
     """Fill an empty company box with the company already picked elsewhere in the app (or the hint given)."""
     if not (ss.get(key) or "").strip() and (ss.get("sec_ticker") or hint):
         ss[key] = ss.get("sec_ticker") or hint
+
+
+def core_file():
+    """The core filings pulled from SEC as one small file for the saved company, or None when nothing is pulled."""
+    got = ss.get("sec_core") or {}
+    if not got.get("cik") or not got.get("tenks"):
+        return None
+    docs = {k: [docs_engine.to_json(d) for d in got.get(k) or []] for k in ("tenks", "guides", "eightks")}
+    rec = {"version": 1, **{k: got.get(k, "") for k in ("cik", "ticker", "name", "since")}, **docs,
+           "guide_notes": got.get("guide_notes") or [],
+           "eight_list": [dataclasses.asdict(f) for f in got.get("eight_list") or []]}
+    return gzip.compress(json.dumps(rec).encode("utf-8"), mtime=0)
+
+
+def read_core_file(data: bytes) -> dict:
+    """What core_file wrote; {} when it can't be read. "stale" is set when a document is from another version of the
+    app (its text is then read from SEC again)."""
+    try:
+        rec = json.loads(gzip.decompress(data).decode("utf-8"))
+        out = {k: rec.get(k, "") for k in ("cik", "ticker", "name", "since")}
+        for k in ("tenks", "guides", "eightks"):
+            docs = [docs_engine.from_json(t) for t in rec.get(k) or []]
+            out[k] = [d for d in docs if d is not None]
+            out["stale"] = out.get("stale", False) or len(out[k]) < len(docs)
+        out["guide_notes"] = rec.get("guide_notes") or []
+        out["eight_list"] = [sec_filings.Filing(**f) for f in rec.get("eight_list") or []]
+        return out if out["cik"] else {}
+    except (OSError, EOFError, ValueError, TypeError, AttributeError, KeyError):
+        return {}
+
+
+def restore_core(company) -> None:
+    """Once per pick of a saved company: the 10-Ks, 10-Q and earnings release saved with it come back without pulling
+    them again. Your own pull for the same company is kept; leaving the company takes its filings away."""
+    if ss.get("core_for") == company:
+        return
+    ss["core_for"] = company
+    mine = ss.get("sec_core") or {}
+    files = [f for f in saved(saved_docs.SEC_KIND) if f.name == saved_docs.CORE_FILE] if company else []
+    got = read_core_file(files[0].data) if files else {}
+    if not got:
+        if mine.get("from_saved"):
+            _set_core({})
+        return
+    if mine.get("cik") == got["cik"] and not mine.get("from_saved"):
+        return
+    pick = (got["ticker"], got["name"], got["cik"])
+    if got.pop("stale", False):
+        with st.spinner("Reading the saved company's filings from SEC again..."):
+            edgar_pull("mr", pick)
+            got = ss["sec_core"]
+    got["from_saved"] = company
+    _set_core(got)
+    sec_remember(pick)
 
 
 def edgar_pull(prefix: str, pick: tuple) -> None:
@@ -457,8 +536,10 @@ def edgar_box(prefix: str, where) -> dict:
         if got.get("error"):
             st.error(got["error"])
         if got.get("cik"):
-            st.caption(md(f"Pulled for {got.get('ticker') or got.get('name')}: used everywhere in the app that "
-                          "reads the company's filings."))
+            st.caption(md((f"Loaded with the saved company {got['from_saved']}" if got.get("from_saved") else
+                           f"Pulled for {got.get('ticker') or got.get('name')}")
+                          + ": used everywhere in the app that reads the company's filings."
+                          + (" To get newer filings, pull them again and press Save." if got.get("from_saved") else "")))
         for d in got.get("tenks", []) + got.get("guides", []) + got.get("eightks", []):
             st.markdown(md(f"✓ **{d.name}** ({d.page_count} pages)"))
         for n in got.get("guide_notes", []):
@@ -480,7 +561,7 @@ def lookback_box(prefix: str, got: dict) -> None:
         st.markdown("**Step 1.** Copy this into your AI of choice with web search on (Claude preferred):")
         st.code(lookback.build_prompt(got["name"], got["ticker"], got["since"], eight), language=None,
                 wrap_lines=True, height=160)
-        reply = st.text_area("**Step 2.** Paste the AI's reply here", key=f"{prefix}_lb_reply_{got['cik']}",
+        reply = st.text_area("**Step 2.** Paste the AI's reply here, then press Ctrl + Enter", key=f"{prefix}_lb_reply_{got['cik']}",
                              height=100)
         lb = None
         if (reply or "").strip():
@@ -640,8 +721,12 @@ def saved_sec_summary() -> str:
     files = [f for f in saved(saved_docs.SEC_KIND) if f.name == saved_docs.SEC_FILE]
     rec = sec_filings.read_record(files[0].data) if files else {}
     n = len(rec.get("documents", []))
-    return f"{n} document{'s' if n != 1 else ''} of {rec.get('ticker') or rec.get('name') or 'the company'}" if rec \
-        else "none"
+    core = [f for f in saved(saved_docs.SEC_KIND) if f.name == saved_docs.CORE_FILE]
+    parts = ["10-Ks, latest 10-Q and earnings release"] if core else []
+    if rec:
+        parts.append(f"{n} debt document{'s' if n != 1 else ''} of "
+                     f"{rec.get('ticker') or rec.get('name') or 'the company'}")
+    return "; ".join(parts) or "none"
 
 
 def sec_debt_documents() -> list:
@@ -695,10 +780,17 @@ def show_tenk_section(data: bytes, name: str, ups: list, sample: bool):
     st.subheader("Against the 10-Ks")
     readings, pending, docs = tenk_readings(ups, sample)
     if not ups and not sample:
-        st.info("Upload the company's 10-Ks on the left (the latest and the one from two years earlier give five "
-                "years) to compare your model's actual years with them.")
-        sec_pull_here("tenk_cmp", "the latest 10-K and the one from two years earlier, for the comparison.")
-        return None
+        got = sec_numbers(data)
+        if got is None:
+            st.info("Upload the company's 10-Ks on the left (the latest and the one from two years earlier give five "
+                    "years) to compare your model's actual years with them. With the company's ticker at the top of the model "
+                    "(as in the template), the app uses the numbers SEC publishes instead.")
+            sec_pull_here("tenk_cmp", "the latest 10-K and the one from two years earlier, for the comparison.")
+            return None
+        who, st_ = got
+        st.caption(md(f"Compared with **{who}**'s income statement and balance sheet as SEC publishes them with each 10-K. "
+                      "Upload the 10-Ks on the left to check the segment numbers too."))
+        return _tenk_results(data, name, ("SEC", who, tuple(st_.years), len(st_.lines)), sec_history.history(st_, who), st_)
     for rd in readings:
         bad = rd.unverified
         n_st = sum(it.kind in segs.STATEMENT_KINDS for it in rd.items)
@@ -727,7 +819,33 @@ def show_tenk_section(data: bytes, name: str, ups: list, sample: bool):
     if h.unverified:
         with st.expander(f"Left out: {len(h.unverified)} lines whose quote or number was not found"):
             st.markdown(md("\n".join(f"- {x}" for x in h.unverified)))
-    key = tuple(sorted((rd.document, len(rd.items)) for rd in readings))
+    return _tenk_results(data, name, tuple(sorted((rd.document, len(rd.items)) for rd in readings)), h, readings)
+
+
+@st.cache_data(show_spinner="Reading the company's statements from SEC...", ttl=86400, max_entries=20)
+def _sec_statements(cik):
+    return sec_history.read(cik)
+
+
+@st.cache_data(show_spinner=False, max_entries=20)
+def _company_in(data: bytes):
+    return sec_history.company_of(data, sec_company_list())
+
+
+def sec_numbers(data: bytes):
+    """(company, its statements as SEC publishes them) for the company a model is for, or None."""
+    if os.environ.get("CREDIT_OFFLINE_RESEARCH"):        # the tests: nothing from SEC
+        return None
+    try:
+        who = _company_in(data)
+        got = _sec_statements(who[2]) if who else None
+    except Exception:                                    # noqa: BLE001  (SEC can't be reached, or an odd file)
+        return None
+    return (who[1], got) if got is not None else None
+
+
+def _tenk_results(data: bytes, name: str, key: tuple, h, readings):
+    """The comparison itself. readings: the 10-Ks read, or the Statements from SEC."""
     with st.spinner("Comparing the model with the 10-Ks..."):
         res = compare_model(data, name, key, h)
     for p in res.problems:
@@ -765,6 +883,11 @@ def show_tenk_section(data: bytes, name: str, ups: list, sample: bool):
             first = "10-K line" if g == mcompare.MISSING[0] else "Row in your model"
             findings_table(fs, lambda f, d=desc: d + (" From " + f.source if f.source else ""), first,
                            "What the check found")
+    if isinstance(readings, stmts.Statements):
+        if name.endswith("(built by the app)"):
+            st.caption("In a model the app built, two rows can differ from the 10-K on purpose: EBIT has every one-off in it "
+                       "(gains on sales the 10-K shows lower down), and total equity includes the other owners' share.")
+        return (h, res, readings) if not res.problems else None
     with st.expander(f"The 10-K numbers by segment ({h.years[0]}-{h.years[-1]}, {h.units})" if h.years else
                      "The 10-K numbers by segment"):
         st.caption("Where two 10-Ks give the same year, the newer one is used.")
@@ -786,7 +909,7 @@ LEGEND = ("<span class='chip keep'>Keep as its own line</span><span class='chip 
 @st.cache_data(show_spinner=False)
 def statement_layout(data: bytes, name: str, key: tuple, _readings):
     """key: the readings used. Returns (statements, groups)."""
-    st_ = stmts.collect(_readings)
+    st_ = _readings if isinstance(_readings, stmts.Statements) else stmts.collect(_readings)
     return st_, stmts.layout(st_, data)
 
 
@@ -820,7 +943,7 @@ def layout_table(groups: list, years: list) -> None:
                 out.append("<td class='num'></td>")
                 continue
             doc, page, quote = ln.sources[y]
-            out.append(f"<td class='num'>{tip(esc(_num(ln.values[y])), f'{doc}, p.{page}: ' + chr(34) + quote + chr(34), right=True)}</td>")
+            out.append(f"<td class='num'>{tip(esc(_num(ln.values[y])), doc + (f', p.{page}: ' if page else ': ') + chr(34) + quote + chr(34), right=True)}</td>")
         return "".join(out)
 
     for g in groups:
@@ -906,16 +1029,18 @@ def show_statement_section(data: bytes, name: str, got, part: str = "layout") ->
     st.subheader("How to project each line" if howto else
                  "Income statement and balance sheet: keep separate or combine")
     if got is None:
-        st.info(("This needs the 10-K readings in the Model Check and Consolidations tab first" if howto else
-                 "This needs the 10-K readings above first") + ": the income statement and balance sheet are read "
-                "from the same 10-K files.")
+        st.info(("This needs the 10-K numbers in the Model Check and Consolidations tab first" if howto else
+                 "This needs the 10-K numbers above first") + ": the income statement and balance sheet come from the "
+                "same place.")
         return
     readings = got[2]
-    if not any(it.kind in segs.STATEMENT_KINDS and it.checked for rd in readings for it in rd.items):
+    sec = isinstance(readings, stmts.Statements)
+    if not sec and not any(it.kind in segs.STATEMENT_KINDS and it.checked for rd in readings for it in rd.items):
         st.info("The 10-K readings have no income statement or balance sheet lines. Press **Read again** next to a "
                 "10-K above and read it with the new file: it now includes those pages.")
         return
-    key = tuple(sorted((rd.document, len(rd.items)) for rd in readings))
+    key = ("SEC", name, tuple(readings.years), len(readings.lines)) if sec else \
+        tuple(sorted((rd.document, len(rd.items)) for rd in readings))
     with st.spinner("Comparing the statements with the model..."):
         st_, groups = statement_layout(data, name, key, readings)
     if howto:
@@ -1008,7 +1133,7 @@ def show_guide_paste(pending: list) -> None:
                                file_name=f"{Path(d.name).stem}_guidance_for_ai.txt")
             c1.caption(f"{len(guide_engine.relevant_pages(d))} pages, about {len(text) // 4:,} tokens. (2) Attach it, "
                        "with the other files, in one new conversation.")
-            c2.text_area("(3) Paste the AI's answer for this document here", key=f"gd_paste_{tag}", height=110,
+            c2.text_area("(3) Paste the AI's answer for this document here, then press Ctrl + Enter", key=f"gd_paste_{tag}", height=110,
                          placeholder='The reply starts with {"company": ...')
             c2.button("Check the reply", key=f"gd_check_{tag}", on_click=check_guide_reply, args=(d,))
             if ss.get(f"gd_err_{tag}"):
@@ -1302,6 +1427,17 @@ def build_inputs(tenks: list, sample: bool, guide_ups: list, gd_sample: bool, wh
     h = segs.combine(readings)
     if not [x for x in h.segments if segs._key(x) not in ("total", "corporate")]:
         st.info("The 10-Ks give no segment numbers to build from.")
+        return None
+    if not sbuild.buildable(h):
+        st.warning(f"The {what} needs each segment's revenue, and none could be used from these 10-Ks"
+                   + (f": {len(h.unverified)} numbers were left out because they or their quote were not found in the "
+                      "10-K. In the Model Check and Consolidations tab, press Read again next to each 10-K and paste a "
+                      "new reply from your AI chat." if h.unverified else
+                      ": the AI's reply has segment names but no revenue for them. In the Model Check and "
+                      "Consolidations tab, press Read again next to each 10-K and paste a new reply."))
+        if h.unverified:
+            with st.expander(f"Left out: {len(h.unverified)} lines"):
+                st.markdown(md("\n".join(f"- {x}" for x in h.unverified)))
         return None
     lists, _, _ = guidance_readings(guide_ups, gd_sample)
     guides = [g for g in guide_engine.combine([items for _, items in lists]) if g.checked]

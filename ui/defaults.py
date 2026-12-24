@@ -448,7 +448,7 @@ def show_summary_route(picks: list) -> None:
         st.markdown("**(2) The message to send with the file**")
         st.code(dres.SUMMARY_MESSAGE, language=None, wrap_lines=True)
         sum_ai = ai_picker("sum_ai")
-        reply = st.text_area("(3) Paste the AI's response here", key=f"sum_reply_{key}", height=120,
+        reply = st.text_area("(3) Paste the AI's response here, then press Ctrl + Enter", key=f"sum_reply_{key}", height=120,
                              placeholder='The response starts with {"summary": ...')
         if st.button("Check and save the summary", key="sum_check", type="primary"):
             result, problems = dres.check_summary(reply, docs, sum_ai) if reply.strip() else (

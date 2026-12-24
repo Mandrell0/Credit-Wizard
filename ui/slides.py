@@ -181,6 +181,10 @@ def slide_build_sections() -> list:
         if not [x for x in h.segments if segs._key(x) not in ("total", "corporate")]:
             st.info("The 10-Ks give no segment numbers, so there are no build slides.")
             return []
+        if not sbuild.buildable(h):
+            st.warning("No segment revenue in these 10-Ks could be checked, so there are no build slides. Read the "
+                       "10-Ks again in Build and Improve the Model, Model Check and Consolidations tab.")
+            return []
         g = [x for x in guide_engine.combine([items for _, items in lists]) if x.checked]
         key = tuple(sorted((rd.document, len(rd.items)) for rd in readings)) + tuple(
             sorted((d.name, len(items)) for d, items in lists))
@@ -229,7 +233,7 @@ def slide_wishes_box(secs: list, company: str, bond: str):
         st.markdown("**Step 1.** Copy this (the copy button is at its top right) and paste it into your AI of "
                     "choice (Claude preferred).")
         st.code(wishes.build_prompt(wish, secs, company, bond), language=None, wrap_lines=True, height=160)
-        reply = st.text_area("**Step 2.** Paste the AI's response here", key="slide_wish_reply", height=120)
+        reply = st.text_area("**Step 2.** Paste the AI's response here, then press Ctrl + Enter", key="slide_wish_reply", height=120)
         if not (reply or "").strip():
             st.info("Until a reply is pasted, the ticks above are used.")
             return None
@@ -350,7 +354,7 @@ def slide_documents() -> list:
                                      ("slide_gd_upload", "slide_gd_sample", sample_guidance)):
         sec = pulled.get("tenks" if key == "slide_seg_upload" else "guides") or []
         ups = (ss.get(key) or sec or saved("tenks" if key == "slide_seg_upload" else "guidance")) + (
-            (ss.get("slide_gd_pasted") or []) + (sec if ss.get(key) else []) if key == "slide_gd_upload" else [])
+            pasted_docs("slide_gd") + (sec if ss.get(key) else []) if key == "slide_gd_upload" else [])
         if ups:
             docs += [read_any(u) for u in ups]
         elif ss.get(sample_key) and ss.get("use_samples"):
@@ -458,7 +462,7 @@ def deck_writing_box(fmt: str, reqs: list, company: str, bond: str, secs: list, 
         rkey = rkeys[i - 1]
         if rkey not in ss and kept.get(str(i)):
             ss[rkey] = kept[str(i)]
-        reply = st.text_area(f"**Step {i + 2}.** Paste the AI's reply to part {i} of {len(ps)} here",
+        reply = st.text_area(f"**Step {i + 2}.** Paste the AI's reply to part {i} of {len(ps)} here, then press Ctrl + Enter",
                              key=rkey, height=100)
         if not (reply or "").strip():
             break

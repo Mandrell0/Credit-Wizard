@@ -156,7 +156,7 @@ def competitor_kpis(companies: list, heads: list, industry, short: list = None) 
                                file_name=peers_engine.file_name(label))
             c1.caption(f"{len(doc.pages)} pages from {', '.join(sorted(set(doc.sources.values())))}, about "
                        f"{len(text) // 4:,} tokens.")
-            c2.text_area("(3) Paste the AI's answer for this company here", key=f"kpi_paste_{tag}", height=110,
+            c2.text_area("(3) Paste the AI's answer for this company here, then press Ctrl + Enter", key=f"kpi_paste_{tag}", height=110,
                          placeholder='The reply starts with {"file": ...')
             c2.button("Check the reply", key=f"kpi_check_{tag}", on_click=check_kpi_reply, args=(doc, label, tag))
             if ss.get(f"kpi_err_{tag}"):

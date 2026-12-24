@@ -85,7 +85,9 @@ section[data-testid="stSidebar"] h2 {{color:{DK_ACCENT}}}
 .stApp, .stApp p, .stApp li, .stApp label, .stApp h1, .stApp h2, .stApp h4, .stApp h5, .stApp h6,
 [data-testid="stMarkdownContainer"], [data-testid="stWidgetLabel"], [data-testid="stWidgetLabel"] p,
 [data-testid="stText"], [data-testid="stMetricValue"], [data-testid="stMetricLabel"] {{color:{DK_TEXT}}}
-[data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] p, .stApp small {{color:{DK_MUTED} !important}}
+[data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] p, [data-testid="stCaptionContainer"] strong,
+[data-testid="stCaptionContainer"] li, .stApp small {{color:{DK_MUTED} !important}}
+[data-testid="stCaptionContainer"] {{opacity:1 !important}}      /* Streamlit fades captions: too faint on dark */
 .stApp a {{color:#F3B4CA}}
 .stApp a:hover {{color:{DK_GOLD}}}
 .stApp hr {{border-color:{DK_BORDER}}}
@@ -93,8 +95,10 @@ section[data-testid="stSidebar"] h2 {{color:{DK_ACCENT}}}
 [data-testid="stVerticalBlock"], [data-testid="stLayoutWrapper"], [data-testid="stVerticalBlockBorderWrapper"]
     {{border-color:{DK_BORDER} !important}}
 [data-testid="stExpander"] details {{background:{DK_SURFACE}; border-color:{DK_BORDER} !important}}
-[data-testid="stExpander"] summary, [data-testid="stExpander"] summary p {{color:{DK_TEXT}}}
-[data-testid="stExpander"] summary:hover, [data-testid="stExpander"] summary:hover p {{color:{DK_GOLD}}}
+[data-testid="stExpander"] summary {{background:{DK_SURFACE} !important}}      /* Streamlit paints it near-white */
+[data-testid="stExpander"] summary, [data-testid="stExpander"] summary p {{color:{DK_TEXT} !important}}
+[data-testid="stExpander"] summary:hover {{background:{DK_RAISED} !important}}
+[data-testid="stExpander"] summary:hover, [data-testid="stExpander"] summary:hover p {{color:{DK_GOLD} !important}}
 [data-testid="stExpander"] [data-testid="stHeading"] h3, div[class*="st-key-cat_"] [data-testid="stHeading"] h3,
 [data-testid="stExpander"] [data-testid="stHeading"] h3 a, div[class*="st-key-cat_"] [data-testid="stHeading"] h3 a
     {{color:{DK_ACCENT}}}
@@ -113,6 +117,8 @@ section[data-testid="stSidebar"] h2 {{color:{DK_ACCENT}}}
 .stApp input::placeholder, .stApp textarea::placeholder {{color:#8C8190 !important; -webkit-text-fill-color:#8C8190}}
 [data-testid="stNumberInputStepUp"], [data-testid="stNumberInputStepDown"]
     {{background:{DK_RAISED} !important; color:{DK_TEXT} !important}}
+[data-testid="stNumberInputStepUp"] svg, [data-testid="stNumberInputStepDown"] svg {{color:{DK_MUTED} !important;
+    opacity:1}}
 [data-baseweb="popover"] ul, [data-baseweb="popover"] [role="listbox"], [data-baseweb="menu"],
 [data-testid="stSelectboxVirtualDropdown"] {{background:{DK_SURFACE} !important; color:{DK_TEXT}}}
 [data-baseweb="popover"] li, [data-baseweb="popover"] [role="option"] {{color:{DK_TEXT} !important;
@@ -135,6 +141,66 @@ section[data-testid="stSidebar"] h2 {{color:{DK_ACCENT}}}
 [data-testid="stCode"] pre, [data-testid="stCode"] code, .stApp pre, .stApp code
     {{background:#100E12 !important; color:#E9DDEB !important}}
 [data-testid="stCheckbox"] label span, [data-testid="stRadio"] label div:first-child {{border-color:#6A5E70}}
+/* ---- the same pieces as Streamlit 1.67 draws them (react-aria parts: found by role and test id, since their class
+   names change with every version). tests/test_theme.py checks each one still has its dark colours ---- */
+[data-testid="stSelectbox"] [role="group"], [data-testid="stMultiSelect"] [role="group"]
+    {{background-color:{DK_SURFACE} !important; border-color:{DK_BORDER} !important; color:{DK_TEXT} !important}}
+[data-testid="stMultiSelectTagsContainer"] [role="group"] {{background:transparent !important}}
+[data-testid="stSelectbox"] [role="group"]:focus-within, [data-testid="stMultiSelect"] [role="group"]:focus-within,
+[data-testid="stDateInputField"]:focus-within {{border-color:{DK_ACCENT} !important}}
+[data-testid="stSelectbox"] button, [data-testid="stMultiSelect"] button, [data-testid="stDateInput"] button
+    {{background:transparent !important; color:{DK_MUTED} !important}}
+[data-testid="stMultiSelect"] [data-tag] {{background:#5A2438 !important; color:{DK_TEXT} !important}}
+[data-testid="stMultiSelect"] [data-tag] * {{color:{DK_TEXT} !important}}
+[role="listbox"], [data-testid="stSelectboxVirtualDropdown"], [data-testid="stMultiSelectDropdown"],
+.react-aria-Popover {{background:{DK_SURFACE} !important; color:{DK_TEXT} !important; border-color:{DK_BORDER} !important}}
+[role="listbox"] [role="option"], [role="listbox"] [role="option"] * {{color:{DK_TEXT} !important}}
+[role="listbox"] [role="option"]:hover, [role="listbox"] [role="option"][data-focused="true"],
+[role="listbox"] [role="option"][aria-selected="true"], [role="listbox"] [role="option"]:hover > div,
+[role="listbox"] [role="option"][data-focused="true"] > div, [role="listbox"] [role="option"][aria-selected="true"] > div
+    {{background:{DK_RAISED} !important}}
+[data-testid="stDateInputField"] span, [data-testid="stDateInputField"] [role="spinbutton"],
+[data-testid="stDateInputField"] svg {{color:{DK_TEXT} !important}}
+[data-testid="stDateInputCalendar"] {{background:{DK_SURFACE} !important; border:1px solid {DK_BORDER}}}
+[data-testid="stDateInputCalendar"] * {{color:{DK_TEXT} !important}}
+[data-testid="stDateInputCalendar"] [data-outside-month] {{opacity:.55}}
+[data-testid="stDateInputCalendar"] [role="button"]:hover, [data-testid="stDateInputCalendar"] button:hover
+    {{background:#4A2435 !important}}
+.stApp input:disabled, .stApp textarea:disabled, .stApp input[data-disabled], .stApp textarea[data-disabled]
+    {{color:{DK_MUTED} !important; -webkit-text-fill-color:{DK_MUTED}; opacity:1 !important}}
+[data-testid="stSlider"] input, [data-testid="stSlider"] output {{background:transparent !important}}
+[data-testid="stCheckbox"]:not([data-selected="true"]) label > div:not([data-testid])
+    {{background-color:{DK_RAISED} !important; border-color:#8C8190 !important}}
+[data-testid="stTooltipIcon"] svg, [data-testid="stSidebarCollapseButton"] [data-testid="stIconMaterial"],
+[data-testid="stSidebarCollapseButton"] button, [data-testid="stExpandSidebarButton"] *
+    {{color:{DK_MUTED} !important}}
+[data-testid="stTabsScrollLeft"] {{background:linear-gradient(to left, transparent, {DK_BG} 40%) !important}}
+[data-testid="stTabsScrollRight"] {{background:linear-gradient(to right, transparent, {DK_BG} 40%) !important}}
+[data-testid="stTabsScrollLeft"] *, [data-testid="stTabsScrollRight"] * {{color:{DK_MUTED} !important}}
+[data-testid="stTooltipIcon"] svg {{stroke:{DK_MUTED} !important}}
+[data-testid="stPopoverButton"], [data-testid="stBaseLinkButton-secondary"], [data-testid="stBaseButton-secondaryFormSubmit"],
+[data-testid="stButtonGroup"] button
+    {{background-color:{DK_SURFACE} !important; color:#F3B4CA !important; border-color:#6A4A58 !important}}
+[data-testid="stPopoverButton"] *, [data-testid="stBaseLinkButton-secondary"] *,
+[data-testid="stBaseButton-secondaryFormSubmit"] *, [data-testid="stButtonGroup"] button * {{color:#F3B4CA !important}}
+[data-testid="stPopoverButton"]:hover, [data-testid="stBaseLinkButton-secondary"]:hover,
+[data-testid="stBaseButton-secondaryFormSubmit"]:hover, [data-testid="stButtonGroup"] button:hover
+    {{background-color:{DK_RAISED} !important; border-color:{DK_ACCENT} !important}}
+[data-testid="stButtonGroup"] button[data-selected="true"], [data-testid="stButtonGroup"] button[aria-checked="true"],
+[data-testid="stButtonGroup"] button[aria-pressed="true"] {{background-color:#5A2438 !important}}
+div[class*="st-key-sechead_"] [data-testid="stPopoverButton"] {{background:{DK_GOLD} !important;
+    border-color:{DK_GOLD} !important}}
+div[class*="st-key-sechead_"] [data-testid="stPopoverButton"] * {{color:#3D0E21 !important}}
+[data-testid="stBaseButton-secondary"]:disabled, [data-testid="stBaseButton-secondary"]:disabled p,
+[data-testid="stBaseButton-primary"]:disabled p {{color:{DK_MUTED} !important}}
+[data-testid="stMetricDelta"] {{background:{DK_RAISED} !important}}
+[data-testid="stMetricDelta"] * {{color:{DK_TEXT} !important}}
+[data-testid="stProgressBarTrack"] {{background:{DK_RAISED} !important}}
+[data-testid="stJson"] {{filter:invert(.88) hue-rotate(180deg)}}
+.stApp [data-testid="stMarkdownContainer"] .stMarkdownColoredText {{filter:brightness(1.6)}}
+[data-testid="stCode"], [data-testid="stCode"] > div {{background:#100E12 !important}}
+[data-testid="stToast"] {{background:{DK_RAISED} !important; color:{DK_TEXT} !important}}
+[data-testid="stToast"] * {{color:{DK_TEXT} !important}}
 /* ---- alerts: a dark tint of each colour, light text ---- */
 [data-testid="stAlertContainer"]:has([data-testid="stAlertContentInfo"])
     {{background:rgba(70,130,220,.16) !important; color:#CFE0F7 !important}}
@@ -176,7 +242,7 @@ section[data-testid="stSidebar"] h2 {{color:{DK_ACCENT}}}
 .stApp .cs-driver {{background:#2A2216; color:#F4E7C8; border-left-color:#C8A13A}}
 .stApp .cs-card {{background:{DK_SURFACE}; border-color:{DK_BORDER}}}
 .stApp .cs-title, .stApp .cs-when, .stApp .sl-head {{color:{DK_ACCENT}}}
-.stApp .cs-sum, .stApp .sl-sub, .stApp [style*="color:#5B5048"] {{color:#CDBFC4 !important}}
+.stApp .cs-sum, .stApp .sl-sub, .stApp [style*="rgb(91, 80, 72)"] {{color:#CDBFC4 !important}}
 .stApp .sl-cols, .stApp .cs-src {{color:#A99CA6}}
 .stApp .sl-head {{border-bottom-color:{DK_BORDER}}}
 .stApp .cs-down {{background:#33201F; border-color:#5E3632}}
@@ -187,6 +253,8 @@ section[data-testid="stSidebar"] h2 {{color:{DK_ACCENT}}}
 .stApp img, [data-testid="stImage"] {{filter:none}}
 </style>
 """
+# Pop-ups (the Sources box, dialogs) are drawn outside the page's own element: every ".stApp something" rule covers them too
+DARK_CSS = DARK_CSS.replace(".stApp ", ':is(.stApp, [data-testid="stPopoverBody"], [role="dialog"]) ')
 
 THEME_CSS = """
 <style>
@@ -194,6 +262,18 @@ THEME_CSS = """
 .st-key-cw_theme {align-items:flex-end; margin-bottom:-1.1rem}
 .st-key-cw_theme [data-testid="stWidgetLabel"] p {font-size:.85rem; white-space:nowrap}
 .st-key-cw_theme [data-testid="stElementContainer"] {width:auto !important}
+/* the left column's width button: at its top right, beside Streamlit's own arrow (which hides the column) */
+[data-testid="stLayoutWrapper"]:has(> .st-key-cw_widen), .st-key-cw_widen {position:absolute; top:-3.6rem; right:1.9rem;
+    width:auto !important; min-width:0; height:auto; z-index:5}
+[data-testid="stLayoutWrapper"]:has(> .st-key-cw_widen) .st-key-cw_widen {position:static}
+.st-key-cw_widen button {border:none !important; background:transparent !important; padding:.2rem .35rem;
+    min-height:0; color:#861F41}
+.st-key-cw_widen button [data-testid="stIconMaterial"] {font-size:1.35rem; width:auto; height:auto}
+.st-key-cw_widen button:hover {background:rgba(134,31,65,.12) !important}
+[data-testid="stSidebarUserContent"] {position:relative}
+[data-testid="stSidebarUserContent"] [data-testid="stLayoutWrapper"]:first-child:has(.st-key-cw_widen)
+    {margin-bottom:-1rem}                                             /* no empty gap where the button was made */
+[data-testid="stSidebarCollapseButton"] {visibility:visible !important}
 /* ---- the wordmark ---- */
 .cw-brand {position:relative; display:inline-block; padding:.62em .7em .3em .25em; line-height:.98;
     font-size:clamp(2.9rem, 8.2vw, 5.6rem); text-align:center}
@@ -279,7 +359,36 @@ def brand_html(dark: bool = False) -> str:
             "</div>")
 
 
+# Twice the normal width (300 to 600 pixels), on a screen wide enough to leave room for the page; a phone's left column
+# already fills the screen.
+WIDE_CSS = """<style>
+@media (min-width:768px) {section[data-testid="stSidebar"]:not([data-collapsed="true"]) {
+    width:min(600px, 70vw) !important; min-width:min(600px, 70vw) !important; max-width:none !important}
+    body:has([data-testid="stSidebar"]:not([data-collapsed="true"])) .cw-brand {      /* the title fits what is left */
+    font-size:clamp(1.7rem, calc((100vw - min(600px, 70vw)) * .1), 5.6rem)}}
+</style>"""
+
+
+def _flip_width() -> None:
+    st.session_state["cw_wide"] = not st.session_state.get("cw_wide")
+
+
+@st.fragment
+def widen_button() -> None:
+    """Top right of the left column: makes it twice as wide, and back. A fragment, so only this button runs again and
+    the page behind it doesn't reload."""
+    wide = bool(st.session_state.get("cw_wide"))
+    with st.container(key="cw_widen"):
+        st.button(":material/keyboard_tab_rtl:" if wide else ":material/keyboard_double_arrow_right:",
+                  key="cw_widen_btn", type="tertiary", on_click=_flip_width,
+                  help="Back to the normal width" if wide else "Make this column twice as wide")
+        if wide:
+            st.markdown(WIDE_CSS, unsafe_allow_html=True)
+
+
 _ensure_dark_state()
 st.markdown(THEME_CSS, unsafe_allow_html=True)
 if is_dark():
     st.markdown(DARK_CSS, unsafe_allow_html=True)
+with st.sidebar:
+    widen_button()

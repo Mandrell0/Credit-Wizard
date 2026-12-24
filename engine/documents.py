@@ -315,12 +315,27 @@ def _cache_path(folder: Path, fp: str) -> Path:
     return Path(folder) / f"{fp}.json"
 
 
+def to_json(doc: Document) -> str:
+    """The document with its text, parts and fingerprint, as from_json reads it back."""
+    return json.dumps({**asdict(doc), "cache_version": CACHE_VERSION})
+
+
+def from_json(text: str) -> Optional[Document]:
+    """The document to_json wrote; None when it is damaged or from another version."""
+    try:
+        d = json.loads(text)
+        if d.pop("cache_version", None) != CACHE_VERSION:
+            return None
+        d["pages"] = [Page(**x) for x in d["pages"]]
+        return Document(**d)
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return None
+
+
 def save(doc: Document, folder: Path) -> None:
     from . import cache_files
-    data = asdict(doc)
-    data["cache_version"] = CACHE_VERSION
     try:
-        cache_files.write(_cache_path(folder, doc.fingerprint), json.dumps(data))
+        cache_files.write(_cache_path(folder, doc.fingerprint), to_json(doc))
     except OSError:
         pass                             # a full or read-only disk: the document still works, only read again
 
@@ -330,12 +345,8 @@ def load(folder: Path, fp: str) -> Optional[Document]:
     if not p.exists():
         return None
     try:
-        d = json.loads(p.read_text(encoding="utf-8"))
-        if d.pop("cache_version", None) != CACHE_VERSION:
-            return None
-        d["pages"] = [Page(**x) for x in d["pages"]]
-        return Document(**d)
-    except (ValueError, TypeError, KeyError):
+        return from_json(p.read_text(encoding="utf-8"))
+    except ValueError:
         return None                      # a damaged cache file is simply read again
 
 

@@ -752,6 +752,11 @@ def _sec_pull_item() -> tuple:
     return (saved_docs.SEC_KIND, saved_docs.SEC_FILE, rec), tuple(d.fingerprint for d in got.get("docs", []))
 
 
+def _core_prints() -> tuple:
+    got = ss.get("sec_core") or {}
+    return tuple(d.fingerprint for k in ("tenks", "guides", "eightks") for d in got.get(k) or [])
+
+
 def _restore_readings(company: str, kinds: dict) -> None:
     """Copy the company's saved readings into the app's reading folders, so its documents count as read."""
     for name in kinds.get(saved_docs.READINGS, []):
@@ -770,9 +775,13 @@ def _restore_readings(company: str, kinds: dict) -> None:
 
 def _sync_readings(company: str, kinds: dict) -> None:
     """Readings made since the company was saved (e.g. its 10-Ks read through the AI chat) are saved with it."""
-    datas = [f.data for k in saved_docs.KINDS for f in saved(k) if k in kinds]
+    datas = [f.data for k in saved_docs.KINDS for f in saved(k) if k in kinds and k != saved_docs.PASTED_KIND]
     got = sec_debt_state()
     fps = tuple(d.fingerprint for d in got.get("docs", [])) if got.get("from_saved") == company else ()
+    fps += tuple(d.fingerprint for d in saved_pasted())
+    core = ss.get("sec_core") or {}
+    if core.get("from_saved") == company:
+        fps += _core_prints()
     have = set(kinds.get(saved_docs.READINGS, []))
     new = [(saved_docs.READINGS, n, d) for n, d in _reading_files(datas, fps) if n not in have]
     if not new:
@@ -785,7 +794,8 @@ def _sync_readings(company: str, kinds: dict) -> None:
 
 
 def save_uploads() -> None:
-    """'Save' button: every file in the upload boxes, and the app's readings of them, under the company's name."""
+    """'Save' button: every file in the upload boxes, every pasted text, and the app's readings of them, under the
+    company's name."""
     company = saved_docs.folder_name(ss.get("save_as", ""))
     if not company:
         ss["save_msg"] = ("error", "Type the company's name first.")
@@ -797,13 +807,32 @@ def save_uploads() -> None:
             if (kind, f.name) not in seen:
                 seen.add((kind, f.name))
                 items.append((kind, f.name, f.getvalue()))
+    files, pasted = len(items), {}
+    for prefix in PASTE_UPLOADS:
+        if len((ss.get(f"{prefix}_ptext") or "").strip()) >= 200:       # pasted, but "Add the pasted text" not pressed
+            add_pasted(prefix)
+        for d in ss.get(f"{prefix}_pasted") or []:
+            pasted.setdefault(d.fingerprint, d)
+    for d in pasted.values():
+        name = base = saved_docs.pasted_name(d.name)
+        i = 2
+        while (saved_docs.PASTED_KIND, name) in seen:                    # the same name pasted in two boxes
+            name, i = f"{base[:-5]} {i}.json", i + 1
+        seen.add((saved_docs.PASTED_KIND, name))
+        items.append((saved_docs.PASTED_KIND, name, docs_engine.to_json(d).encode("utf-8")))
     sec_item, fps = _sec_pull_item()
-    if not items and sec_item is None:
-        ss["save_msg"] = ("error", "Upload the company's documents in the boxes above (or pull them from SEC) "
-                                   "first, then save them.")
+    fps = tuple(fps) + tuple(pasted)
+    core = core_file()
+    if not items and sec_item is None and core is None:
+        ss["save_msg"] = ("error", "Upload the company's documents in the boxes above (or paste their text, or "
+                                   "pull them from SEC) first, then save them.")
         return
     n = len(items) + len(sec_debt_state().get("refs") or []) * (sec_item is not None)
-    datas = [d for _, _, d in items]
+    datas = [d for _, _, d in items[:files]]
+    if core is not None:
+        n += len(_core_prints())
+        fps += _core_prints()
+        items.append((saved_docs.SEC_KIND, saved_docs.CORE_FILE, core))
     if sec_item is not None:
         items.append(sec_item)
     items += [(saved_docs.READINGS, name, d) for name, d in _reading_files(datas, fps)]
@@ -817,6 +846,9 @@ def save_uploads() -> None:
     ss["saved_company"] = company
     if sec_item is not None:
         sec_debt_state()["from_saved"] = company
+    ss["core_for"] = company
+    if core is not None:
+        ss["sec_core"]["from_saved"] = company
     ss["save_msg"] = ("success", f"Saved {n} document{'s' if n != 1 else ''} for {company} "
                                  f"{saved_store().where}.")
 
@@ -826,10 +858,12 @@ def prepare_saved() -> None:
     and readings made since it was saved are added to it."""
     c = ss.get("saved_company")
     if not c or c == NONE_SAVED:
+        restore_core(None)
         return
     kinds = saved_listing().get(c)
     if kinds is None:
         return
+    restore_core(c)
     _restore_readings(c, kinds)
     _sync_readings(c, kinds)
 
@@ -861,7 +895,9 @@ def saved_companies_box() -> None:
     c = ss.get("saved_company")
     if c and c != NONE_SAVED:
         kinds = listing.get(c, {})
-        shown = lambda k: (saved_sec_summary() if k == saved_docs.SEC_KIND else ", ".join(kinds[k]))  # noqa: E731
+        shown = lambda k: (saved_sec_summary() if k == saved_docs.SEC_KIND else  # noqa: E731
+                           ", ".join(n.removesuffix(".json") for n in kinds[k]) if k == saved_docs.PASTED_KIND else
+                           ", ".join(kinds[k]))
         st.caption(md("  \n".join(f"**{label}:** {shown(k)}" for k, label in saved_docs.KINDS.items()
                                     if kinds.get(k))))
         if not ss.get("save_as"):
@@ -869,15 +905,16 @@ def saved_companies_box() -> None:
     with st.expander("Save my uploads for next time"):
         st.text_input("Company name", key="save_as", placeholder="e.g. XPO")
         st.button("Save", on_click=save_uploads, type="primary", key="save_uploads")
-        st.caption(f"Saves every file in the upload boxes above {saved_store().where}, with what the app has read "
+        st.caption(f"Saves every file in the upload boxes above, any text you pasted (an earnings call, for "
+                   f"example) and what you pulled from SEC, {saved_store().where}, with what the app has read "
                    "from them. Anyone using the app can then load them from the list above.")
     msg = ss.pop("save_msg", None)
     if msg:
         (st.success if msg[0] == "success" else st.error)(msg[1])
 
 
-EXPORT_INTRO = """Builds CREDIT's underwriting model (the August 2026 template) for any US-listed company: five
-years of 10-K numbers, the last twelve months from the latest 10-Q, and five projected years. The reason for every
+EXPORT_INTRO = """Builds CREDIT's underwriting model (the December 2026 template) for any US-listed company: five
+years of 10-K numbers, the last twelve months from the latest 10-Q, and projections until the bond matures. The reason for every
 projection is on the Projection Explanations tab, and a cell note explains any line or schedule the template
 doesn't usually have."""
 
@@ -934,14 +971,36 @@ def refi_given_for(company: str):
     return (ss.get("refi_given") or {}).get(ai.company_key(company or ""))
 
 
-def build_company_model(cik, ticker: str, answers: bool = True, workbook: bool = True):
+def with_numbers(raw: bytes) -> bytes:
+    """The built model with its numbers beside the formulas (as Excel saves it); the formulas alone if that fails."""
+    try:
+        return model_values.with_values(raw)
+    except Exception:                                    # noqa: BLE001  (Excel works them out when it opens the file)
+        return raw
+
+
+def share_price(cik):
+    """The company's share price and count, for the market value of equity: the saved ones, or a new price (one of the
+    day's Alpha Vantage requests) when there is none or it is over a week old."""
+    mv, _ = market.load(str(cik).zfill(10), fetch=False)
+    try:
+        old = mv is None or (dt.date.today() - dt.date.fromisoformat(str(mv.price_date)[:10])).days > 7
+        if old and not os.environ.get("CREDIT_OFFLINE_RATES"):
+            mv = market.load(str(cik).zfill(10), fetch=True)[0] or mv
+    except Exception:                                    # noqa: BLE001  (no price: cell F8 is left for you)
+        pass
+    return mv
+
+
+def build_company_model(cik, ticker: str, answers: bool = True, workbook: bool = True, to_year=None):
     """The company's model from its filings (and the Revenue and Cost builds, if made): (b, xlsx bytes, fitted
     model or None, why it couldn't be fitted), or a message saying why nothing could be built. answers: the
-    Projection building answers for this company go in (False: the app's own numbers, for the questions)."""
+    Projection building answers for this company go in (False: the app's own numbers, for the questions).
+    to_year: the last year to project; None: until the company's last bond or loan matures (12 projected years at most)."""
     facts, msg = sec_facts.load(cik, fetch=True, keep=mbuild.KEEP_TAGS)
     if facts is None:
         return msg
-    mv, _ = market.load(str(cik).zfill(10), fetch=False)
+    mv = share_price(cik) if workbook else market.load(str(cik).zfill(10), fetch=False)[0]
     a_, c_ = ss.get("export_rev_build"), ss.get("export_cost_build")
     try:
         try:
@@ -956,7 +1015,7 @@ def build_company_model(cik, ticker: str, answers: bool = True, workbook: bool =
     pb = pb_for_model(b) if answers else None
     if pb is not None:
         pb_into_model(b, *pb)
-    fit, why_not, data = None, "", None
+    fit, why_not, data, stack = None, "", None, None
     try:
         got = secst.annual(cik, b.years)
         if got is not None and got.statements.of(stmts.IS) and got.statements.of(stmts.BS):
@@ -979,11 +1038,14 @@ def build_company_model(cik, ticker: str, answers: bool = True, workbook: bool =
                 fit = None
         else:
             why_not = "the 10-K statement pages could not be read."
-        data = model_fit.workbook(fit) if fit is not None and workbook else None
+        b.to_year = to_year or model_stretch.last_due(stack, b.last_year)
+        data = model_fit.workbook(fit, b.to_year) if fit is not None and workbook else None
     except Exception as e:                       # the fitted model failed: the template model instead
         fit, why_not = None, f"({type(e).__name__}: {e})"
     if fit is None and workbook:
-        data = mbuild.workbook(b)
+        b.to_year = to_year or model_stretch.last_due(stack, b.last_year)
+        data = mbuild.workbook(b, b.to_year)
+    b.projected = 5 + model_stretch.years_needed(b.last_year, getattr(b, "to_year", None))
     return b, data, fit, why_not
 
 
@@ -1081,7 +1143,8 @@ def use_built_model(cik, ticker: str) -> str:
             return (f"The model was built but its numbers couldn't be worked out here ({e}). Download it from "
                     "the Full Model Export tab, open and save it in Excel, and upload it above.")
     ss["bond_unbalanced"] = model_values.unbalanced(values)
-    ss["bond_built"] = (f"{b.ticker or 'Company'} Base case ({BUILT_TAG}).xlsx", values, data, b.company)
+    ss["bond_built"] = (f"{b.ticker or 'Company'} Base case ({BUILT_TAG}).xlsx", values,
+                        model_values.with_values(data, values), b.company)
     ss["bond_built_from"], ss["bond_built_refi"] = (cik, ticker), refi_facts(fit)
     try:
         built_m = load_team_model(io.BytesIO(values), "check")
@@ -1158,20 +1221,43 @@ def show_export_tab(hint: str = "") -> None:
         else:
             st.info(md(f"**LTM column:** {plan.note} The LTM is built only if the 10-Q lines add up to its own net "
                        "income and totals; if not (or after a merger), the column is left blank and the app says why."))
+    year = dt.date.today().year
+    to_ = st.selectbox("Project until", [None, *range(year + 4, year + 12)], key="mx_to",
+                       format_func=lambda y: "the company's last bond or loan matures" if y is None else f"{y}",
+                       help="Pick the year your bond matures. There are always at least five projected years, and twelve at "
+                            "most. Years after the fifth keep the fifth year's assumptions, and debt that comes due is "
+                            "refinanced.")
     if st.button(f"Build the model for {name}", key="mx_build", type="primary"):
         with st.spinner(BUILD_SPINNER):
-            built = build_company_model(cik, ticker)
+            built = build_company_model(cik, ticker, to_year=to_)
+            if not isinstance(built, str):
+                built = (built[0], with_numbers(built[1]), *built[2:])
+                try:
+                    built[0].off = model_values.unbalanced(built[1])
+                except Exception:                        # noqa: BLE001  (only a check)
+                    built[0].off = {}
         if isinstance(built, str):
             st.warning(built)
             return
-        ss.mx_result = have = (cik, *built)
+        ss.mx_result = (cik, *built)
+        st.rerun()                                       # the check and projection tabs use it from now on
     if not have:
         st.caption("Press the button: it can take up to a minute the first time, and it can be done for as many "
                    "companies as you like.")
         return
     _, b, data, fit, why_not = have
     st.success(md(f"**{b.company}**: fiscal years {b.years[0][:4]}-{b.last_year} from its 10-Ks, the last twelve "
-                  f"months to {b.ltm_end} and projections for {b.last_year + 1}-{b.last_year + 5}."))
+                  f"months to {b.ltm_end} and projections for {b.last_year + 1}-{b.last_year + getattr(b, 'projected', 5)}."))
+    if getattr(b, "off", None):
+        st.warning(md("**The balance sheet doesn't balance** in " + ", ".join(
+            f"{y} (off by ${abs(x) / 1000:,.0f}mm)" for y, x in b.off.items()) + ". A line of that year's 10-K was probably "
+            "missed: compare the model's balance sheet with the 10-K before you rely on it."))
+    if not mbuild.has_segments(b):
+        st.info(mbuild.NO_SEGMENTS + " To add it, make the Revenue Build and press the button again.")
+    if not b.price:
+        st.warning("No share price could be found, so the market value of equity is 0. Type the price in cell F8 of the "
+                   "Financial model input tab and the Output tab fills in.")
+    st.caption("This model is now used in the Model Check and Consolidations and Projections tabs, unless you upload your own.")
     if b.cost_build is not None:
         st.info("Segment analysis tab: your Revenue build and Cost build, with live formulas. The model's revenue "
                 "growth and costs are linked to them, so its Adj. EBITDA equals the builds' adjusted EBITDA every "
@@ -1182,8 +1268,8 @@ def show_export_tab(hint: str = "") -> None:
     st.download_button("Download the model (.xlsx)", data, key="mx_download", type="primary",
                        file_name=f"{b.ticker or 'Company'}_CREDIT_Underwriting_Model.xlsx",
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-    st.caption("Excel works out the projections when the file opens (it calculates the interest loop itself). "
-               "Inputs are blue, as in the template; change any of them and everything below follows.")
+    st.caption("Interest on the revolver and on cash uses the balance at the start of the year, so nothing in the file is "
+               "circular (cell F7 brings back the template's averages). Inputs are blue, as in the template; change any of them and everything below follows.")
     if fit is None:
         st.warning(md("The model couldn't be fitted to this company's own 10-K lines, so this file is the template "
                       f"layout (every 10-K line added into the template's rows). Why: {why_not}"))
@@ -1243,8 +1329,8 @@ def _fit_lines(f) -> str:
         out.append(f"- **{i.name}:** {i.why or _FIT_WAY.get(i.way, i.way.replace('_', ' '))}.")
     out.append("\n**Cash flow statement:** worked out from the lines above: net income, non-cash costs, the change "
                "in each working-capital and other balance sheet line, capex and disposals from the PP&E schedule, "
-               "and the debt, buybacks and dividends from their schedules. As in the template, the actual years are "
-               "left blank.")
+               "and the debt, buybacks and dividends from their schedules. The actual years add up to the 10-K's own "
+               "section totals.")
     return "\n".join(out)
 
 

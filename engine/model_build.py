@@ -1,4 +1,4 @@
-"""The full model export: CREDIT's underwriting template (August 2026) filled in for any US-listed company.
+"""The full model export: CREDIT's underwriting template (December 2026) filled in for any US-listed company.
 
     gather(facts, segments=None, sofr=None, market=None) -> Build    history, LTM, projections and the reasons
     workbook(build) -> bytes                                         the template with every tab filled in
@@ -17,8 +17,8 @@ Explanations tab.
 
 Changes to the template's own formulas (each one fixes a link the blank template leaves open):
   - the tax rate (row 42) now reads the scenario section, as revenue growth and the margins do
-  - treasury stock rolls forward (last year + this year's buybacks) and the cash flow takes the buybacks from it
-  - the Adjusted EBITDA tab adds its lines up (it took the negative of the sum)
+  - the working-capital days average two year ends, as the template's balances need, but are worked out from year-end
+    days: an average held flat makes the balances jump up one year and down the next
   - the rate on cash can't go below zero
   - the circularity switch is on, so interest is worked out (the workbook calculates iteratively), and the
     interest links fall back to 0 for a moment instead of locking in an error
@@ -28,14 +28,16 @@ from __future__ import annotations
 import datetime as dt
 import io
 import json
+from copy import copy
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
 import openpyxl
+from openpyxl.comments import Comment
 
 from . import downturn
-from openpyxl.styles import Font
+from openpyxl.styles import Border, Font, Side
 from openpyxl.utils import get_column_letter
 
 TEMPLATE = Path(__file__).resolve().parent.parent / "templates" / "credit_model_2026.xlsx"
@@ -107,7 +109,14 @@ T = {
     "debt_total": ["LongTermDebt", "DebtAndCapitalLeaseObligations", "DebtLongtermAndShorttermCombinedAmount",
                    "DebtInstrumentCarryingAmount", "SeniorNotes", "LongTermNotesPayable", "SeniorLongTermNotes"],
     "pension": ["PensionAndOtherPostretirementDefinedBenefitPlansLiabilitiesNoncurrent",
-                "DefinedBenefitPensionPlanLiabilitiesNoncurrent"],
+                "PensionAndOtherPostretirementAndPostemploymentBenefitPlansLiabilitiesNoncurrent"],
+    "pension_only": ["DefinedBenefitPensionPlanLiabilitiesNoncurrent"],
+    "retiree_health": ["OtherPostretirementDefinedBenefitPlanLiabilitiesNoncurrent"],
+    "pension_current": ["PensionAndOtherPostretirementDefinedBenefitPlansCurrentLiabilities"],
+    "fin_leases": ["FinanceLeaseLiability", "CapitalLeaseObligations"],
+    "fin_leases_c": ["FinanceLeaseLiabilityCurrent", "CapitalLeaseObligationsCurrent"],
+    "fin_leases_n": ["FinanceLeaseLiabilityNoncurrent", "CapitalLeaseObligationsNoncurrent"],
+    "fin_lease_rate": ["FinanceLeaseWeightedAverageDiscountRatePercent"],
     # cash flow
     "cfo": ["NetCashProvidedByUsedInOperatingActivities", "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"],
     "cfi": ["NetCashProvidedByUsedInInvestingActivities", "NetCashProvidedByUsedInInvestingActivitiesContinuingOperations"],
@@ -422,7 +431,20 @@ def _period(facts, fy_end: str, bs_day: str, fy_start: str = "", quarter=None, u
     v["common"] = eq - tre - re_ - aoci                    # paid-in capital, common stock and minority interest
     v["equity"] = eq
     v["debt_total_note"] = bal("debt_total")
-    v["pension"] = bal("pension") or 0.0
+    # owed to retirees and on finance (capital) leases: from the notes, None when the filing doesn't give them
+    pen = bal("pension")
+    if pen is None:
+        parts = [bal("pension_only"), bal("retiree_health")]
+        pen = sum(x for x in parts if x is not None) if any(x is not None for x in parts) else None
+    now_ = bal("pension_current")
+    v["pension"] = None if pen is None and now_ is None else (pen or 0.0) + (now_ or 0.0)
+    fl = bal("fin_leases")
+    if fl is None:
+        parts = [bal("fin_leases_c"), bal("fin_leases_n")]
+        fl = sum(x for x in parts if x is not None) if any(x is not None for x in parts) else None
+    v["fin_leases"] = fl
+    rate = facts.instant(T["fin_lease_rate"], end)
+    v["fin_lease_rate"] = rate.value if rate is not None else None
     return v, src
 
 
@@ -763,6 +785,19 @@ def _ratio(num: dict, den: dict, cols: list, sign: float = 1.0) -> list:
     return [sign * num[c] / den[c] if c in num and den.get(c) else None for c in cols]
 
 
+def capex_slowed(b: Build) -> Optional[tuple]:
+    """(last year's capex and the middle of three years, as shares of revenue) when a building programme has ended: last
+    year's share is under 60% of the middle one, and the last twelve months are no higher than about last year's. Else
+    None. Churchill Downs built casinos until 2024 (20% to 27% of revenue; 9% in 2025, 7% since): the middle year had it
+    build at that pace for ever, and borrow to do it."""
+    h, cols = b.hist, _cols(b.years)
+    share = {c: h["capex"][c] / h["revenue"][c] for c in cols[-3:] + [LTM] if h["capex"].get(c) and h["revenue"].get(c)}
+    if len(share) < 4 or not all(c in share for c in cols[-3:]):
+        return None
+    now, mid = share[cols[-1]], _avg([share[c] for c in cols[-3:]])
+    return (now, mid) if now < 0.6 * mid and share[LTM] <= 1.15 * now else None
+
+
 def capex_assumptions(b: Build) -> None:
     """Capex and depreciation against it, from the years whose capex is known (run again once the 10-K's own cash
     flow statement has filled the years SEC's data feed misses: engine/model_fit.py)."""
@@ -802,6 +837,13 @@ def capex_assumptions(b: Build) -> None:
         add("dep_capex", "PP&E depreciation % of capex", r or 1.0,
             (f"the middle of the years with capex ({_pct(r)}): {b.last_year}'s capex isn't tagged" if r else
              "100%, depreciation equal to capex: no year's capex is tagged to measure it"))
+    slow = capex_slowed(b)
+    if slow:                                             # both from last year: they belong together
+        add("capex", "Capex % of revenue", slow[0],
+            f"held at {b.last_year}'s share of revenue, {_pct(slow[0])}: spending has come down from {_pct(slow[1])}, the "
+            f"middle of {yrs}, and the last twelve months are no higher. Raise it if the company plans new projects")
+        add("dep_capex", "PP&E depreciation % of capex", dep / cx,
+            f"{b.last_year}'s ratio ({_pct(dep / cx)}), the same year the capex share comes from")
 
 
 def payout_assumptions(b: Build) -> None:
@@ -979,12 +1021,12 @@ def _assumptions(b: Build) -> None:
 
 
 def debt_path(b: Build, beg: float, prev_cp: float, now: Optional[float] = None, dues: Optional[list] = None,
-              hold: float = 0.0) -> None:
+              hold: float = 0.0, fifth: float = 0.0) -> None:
     """Issuance and current portion of debt, as shares of long-term debt. beg and prev_cp: long-term and current debt at
     the last year-end. now: debt on the newest 10-Q's balance sheet; when it moved by more than 3%, the first projected
     year ends there (Match Group repaid $424mm of notes in June 2026: refinancing them on paper kept debt that is
     gone). dues: what falls due in each of the five years after the first projected one, from the 10-Q's own list of
-    bonds; without it, the 10-K's maturity schedule."""
+    bonds; without it, the 10-K's maturity schedule, and fifth: what the list of bonds has due a year after it ends."""
     A = b.assumptions
 
     def add(key, label, value, why):
@@ -1000,7 +1042,7 @@ def debt_path(b: Build, beg: float, prev_cp: float, now: Optional[float] = None,
         if dues is not None:
             cp = dues[t]
         elif have:
-            cp = (b.maturities[t + 1] or 0.0) if t + 1 < len(b.maturities) else 0.0
+            cp = (b.maturities[t + 1] or 0.0) if t + 1 < len(b.maturities) else fifth
         else:
             cp = beg * hold
         new = (now if moved and t == 0 else beg + prev_cp) * (1 + net[t]) - beg + \
@@ -1016,7 +1058,8 @@ def debt_path(b: Build, beg: float, prev_cp: float, now: Optional[float] = None,
         (f"from the bonds and loans in the latest 10-Q: each becomes current debt a year before it's due (due in "
          f"{sched})" if dues is not None else
          f"from the 10-K's debt maturity schedule: each maturity becomes current debt a year before it's due "
-         f"(due in {sched}); the schedule doesn't split the years after that" if have else
+         f"(due in {sched})" + ("; the year after its last one from the list of bonds" if fifth else
+         "; the schedule doesn't split the years after that") if have else
          f"held at {b.last_year}'s share ({_pct(hold)}): the 10-K tags no maturity schedule"))
     add("issuance", "Debt issuance / (retirement) % of debt", iss_pct,
         (f"{b.last_year + 1} ends at the debt on the {b.ltm_end} balance sheet, {now / 1000:,.0f}mm, against "
@@ -1039,18 +1082,33 @@ def _put(ws, cell: str, value, fmt: Optional[str] = None, blue: bool = False) ->
         c.font = Font(name=f.name, size=f.size, bold=f.bold, italic=f.italic, underline=f.underline, color=BLUE)
 
 
+def no_loop(ws) -> None:
+    """The model opens with its circ break on: interest on the revolver and on cash is worked out on the opening balance.
+    With the average balance (the template's 1), interest depends on cash and cash on interest. Excel then needs its
+    iterative setting, which it takes from the first workbook opened, not from this one: with any other file already
+    open, interest, pretax profit, taxes, equity and cash all turned into circular reference warnings and zeros."""
+    _put(ws, "F7", 0, blue=True)
+    ws["C7"].comment = Comment(
+        "0 (as built): interest on the revolver and on cash uses the balance at the start of the year, so nothing is circular. "
+        "1: the template's average balance. Before you set 1, turn on File > Options > Formulas > Enable iterative "
+        "calculation, or Excel shows a circular reference warning.", "Credit Wizard")
+    ws["C7"].comment.width, ws["C7"].comment.height = 420, 130
+
+
 def _date(s: str) -> dt.datetime:
     return dt.datetime.fromisoformat(s[:10])
 
 
 ROW = {"revenue": 18, "cogs": 19, "rnd": 21, "sga": 22, "int_income": 24, "int_expense": 25, "other": 26, "tax": 28,
        "dna": 31, "sbc": 33, "addbacks": 34, "cash": 49, "receivables": 50, "inventory": 51, "other_ca": 52,
-       "ppe": 54, "dta": 55, "other_nca": 56, "payables": 60, "st_debt": 61, "other_cl": 62, "def_rev": 63,
+       "ppe": 54, "dta": 55, "other_nca": 56, "payables": 60, "other_cl": 61, "def_rev": 62, "st_debt": 63,
        "revolver": 64, "lt_debt": 66, "dtl": 67, "other_ncl": 68, "common": 71, "treasury": 72, "retained": 73,
        "aoci": 74}
 
 
-def workbook(b: Build) -> bytes:
+def workbook(b: Build, to_year: Optional[int] = None) -> bytes:
+    """to_year: the last year to project (the bond's maturity); at least five years are."""
+    from . import model_stretch
     wb = openpyxl.load_workbook(TEMPLATE)
     ws = wb[IN]
     cols = _cols(b.years)
@@ -1058,7 +1116,7 @@ def workbook(b: Build) -> bytes:
     # --- header
     _put(ws, "F5", b.company, blue=True)
     _put(ws, "F6", b.ticker or "n.a.", blue=True)
-    _put(ws, "F7", 1, blue=True)                                         # work out interest (iterative calculation)
+    no_loop(ws)
     if b.price:
         _put(ws, "F8", b.price, blue=True)
         _put(ws, "F9", _date(b.price_date), "m/d/yy;@", blue=True)
@@ -1108,7 +1166,7 @@ def workbook(b: Build) -> bytes:
         _put(ws, f"{c}114", round(b.hist.get("capex", {}).get(c, 0.0), 3), MONEY, blue=True)
         _put(ws, f"{c}115", round(-b.hist.get("depreciation", {}).get(c, 0.0), 3), MONEY, blue=True)
         _put(ws, f"{c}135", round(b.hist.get("dividends", {}).get(c, 0.0), 3), MONEY, blue=True)
-        _put(ws, f"{c}141", round(b.hist.get("buybacks", {}).get(c, 0.0), 3), MONEY, blue=True)   # this year's
+        _put(ws, f"{c}141", round(-(b.hist.get("buybacks", {}).get(c) or 0.0), 3), MONEY, blue=True)   # positive
     ws["O57"], ws["O69"], ws["O75"] = "=SUM(O49:O56)", "=SUM(O60:O68)", "=SUM(O71:O74)"
     # --- the template's open links
     for c in PROJ:
@@ -1118,25 +1176,31 @@ def workbook(b: Build) -> bytes:
         ws[f"{c}25"] = f"=IFERROR(-{c}171,0)"
         ws[f"{c}99"] = f"=IFERROR({c}98,0)"
         ws[f"{c}196"] = f"=MAX(0,{c}173+$P$196)"                         # cash never earns less than nothing
+        p = get_column_letter(openpyxl.utils.column_index_from_string(c) - 1)      # the circ break (no_loop)
+        ws[f"{c}178"] = f"=IF($F$7=1,AVERAGE({p}177:{c}177),{p}177)*{c}176"
+        ws[f"{c}193"] = f"={c}192*AVERAGE({p}191:{c}191)"
+        ws[f"{c}197"] = f"=IF($F$7=1,AVERAGE({p}49,{c}49),{p}49)*{c}196"
+        ws[f"{c}164"] = f"=SUM({c}161:{c}163)"
     for c, src in zip(PROJ, ["G", "H", "I", "J", "K"]):
         ws[f"{c}42"] = f"={src}220"                                       # tax rate from the scenario section
         ws[f"{c}42"].number_format = PCT
         p = get_column_letter(openpyxl.utils.column_index_from_string(c) - 1)
-        ws[f"{c}72"] = f"={p}72+{c}141"                                   # treasury stock rolls forward
         ws[f"{c}135"] = f"=MAX({c}134,0)*{c}138"                          # a loss pays out nothing: without this it
         ws[f"{c}141"] = f"={c}142*MAX({c}29,0)"                           # brought cash in
-        ws[f"{c}103"] = f"={c}72-{p}72"                                   # buybacks leave cash
         _put(ws, f"{c}34", 0, MONEY, blue=True)                           # one-offs are not projected
     A = b.assumptions
     # --- projection inputs (blue)
     for i, c in enumerate(PROJ):
-        _put(ws, f"{c}79", round(A["dso"].values[i], 2), DAYS, blue=True)
-        _put(ws, f"{c}80", round(A["dio"].values[i], 2), DAYS, blue=True)
-        _put(ws, f"{c}81", round(A["dpo"].values[i], 2), DAYS, blue=True)
+        p = get_column_letter(openpyxl.utils.column_index_from_string(c) - 1)
+        for row, bal, over, key in ((79, 50, f"{c}18", "dso"), (80, 51, f"-{c}19", "dio"), (81, 60, f"-{c}19", "dpo")):
+            ws[f"{c}{row}"] = f"=IFERROR(365*(N({p}{bal})+{round(A[key].values[i], 2)}*{over}/365)/2/({over}),0)"
+            ws[f"{c}{row}"].number_format = DAYS
+            if key != "dso" and not b.hist.get("cogs", {}).get(cols[-1]):
+                ws[f"{c}{bal}"] = f"=N({p}{bal})"                         # no cost of sales to measure it against
         _put(ws, f"{c}119", round(A["capex"].values[i], 5), PCT, blue=True)
         _put(ws, f"{c}123", round(A["other_da"].values[i], 5), PCT, blue=True)
         _put(ws, f"{c}138", round(A["payout"].values[i], 4), PCT, blue=True)
-        _put(ws, f"{c}142", round(A["buybacks"].values[i], 4), PCT, blue=True)
+        _put(ws, f"{c}142", round(-(A["buybacks"].values[i] or 0.0), 4), PCT, blue=True)
         _put(ws, f"{c}157", round(A["min_cash"].values[i], 0), MONEY, blue=True)
         _put(ws, f"{c}163", 0, MONEY, blue=True)
         _put(ws, f"{c}187", 0, PCT, blue=True)
@@ -1181,6 +1245,14 @@ def workbook(b: Build) -> bytes:
     _ebitda_tab(wb, b)
     _output_tab(wb, b)
     _explanations_tab(wb, b)
+    for r in range(14, 198):                                               # the line between actual and projected years
+        x = ws[f"H{r}"].border
+        ws[f"H{r}"].border = Border(right=Side(style="thin"), top=copy(x.top), bottom=copy(x.bottom), left=copy(x.left))
+    output_line(wb["Output"])
+    built = b.rev_build is not None
+    model_stretch.stretch(wb, model_stretch.years_needed(b.last_year, to_year), dict(
+        ltd_beg=181, ltd_cur=183, ltd_cur_pct=189, ltd_iss_pct=188, ltd_am=182, fy=15, dn=None),
+        blocks=[(IN, 213, 245, "K")] + ([] if built else [("Segment analysis", 3, 30, "L")]))
     wb.calculation.iterate = True
     wb.calculation.iterateCount = 100
     wb.calculation.iterateDelta = 0.001
@@ -1188,6 +1260,14 @@ def workbook(b: Build) -> bytes:
     out = io.BytesIO()
     wb.save(out)
     return out.getvalue()
+
+
+NO_SEGMENTS = ("No segment analysis available: nothing was built in the Revenue Build tab before this model was made, so "
+               "revenue is projected for the company as a whole.")
+
+
+def has_segments(b: Build) -> bool:
+    return b.rev_build is not None or bool(b.segments) and b.segments[0][0] != "Total company"
 
 
 def _segment_tab(wb, b: Build, margin_row: Optional[int] = 39) -> None:
@@ -1234,12 +1314,19 @@ def _segment_tab(wb, b: Build, margin_row: Optional[int] = 39) -> None:
         for c in hist_cols:
             ws[f"{c}{mr}"] = f"=IFERROR({c}{pr}/{c}{rr},0)"
             ws[f"{c}{mr}"].number_format = PCT
-    for r in (26, 29):
-        for c in hist_cols + ["H", "I", "J", "K", "L"]:
+    for c in hist_cols + ["H", "I", "J", "K", "L"]:                       # wide enough for $000s (no ########)
+        ws.column_dimensions[c].width = max(ws.column_dimensions[c].width or 0, 13.5)
+        for r in (26, 29):
             ws[f"{c}{r}"].number_format = MONEY
     for r in (27, 30):
         for c in hist_cols + ["H", "I", "J", "K", "L"]:
             ws[f"{c}{r}"].number_format = PCT
+    if not has_segments(b):
+        ws["B1"] = NO_SEGMENTS
+        ws["B1"].font = Font(bold=True, color="FFC00000")
+    for k in range(len(b.segments), len(slots)):                       # the template's empty segment rows: out of sight
+        for r in slots[k]:
+            ws.row_dimensions[r].hidden = True
 
 
 def _builds_tab(wb, b: Build) -> None:
@@ -1289,9 +1376,51 @@ def _ebitda_tab(wb, b: Build) -> None:
             for c, src in (("D", "G"), ("E", "H"), ("F", LTM)):
                 _put(ws, f"{c}{r}", round(vals.get(src, 0.0), 3), MONEY, blue=True)
     for c in ("D", "E", "F"):
-        ws[f"{c}18"] = f"=SUM({c}6:{c}16)"                                 # the template took -SUM
+        ws[f"{c}18"] = f"=SUM({c}6:{c}16)"
         ws[f"{c}18"].number_format = MONEY
         ws[f"{c}6"].number_format = MONEY
+
+
+def readable_output(ws) -> None:
+    """Columns wide enough for numbers in the millions ($000s) and every margin as a %: the template's narrow columns
+    show ######## instead of the number."""
+    for c in "CDEFGHIJK":
+        ws.column_dimensions[c].width = max(ws.column_dimensions[c].width or 0, 13.5)
+        for r in (19, 21, 23):
+            ws[f"{c}{r}"].number_format = PCT
+
+
+def output_line(ws) -> None:
+    """The line between the actual and projected years, down the whole page (the template's stops at the ratios)."""
+    for r in range(16, 79):
+        x = ws[f"F{r}"].border
+        ws[f"F{r}"].border = Border(right=Side(style="thin"), top=copy(x.top), bottom=copy(x.bottom), left=copy(x.left))
+
+
+def cap_table(ws, revolver, debt, cash, leases) -> None:
+    """Output G4:J9: EBITDA on the cash row as in the template, then debt through each line over it, and what each line costs.
+    revolver, debt, cash: formulas for the rates; leases: the discount rate in the 10-K's lease note, or None."""
+    for c in "GHI":
+        ws[f"{c}4"].number_format = MONEY
+        for r in (5, 6, 7, 8, 9):
+            ws[f"{c}{r}"] = f"=IFERROR(SUM($C$5:$C${min(r, 8)})/{c}$4,0)"
+            ws[f"{c}{r}"].number_format = '0.00"x"'
+    _put(ws, "J4", cash, "0.00%")
+    _put(ws, "J5", revolver, "0.00%")
+    _put(ws, "J6", debt, "0.00%")
+    if leases:
+        _put(ws, "J7", round(leases, 5), "0.00%", blue=True)
+    else:
+        _put(ws, "J7", "=J6", "0.00%")
+    _put(ws, "J8", 0, "0.00%", blue=True)
+    _put(ws, "J9", "=IFERROR(SUMPRODUCT(C5:C7,J5:J7)/SUM(C5:C7),0)", "0.00%")
+    ws["G3"].comment = Comment("Rows 5 to 9: debt down to that line divided by EBITDA (the revolver first, then all other "
+                               "debt, leases and pensions). Row 4 is the EBITDA itself.", "Credit Wizard")
+    ws["J3"].comment = Comment("Cash, the revolver and debt: the first projected year's rates in the model. Capital leases: the "
+                               "discount rate in the 10-K's lease note. Total: the average, weighted by balance. A pension "
+                               "liability carries no coupon.", "Credit Wizard")
+    for a in ("G3", "J3"):
+        ws[a].comment.width, ws[a].comment.height = 380, 100
 
 
 def _output_tab(wb, b: Build) -> None:
@@ -1301,33 +1430,34 @@ def _output_tab(wb, b: Build) -> None:
     ws["C3"] = "PF Balance (LTM)"
     ws["C4"] = f"={q}O49"
     ws["C5"] = f"={q}O64"
-    ws["C6"] = f"={q}O66+{q}O61"
-    _put(ws, "C7", 0, MONEY, blue=True)                                   # finance leases sit inside the debt lines
-    pension = b.hist.get("pension", {}).get(LTM, b.hist.get("pension", {}).get(_cols(b.years)[-1], 0.0))
-    _put(ws, "C8", round(pension or 0.0, 3), MONEY, blue=True)
+    ws["C6"] = f"={q}O63+{q}O66"
+    def latest(key):
+        h = b.hist.get(key, {})
+        return next((h[c] for c in (LTM, _cols(b.years)[-1]) if h.get(c) is not None), None)
+    _put(ws, "C7", round(latest("fin_leases") or 0.0, 3), MONEY, blue=True)
+    if "CapitalLease" in (b.sources.get("lt_debt", {}).get(LTM) or ""):    # they are inside this debt line already
+        ws["C6"] = f"={q}O63+{q}O66-C7"
+    _put(ws, "C8", round(latest("pension") or 0.0, 3), MONEY, blue=True)
+    ws["B5"] = "Revolving Credit Facility"
     ws["C11"] = f"=IFERROR({q}F8*{q}F11*1000,0)"
     for r in (4, 5, 6, 9, 11, 13):
         ws[f"C{r}"].number_format = MONEY
     ws["E4"] = None
     ws["G4"], ws["H4"] = f"={q}O35", f"={q}O35"                          # management's and CREDIT's (same until changed)
     ws["I4"] = f"={q}O35+{q}O98"
-    ws["J4"] = f"=IFERROR(-{q}O25/AVERAGE({q}H61+{q}H64+{q}H66,{q}O61+{q}O64+{q}O66),0)"
-    ws["J4"].number_format = "0.00%"
-    for c in ("G4", "H4", "I4"):
-        ws[c].number_format = MONEY
+    cap_table(ws, revolver=f"={q}I176", debt=f"={q}I192", cash=f"={q}I196", leases=latest("fin_lease_rate"))
     # the year columns: three actual years, LTM, five projected
     m = dict(zip(["C", "D", "E", "F", "G", "H", "I", "J", "K"], ["F", "G", "H", LTM, "I", "J", "K", "L", "M"]))
     ws["F17"] = f"={q}O16"
     ws["F17"].number_format = "m/d/yy;@"
-    ws["F55"] = f"={q}O16"
-    ws["F55"].number_format = "m/d/yy;@"
+    ws["F53"] = f"={q}O16"
+    ws["F53"].number_format = "m/d/yy;@"
     lines = {18: "18", 20: "20", 22: "35"}
     for oc, ic in m.items():
         for orow, irow in lines.items():
-            ws[f"{oc}{orow}"] = f"={q}{ic}{irow}"
+            ws[f"{oc}{orow}"] = f"={q}{ic}{irow}" if (oc, orow) != ("F", 22) else "='Adjusted EBITDA'!F18"
             ws[f"{oc}{orow}"].number_format = MONEY
-        if oc not in ("D", "E", "F"):
-            ws[f"{oc}25"] = f"={q}{ic}35"
+        ws[f"{oc}25"] = f"={oc}22"
         ws[f"{oc}26"] = f"={q}{ic}98"
         ws[f"{oc}28"] = f"={q}{ic}25"
         ws[f"{oc}29"] = f"={q}{ic}43" if oc != "F" else f"={q}O28+{q}O91"      # cash taxes
@@ -1338,27 +1468,25 @@ def _output_tab(wb, b: Build) -> None:
         ws[f"{oc}32"] = f"=SUM({oc}27:{oc}31)"
         for r in range(25, 33):
             ws[f"{oc}{r}"].number_format = MONEY
-        debt = f"({q}{ic}61+{q}{ic}64+{q}{ic}66)"
+        debt = f"({q}{ic}63+{q}{ic}64+{q}{ic}66)"
         ebitda, intr, capex = f"{oc}25", f"-{q}{ic}25", f"{q}{ic}98"
         ws[f"{oc}37"] = f"=IFERROR({debt}/{ebitda},0)"
-        ws[f"{oc}38"] = f"=IFERROR(({q}{ic}66+{q}{ic}61)/{ebitda},0)"
-        ws[f"{oc}40"] = f"=IFERROR({ebitda}/({intr}),0)"
-        ws[f"{oc}41"] = f"=IFERROR(({ebitda}+{capex})/({intr}),0)"
-        ws[f"{oc}43"] = f"=IFERROR({debt}/{ebitda},0)"
-        ws[f"{oc}44"] = f"=IFERROR(({debt}-{q}{ic}49)/{ebitda},0)"
-        ws[f"{oc}46"] = f"=IFERROR(SUM({q}{ic}49:{q}{ic}52)/SUM({q}{ic}60:{q}{ic}64),0)"
-        ws[f"{oc}47"] = f"=IFERROR(SUM({q}{ic}49:{q}{ic}50)/SUM({q}{ic}60:{q}{ic}64),0)"
-        ws[f"{oc}49"] = f"=IFERROR({oc}32/{debt},0)"
-        ws[f"{oc}50"] = f"=IFERROR(({oc}27+{oc}29+{oc}30)/({intr}+{oc}52+{q}{ic}61),0)"
-        ws[f"{oc}51"] = f"=IFERROR(({oc}27+{oc}29+{oc}30)/({intr}+{q}{ic}61),0)"
-        for r in (37, 38, 40, 41, 43, 44, 46, 47, 50, 51):
+        ws[f"{oc}39"] = f"=IFERROR(({debt}-{q}{ic}49)/{ebitda},0)"
+        ws[f"{oc}40"] = f"=IFERROR({oc}32/{debt},0)"
+        ws[f"{oc}42"] = f"=IFERROR({ebitda}/({intr}),0)"
+        ws[f"{oc}43"] = f"=IFERROR(({ebitda}+{capex})/({intr}),0)"
+        ws[f"{oc}45"] = f"=IFERROR(SUM({q}{ic}49:{q}{ic}52)/SUM({q}{ic}60:{q}{ic}64),0)"
+        ws[f"{oc}46"] = f"=IFERROR(SUM({q}{ic}49:{q}{ic}50)/SUM({q}{ic}60:{q}{ic}64),0)"
+        ws[f"{oc}48"] = f"=IFERROR(({oc}27+{oc}29+{oc}30)/({intr}+{oc}50+{q}{ic}63),0)"
+        ws[f"{oc}49"] = f"=IFERROR({q}{ic}29/({intr}+{q}{ic}63),0)"
+        for r in (37, 39, 42, 43, 45, 46, 48, 49):
             ws[f"{oc}{r}"].number_format = '0.00"x"'
-        ws[f"{oc}49"].number_format = PCT
+        ws[f"{oc}40"].number_format = PCT
         # balance sheet
-        for orow, expr in ((56, "49"), (57, "50"), (58, "51"), (59, "52"), (60, "54"), (61, "SUM55:56"),
-                           (62, "57"), (64, "60"), (65, "62"), (66, "63"), (67, "64"), (68, "61+66"),
-                           (69, "SUM67:68"), (70, "69"), (72, "71+72"), (73, "73"), (74, "74"), (75, "75"),
-                           (77, "79"), (78, "80"), (79, "81"), (80, "82")):
+        for orow, expr in ((54, "49"), (55, "50"), (56, "51"), (57, "52"), (58, "54"), (59, "SUM55:56"),
+                           (60, "57"), (62, "60"), (63, "61"), (64, "62"), (65, "64"), (66, "63+66"),
+                           (67, "SUM67:68"), (68, "69"), (70, "71+72"), (71, "73"), (72, "74"), (73, "75"),
+                           (75, "79"), (76, "80"), (77, "81"), (78, "82")):
             if expr.startswith("SUM"):
                 a_, b_ = expr[3:].split(":")
                 ws[f"{oc}{orow}"] = f"=SUM({q}{ic}{a_}:{q}{ic}{b_})"
@@ -1366,18 +1494,20 @@ def _output_tab(wb, b: Build) -> None:
                 ws[f"{oc}{orow}"] = "=" + "+".join(f"{q}{ic}{x}" for x in expr.split("+"))
             else:
                 ws[f"{oc}{orow}"] = f"={q}{ic}{expr}"
-            ws[f"{oc}{orow}"].number_format = DAYS if orow >= 77 else MONEY
-    ws["B52"] = "Lease payments (operating leases)"
+            ws[f"{oc}{orow}"].number_format = DAYS if orow >= 75 else MONEY
+    ws["B50"] = "Lease payments (operating leases)"
+    readable_output(ws)
     lp = b.hist.get("lease_payments", {})
     last_lp = lp.get(LTM, lp.get(_cols(b.years)[-1]))
     for oc, ic in m.items():
         x = lp.get(ic) if ic in HIST + [LTM] else last_lp
-        if x is not None:
-            _put(ws, f"{oc}52", round(x, 3), MONEY, blue=True)
-    ws["C25"] = f"={q}F35"
-    ws["F25"] = "='Adjusted EBITDA'!F18"
-    for r in (77, 78, 79, 80):
-        ws[f"F{r}"] = None                                                 # days need a full year
+        if ic == LTM and x is None:
+            x = lp.get(_cols(b.years)[-1])
+        _put(ws, f"{oc}50", round(x or 0.0, 3), MONEY, blue=True)
+        for r in (35, 36):                                                 # the template's lines don't say how debt ranks
+            ws[f"{oc}{r}"] = "n.a."
+    for r in (75, 76, 77, 78):
+        ws[f"F{r}"] = "n.a."                                               # days need a full year
     ws["G13"] = '=IF(N(C11)>0,IFERROR(C9/C13,0),"n.a.")'
 
 

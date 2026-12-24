@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import base64
 import copy
+import dataclasses
 import datetime as dt
+import gzip
 import html
 import io
 import json
@@ -91,6 +93,8 @@ from engine import rate_outlook
 from engine import debt_stack
 from engine import filing_items
 from engine import model_values
+from engine import model_stretch
+from engine import sec_history
 from engine import keys
 from engine import sec_filings
 from engine import lookback
@@ -254,6 +258,9 @@ div[class*="st-key-sechead_"] [data-testid="stPopover"] button {background:#F2C2
 div[class*="st-key-sechead_"] [data-testid="stPopover"] button:hover {background:#FFD95A; border-color:#FFD95A;
     color:#3D0E21}
 div[class*="st-key-sechead_"] [data-testid="stPopover"] button p {color:#3D0E21}
+/* notes under things: Streamlit fades them to a grey too pale to read comfortably, most of all on the left column */
+[data-testid="stCaptionContainer"] {opacity:.9}
+[data-testid="stSidebarCollapseButton"] [data-testid="stIconMaterial"] {color:#5F5358}
 /* One look (maroon for structure and buttons, gold for accents and things to do) */
 [data-testid="stHeading"] h1 {border-bottom:3px solid #F2C230; padding-bottom:.15rem; display:inline-block}
 [data-testid="stMainBlockContainer"], .block-container {padding-top:2.6rem !important}
@@ -347,10 +354,10 @@ a.more {font-size:.85rem; white-space:nowrap}
 .ct tr.slim td.lab {min-width:0}
 .ct td.left, .ct th.left {text-align:left; white-space:normal}
 .ct tr.total td {font-weight:700; border-top:2px solid rgba(128,128,128,.45)}
-.ct tr.dim td {opacity:.6}
+.ct tr.dim td {opacity:.75}
 .ct tr.wrap td {white-space:normal; font-size:.78rem; max-width:150px}
 .ct tr.indent td:first-child {padding-left:22px}
-.ct .pc {width:62px; font-size:.78rem; opacity:.55}
+.ct .pc {width:62px; font-size:.78rem; opacity:.75}
 .ct .st {font-weight:600}
 .ct .df {background:rgba(100,140,200,.10)}
 .ct .why {text-align:left; white-space:normal; font-size:.8rem; opacity:.85; min-width:260px}
@@ -363,7 +370,7 @@ a.more {font-size:.85rem; white-space:nowrap}
 @container (max-width:800px) {table.ct {font-size:.7rem} table.ct td, table.ct th {padding:3px 3px}
     table.ct td.lab {min-width:120px}}
 @container (max-width:640px) {table.ct {display:block; overflow-x:auto}}
-.fx {display:block; font-size:.74rem; opacity:.6; font-weight:400; margin-top:1px}
+.fx {display:block; font-size:.74rem; opacity:.9; font-weight:400; margin-top:1px}
 .ct td .fx {white-space:normal}
 .tip {position:relative; cursor:help}
 .tip .tt {visibility:hidden; opacity:0; transition:opacity .12s; position:absolute; z-index:9999; top:100%;
@@ -401,10 +408,10 @@ a.more {font-size:.85rem; white-space:nowrap}
 .card {border-radius:8px; padding:10px 14px; min-width:150px}
 .card .cl {font-size:.78rem; color:rgba(49,51,63,.7)}
 .card .cv {font-size:1.5rem; font-weight:600; line-height:1.3}
-.card .cs {font-size:.76rem; opacity:.65}
+.card .cs {font-size:.76rem; opacity:.82}
 .card.rep {border:1px dashed rgba(128,128,128,.6); background:rgba(128,128,128,.08); opacity:.85}
 .grp {border:1px solid rgba(128,128,128,.35); border-radius:10px; padding:6px 8px 4px 8px}
-.grp .gl {font-size:.74rem; text-transform:uppercase; letter-spacing:.04em; opacity:.6; padding:0 6px}
+.grp .gl {font-size:.74rem; text-transform:uppercase; letter-spacing:.04em; opacity:.78; padding:0 6px}
 .grp .row {display:flex; gap:10px; flex-wrap:wrap}
 .card.main {background:#F6EDF0; border:1px solid rgba(134,31,65,.45)}
 .card.plain {background:rgba(128,128,128,.05)}
@@ -430,22 +437,22 @@ a.more {font-size:.85rem; white-space:nowrap}
 .ct.layout tr.into td:first-child::before {content:"+ "; opacity:.6}
 .ct.layout tr.gone td {background:rgba(128,128,128,.10); opacity:.75}
 .ct.layout td.why, .ct.layout td.mdl {text-align:left} .ct.layout td.why {width:24%} .ct.layout td.mdl {width:25%}
-.ct.layout td.mdl .small {display:block; opacity:.65; font-size:.85em}
+.ct.layout td.mdl .small {display:block; opacity:.9; font-size:.85em}
 .chip {display:inline-block; padding:1px 8px; border-radius:4px; margin-right:10px; font-size:.85em}
 .chip.keep {background:rgba(46,160,67,.18)} .chip.into {background:rgba(230,160,40,.16)}
 .chip.gone {background:rgba(128,128,128,.16)}
 .ct.howto {width:100%} .ct.howto td, .ct.howto th {white-space:normal; text-align:left}
 .ct.howto th:nth-child(1) {width:22%} .ct.howto th:nth-child(2), .ct.howto th:nth-child(3) {width:25%}
 .ct.howto td {vertical-align:top}
-.ct.howto td.way .wd {display:block; font-size:.8em; opacity:.7; margin-top:2px}
+.ct.howto td.way .wd {display:block; font-size:.8em; opacity:.9; margin-top:2px}
 .ct.howto td.rec {background:rgba(46,160,67,.13)}
-.ct.howto .recb {display:inline-block; font-size:.68em; font-weight:700; letter-spacing:.3px; color:#1a7f37;
+.ct.howto .recb {display:inline-block; font-size:.68em; font-weight:700; letter-spacing:.3px; color:#14652B;
   border:1px solid rgba(46,160,67,.6); border-radius:9px; padding:0 6px; margin-left:6px; vertical-align:1px}
-.ct.howto td.one {opacity:.55; font-style:italic}
+.ct.howto td.one {opacity:.8; font-style:italic}
 .ct.howto td.mdl .ok {color:#1a7f37; font-weight:700}
 .wyh {font-weight:600; margin:.6em 0 .1em} ul.wy {margin:0 0 .4em; font-size:.9em} ul.wy li {margin:.1em 0}
 .gchk .ok {color:#1a7f37; font-weight:600} .gchk .bad {color:#c62828; font-weight:600}
-.ct.howto td.mdl .small {display:block; font-size:.8em; opacity:.7; margin-top:2px}
+.ct.howto td.mdl .small {display:block; font-size:.8em; opacity:.9; margin-top:2px}
 .ct.build {width:100%} .ct.build td.lab {min-width:260px}
 .ct.build th.proj, .ct.build td.proj {background:rgba(128,128,128,.06)}
 .ct.build tr.input td.proj {background:rgba(70,140,220,.14)}
@@ -454,7 +461,7 @@ a.more {font-size:.85rem; white-space:nowrap}
 .ct.build tr.sub td {font-weight:600}
 .ct.build tr.growth td {font-size:.85em; opacity:.7; font-style:italic}
 .ct.build tr.calc td.lab {padding-left:16px}
-.ct.build .nt {display:block; font-size:.74rem; opacity:.6}
+.ct.build .nt {display:block; font-size:.74rem; opacity:.78}
 </style>
 """
 st.markdown(CSS, unsafe_allow_html=True)
@@ -656,7 +663,17 @@ def documents_checklist(bundle: dict, uploaded: set = frozenset()) -> None:
 
 @st.cache_data(show_spinner=False)
 def load_model_bytes(name: str, data: bytes, chosen: tuple = ()):
-    return load_team_model(io.BytesIO(data), name, overrides=dict(chosen))
+    return load_team_model(io.BytesIO(model_numbers(data)), name, overrides=dict(chosen))
+
+
+@st.cache_data(show_spinner="Working out the model's numbers, as Excel would (about 20 seconds)...", max_entries=6)
+def model_numbers(data: bytes) -> bytes:
+    """The model with its numbers. A file the app built holds only formulas until it is opened and saved in Excel; read
+    as it was, it had no projected years and nothing to compare with the 10-K."""
+    try:
+        return model_values.with_values(data) if model_values.no_numbers(data) else data
+    except Exception:                                    # noqa: BLE001  (the checks then say what they can't read)
+        return data
 
 
 # Rows picked by hand under "How your model was read", saved per model file name

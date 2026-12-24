@@ -134,7 +134,7 @@ def show_deck_report(company: str = "", bond: str = "", app_export: dict | None 
                            file_name=f"{slug(up.name.rsplit('.', 1)[0])}_deck_for_your_AI.txt", mime="text/plain",
                            key="deck_ai_file")
         st.code(dreport.first_message(), language=None, wrap_lines=True)
-        reply = st.text_area("Paste the AI's reply here", key="deck_reply", height=100)
+        reply = st.text_area("Paste the AI's reply here, then press Ctrl + Enter", key="deck_reply", height=100)
         if (reply or "").strip():
             try:
                 ai = dreport.read_reply(reply, deck_)

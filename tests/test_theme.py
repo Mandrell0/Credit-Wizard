@@ -80,3 +80,28 @@ def test_the_wordmark_uses_the_apps_maroon_and_gold():
     for h in set(re.findall(r"#([0-9A-Fa-f]{6})\b", mark)):
         r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
         assert r >= b, f"#{h} is a blue or purple"
+
+
+def test_dark_mode_names_only_pieces_this_streamlit_draws():
+    """The dark colours find Streamlit's pieces by their test ids. When an update renames one, its colours silently
+    stop working (white boxes with white text, Dec 2026): this fails instead."""
+    import re
+    from pathlib import Path
+
+    import streamlit
+
+    from conftest import ROOT
+    theme = (ROOT / "ui" / "theme.py").read_text(encoding="utf-8")
+    drawn = "\n".join(f.read_text(encoding="utf-8", errors="ignore")
+                      for f in (Path(streamlit.__file__).parent / "static" / "static" / "js").glob("*.js"))
+    needed = ["stSelectbox", "stMultiSelect", "stExpander", "stDateInputField", "stDateInputCalendar", "stPopoverButton",
+              "stPopoverBody", "stSelectboxVirtualDropdown", "stTabsScrollLeft", "stTabsScrollRight", "stButtonGroup",
+              "stCaptionContainer", "stTooltipIcon", "stTextInputRootElement", "stNumberInputContainer"]
+    used = set(re.findall(r'data-testid="(st\w+)"', theme))
+    assert not [n for n in needed if n not in used], "the dark colours no longer cover these"
+    assert not [n for n in needed if n not in drawn], "this Streamlit no longer draws these: recheck dark mode"
+
+
+def test_dark_mode_covers_the_pop_ups_too():
+    page = css(open_app(dark_mode=True))
+    assert ':is(.stApp, [data-testid="stPopoverBody"], [role="dialog"]) input' in page

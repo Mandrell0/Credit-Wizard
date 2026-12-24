@@ -141,6 +141,8 @@ def main() -> int:
             print(f"{'ok    ' if ok else 'FAILED'} {names(g)[:110]}", flush=True)
             if not ok:
                 bad.append(text)
+                for line in re.findall(r"^(?:FAILED|ERROR|E  ).*", text, re.M)[:20]:      # which ones, at once
+                    print("       " + line[:300], flush=True)
     times.update({k: round(v, 1) for k, v in seconds.items() if k})
     try:
         TIMES.write_text(json.dumps(dict(sorted(times.items())), indent=0), encoding="utf-8")

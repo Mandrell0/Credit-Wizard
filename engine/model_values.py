@@ -12,23 +12,37 @@ Excel data tables (the sensitivity grid's TABLE()) can't be worked out outside E
 """
 from __future__ import annotations
 
+import datetime as dt
 import io
 import re
 import tempfile
+import zipfile
 from pathlib import Path
+from typing import Optional
+from xml.sax.saxutils import escape
 
 import openpyxl
+from openpyxl.utils.datetime import to_excel
 from openpyxl.utils import column_index_from_string, get_column_letter
 from openpyxl.worksheet.formula import ArrayFormula, DataTableFormula
 
 FMI = "Financial model input"
-PROJ = "IJKLM"
 TOTAL_INTEREST = "Total interest expense (from I/S)"
 SHIFT = 30                                   # columns to the right where each loop cell's formula is copied
 
 
 class CalcError(Exception):
     pass
+
+
+def projected(ws) -> list:
+    """The projected years' columns: from I to the gap before the LTM column (five, or more when the bond matures later)."""
+    r = next((r for r in range(1, ws.max_row + 1) if str(ws.cell(r, 3).value or "").strip() == "Fiscal year"), None)
+    out, c = [], 9
+    while r and ws.cell(r, c).value not in (None, "LTM"):
+        out.append(get_column_letter(c))
+        c += 1
+    return out or list("IJKLM")
 
 
 def _labels(ws) -> dict:
@@ -93,6 +107,59 @@ def unbalanced(values: bytes) -> dict:
     return out
 
 
+_SHEET = re.compile(r"<c ([^>]*)>(\s*<f[^>]*(?:/>|>.*?</f>))\s*(?:<v\s*/>|<v>[^<]*</v>)?\s*</c>", re.S)
+
+
+def with_values(data: bytes, values: Optional[bytes] = None) -> bytes:
+    """The workbook with its formulas and, beside each one, the number it gives, as Excel saves it. A file made by the app
+    held only formulas until Excel saved it, so a program that reads numbers (this app's model check, a preview) found every
+    projection, total and ratio empty. Excel still works everything out again when it opens the file."""
+    values = values if values is not None else calculate(data)
+    nums = openpyxl.load_workbook(io.BytesIO(values), data_only=True)
+    book = openpyxl.load_workbook(io.BytesIO(data), read_only=False)
+    paths = {}
+    zin = zipfile.ZipFile(io.BytesIO(data))
+    rels = dict(re.findall(r'Target="([^"]+)"[^>]*Id="([^"]+)"', zin.read("xl/_rels/workbook.xml.rels").decode("utf-8")))
+    rels = {v: k for k, v in rels.items()}
+    rels.update({i: t for i, t in re.findall(r'Id="([^"]+)"[^>]*Target="([^"]+)"',
+                                             zin.read("xl/_rels/workbook.xml.rels").decode("utf-8"))})
+    names = re.findall(r'<sheet [^>]*?r:id="([^"]+)"', zin.read("xl/workbook.xml").decode("utf-8"))
+    for name, rid in zip(book.sheetnames, names):
+        t = rels[rid]
+        paths[t.lstrip("/") if t.startswith("/") else "xl/" + t] = nums[name]
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for item in zin.infolist():
+            raw = zin.read(item.filename)
+            ws = paths.get(item.filename)
+            if ws is not None:
+                def put(m, ws=ws):
+                    at, f = m.group(1), m.group(2)
+                    ref = re.search(r'\br="([A-Z]+\d+)"', at)
+                    v = ws[ref.group(1)].value if ref else None
+                    if isinstance(v, (dt.datetime, dt.date)):
+                        v = to_excel(v)
+                    at = re.sub(r'\s*\bt="[^"]*"', "", at)
+                    if v is None or 't="dataTable"' in f:
+                        return f"<c {at}>{f}</c>"
+                    if isinstance(v, str):
+                        return f'<c {at} t="str">{f}<v>{escape(v)}</v></c>'
+                    return f"<c {at}>{f}<v>{float(v)!r}</v></c>"
+                raw = _SHEET.sub(put, raw.decode("utf-8")).encode("utf-8")
+            z.writestr(item, raw)
+    return out.getvalue()
+
+
+def no_numbers(data: bytes) -> bool:
+    """True for a model whose formulas were never calculated: every projection reads as empty."""
+    wb = openpyxl.load_workbook(io.BytesIO(data))
+    if FMI not in wb.sheetnames:
+        return False
+    nums = openpyxl.load_workbook(io.BytesIO(data), data_only=True)[FMI]
+    made = [c.coordinate for row in wb[FMI].iter_rows() for c in row if isinstance(c.value, str) and c.value.startswith("=")]
+    return len(made) > 50 and all(nums[a].value is None for a in made)
+
+
 def calculate(data: bytes, rounds: int = 40, tolerance: float = 0.5) -> bytes:
     """The workbook with every formula replaced by its value (formats and notes kept)."""
     data = _no_offset(data)
@@ -117,9 +184,9 @@ def calculate(data: bytes, rounds: int = 40, tolerance: float = 0.5) -> bytes:
     #                                       income statement above can have a line of the same name (Performance Food)
     loop = [r for r in range(1, lab[TOTAL_INTEREST])
             if isinstance(ws[f"I{r}"].value, str) and any(re.search(rf"\b{x}\b", ws[f"I{r}"].value) for x in refs)]
-    shadow = {}
+    shadow, years = {}, projected(ws)
     for r in loop:
-        for c in PROJ:
+        for c in years:
             s = get_column_letter(column_index_from_string(c) + SHIFT)
             ws[f"{s}{r}"] = ws[f"{c}{r}"].value                 # the same formula, off to the side
             shadow[f"{c}{r}"] = f"{s}{r}"
@@ -148,7 +215,7 @@ def calculate(data: bytes, rounds: int = 40, tolerance: float = 0.5) -> bytes:
         vals[(FMI.upper(), a)] = v
     for name in ("EBITDA", "Net income"):                 # an error here would show as a blank projection on every slide
         r = lab.get(name)
-        if r and all(isinstance(ws[f"{c}{r}"].value, str) and vals.get((FMI.upper(), f"{c}{r}")) is None for c in PROJ):
+        if r and all(isinstance(ws[f"{c}{r}"].value, str) and vals.get((FMI.upper(), f"{c}{r}")) is None for c in years):
             raise CalcError(f"every projected year of '{name}' (row {r}) comes out as an error, so the projections "
                             "would be blank")
     out = openpyxl.load_workbook(io.BytesIO(data))

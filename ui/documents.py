@@ -379,7 +379,7 @@ def show_free_route(unread: list) -> None:
             if d.fingerprint in ss.get("reread", ()):
                 c1.button("Keep the saved reading instead", key=f"keep_{tag}",
                           on_click=lambda f=d.fingerprint: ss.reread.discard(f))
-            c2.text_area("(3) Paste the AI's response for this document here", key=f"free_paste_{tag}",
+            c2.text_area("(3) Paste the AI's response for this document here, then press Ctrl + Enter", key=f"free_paste_{tag}",
                          height=110, placeholder="The response starts with {\"company\": ...")
             c2.file_uploader("...or upload the AI's response, if it gave it as a file", key=f"free_up_{tag}",
                              type=["json", "txt", "md"],

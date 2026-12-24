@@ -24,11 +24,14 @@ from typing import Optional
 
 KINDS = {"bond_models": "Models (bond function)", "bond_documents": "Indenture, credit agreements and 10-Q",
          "model": "Model (model function)", "tenks": "10-Ks", "guidance": "Guidance documents",
+         "pasted": "Pasted text (earnings call and the like)",
          "pitch_deck": "Pitch deck", "pitch_report": "Pitch report",
-         "sec_documents": "Pulled from SEC (pulled again when loaded)"}
+         "sec_documents": "Pulled from SEC"}
 READINGS = "readings"
-SEC_KIND = "sec_documents"         # holds one small file: the company's SEC number and which filings were pulled
-SEC_FILE = "sec_pull.json"
+PASTED_KIND = "pasted"             # text pasted instead of a PDF: one file per document, with its parts
+SEC_KIND = "sec_documents"         # what was pulled from SEC, in up to two files:
+SEC_FILE = "sec_pull.json"         # the bond function's debt documents: which ones (pulled again when loaded)
+CORE_FILE = "sec_filings.json.gz"  # the 10-Ks, latest 10-Q and earnings release, with their text
 ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 
 
@@ -64,6 +67,12 @@ def file_name(name: str) -> str:
     list can't see it), and never "." or ".."."""
     n = re.sub(r"[/\\]+", "_", str(name or "")).strip()
     return n if n.strip(".") else "file"
+
+
+def pasted_name(name: str) -> str:
+    """The file name for a pasted document called name: only characters every computer allows."""
+    n = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", str(name or "")).strip(" .")
+    return f"{n[:100].strip(' .') or 'Pasted text'}.json"
 
 
 def _streamlit_secret(name: str) -> tuple:

@@ -268,9 +268,13 @@ def _chain(vols: list) -> Optional[tuple]:
     return None
 
 
-def _fit(target: dict, vols: list, prices: list) -> Optional[tuple]:
-    """(spread, volume, price, factors) for the steadiest target = volume x price x factor."""
+def _fit(target: dict, vols: list, prices: list, now: int) -> Optional[tuple]:
+    """(spread, volume, price, factors) for the steadiest target = volume x price x factor. now: the last actual year,
+    which all three must have, since the projections start from it."""
     best = None
+    if not target.get(now):
+        return None
+    vols, prices = [x for x in vols if x.values.get(now)], [x for x in prices if x.values.get(now)]
     for v in vols:
         for p in prices:
             ys = [y for y in target if y in v.values and y in p.values and v.values[y] and p.values[y]]
@@ -300,12 +304,17 @@ def _plan_segment(h, seg: str, years_out: list, simple: bool = False) -> Segment
     prices = [x for x in measures if _is_price(x)]
     vols = [x for x in measures if not _is_price(x)]
     revenue = dict(rev.values) if rev else {}
+    now = years_out[0] - 1
+    if revenue and now not in revenue:                  # sold, closed or merged into another: nothing to grow from
+        ins, piece = _growth_piece(seg, rev, h.units)
+        return Segment(seg, "growth", f"The 10-Ks give no checked revenue for this segment after {max(revenue)}, so it is not "
+                                      "projected.", ins, plan={"pieces": [piece], "rev": rev})
     # 1. volume x price for the whole segment, or for it less a surcharge (when the price leaves the surcharge out)
     fits = []
     if revenue:
         for target, sp in [(revenue, None)] + [({y: revenue[y] - x.values[y] for y in revenue if y in x.values}, x)
                                                for x in parts if SURCHARGE.search(x.item)]:
-            f = _fit(target, vols, prices)
+            f = _fit(target, vols, prices, now)
             if f:
                 fits.append((f, target, sp))
     if fits:
@@ -322,7 +331,8 @@ def _plan_segment(h, seg: str, years_out: list, simple: bool = False) -> Segment
             continue
         inputs, pieces, used = [], [], set()
         for x in group:
-            f = _fit(x.values, [v for v in vols if id(v) not in used], [q for q in prices if id(q) not in used])
+            f = _fit(x.values, [v for v in vols if id(v) not in used], [q for q in prices if id(q) not in used],
+                     now)
             if f:
                 spread, v, pr, factors = f
                 used |= {id(v), id(pr)}
@@ -371,7 +381,7 @@ def _volume_price(h, seg, name, rev, v, p, factors, target, sp, vols, years_out,
     last = max(target)
     fname, funit, fvals, conv = _factor_meaning(v, p, h.units, factors)
     pct = funit == "%"
-    chain = None if simple else _chain(vols)
+    chain = None if simple else _chain([x for x in vols if x.values.get(last)])
     chain = chain if chain and chain[2] is v else None
     inputs, vol_keys = [], []
     for x in ((chain[0], chain[1]) if chain else (v,)):
@@ -657,9 +667,23 @@ def _apply_guidance(a: Analysis, s: Segment, guides: list) -> None:
 
 # ------------------------------------------------------------------------------------------------ the analysis
 
+def _with_revenue(h) -> list:
+    """The revenue lines of the company's segments (not its total or corporate)."""
+    names = {s for s in (h.segments or []) if S._key(s) not in ("total", "corporate")}
+    return [x for x in h.lines if x.kind == "revenue" and x.segment in names and x.values]
+
+
+def buildable(h) -> bool:
+    """Whether the 10-Ks gave any segment revenue that could be checked: without it there is nothing to project."""
+    return bool(_with_revenue(h))
+
+
 def build(h, guides: list = None, n_years: int = 5, simple: bool = False) -> Analysis:
     """The app's starting segment analysis from the 10-K history (and management's guidance, when read)."""
-    actual = sorted(h.years)
+    if not buildable(h):
+        raise ValueError("The 10-Ks give no checked segment revenue to build from.")
+    newest = max(y for x in _with_revenue(h) for y in x.values)       # a later year with only the total can't be split
+    actual = [y for y in sorted(h.years) if y <= newest]
     last = actual[-1]
     projected = [last + i for i in range(1, n_years + 1)]
     segs = [x for x in (h.segments or []) if S._key(x) not in ("total", "corporate")]
@@ -670,6 +694,9 @@ def build(h, guides: list = None, n_years: int = 5, simple: bool = False) -> Ana
                 i.values = {y: _cagr(i.history) or 0.0 for y in projected}
         _set_reasons(s.inputs, projected)
     total = next((x for x in h.lines if x.segment == "Total" and x.kind == "revenue"), None)
+    if max(h.years) > last:
+        a.notes.append(f"The 10-Ks' segment numbers that could be checked stop at {last}, so the projections start "
+                       f"from {last}.")
     compute(a)
     if total:
         diff = {y: total.values[y] - sum(s.revenue.get(y, 0) for s in a.segments) for y in actual if y in total.values}
