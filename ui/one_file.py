@@ -118,7 +118,7 @@ def _one_done(e: dict) -> bool:
     kind, d = e["kind"], e.get("doc")
     if kind == "tenk":
         saved = segs.load_reading(SEG_CACHE, d.fingerprint)
-        return bool(saved and saved.get("prompt_version") == segs.PROMPT_VERSION)
+        return bool(saved and saved.get("prompt_version") == segs.PROMPT_VERSION and not segs.thin(saved, d))
     if kind == "guide":
         saved = guide_engine.load_reading(SEG_CACHE, d.fingerprint)
         return bool(saved and saved.get("prompt_version") == guide_engine.PROMPT_VERSION)

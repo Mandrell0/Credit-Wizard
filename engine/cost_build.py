@@ -35,10 +35,85 @@ SALARIES = re.compile(r"salar|wage|employee|compensation|labou?r|personnel", re.
 SWINGS = re.compile(r"gain|pension|other \(income\)|other income|other expense|\(income\) expense", re.I)
 DEPRECIATION = re.compile(r"depreciation|amortization", re.I)
 GUIDED = ("ebitda_growth", "ebitda", "ebitda_margin", "operating_ratio", "operating_ratio_change")
+AFTER_DA = re.compile(r"operating (?:income|profit|earnings|loss|\(loss\))|\bebit\b|(?:income|profit|earnings|loss) from operations|"
+                      r"^(?:total )?segment (?:income|profit|earnings)", re.I)     # a profit with D&A already taken out
+BEFORE_DA = re.compile(r"ebitda|before (?:interest|depreciation|amortization)|excluding (?:depreciation|amortization)|oibda", re.I)
+DA_INSIDE = "D&A included in the costs above"
 SMALL = 0.03                                  # simple version: a line under 3% of revenue in every year is small
 LABOR_FLEX = 0.5                              # the XPO model: half of a volume decline is cut from staffing
 DELEVERAGE = (0.0, 0.005, 0.01, 0.0075, 0.0025)   # the XPO model's downside fixed-cost add-on, % of revenue
 DELEVERAGE_ITEM = "Fixed-cost deleverage"
+
+
+def _da(lines: list) -> tuple:
+    """(line, [the lines it is made of]): a segment's depreciation and amortization, from one line that gives both or from
+    the separate lines added up."""
+    got = [x for x in lines if x.kind in ("other", "cost") and DEPRECIATION.search(x.item) and x.values
+           and not re.search(r"accumulated|capital|before|excluding|% ", x.item, re.I)]
+    both = next((x for x in got if re.search(r"depreciation", x.item, re.I) and re.search(r"amortization", x.item, re.I)), None)
+    if len(got) < 2:
+        return (got[0] if got else None), got
+    apart = [x for x in got if x is not both]
+    whole = len(apart) > 1 or (both and all(abs(v - both.values.get(y, v)) < 1e-6 for y, v in apart[0].values.items()))
+    ys = set.intersection(*[set(x.values) for x in apart]) if whole else set()
+    if both:                                     # a year only the separate lines give is their sum
+        more = {y: sum(x.values[y] for x in apart) for y in ys - set(both.values)}
+        if more:
+            both = copy.copy(both)
+            both.values = {**both.values, **more}
+            both.sources = {**both.sources, **{y: apart[0].sources[y] for y in more if y in apart[0].sources}}
+        return both, got
+    if not ys:
+        return got[0], got[:1]
+    return S.Line(got[0].segment, "Depreciation and amortization", "other", got[0].unit,
+                  {y: sum(x.values[y] for x in got) for y in ys}, {y: got[0].sources[y] for y in ys if y in got[0].sources}), got
+
+
+def to_ebitda(h):
+    """The history with every segment's profit as EBITDA. Many companies (AMETEK, for one) report segment operating income,
+    which has depreciation and amortization taken out: the D&A the 10-K gives for the segment is added back, as a line of its
+    own, so the costs are without it and it is not taken out twice."""
+    names = {S._key(x.segment) for x in h.lines} - {"total"}
+    first = {n: _profit([x for x in h.lines if S._key(x.segment) == n]) for n in names}
+    after = {n for n, p in first.items() if p and AFTER_DA.search(p.item) and not BEFORE_DA.search(p.item)}
+    if not after:
+        return h
+    h, changed = copy.copy(h), False
+    lines = list(h.lines)
+    for n in names:
+        own, p = [x for x in lines if S._key(x.segment) == n], first[n]
+        if n not in after and not (n == "corporate" and p is None):
+            continue
+        da, parts = _da(own)
+        costs = [x for x in own if x.kind == "cost" and x not in parts]
+        if da is None or not costs:
+            continue
+        ys = [y for y in da.values if all(y in x.values for x in costs)]
+        if max(max(x.values) for x in costs) not in ys:
+            continue
+        if any(x.kind == "cost" for x in parts):                     # D&A is a cost line of its own: simply not a running cost
+            lines = [x for x in lines if x not in parts]
+        else:
+            at = max(i for i, x in enumerate(lines) if x in costs)
+            lines.insert(at + 1, S.Line(costs[0].segment, DA_INSIDE, "cost", costs[0].unit, {y: -da.values[y] for y in ys},
+                                        {y: v for y, v in da.sources.items() if y in ys}))
+        lines = [x for x in lines if not (S._key(x.segment) == n and (x.kind == "profit" or x in parts))]
+        lines.append(S.Line(costs[0].segment, "Depreciation and amortization", "other", da.unit, dict(da.values), dict(da.sources)))
+        if p:
+            lines.append(S.Line(p.segment, "Adjusted EBITDA", "profit", p.unit,
+                                {y: v + da.values[y] for y, v in p.values.items() if y in da.values},
+                                {y: v for y, v in p.sources.items() if y in da.values}))
+        changed = True
+    if not changed:
+        return h
+    h.lines = [x for x in lines if not (S._key(x.segment) == "total" and x.kind == "profit")]       # added up instead
+    return h
+
+
+def _profit(lines: list):
+    """A segment's profit line: its EBITDA where the 10-K gives one, otherwise the first profit it gives."""
+    got = [x for x in lines if x.kind == "profit" and x.values]
+    return next((x for x in got if BEFORE_DA.search(x.item)), got[0] if got else None)
 
 
 @dataclass
@@ -232,8 +307,11 @@ def _plan(h, seg: str, rev_seg, projected: list, simple: bool = False) -> Option
                + "the other costs as a share of the segment's revenue"
                + (", and the lines that swing (gains, pension) at their average." if not folded else
                   f"; the smaller lines ({', '.join(folded.parts)}) are added into one line (simple version)."))
-    profit = next((x for x in h.lines if x.segment == seg and x.kind == "profit"), None)
-    da = next((x for x in h.lines if x.segment == seg and x.kind == "other" and DEPRECIATION.search(x.item)), None)
+    profit = _profit([x for x in h.lines if x.segment == seg])
+    da = _da([x for x in h.lines if x.segment == seg and x.kind == "other"])[0]
+    if any(DA_INSIDE in (x.item, *getattr(x, "parts", [])) for x in lines):
+        how += (" The 10-K gives this segment's profit after depreciation and amortization, so its D&A is added back to get "
+                "EBITDA.")
     B._set_reasons(inputs, projected)
     return CostSegment(seg, how, inputs, plan, plan={"profit": profit, "da": da, "vol": vol, "has_rev": has_rev})
 
@@ -345,6 +423,8 @@ def compute(c: Costs, a, edits: dict = None) -> Costs:
                 other |= {y: flat for y in c.projected}
                 other_how = ("const", flat)
         s.ebitda = {y: reported[y] for y in c.actual if y in reported}
+        if not reported and not s.plan["has_rev"]:            # corporate with no profit line: less its costs
+            s.ebitda = {y: -total[y] for y in cost_years}
         for y in c.projected:
             s.ebitda[y] = s.revenue.get(y, 0.0) - total[y] - other.get(y, 0.0)
         s.rows.append(B.Row("Total costs", c.units, total, "sub", f=("sum", cost_rows)))
@@ -538,6 +618,7 @@ def _aim(c: Costs, a, s: CostSegment, guides: list) -> None:
 
 def build(h, a, guides: list = None, simple: bool = False) -> Costs:
     """The app's starting cost build. a: the revenue build (segment_build.Analysis)."""
+    h = to_ebitda(h)
     revs = {s.name: s for s in a.segments}
     segs = [x for x in (h.segments or []) if S._key(x) != "total"]
     if not any(S._key(x) == "corporate" for x in segs) and any(x.segment.lower() == "corporate" for x in h.lines):

@@ -67,47 +67,6 @@ def stop_results() -> None:
     st.stop()
 
 
-TAB_SCRIPT = """
-<script>
-// Keeps the main tab bar pinned with the page's own background colour, and jumps to the top of a tab when it
-// is picked while the page is scrolled down.
-const doc = window.parent.document;
-function setup() {
-  const bar = doc.querySelector('.st-key-main_tabs [role="tablist"]');
-  if (!bar) return;
-  const app = doc.querySelector('.stApp');
-  if (app) bar.style.backgroundColor = getComputedStyle(app).backgroundColor;
-  if (bar.dataset.cwTop) return;
-  bar.dataset.cwTop = '1';
-  bar.addEventListener('click', (e) => {
-    if (!e.target.closest('[role="tab"]')) return;
-    const box = doc.querySelector('.st-key-main_tabs');
-    const header = doc.querySelector('[data-testid="stHeader"]');
-    const off = header ? header.getBoundingClientRect().height : 60;
-    if (box && box.getBoundingClientRect().top < off) box.scrollIntoView({block: 'start'});
-  });
-}
-// The reminder's link opens the yellow first tab. Streamlit can replace this frame on a rerun, which stops the old
-// frame's handler, so each new copy takes the old handler off and puts its own on.
-function readFirst() {
-  if (doc.cwReadFirst) doc.removeEventListener('click', doc.cwReadFirst, true);
-  doc.cwReadFirst = (e) => {
-    const a = e.target.closest && e.target.closest('a[href="#read-first"]');
-    if (!a) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const tab = doc.querySelector('.st-key-main_tabs [role="tab"]');
-    if (tab) { tab.click(); doc.querySelector('.st-key-main_tabs').scrollIntoView({block: 'start'}); }
-  };
-  doc.addEventListener('click', doc.cwReadFirst, true);
-}
-setup();
-readFirst();
-setInterval(setup, 1000);
-</script>
-"""
-
-
 def main_tabs(unread: int = 0, waiting: bool = False) -> list:
     """The tabs, "Read your documents first" in front: yellow while documents wait to be read. The tab bar stays pinned under
     the top bar while scrolling (CSS below plus TAB_SCRIPT)."""
@@ -122,7 +81,7 @@ def main_tabs(unread: int = 0, waiting: bool = False) -> list:
 
 st.markdown(f"### {esc(bond_title(base_terms))}")
 nothing_read = not base_terms.get("documents") and not base_terms.get("covenants")
-must_read = len(split_needed(unread_docs, base_terms.get("our_bond") or {})[0]) if unread_docs else 0
+must_read = documents_left()
 tab_first, tab_cov, tab_cash, tab_value, tab_defaults, tab_story, tab_slides, tab_report = main_tabs(must_read, nothing_read)
 OTHER_TABS[:] = [tab_cov, tab_cash, tab_value, tab_defaults, tab_story, tab_slides, tab_report]
 if must_read:           # a reminder at the top of every other tab
@@ -135,6 +94,7 @@ with tab_first:         # the bond, the documents, what's missing, the review an
         show_bond_picker()
     with b2:
         rating_box(base_terms.get("company") or "", ss.base_bundle["recovery"])
+    show_bond_indenture(company_analyzed())
     if unread_docs:
         with st.container(border=True):
             show_free_route(unread_docs)

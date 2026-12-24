@@ -13,6 +13,8 @@ from engine import debt_stack as DS, filing_terms as FT
 from engine.bonds import apply
 from test_app import APP, all_text
 
+PDF = Path(APP).parent / "XPO - 7.125% Bond Indenture.pdf"
+
 
 def stack():
     bonds = [DS.Instrument("Notes", "6.75% Senior Unsecured Notes", 743000.0, coupon=.0675, due=2029),
@@ -125,4 +127,94 @@ def test_the_model_function_reads_its_documents_in_the_yellow_first_tab(tmp_path
     assert "Download the file and paste the message below to AI (Claude preferred)." in words and "#### Recommended" in words
     assert len([t for t in first.text_area if t.key.startswith("seg_paste_")]) == len(tenks)
     assert any(e.label.startswith("For a deeper analysis") for e in first.expander)       # guidance is optional
+    titles = [w for w in words if w.startswith("**") and "10-K" in w]                   # the newest 10-K is there twice
+    assert sum(": the numbers**" in t for t in titles) == len(tenks)
+    assert sum(": management's outlook only**" in t for t in titles) == 1 and len(set(titles)) == len(titles)
     assert any("still to read" in str(m.value) for m in at.tabs[3].markdown)              # the other tabs say so
+
+
+def test_the_chosen_bond_needs_its_own_indenture(tmp_path, monkeypatch):
+    """Another bond picked: its own indenture is asked for under the picker and counted on the yellow tab; what is uploaded
+    there is taken as that bond's indenture, and picking the first bond back asks for nothing."""
+    from test_app import run_app
+    from engine import documents as D
+    monkeypatch.setenv("CREDIT_BOND_CHOICES", str(tmp_path / "bonds.json"))
+    at = run_app()
+    assert not [u for u in at.get("file_uploader") if (u.key or "").startswith("bond_ind_")]     # its indenture is read
+    assert at.tabs[0].label == "Read your documents first"
+    pick = next(s for s in at.selectbox if s.label == "Bond we're analyzing")
+    first = pick.index
+    pick.select_index(next(i for i, o in enumerate(pick.options) if "not read yet" in o)).run()
+    assert not at.exception, at.exception
+    box = next(u for u in at.get("file_uploader") if (u.key or "").startswith("bond_ind_"))
+    assert at.tabs[0].label == "Read your documents first (1)"
+    assert any("Upload the indenture for" in str(m.value) for m in at.tabs[0].markdown)
+    assert any("1 document still to read" in str(m.value) for m in at.tabs[1].markdown)
+
+    at.file_uploader(key=box.key).set_value((PDF.name, PDF.read_bytes(), "application/pdf")).run()
+    assert not at.exception, at.exception
+    assert not [u for u in at.get("file_uploader") if (u.key or "").startswith("bond_ind_")]
+    assert any("✓ **Indenture for" in str(m.value) for m in at.tabs[0].markdown)
+    assert at.button(key="bond_ind_drop")
+    pick = next(s for s in at.selectbox if s.label == "Bond we're analyzing")
+    pick.select_index(first).run()
+    assert not at.exception, at.exception
+    assert not [u for u in at.get("file_uploader") if (u.key or "").startswith("bond_ind_")]
+
+
+def test_monitor_a_position_has_the_yellow_first_tab():
+    from test_app import run_app
+    at = run_app(xpo=False)
+    at.radio(key="function").set_value("Monitor a Position").run()
+    assert not at.exception, at.exception
+    assert at.tabs[0].label == "Read your documents first (1)"                     # the holdings sheet
+    assert "#FFE08A" in " ".join(str(m.value) for m in at.markdown)
+    assert any(e.label.startswith("For a deeper analysis: one bond's quarterly report") for e in at.tabs[0].expander)
+
+
+def test_the_ltm_dropdown_asks_for_the_10q_and_adds_the_column(tmp_path, monkeypatch):
+    """Yes in the dropdown: the 10-Q joins the documents to read; a reply from the three-month columns is refused, a good one
+    puts the last twelve months in both builds; No takes them out again."""
+    import json
+    monkeypatch.setenv("CREDIT_SEGMENT_CACHE", str(tmp_path))
+    from engine import segments as S
+    from test_ltm import ROWS, history, quote, tenk, tenq
+    q, k = tenq(), tenk()
+    rows = [x for x in history().lines if x.segment != "EIG" or x.item not in (
+        "Revenue: Products over time", "Revenue: Products at a point in time", "Revenue: United States", "Revenue: Europe")]
+    text = "\n".join(f"{x.segment} {x.item} " + " ".join(f"{v:,}" for v in x.values.values()) for x in rows)
+    k.pages[0].text = k.pages[0].raw = text
+    S.save_reading(tmp_path, k.fingerprint, {"units": "$ millions", "years": [2025, 2024, 2023], "segments": ["EIG"], "items": [
+        {"segment": x.segment, "item": x.item, "kind": x.kind, "values": {str(y): v for y, v in x.values.items()},
+         "sources": [{"page": 1, "quote": line}]} for x, line in zip(rows, text.split("\n"))]})
+
+    def reply(rows):
+        return json.dumps({"units": "$ millions", "years": [2026, 2025], "segments": ["EIG"], "items": [
+            {"segment": a, "item": b, "kind": c, "values": {"2026": v[0], "2025": v[1]},
+             "sources": [{"page": 2, "quote": quote((a, b, c), v)}]} for (a, b, c), v in rows.items()]})
+
+    at = AppTest.from_file(APP, default_timeout=300)
+    at.session_state["function"] = "Build and Improve the Model"
+    at.session_state["sec_core"] = {"cik": 1, "ticker": "CO", "name": "Co", "since": "2021-12-24", "tenks": [k], "guides": [q],
+                                    "eightks": [], "eight_list": []}
+    at.run()
+    assert not at.exception, at.exception
+    tables = lambda: " ".join(str(m.value) for m in at.markdown if "ct build" in str(m.value))
+    pick = next(s for s in at.selectbox if s.label.startswith("Build out the last twelve months"))
+    assert pick.value == "No" and at.tabs[0].label == "Read your documents first" and "LTM 9/30/26" not in tables()
+    pick.select("Yes").run()
+    assert not at.exception, at.exception
+    assert at.tabs[0].label == "Read your documents first (1)"
+    box = next(t for t in at.text_area if t.key.startswith("ltm_paste_"))
+    messages = [m for m in at.tabs[0].markdown if str(m.value).startswith("Download the file and paste")]
+    assert len(messages) == 1
+    key = ("EIG", "Net sales", "revenue")
+    box.set_value(reply({**ROWS, key: (4028, 1246)})).run()                                   # not in the 10-Q at all
+    next(b for b in at.button if b.key.startswith("ltm_check_")).click().run()
+    assert any("The revenue of EIG" in str(e.value) for e in at.error) and "LTM 9/30/26" not in tables()
+    next(t for t in at.text_area if t.key.startswith("ltm_paste_")).set_value(reply(ROWS)).run()
+    next(b for b in at.button if b.key.startswith("ltm_check_")).click().run()
+    assert not at.exception, at.exception
+    assert at.tabs[0].label == "Read your documents first" and "5,397" in tables() and "LTM 9/30/26" in tables()
+    next(s for s in at.selectbox if s.label.startswith("Build out the last twelve months")).select("No").run()
+    assert "LTM 9/30/26" not in tables()

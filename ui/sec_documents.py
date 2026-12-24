@@ -160,8 +160,162 @@ def show_tenk_paste(pending: list, message: bool = True) -> None:
         ai_message(segs.PASTE_MESSAGE, len(pending))
     for d in pending:
         tag = d.fingerprint[:12]
-        _reading_paste(d, f"**{esc(d.name)}**", segs.reading_file(d), "segments_for_ai", f"seg_dl_{tag}", f"seg_paste_{tag}",
+        saved = segs.load_reading(SEG_CACHE, d.fingerprint)
+        again = " (read again: the file now includes sales by product)" if saved and segs.thin(saved, d) else ""
+        _reading_paste(d, f"**{esc(d.name)}: the numbers**{again}", segs.reading_file(d), "segments_for_ai", f"seg_dl_{tag}", f"seg_paste_{tag}",
                        f"seg_check_{tag}", f"seg_err_{tag}", check_tenk_reply)
+
+
+LTM_NO = "No"
+
+
+def ltm_documents(tenks: list, guides: list) -> tuple:
+    """(newest 10-K, the newest 10-Q after it or None)."""
+    if not tenks:
+        return None, None
+    return ltm_engine.quarter_for([read_any(u) for u in tenks], [read_any(u) for u in guides or []])
+
+
+def ltm_reading(q) -> dict:
+    """The AI's saved LTM reading of this 10-Q, or None."""
+    return segs.load_reading(SEG_CACHE, q.fingerprint + ltm_engine.TAG) if q is not None else None
+
+
+def ltm_wanted(q) -> bool:
+    """The dropdown's answer; until it is used, yes when this 10-Q was already read for it."""
+    if q is None:
+        return False
+    return ss.get("ltm_choice", LTM_NO if ltm_reading(q) is None else "Yes") != LTM_NO
+
+
+def ltm_to_read(tenks: list, guides: list) -> int:
+    q = ltm_documents(tenks, guides)[1]
+    return int(ltm_wanted(q) and ltm_reading(q) is None)
+
+
+def check_ltm_reply(q, months: int, h) -> None:
+    tag = q.fingerprint[:12]
+    try:
+        answer = segs.parse_reply(ss.get(f"ltm_paste_{tag}", ""), q.name)
+        wrong = ltm_engine.problem(segs.check_reading(answer, q), h, months, int(q.date[:4]))
+        if wrong:
+            raise segs.ReplyError([wrong], f"Please read the file again. {wrong} Use only the {ltm_engine.WORDS[months]} months "
+                                           "columns, and reply with the JSON object only, in one ```json code block.")
+    except segs.ReplyError as e:
+        ss[f"ltm_err_{tag}"] = (e.problems, e.message)
+        return
+    ss.pop(f"ltm_err_{tag}", None)
+    segs.save_reading(SEG_CACHE, q.fingerprint + ltm_engine.TAG, answer, ss.get("seg_ai", ""))
+
+
+def forget_ltm_reading(fp: str) -> None:
+    ss["ltm_choice"] = "Yes"
+    (SEG_CACHE / f"{fp}{ltm_engine.TAG}.json").unlink(missing_ok=True)
+
+
+def ltm_box(tenks: list, guides: list) -> None:
+    """The dropdown that adds the last twelve months to the builds."""
+    k, q = ltm_documents(tenks, guides)
+    if k is None:
+        return
+    saved = ltm_reading(q)
+    # the choice is kept apart from the box, which Streamlit forgets while another function is open
+    ss["ltm_pick"] = "Yes" if (ltm_wanted(q) if q is not None else ss.get("ltm_choice", LTM_NO) != LTM_NO) else LTM_NO
+    st.selectbox("Build out the last twelve months (LTM)?", [LTM_NO, "Yes"], key="ltm_pick",
+                 on_change=lambda: ss.update(ltm_choice=ss["ltm_pick"]))
+    if ss["ltm_pick"] == LTM_NO:
+        return
+    if q is None:
+        st.info(f"The last twelve months are the 10-K's own year (to {ltm_engine.long_date(k.date)}) until a newer 10-Q is out. If there is one, "
+                "pull the company from SEC or upload the 10-Q on the left.")
+        return
+    months = ltm_engine.months_between(k.date, q.date)
+    if saved is not None:
+        c1, c2 = st.columns([5, 1], vertical_alignment="center")
+        c1.caption(f"LTM to {ltm_engine.long_date(q.date)}: read from {md(q.name)}.")
+        c2.button("Read again", key=f"ltm_again_{q.fingerprint[:12]}", on_click=forget_ltm_reading, args=(q.fingerprint,))
+        return
+    st.caption(f"LTM to {ltm_engine.long_date(q.date)}: the 10-K's year + this 10-Q's {ltm_engine.WORDS[months]} months − the same months last year.")
+
+
+def show_ltm_paste(tenks: list, guides: list) -> None:
+    """The 10-Q's file for the AI, for the last twelve months."""
+    k, q = ltm_documents(tenks, guides)
+    months = ltm_engine.months_between(k.date, q.date)
+    readings = tenk_readings(tenks, False)[0]
+    h = segs.combine(readings) if any(r.document == k.name for r in readings) else None
+    tag = q.fingerprint[:12]
+    _reading_paste(q, f"**{esc(q.name)}: the last twelve months**", ltm_engine.quarter_file(q, months, h), "ltm_for_ai", f"ltm_dl_{tag}",
+                   f"ltm_paste_{tag}", f"ltm_check_{tag}", f"ltm_err_{tag}", lambda d: check_ltm_reply(d, months, h))
+
+
+LOOKS_RIGHT, CHECK_AGAIN = "Yes", "No, check it again"
+
+
+def check_second_reply(d, kind: str) -> None:
+    """The AI's second reading of a 10-K: what it adds or corrects joins the first one."""
+    tag = f"{kind}_{d.fingerprint[:12]}"
+    try:
+        more = build_check.parse(ss.get(f"bc_paste_{tag}", ""), d.name)
+        saved = segs.load_reading(SEG_CACHE, d.fingerprint) or {}
+        answer, added, fixed, failed = build_check.merge(saved.get("answer") or {"items": []}, more, d)
+        if failed and not added and not fixed:
+            raise segs.ReplyError([f"{x}: its quote or number was not found in the 10-K" for x in failed[:8]],
+                                  "Please send your answer again. Copy each quote word for word from the page it cites, with its numbers. "
+                                  "Reply with the JSON object only, in one ```json code block.")
+    except segs.ReplyError as e:
+        ss[f"bc_err_{tag}"] = (e.problems, e.message)
+        return
+    ss.pop(f"bc_err_{tag}", None)
+    segs.save_reading(SEG_CACHE, d.fingerprint, answer, ss.get("seg_ai", ""), sorted({*(saved.get("checked") or []), kind}))
+    told = [f"{word} {', '.join(names)}" for word, names in (("added", added), ("corrected", fixed),
+                                                            ("left out (not found in the 10-K)", failed)) if names]
+    ss.setdefault(f"bc_told_{kind}", {})[d.name] = "; ".join(told) or "nothing more was found"
+
+
+def second_check(kind: str, findings: list, h, tenks: list) -> None:
+    """What the app's own checks found in this build, and the dropdown that sends the 10-Ks through the AI a second time. It opens
+    by itself when a check failed and the 10-K was not read again yet."""
+    if findings:
+        st.warning(md("**Check this build:**\n\n" + "\n".join(f"- {f.text}" for f in findings)))
+    docs = [read_any(u) for u in tenks or []]
+    saved = {d.fingerprint: segs.load_reading(SEG_CACHE, d.fingerprint) for d in docs}
+    docs = [d for d in docs if saved[d.fingerprint]]
+    if not docs:
+        return
+    left = [d for d in docs if kind not in (saved[d.fingerprint].get("checked") or [])]
+    # one answer per company and reading state: after the last reply is in, the box goes back to Yes by itself
+    state = zlib.crc32(repr((kind, sorted(d.fingerprint for d in docs), len(left) == 0)).encode())
+    opened = bool(left) and any(f.reread for f in findings)
+    kept = ss.get(f"bc_choice_{state}", CHECK_AGAIN if opened else LOOKS_RIGHT)
+    pick = f"bc_pick_{kind}_{state}"
+    ss[pick] = kept
+    st.selectbox(f"Does this {kind} build look right?", [LOOKS_RIGHT, CHECK_AGAIN], key=pick,
+                 on_change=lambda: ss.update({f"bc_choice_{state}": ss[pick]}))
+    told = {n: t for n, t in (ss.get(f"bc_told_{kind}") or {}).items() if n in {d.name for d in docs}}
+    for n, t in told.items():
+        st.success(md(f"**{n}**, read again: {t}."))
+    if ss[pick] == LOOKS_RIGHT:
+        return
+    todo = left or docs                       # all read again already: the user may ask once more
+    ai_message(segs.PASTE_MESSAGE, len(todo))
+    for d in todo:
+        tag = f"{kind}_{d.fingerprint[:12]}"
+        _reading_paste(d, f"**{esc(d.name)}: second check of the {kind} build**", build_check.check_file(d, kind, h, findings),
+                       f"{kind}_check_for_ai", f"bc_dl_{tag}", f"bc_paste_{tag}", f"bc_check_{tag}", f"bc_err_{tag}",
+                       lambda x: check_second_reply(x, kind))
+
+
+def ltm_columns(h, tenks: list, guides: list, rsimple: bool, csimple: bool = False):
+    """The builds' LTM column, or None."""
+    k, q = ltm_documents(tenks, guides)
+    if not ltm_wanted(q) or h.whole or not any(x.sources.get(h.years[-1], ("",))[0] == k.name for x in h.lines):
+        return None
+    saved = ltm_reading(q)
+    if saved is None:
+        return None
+    return ltm_engine.columns(h, segs.check_reading(saved["answer"], q), q.date, ltm_engine.months_between(k.date, q.date),
+                              rsimple, csimple)
 
 
 def history_table(h) -> None:
@@ -195,6 +349,8 @@ def tenk_readings(ups: list, sample: bool) -> tuple:
             saved = segs.load_reading(SEG_CACHE, d.fingerprint)
             if saved and saved.get("prompt_version") == segs.PROMPT_VERSION:
                 readings.append(segs.check_reading(saved["answer"], d))
+                if segs.thin(saved, d):              # read before the page with sales by product was included
+                    pending.append(d)
             else:
                 pending.append(d)
     elif sample:
@@ -930,6 +1086,47 @@ FIRST_TAB = "Read your documents first"
 MODEL_TABS = (FIRST_TAB, "Model Check and Consolidations", "Projections", *BUILD_TABS, PB_TAB, EXPORT_TAB)
 
 
+TAB_SCRIPT = """
+<script>
+// Keeps the main tab bar pinned with the page's own background colour, and jumps to the top of a tab when it
+// is picked while the page is scrolled down.
+const doc = window.parent.document;
+function setup() {
+  const bar = doc.querySelector('.st-key-main_tabs [role="tablist"]');
+  if (!bar) return;
+  const app = doc.querySelector('.stApp');
+  if (app) bar.style.backgroundColor = getComputedStyle(app).backgroundColor;
+  if (bar.dataset.cwTop) return;
+  bar.dataset.cwTop = '1';
+  bar.addEventListener('click', (e) => {
+    if (!e.target.closest('[role="tab"]')) return;
+    const box = doc.querySelector('.st-key-main_tabs');
+    const header = doc.querySelector('[data-testid="stHeader"]');
+    const off = header ? header.getBoundingClientRect().height : 60;
+    if (box && box.getBoundingClientRect().top < off) box.scrollIntoView({block: 'start'});
+  });
+}
+// The reminder's link opens the yellow first tab. Streamlit can replace this frame on a rerun, which stops the old
+// frame's handler, so each new copy takes the old handler off and puts its own on.
+function readFirst() {
+  if (doc.cwReadFirst) doc.removeEventListener('click', doc.cwReadFirst, true);
+  doc.cwReadFirst = (e) => {
+    const a = e.target.closest && e.target.closest('a[href="#read-first"]');
+    if (!a) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const tab = doc.querySelector('.st-key-main_tabs [role="tab"]');
+    if (tab) { tab.click(); doc.querySelector('.st-key-main_tabs').scrollIntoView({block: 'start'}); }
+  };
+  doc.addEventListener('click', doc.cwReadFirst, true);
+}
+setup();
+readFirst();
+setInterval(setup, 1000);
+</script>
+"""
+
+
 def yellow_first_tab(key: str) -> None:
     """The first tab in yellow while documents wait to be read."""
     st.markdown(f"<style>.st-key-{key} [role='tab']:first-of-type {{background:#FFE08A !important; color:#000 !important; "
@@ -1075,7 +1272,10 @@ def show_guide_paste(pending: list, message: bool = True) -> None:
         ai_message(guide_engine.PASTE_MESSAGE, len(pending))
     for d in pending:
         tag = d.fingerprint[:12]
-        _reading_paste(d, f"**{esc(d.name)}** ({esc(d.type_label)})", guide_engine.reading_file(d), "guidance_for_ai",
+        # the newest 10-K is read twice: its numbers (Recommended) and, here, only its outlook pages
+        title = (f"**{esc(d.name)}: management's outlook only** (a second, shorter file from the same 10-K)" if d.doc_type == "10k"
+                 else f"**{esc(d.name)}** ({esc(d.type_label)})")
+        _reading_paste(d, title, guide_engine.reading_file(d), "guidance_for_ai",
                        f"gd_dl_{tag}", f"gd_paste_{tag}", f"gd_check_{tag}", f"gd_err_{tag}", check_guide_reply)
 
 
@@ -1089,15 +1289,19 @@ def model_reading(tenks: list, guides: list, sampled: bool = False) -> None:
         sec_pull_here("first")
         if not more:
             return
-    if not pending and not more:
+    ltm_box(tenks, guides)
+    quarter = ltm_to_read(tenks, guides)
+    if not pending and not more and not quarter:
         st.success("Your documents are read. The other tabs use them.")
         return
-    ai_message(segs.PASTE_MESSAGE, len(pending) + len(more))
-    if pending:
+    ai_message(segs.PASTE_MESSAGE, len(pending) + len(more) + quarter)
+    if pending or quarter:
         st.markdown("#### Recommended")
         show_tenk_paste(pending, message=False)
+    if quarter:
+        show_ltm_paste(tenks, guides)
     if more:
-        with st.expander(f"For a deeper analysis: management's guidance ({len(more)})", expanded=not pending):
+        with st.expander(f"For a deeper analysis: management's guidance ({len(more)})", expanded=not pending and not quarter):
             show_guide_paste(more, message=False)
 
 
@@ -1278,9 +1482,11 @@ def segment_about(h, name: str) -> None:
         st.markdown(f"<div class='note small'><b>What it does:</b> {esc(text)}</div>", unsafe_allow_html=True)
 
 
-def build_table(a, s, edits: dict) -> None:
-    """One segment's build: actual years, then projected years (shaded); inputs light blue; changed inputs marked."""
-    head = "<th>Line</th>" + "".join(f"<th>{y}</th>" for y in a.actual) + "".join(
+def build_table(a, s, edits: dict, ltm=None) -> None:
+    """One segment's build: actual years, the last twelve months when built, then projected years (shaded); inputs light
+    blue; changed inputs marked."""
+    head = "<th>Line</th>" + "".join(f"<th>{y}</th>" for y in a.actual) + (
+        f"<th>{tip(esc(ltm.label), ltm.how)}</th>" if ltm else "") + "".join(
         f"<th class='proj'>{y}E</th>" for y in a.projected)
     by = {i.key: i for i in s.inputs}
     rows = []
@@ -1293,6 +1499,10 @@ def build_table(a, s, edits: dict) -> None:
         unit = esc(sbuild.unit_label(r, a.units))
         note_ = f"<span class='nt'>{esc(r.note)}</span>" if r.note else ""
         cells = "".join(f"<td>{_fmt(r.values.get(y), r.unit, r.kind, a.units)}</td>" for y in a.actual)
+        if ltm:
+            v = ltm.get(s.name, r.name)
+            txt, src = ("" if v is None else _fmt(v, r.unit, r.kind, a.units)), ltm.sources.get((s.name, r.name))
+            cells += f"<td>{tip(txt, src, right=True) if src and txt else txt}</td>"
         for y in a.projected:
             chg = " chg" if i and y in edits.get(i.key, {}) else ""
             cells += f"<td class='proj{chg}'>{_fmt(r.values.get(y), r.unit, r.kind, a.units)}</td>"
@@ -1380,7 +1590,8 @@ def build_inputs(tenks: list, sample: bool, guide_ups: list, gd_sample: bool, wh
         whole = ("whole", source, h.company, tuple(h.years), len(h.lines), round(sum(h.lines[0].values.values())))
     lists, _, _ = guidance_readings(guide_ups, gd_sample)
     guides = [g for g in guide_engine.combine([items for _, items in lists]) if g.checked]
-    key = whole + tuple(sorted((rd.document, len(rd.items)) for rd in readings)) + tuple(
+    key = whole + tuple(sorted((rd.document, len(rd.items), zlib.crc32(repr([(i.segment, i.item, i.values) for i in rd.items]).encode()))
+                               for rd in readings)) + tuple(
         sorted((d.name, len(items)) for d, items in lists))
     return h, guides, lists, key
 

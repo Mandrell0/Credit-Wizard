@@ -33,7 +33,7 @@ def test_choices_are_the_10q_bonds_matched_to_their_indenture():
     opts = bonds.options(terms, cap)
     assert [o.key for o in opts] == ["n2030", "n2033"]                 # no bank loan, no revolver
     assert opts[0].indenture_bond and opts[1].indenture_bond is None
-    assert "indenture uploaded" in opts[0].label and "no indenture uploaded" in opts[1].label
+    assert "indenture read" in opts[0].label and "indenture not read yet" in opts[1].label
     assert bonds.default_key(opts) == "n2030"
 
 

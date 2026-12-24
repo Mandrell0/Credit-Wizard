@@ -305,9 +305,10 @@ def pu_filing(got: dict, quarter: dict):
     return None, ""
 
 
-def pu_ai(pitch_docs: list, b: dict, mk, got: dict, transcript, quarter: dict = None, extra: list = ()) -> None:
-    """Step 5: the AI file, the reply box and the update."""
-    st.markdown("**Step 5. Ask your AI what changed**")
+def pu_ai(pitch_docs: list, b: dict, mk, got: dict, transcript, quarter: dict = None, extra: list = (),
+          slot=None) -> None:
+    """Step 5: the update. The AI file and the reply box go in the yellow first tab (slot)."""
+    st.markdown("**Step 5. What changed**")
     filing, filing_label = pu_filing(got, quarter or {})
     if filing is not None and got.get("filing") is None:
         st.caption(md(f"Using the {filing.name} uploaded on the left as the new quarter's filing (Step 3 gets SEC's "
@@ -318,6 +319,9 @@ def pu_ai(pitch_docs: list, b: dict, mk, got: dict, transcript, quarter: dict = 
                if not ok]
     if missing:
         st.caption(md("Still needed: " + "; ".join(missing) + "."))
+        if slot is not None:
+            with slot.expander("For a deeper analysis: one bond's quarterly report"):
+                st.markdown("Fill in Steps 1 to 4 in the Quarterly Review tab first.")
         return
     m, before, after = mk
     bond = b["bond"] or f"{b['coupon']:.3f}% notes due {b['maturity'].year}"
@@ -325,14 +329,17 @@ def pu_ai(pitch_docs: list, b: dict, mk, got: dict, transcript, quarter: dict = 
     text = pupdate.reading_file(pitch_docs, filing, got.get("release"), transcript, got.get("events") or [],
                                 got.get("event_docs") or [], numbers, extra=list(extra))
     who = re.sub(r"[^A-Za-z0-9]+", "_", b["ticker"] or b["name"] or "company").strip("_")
-    st.markdown(AI_LINE)
-    st.download_button("Download the file", text, file_name=f"{who}_pitch_update.txt",
-                       mime="text/plain", key="pu_file_dl", type="primary")
-    if transcript is None:
-        st.caption("No transcript: turn web search on.")
-    st.code(pupdate.PASTE_MESSAGE, language=None, wrap_lines=True)
-    reply = st.text_area("Paste the AI's reply here, then press Ctrl + Enter", key="pu_reply", height=120)
+    with (slot or st).expander("For a deeper analysis: one bond's quarterly report (1)", expanded=True):
+        st.markdown(AI_LINE)
+        st.download_button("Download the file", text, file_name=f"{who}_pitch_update.txt",
+                           mime="text/plain", key="pu_file_dl", type="primary")
+        if transcript is None:
+            st.caption("No transcript: turn web search on.")
+        st.code(pupdate.PASTE_MESSAGE, language=None, wrap_lines=True)
+        reply = st.text_area("Paste the AI's reply here, then press Ctrl + Enter", key="pu_reply", height=120)
     if not (reply or "").strip():
+        st.markdown("<div class='todo'>The file for your AI is ready in the yellow <a href='#read-first'>" + FIRST_TAB
+                    + "</a> tab.</div>", unsafe_allow_html=True)
         return
     docs_given = pitch_docs + [d for d in [filing, got.get("release"), transcript] if d is not None] \
         + list(got.get("event_docs") or []) + list(extra)
@@ -458,7 +465,7 @@ def pu_word(header, made):
     return data
 
 
-def show_pitch_update(holdings: list = (), pitch_docs: list = (), quarter: dict = None) -> None:
+def show_pitch_update(holdings: list = (), pitch_docs: list = (), quarter: dict = None, slot=None) -> None:
     """The tab. pitch_docs and quarter come from the left column (ui/portfolio.py: 3. Your Pitch, 4. The New
     Quarter)."""
     quarter = quarter or {}
@@ -467,4 +474,4 @@ def show_pitch_update(holdings: list = (), pitch_docs: list = (), quarter: dict 
     mk = pu_market(b)
     got = pu_sec(b)
     transcript, extra = pu_transcript(quarter)
-    pu_ai(pitch_docs, b, mk, got, transcript, quarter, extra)
+    pu_ai(pitch_docs, b, mk, got, transcript, quarter, extra, slot)

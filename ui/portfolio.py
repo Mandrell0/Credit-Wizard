@@ -1165,20 +1165,33 @@ def pf_schedule(positions: list) -> None:
 # ----------------------------------------------------------------------------------------------- Quarterly Review
 
 
-def pf_quarterly(positions: list, pitch: list, quarter: dict) -> None:
+def pf_quarterly(positions: list, pitch: list, quarter: dict, slot=None) -> None:
     """The Quarterly Review tab: the check of every holding (ui/positions.py), then one bond's report
     (ui/pitch_update.py)."""
     st.markdown("### Part 1. Check Every Holding Against Its Pitch")
     show_positions()
     st.divider()
     st.markdown("### Part 2. Build One Bond's Quarterly Report")
-    show_pitch_update(positions, pitch, quarter)
+    show_pitch_update(positions, pitch, quarter, slot)
 
 
 # ----------------------------------------------------------------------------------------------- the function
 def show_portfolio_function() -> None:
     positions, points, pitch, quarter = pf_sidebar()
-    tabs = st.tabs(PORTFOLIO_TABS)
+    left = eightk_left() if positions else 1                # the holdings sheet comes first
+    if left or not ss.get("pf_8k"):
+        yellow_first_tab("main_tabs")
+    with st.container(key="main_tabs"):
+        first, *tabs = st.tabs([read_first_label(left), *PORTFOLIO_TABS])
+    with st.container(key="tab_script"):
+        st.iframe(TAB_SCRIPT, height=1)
+    with first:
+        st.markdown("#### Recommended")
+        if positions:
+            pf_8ks_read(positions)
+        else:
+            st.info("Upload the holdings sheet on the left, or tick the example portfolio.")
+        slot = st.container()                               # the quarterly report's file for the AI
     with tabs[0]:
         if positions:
             pf_manage(positions, points)
@@ -1195,8 +1208,10 @@ def show_portfolio_function() -> None:
         else:
             st.info("Upload the holdings sheet on the left first, or tick the example portfolio.")
     with tabs[3]:
-        pf_quarterly(positions, pitch, quarter)
+        pf_quarterly(positions, pitch, quarter, slot)
     with tabs[4]:
+        if positions and left:
+            read_first_note(left, f"<a href='#read-first'>{read_first_label(left)}</a>")
         pf_8ks(positions)
     with tabs[5]:
         show_pitch_scores(points)

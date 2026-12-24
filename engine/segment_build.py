@@ -325,8 +325,8 @@ def _plan_segment(h, seg: str, years_out: list, simple: bool = False) -> Segment
     # 2. pieces of revenue that add up to the segment (e.g. oil, gas, NGLs; or countries): each one built from
     #    volume x price where a pair fits it, otherwise grown at its own rate
     plain = [x for x in parts if not SURCHARGE.search(x.item)]
-    for group in _part_groups(plain):
-        if len(group) < 2 or not revenue or not all(
+    for group in _part_groups(plain, revenue):
+        if len(group) < 2 or not revenue or not all(now in x.values for x in group) or not all(
                 abs(sum(x.values.get(y, 0) for x in group) - revenue[y]) <= 0.5 * len(group) + 1e-6
                 for y in revenue if all(y in x.values for x in group)):
             continue
@@ -354,20 +354,47 @@ def _plan_segment(h, seg: str, years_out: list, simple: bool = False) -> Segment
         return Segment(seg, "volume x price" if vxp else "growth", how, inputs, plan={"pieces": pieces, "rev": rev})
     # 3. one growth rate for the segment
     ins, piece = _growth_piece(seg, rev, h.units) if rev else ([], None)
-    return Segment(seg, "growth", "The 10-Ks give no volumes, prices or pieces for this segment, so its revenue grows "
-                                  "at one rate.", ins, plan={"pieces": [piece] if piece else [], "rev": rev})
+    return Segment(seg, "growth", "Simple version: this segment's revenue grows at one rate." if simple and plain else
+                   "The 10-Ks give no volumes, prices or pieces for this segment, so its revenue grows at one rate.", ins, plan={"pieces": [piece] if piece else [], "rev": rev})
 
 
 def _piece_name(x) -> str:
-    return re.sub(r"^revenue:\s*", "", x.item, flags=re.I)
+    return re.sub(r"^revenue(?: by [\w -]+)?:\s*", "", x.item, flags=re.I)
 
 
-def _part_groups(parts: list) -> list:
-    """Pieces of revenue that give the same years (one split, e.g. by country), biggest split first."""
+BY_PLACE = re.compile(r"\b(united states|u\.?s\.?a?|international|europe\w*|asia\w*|americas?|canada|mexico|china|japan|germany|"
+                      r"france|united kingdom|emea|apac|foreign|countr\w+|geograph\w*|region\w*|domestic)\b", re.I)
+BY_TIMING = re.compile(r"\b(timing|point in time|over time)\b", re.I)
+
+
+def _split_rank(group: list) -> int:
+    """What a split says about the business: by product first, then by country, then by when revenue is booked."""
+    timing, place = (sum(bool(rx.search(x.item)) for x in group) for rx in (BY_TIMING, BY_PLACE))
+    return 2 if timing * 2 >= len(group) else 1 if place * 2 >= len(group) else 0
+
+
+def _part_groups(parts: list, revenue: dict) -> list:
+    """Pieces of revenue that make one split (e.g. by product), the most useful split first. Pieces of several splits listed
+    together without saying which is which are taken apart: neighbours that add up to the segment's revenue are one split."""
+    def adds_up(g):
+        ys = [y for y in revenue if all(y in x.values for x in g)]
+        return bool(ys) and all(abs(sum(x.values[y] for x in g) - revenue[y]) <= 0.5 * len(g) + 1e-6 for y in ys)
+
     groups = {}
     for x in parts:
-        groups.setdefault(tuple(sorted(x.values)), []).append(x)
-    return sorted(groups.values(), key=len, reverse=True)
+        if any(abs(v) > 1e-9 for v in x.values.values()):
+            split = x.item.split(":")[0].lower() if ":" in x.item else ""
+            groups.setdefault((tuple(sorted(x.values)), split), []).append(x)
+    out = []
+    for g in groups.values():
+        runs, i = [], 0
+        while len(g) > 3 and not adds_up(g) and i < len(g):
+            end = next((j for j in range(len(g), i + 1, -1) if adds_up(g[i:j])), None)
+            if end:
+                runs.append(g[i:end])
+            i = end or i + 1
+        out += runs or [g]
+    return sorted(out, key=lambda g: (_split_rank(g), -len(g)))
 
 
 def _grow_input(seg, x, name=None, units="") -> Input:

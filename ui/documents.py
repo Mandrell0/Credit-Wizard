@@ -68,6 +68,28 @@ def seed_sample_readings() -> None:
             (EXTRACT_CACHE / f.name).write_bytes(f.read_bytes())
 
 
+def bond_id(company: str, bond: dict) -> tuple:
+    """Which bond an uploaded indenture belongs to: the company, the coupon and the maturity year."""
+    return (ai.company_key(company or "") or str(company or ""), round(float(bond.get("coupon") or 0), 5),
+            str(bond.get("maturity_date") or "")[:4])
+
+
+def bond_files() -> tuple:
+    """(the indentures uploaded for one bond of the company being analyzed, problems). What the person uploads there is an
+    indenture, whatever its first page looks like (a short supplemental indenture, for example)."""
+    import dataclasses
+    who, docs, problems = company_analyzed(), [], []
+    mine = ai.company_key(who[0]) or who[0] if who else None
+    for owner, (name, data) in (ss.get("bond_files") or {}).items():
+        if mine is not None and owner[0] != mine:
+            continue
+        try:
+            docs.append(dataclasses.replace(read_document(name, data), doc_type="indenture"))
+        except docs_engine.DocumentError as e:
+            problems.append(f"Could not read {name}: {e}")
+    return docs, problems
+
+
 def load_documents() -> tuple:
     files = [(f.name, f.getvalue()) for f in (ss.get("doc_uploads") or saved("bond_documents"))]
     folder_problem = ""
@@ -86,6 +108,9 @@ def load_documents() -> tuple:
                     docs.append(read_document(name, data))
                 except docs_engine.DocumentError as e:
                     problems.append(f"Could not read {name}: {e}")
+    given, bad = bond_files()                 # the indentures uploaded for one bond, under the bond picker
+    mine = {d.fingerprint for d in given}
+    docs, problems = given + [d for d in docs if d.fingerprint not in mine], problems + bad
     have = {d.fingerprint for d in docs}
     docs += [d for d in sec_debt_documents() if d.fingerprint not in have]      # pulled from SEC in the sidebar
     return docs, problems
@@ -270,9 +295,11 @@ def documents_read(docs: list) -> tuple:
     """(companies read so far, documents not read yet)."""
     companies, unread = ai.group_companies(docs, EXTRACT_CACHE, frozenset(ss.get("reread", ())))
     got = sec_debt_state()
-    pulled = {d.fingerprint for d in got.get("docs") or []}
     who = company_analyzed()
+    pulled = {d.fingerprint for d in bond_files()[0]} if who else set()        # uploaded for this company's bond
     if who and who[2] and got.get("cik") and int(got["cik"]) == who[2]:
+        pulled |= {d.fingerprint for d in got.get("docs") or []}
+    if pulled:
         # documents pulled for this company are its own, whatever name is on them: SM Energy owes Civitas's old notes
         mine = [c for c in companies if ai.same_company(c.name, who[0]) or all(d.fingerprint in pulled for d in c.docs)]
         if mine:
@@ -489,12 +516,13 @@ def own_indenture(docs: list, bond: dict):
     return best
 
 
-def split_needed(docs: list, bond: dict) -> tuple:
+def split_needed(docs: list, bond: dict, own=None) -> tuple:
     """(needed, the rest) of the documents to read: the chosen bond's own indenture and the newest full credit agreement.
     Short supplements and amendments change little, and the debt and cash come from SEC's own numbers."""
     ind = [d for d in docs if d.doc_type == "indenture"]
     bank = [d for d in docs if d.doc_type in ai.BANK_TYPES]
-    need = ind if len(ind) == 1 or not bond.get("coupon") else [d for d in [own_indenture(ind, bond)] if d is not None]
+    own = own or own_indenture(ind, bond)
+    need = ind if not bond.get("coupon") else [own] if own is not None else []
     if bank:
         most = max(d.page_count for d in bank)
         need = need + [max((d for d in bank if d.page_count >= 0.6 * most), key=lambda d: (d.date or "", d.page_count))]
@@ -502,6 +530,85 @@ def split_needed(docs: list, bond: dict) -> tuple:
         return docs, []
     keep = {d.fingerprint for d in need}
     return need, [d for d in docs if d.fingerprint not in keep]
+
+
+def bond_file(docs: list, bond: dict):
+    """The indenture uploaded for this bond, among these documents."""
+    f = (ss.get("bond_files") or {}).get(bond_id(base_terms.get("company"), bond))
+    if not f:
+        return None
+    fp = read_document(*f).fingerprint
+    return next((d for d in docs if d.fingerprint == fp), None)
+
+
+def indenture_missing() -> bool:
+    """The chosen bond's own indenture is neither read nor uploaded."""
+    bond, opt = base_terms.get("our_bond") or {}, bond_choice.option
+    return bool(opt is not None and bond.get("coupon") and opt.indenture_bond is None
+                and bond_file(read_docs, bond) is None and own_indenture(read_docs, bond) is None)
+
+
+def to_read(unread: list) -> tuple:
+    """(needed, the rest) of the documents still to read: the chosen bond's own indenture, and the newest credit agreement
+    unless one was read already."""
+    bond = base_terms.get("our_bond") or {}
+    need, rest = split_needed(unread, bond, bond_file(unread, bond))
+    have = {d.get("type") for d in (base_terms.get("documents") or {}).values()}
+    first = [d for d in need if (d.doc_type == "indenture" or d.doc_type in ai.BANK_TYPES)
+             and not (d.doc_type in ai.BANK_TYPES and have & set(ai.BANK_TYPES))]
+    if first or indenture_missing() or have:
+        need = first
+    keep = {d.fingerprint for d in need}
+    return need, [d for d in unread if d.fingerprint not in keep]
+
+
+def documents_left() -> int:
+    """The number on the yellow first tab: documents to read, the chosen bond's indenture if it isn't here yet, and a credit
+    agreement when the company has none here."""
+    bank = any(d.doc_type in ai.BANK_TYPES for d in read_docs)
+    nothing = not base_terms.get("documents") and not base_terms.get("covenants")
+    return len(to_read(unread_docs)[0]) + indenture_missing() + (nothing and not bank)
+
+
+def keep_bond_file(key: str, owner: tuple) -> None:
+    f = ss.get(key)
+    if f is not None:
+        ss["bond_files"] = {**(ss.get("bond_files") or {}), owner: (f.name, f.getvalue())}
+
+
+def drop_bond_file(owner: tuple) -> None:
+    ss["bond_files"] = {k: v for k, v in (ss.get("bond_files") or {}).items() if k != owner}
+
+
+def show_bond_indenture(who) -> None:
+    """Under the bond picker: the chosen bond's own indenture, needed for its covenants."""
+    bond, opt = base_terms.get("our_bond") or {}, bond_choice.option
+    if opt is None or not bond.get("coupon"):
+        return
+    name, owner = bond.get("name") or "this bond", bond_id(base_terms.get("company"), bond)
+    given = bond_file(read_docs, bond)
+    doc = given or own_indenture(read_docs, bond)
+    if not indenture_missing():
+        if doc is None:
+            return                                          # read earlier: its terms are listed below
+        c1, c2 = st.columns([5, 1])
+        c1.markdown(md(f"✓ **Indenture for {name}:** {doc.name}"))
+        if given is not None:
+            c2.button("Remove", key="bond_ind_drop", on_click=drop_bond_file, args=(owner,))
+            if not re.search(rate_words(bond["coupon"]), "\n".join(p.text for p in given.pages)):
+                st.warning(md(f"This file never mentions {bond['coupon'] * 100:g}%. Check that it is the right bond's indenture."))
+        return
+    with st.container(border=True):
+        st.markdown(md(f"**Upload the indenture for {name}**"))
+        key = f"bond_ind_{slug('_'.join(map(str, owner)))}"
+        st.file_uploader("The bond's indenture (.pdf)", type=["pdf"], key=key, on_change=keep_bond_file, args=(key, owner),
+                         label_visibility="collapsed")
+        got = sec_debt_state()
+        if got.get("docs"):
+            st.caption("It is not among the documents pulled from SEC. A company that was bought may have sold this bond, so "
+                       "look in that company's filings.")
+        elif who and who[2] and (unread_docs or base_terms.get("documents")):
+            st.button("Or get it from SEC", key="get_bond_ind", on_click=get_documents, args=(who,))
 
 
 def get_documents(who: tuple) -> None:
@@ -530,15 +637,8 @@ def show_free_route(unread: list) -> None:
     pending = unread
     if not pending:
         return
-    need, rest = split_needed(pending, base_terms.get("our_bond") or {})
-    # once the bond's own documents are read, the ones left are extra
-    have = {d.get("type") for d in (base_terms.get("documents") or {}).values()}
-    if have & {"indenture"} and have & set(ai.BANK_TYPES) and own_indenture(pending, base_terms.get("our_bond") or {}) is None:
-        need, rest = [], pending
+    need, rest = to_read(pending)
     n = len(need)
-    if need and "indenture" not in have and not any(d.doc_type == "indenture" for d in need):
-        st.warning(md(f"**{base_terms['our_bond'].get('name') or 'This bond'}'s own indenture is not in the company's filing "
-                      "list** (often because a company it bought sold the bond). Upload it on the left."))
     ai_message(ai.PASTE_MESSAGE)
     if n + len(rest) > 1:
         st.caption("Use a new chat for each document.")

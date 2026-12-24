@@ -79,7 +79,7 @@ def options(terms: dict, cap: Optional[dict]) -> list:
         if match is not None:
             used.add(bonds.index(match))
         doc = ((match or {}).get("source") or {}).get("document", "")
-        tail = "indenture uploaded" if match else "no indenture uploaded"
+        tail = "indenture read" if match else "indenture not read yet"
         out.append(BondOption(inst["id"], f"{inst.get('name', inst['id'])} · {_money(inst.get('principal'))} · {tail}",
                               inst, match, doc))
     for i, b in enumerate(bonds):
@@ -131,7 +131,7 @@ def apply(terms: dict, cap: Optional[dict], key: Optional[str]) -> BondChoice:
         terms["our_bond"] = _from_10q(opt.instrument)
         names = ", ".join(sorted({(ind[k] or {}).get("file") or k for k in ind}))
         if names:                        # none read at all: the first tab says what to read
-            warn.append(f"No indenture for {terms['our_bond']['short_name']} has been uploaded. Its coupon, maturity "
+            warn.append(f"No indenture for {terms['our_bond']['short_name']} has been read. Its coupon, maturity "
                         f"and amount come from the 10-Q, so pricing, expected loss and refinancing are for this bond, "
                         f"but the bond covenants shown come from another indenture ({names}). Upload this bond's "
                         "indenture to see its own covenants.")

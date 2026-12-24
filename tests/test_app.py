@@ -959,8 +959,8 @@ def test_bond_picker_choice_changes_the_title_and_is_remembered(tmp_path, monkey
     assert not at.exception, at.exception
     title = lambda: next(m.value for m in at.markdown if m.value.startswith("### "))
     pick = next(s for s in at.selectbox if s.label == "Bond we're analyzing")
-    assert "7.125%" in title() and "indenture uploaded" in pick.options[pick.index]
-    other = next(j for j, o in enumerate(pick.options) if "7.125%" not in o and "no indenture" in o)
+    assert "7.125%" in title() and "indenture read" in pick.options[pick.index]
+    other = next(j for j, o in enumerate(pick.options) if "7.125%" not in o and "not read yet" in o)
     pick.select_index(other).run()
     assert not at.exception, at.exception
     assert "7.125%" not in title()

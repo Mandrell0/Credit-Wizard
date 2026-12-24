@@ -21,6 +21,7 @@ from . import cache_files
 from . import documents as D
 
 PROMPT_VERSION = 2              # 2: the income statement and balance sheet are read too
+RULES = 2                       # 2: the pages with sales by product or market are included
 KINDS = {"revenue": "Revenue", "revenue_part": "Part of revenue", "cost": "Cost", "profit": "Segment profit",
          "measure": "Operating measure", "other": "Other", "income_statement": "Income statement",
          "balance_sheet": "Balance sheet"}
@@ -31,6 +32,10 @@ TOTAL, CORPORATE = "Total", "Corporate"
 
 NOTE_HEADING = re.compile(r"^\s*\d{1,2}\.\s+(?:Segment|Business Segment|Reportable Segment)", re.I | re.M)
 DISAGG = re.compile(r"disaggregat\w* of revenue|revenue disaggregat|revenue by (?:geograph|product|segment)", re.I)
+# the same table where a company says "sales" instead of "revenue" (AMETEK: "Major Products and Services")
+SALES_SPLIT = re.compile(r"major products and services|disaggregat\w* of (?:net )?sales|(?:net )?sales (?:are |is )?disaggregat|"
+                         r"(?:net )?sales by (?:geograph|product|segment|region|end[- ]market|market|categor|major)", re.I)
+TABLE_ROW = re.compile(r"^[A-Za-z][^\n\d$]{2,80}(?:[ (]*\$? ?\(?(?:\d[\d,.]*|[\u2014\u2013-])\)?%?){2,}\s*$", re.M)
 MDNA = re.compile(r"\bsegment\b", re.I)
 MEASURES = re.compile(r"per day|per shipment|per hundredweight|tonnage|volumes?|production|per unit|same[- ]store|"
                       r"subscribers|units sold|average (?:price|selling)|backlog|bookings", re.I)
@@ -72,7 +77,9 @@ Kinds:
 - revenue: a segment's total revenue (and "Total" for the company's total revenue).
 - revenue_part: a piece of a segment's revenue (by country, product line, fuel surcharge, ...). When the pieces
   of one split add up to the segment's revenue, name each "Revenue: <piece>", e.g. "Revenue: France"; name a
-  piece that sits inside another split plainly, e.g. "Fuel surcharge revenue".
+  piece that sits inside another split plainly, e.g. "Fuel surcharge revenue". When a segment's revenue is split
+  more than one way, give every piece of each split and name the split: "Revenue by product: Aerospace and power",
+  "Revenue by country: France", "Revenue by timing: Over time".
 - cost: an expense the company reports for a segment (from the segment note's table of segment expenses).
 - profit: the segment profit measure the company uses (e.g. adjusted EBITDA, operating income), per segment, for
   Corporate, and the Total.
@@ -119,6 +126,20 @@ class ReplyError(Exception):
 
 # ------------------------------------------------------------------------------------------------ the file
 
+def _splits_sales(p) -> bool:
+    """A page with a table of sales by product, market or country (not one that only mentions it)."""
+    return bool(SALES_SPLIT.search(p.text)) and len(TABLE_ROW.findall(p.text)) >= 4
+
+
+def thin(saved: dict, doc) -> bool:
+    """A reading made before the app gave the AI the pages with sales by product, for a 10-K that has them: worth reading
+    again, and used until then."""
+    if (saved or {}).get("rules", 1) >= RULES:
+        return False
+    parts = any(isinstance(i, dict) and i.get("kind") == "revenue_part" for i in saved["answer"].get("items") or [])
+    return not parts and any(_splits_sales(p) and not DISAGG.search(p.text) for p in doc.pages)
+
+
 def relevant_pages(doc) -> dict:
     """{page number: why}: the segment note and the pages after it, revenue by geography or product, and the
     MD&A pages that discuss the segments' numbers."""
@@ -141,11 +162,14 @@ def relevant_pages(doc) -> dict:
         if DISAGG.search(p.text):
             add(p.number, "revenue by geography or product")
             add(p.number + 1, "revenue by geography or product")
+        elif _splits_sales(p):
+            add(p.number, "sales by geography or product")
+            add(p.number + 1, "sales by geography or product")
     scored = []
     for p in doc.pages:
         digits = len(re.findall(r"\d", p.text))
         segs = len(MDNA.findall(p.text))
-        if segs and digits >= 120 and re.search(r"\brevenue", p.text, re.I):
+        if segs and digits >= 120 and re.search(r"\b(?:revenue|net sales)", p.text, re.I):
             scored.append((segs + (3 if MEASURES.search(p.text) else 0), p.number))
     for _, n in sorted(scored, reverse=True):
         if len(keep) >= MAX_PAGES:
@@ -541,9 +565,10 @@ def _add_up(h: History) -> None:
 
 # ------------------------------------------------------------------------------------------------ saving
 
-def save_reading(folder: Path, fingerprint: str, answer: dict, reader: str = "") -> None:
+def save_reading(folder: Path, fingerprint: str, answer: dict, reader: str = "", checked: list = None) -> None:
+    """checked: the builds ("revenue", "cost") this reading was checked a second time for (engine/build_check.py)."""
     cache_files.write(Path(folder) / f"{fingerprint}.json", json.dumps(
-        {"prompt_version": PROMPT_VERSION, "reader": reader, "answer": answer}, indent=1))
+        {"prompt_version": PROMPT_VERSION, "rules": RULES, "reader": reader, "checked": checked or [], "answer": answer}, indent=1))
 
 
 def load_reading(folder: Path, fingerprint: str) -> Optional[dict]:

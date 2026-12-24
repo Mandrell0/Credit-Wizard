@@ -368,7 +368,7 @@ def show_modeling_function() -> None:
         data, name = None, None
     ss["mr_model_data"] = data                # the tabs that work without 10-Ks ask it which company this is
     sampled = bool(ss.get("seg_sample")) and not tenks
-    to_read = len(tenk_readings(tenks, False)[1]) if tenks else 0
+    to_read = len(tenk_readings(tenks, False)[1]) + ltm_to_read(tenks, guides) if tenks else 0
     if to_read or not (tenks or sampled):
         yellow_first_tab("model_tabs")
     with st.container(key="model_tabs"):

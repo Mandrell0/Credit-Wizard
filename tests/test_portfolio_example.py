@@ -181,7 +181,7 @@ def test_the_example_asks_finra_and_marks_what_is_made_up(monkeypatch):
 
 def test_the_quarterly_review_holds_the_holdings_check_and_the_report(monkeypatch):
     at = open_example(monkeypatch)
-    assert at.tabs[3].label == "Quarterly Review: Check Holdings and Build the Report"
+    assert at.tabs[4].label == "Quarterly Review: Check Holdings and Build the Report"
     text = page(at)
     assert text.index("Part 1. Check Every Holding") < text.index("Part 2. Build One Bond")
     assert "No holdings yet" in text

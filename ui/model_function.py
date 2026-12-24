@@ -343,7 +343,12 @@ def show_segment_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool
         return
     h, guides, lists, key = got
     case, simple = build_switches("rev")
+    ltm = ltm_columns(h, tenks, guide_ups, simple)
+    ltm_notes(ltm)
     a = segment_analysis(key, h, guides, simple, case)
+    readings, _, docs = tenk_readings(tenks, sample)
+    second_check(build_check.REVENUE, [] if h.whole or not docs else build_check.revenue_findings(
+        h, segment_analysis(key, h, guides, False, "base"), docs, ltm), segs.combine(readings) if readings else None, tenks)
     st.caption(BLUE_INPUTS)
     if simple:
         st.caption(SIMPLE_REV)
@@ -374,7 +379,7 @@ def show_segment_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool
             edits.update(e)
             sbuild.compute(a, edits)
             with slot.container():
-                build_table(a, s, edits)
+                build_table(a, s, edits, ltm)
             why_numbers(s, e, case)
     sbuild.compute(a, edits)
     ss[f"rev_edits_{case}_{int(simple)}"] = edits      # the Cost build tab works from the revenue as changed here
@@ -394,7 +399,7 @@ def show_segment_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool
         base = segment_analysis(key, h, guides, simple, "base")
         sbuild.compute(base, ss.get(f"rev_edits_base_{int(simple)}", {}))
         tot.append(sbuild.Row("Base case total revenue", a.units, base.total, "calc", note="for comparison"))
-    build_table(a, sbuild.Segment("All", "", "", [], rows=tot), {})
+    build_table(a, sbuild.Segment("All", "", "", [], rows=tot), {}, ltm)
     revenue_chart(a)
     if case == "downside":
         down = a
@@ -402,7 +407,7 @@ def show_segment_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool
         down = segment_analysis(key, h, guides, simple, "downside")
         sbuild.compute(down, ss.get(f"rev_edits_downside_{int(simple)}", {}))
     industry_demand(h.company, a, down)
-    excel_download(a, None, h.company, "revenue_build", "rev_xlsx")
+    excel_download(a, None, h.company, "revenue_build", "rev_xlsx", ltm)
 
 
 
@@ -497,6 +502,11 @@ def show_cost_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -
     rev_edits = ss.get(f"rev_edits_{case}_{int(rsimple)}", {})
     sbuild.compute(a, rev_edits)
     c = cost_analysis(key, h, guides, rsimple, csimple, case)
+    ltm = ltm_columns(h, tenks, guide_ups, rsimple, csimple)
+    readings, _, docs = tenk_readings(tenks, sample)
+    base = segment_analysis(key, h, guides, False, "base")
+    second_check(build_check.COST, [] if h.whole or not docs else build_check.cost_findings(
+        h, base, cost_analysis(key, h, guides, False, False, "base"), readings, ltm), segs.combine(readings) if readings else None, tenks)
     by_company = False                                 # revenue by segment, costs for the whole company
     if not c.segments:
         got = whole_history(tenk_readings(tenks, sample)[2], tenk_readings(tenks, sample)[0], one_line=True)
@@ -505,7 +515,7 @@ def show_cost_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -
                     "build them:")
             sec_pull_here("build_costs")
             return
-        by_company = True
+        by_company, ltm = True, None
         h_segments, (h, source) = h, got
         note(f"These 10-Ks give no costs by segment, so this is the whole company's costs, from {source}, on the Revenue "
              "Build's total revenue.")
@@ -522,6 +532,7 @@ def show_cost_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -
                    NO_GUIDANCE)
     st.caption(tab_links(f"Revenue: the {'simple' if rsimple else 'detailed'} {case} case from the Revenue build tab"
                          + (", as you changed it." if rev_edits else ".")), unsafe_allow_html=True)
+    ltm_notes(ltm, costs=True)
     prefix = f"cost{case[0]}{int(rsimple)}{int(csimple)}"
     edits = {}
     for s in c.segments:
@@ -542,7 +553,7 @@ def show_cost_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -
             edits.update(e)
             cbuild.compute(c, a, edits)
             with slot.container():
-                build_table(c, s, edits)
+                build_table(c, s, edits, ltm)
             why_numbers(s, e, case)
     cbuild.compute(c, a, edits)
     ss[f"cost_edits_{case}_{int(rsimple)}{int(csimple)}"] = edits
@@ -567,19 +578,24 @@ def show_cost_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -
         cbuild.compute(base_c, base_a, ss.get(f"cost_edits_base_{int(rsimple)}{int(csimple)}", {}))
         tot.append(sbuild.Row("Base case adjusted EBITDA", c.units, base_c.total("Adjusted EBITDA"), "calc",
                               note="for comparison"))
-    build_table(c, sbuild.Segment("All", "", "", [], rows=tot), {})
+    build_table(c, sbuild.Segment("All", "", "", [], rows=tot), {}, ltm)
     guidance_checks(cbuild.check(c, guides))
     ebitda_chart(c)
-    excel_download(a, c, h.company, "revenue_and_cost_build", "cost_xlsx")
+    excel_download(a, c, h.company, "revenue_and_cost_build", "cost_xlsx", ltm)
 
 
-def excel_download(a, c, company: str, what: str, key: str) -> None:
+def ltm_notes(ltm, costs: bool = False) -> None:
+    for x in (ltm.notes + (ltm.cost_notes if costs else [])) if ltm else []:
+        note(x, small=True)
+
+
+def excel_download(a, c, company: str, what: str, key: str, ltm=None) -> None:
     """The build as an Excel file with live formulas: the case, version and changes shown on this tab."""
     case = "downside" if a.case == "downside" else "base"
     simple = a.simple or (c is not None and c.simple)
     st.download_button(
         f"Download the {'revenue and cost builds' if c is not None else 'revenue build'} (Excel)",
-        data=build_excel.workbook(a, c, company or ""), key=key,
+        data=build_excel.workbook(a, c, company or "", ltm), key=key,
         file_name=f"{slug(company or 'company')}_{what}_{case}{'_simple' if simple else ''}.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
@@ -879,6 +895,11 @@ def read_through() -> list:
     return list({fp: (n, fp[:16] in names or bool(saved_docs.readings_for([], [EXTRACT_CACHE], (fp,)))) for n, fp in docs}.values())
 
 
+def company_analyzed_key() -> str:
+    """The company of the bond on screen, as its uploaded indentures are kept."""
+    return (ss.get("boxes_of_company") or ("",))[0]
+
+
 def save_uploads() -> None:
     """'Save' button: every file in the upload boxes, every pasted text, and the app's readings of them, under the
     company's name."""
@@ -893,6 +914,11 @@ def save_uploads() -> None:
             if (kind, f.name) not in seen:
                 seen.add((kind, f.name))
                 items.append((kind, f.name, f.getvalue()))
+    mine = company_analyzed_key()
+    for owner, (name, data) in (ss.get("bond_files") or {}).items():        # one bond's indenture, from under the picker
+        if owner[0] == mine and ("bond_documents", name) not in seen:
+            seen.add(("bond_documents", name))
+            items.append(("bond_documents", name, data))
     files, pasted = len(items), {}
     for prefix in PASTE_UPLOADS:
         if len((ss.get(f"{prefix}_ptext") or "").strip()) >= 200:       # pasted, but "Add the pasted text" not pressed

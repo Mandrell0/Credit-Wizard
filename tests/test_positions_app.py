@@ -37,7 +37,7 @@ def test_the_third_function_shows_and_starts_empty():
     assert not at.exception, at.exception
     assert POSITION in at.radio(key="function").options
     assert any("No holdings yet" in str(i.value) for i in at.info)
-    assert [t.label for t in at.tabs] == ["Manage the Portfolio", "Where Can We Improve",       # the portfolio
+    assert [t.label for t in at.tabs] == ["Read your documents first (1)", "Manage the Portfolio", "Where Can We Improve",       # the portfolio
                                           "Schedule of Quarterly Releases",                        # tabs, none of
                                           "Quarterly Review: Check Holdings and Build the Report",
                                           "New 8-Ks", "Score Past Pitches"]  # the bond's

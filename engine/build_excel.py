@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import io
 import re
+from copy import copy
 from typing import Optional
 
 from openpyxl import Workbook
@@ -62,7 +63,8 @@ def _sheet_name(name: str, used: set) -> str:
 class _Book:
     """Where every row of the builds sits, so formulas can point at it."""
 
-    def __init__(self, years: list, actual: list):
+    def __init__(self, years: list, actual: list, ltm: bool = False):
+        self.ltm = get_column_letter(2 + len(actual)) if ltm else ""      # the LTM column, between actual and projected
         self.years, self.actual = years, actual
         self.projected = [y for y in years if y not in actual]
         self.at = {}                                        # id(row) -> (sheet title, Excel row)
@@ -70,7 +72,11 @@ class _Book:
         self.helpers = {}                                   # id(volume spec) -> (volume row, staffed row)
 
     def col(self, y) -> str:
-        return get_column_letter(2 + self.years.index(y))
+        return get_column_letter(2 + self.years.index(y) + (1 if self.ltm and y not in self.actual else 0))
+
+    @property
+    def width(self) -> int:
+        return len(self.years) + (1 if self.ltm else 0)
 
     def ref(self, row, y, here: str) -> str:
         sheet, r = self.at[id(row)]
@@ -221,7 +227,7 @@ def _write_sheet(ws, b: _Book, plan: list, money: str) -> None:
             ws.cell(r, 1, item).font = Font(bold=True, underline="single")
             continue
         if kind == "band":                           # REVENUE / COSTS: where each block starts
-            for col in range(1, len(b.years) + 2):
+            for col in range(1, b.width + 2):
                 ws.cell(r, col).fill = BAND_FILL
                 if item == "COSTS":
                     ws.cell(r, col).border = BAND_TOP
@@ -256,7 +262,7 @@ def _write_sheet(ws, b: _Book, plan: list, money: str) -> None:
                 elif lv == 2:
                     ws[cell].font = Font(italic=True)
             if row.kind == "total":
-                for c in range(1, len(b.years) + 2):
+                for c in range(1, b.width + 2):
                     ws.cell(r, c).fill = TOTAL_FILL
         elif kind == "growth":
             row = item
@@ -299,10 +305,11 @@ def _head(ws, b: _Book, title: str, case: str, units: str) -> None:
     ws["A3"] = units
     ws.cell(5, 1, "").fill = HEAD_FILL
     for y in b.years:
-        c = ws.cell(5, 2 + b.years.index(y), f"{y}{'A' if y in b.actual else 'E'}")
+        c = ws[f"{b.col(y)}5"]
+        c.value = f"{y}{'A' if y in b.actual else 'E'}"
         c.font, c.fill, c.alignment = WHITE, HEAD_FILL, Alignment(horizontal="right")
     ws.column_dimensions["A"].width = 52
-    for i in range(len(b.years)):
+    for i in range(b.width):
         ws.column_dimensions[get_column_letter(2 + i)].width = 12
     ws.freeze_panes = "B6"
 
@@ -312,10 +319,23 @@ def _case(a, c) -> str:
     return out + (", simple version" if a.simple or (c is not None and c.simple) else "")
 
 
-def workbook(a, c=None, company: str = "") -> bytes:
-    """The Excel file: a = segment_build.Analysis (computed), c = cost_build.Costs (computed) or None."""
+def _write_ltm(ws, b: _Book, ltm, seg: str, rows: dict) -> None:
+    """The LTM column of one sheet. rows: {Excel row: the line's name}."""
+    head, last = ws[f"{b.ltm}5"], b.col(b.actual[-1])
+    head.value, head.font, head.fill, head.alignment = ltm.label, WHITE, HEAD_FILL, Alignment(horizontal="right")
+    for r, name in rows.items():
+        v, like, cell = ltm.get(seg, name), ws[f"{last}{r}"], ws[f"{b.ltm}{r}"]
+        if v is None:
+            continue
+        cell.value = v
+        cell.number_format, cell.font, cell.border = like.number_format, copy(like.font), copy(like.border)
+
+
+def workbook(a, c=None, company: str = "", ltm=None) -> bytes:
+    """The Excel file: a = segment_build.Analysis (computed), c = cost_build.Costs (computed) or None, ltm = ltm.Ltm or
+    None."""
     years = list(a.years)
-    b = _Book(years, list(a.actual))
+    b = _Book(years, list(a.actual), ltm is not None)
     wb = Workbook()
     summary = wb.active
     summary.title = "Summary"
@@ -345,7 +365,11 @@ def workbook(a, c=None, company: str = "") -> bytes:
         ws = wb.create_sheet(title)
         _head(ws, b, f"{company} {name}".strip(), _case(a, c), units)
         _write_sheet(ws, b, plan, a.units)
+        if ltm is not None:
+            _write_ltm(ws, b, ltm, name, {p[2]: p[1].name for p in plan if p[0] == "row"})
     _write_summary(summary, b, a, c, company, units, revs, costs)
+    if ltm is not None:
+        _write_ltm(summary, b, ltm, "All", _summary_rows(summary, costs))
     out = io.BytesIO()
     wb.save(out)
     return out.getvalue()
@@ -432,6 +456,13 @@ def _write_summary(ws, b: _Book, a, c, company: str, units: str, revs: dict, cos
             ws[f"{b.col(y)}{r}"].number_format = "0.0%"
     out.update(eb_total=eb_total, eb_margin=r)
     return out
+
+
+def _summary_rows(ws, costs: dict) -> dict:
+    """{Excel row: the line's name in the app's "All segments" table}."""
+    named = {"Other (reported total less the segments)": "Other (the reported total less the segments)",
+             "Total adjusted EBITDA": "Adjusted EBITDA"}
+    return {r: named.get(t, t) for r in range(FIRST_ROW, ws.max_row + 1) if (t := ws.cell(r, 1).value)}
 
 
 def _summary_height(a, c) -> int:

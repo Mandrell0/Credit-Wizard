@@ -210,15 +210,22 @@ def eightk_ai_box(entries: list, grades: dict) -> None:
                   help="Reads the reply, checks every quote against its page in the filing, and shows the grades.")
 
 
-def pf_8ks(positions: list) -> None:
-    if not positions:
-        st.info("Upload the holdings sheet on the left first, or tick the example portfolio.")
-        return
+def eightk_left() -> int:
+    """8-Ks pulled from SEC that your AI has not graded yet."""
+    grades = ss.get("pf_8k_grades") or {}
+    return sum(1 for e in (ss.get("pf_8k") or {}).get("entries") or [] if e.pages and (
+        grades.get(e.key) is None or grades[e.key].grade is None or eightk.outdated(e, grades[e.key])))
+
+
+def pf_8ks_read(positions: list) -> None:
+    """The yellow first tab: get the holdings' new 8-Ks and have your AI grade them."""
+    st.markdown("**The holdings' new 8-Ks**")
     c1, c2 = st.columns([1, 2])
     days = c1.selectbox("Filed in the last", list(eightk.DAYS), index=1, key="pf_8k_days",
                         format_func=lambda d: f"{d} days")
     if c2.button("Check SEC for new 8-Ks", key="pf_8k_go", type="primary"):
         eightk_fetch(positions, days)
+        st.rerun()                                       # the count on the tab
     got = ss.get("pf_8k")
     if not got:
         return
@@ -232,14 +239,25 @@ def pf_8ks(positions: list) -> None:
                   "days."))
     for x in got["problems"]:
         st.warning(md(x))
-    grades = ss.get("pf_8k_grades") or {}
-    labels = {k: i for i, k in eightk.ids([e for e in entries if e.pages]).items()}
     if ss.get("pf_8k_store_problem"):
         st.warning(md(ss["pf_8k_store_problem"]))
     for x in ss.get("pf_8k_reply_problems") or []:
         st.warning(md(x))
     if entries:
-        eightk_ai_box(entries, grades)
+        eightk_ai_box(entries, ss.get("pf_8k_grades") or {})
+
+
+def pf_8ks(positions: list) -> None:
+    """The New 8-Ks tab: every 8-K with its grade."""
+    if not positions:
+        st.info("Upload the holdings sheet on the left first, or tick the example portfolio.")
+        return
+    got = ss.get("pf_8k")
+    if not got:
+        st.info("Check SEC for new 8-Ks in the yellow first tab.")
+        return
+    entries, grades = got["entries"], ss.get("pf_8k_grades") or {}
+    labels = {k: i for i, k in eightk.ids([e for e in entries if e.pages]).items()}
 
     def top(e):
         g = grades.get(e.key)
