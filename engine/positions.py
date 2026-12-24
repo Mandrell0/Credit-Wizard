@@ -100,11 +100,13 @@ class Holding:
     fair_value: Optional[float] = None         # fair value price at the pitch, points
     pitch: Snapshot = field(default_factory=Snapshot)
     last_checked: str = ""                     # the last check's date: new filings are looked for after it
+    plan: dict = field(default_factory=dict)   # the pitch's yearly projections (engine/pitch_score.plan_from_models)
 
     def __post_init__(self):
         self.call = (self.call or "").strip().upper()
         self.reasons = [r if isinstance(r, Reason) else Reason(**r) if isinstance(r, dict) else Reason(str(r))
                         for r in (self.reasons or [])][:3]
+        self.plan = self.plan if isinstance(self.plan, dict) else {}
         if isinstance(self.pitch, dict):
             self.pitch = _snapshot(self.pitch)
 

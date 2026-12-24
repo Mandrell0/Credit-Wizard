@@ -259,19 +259,20 @@ def test_rate_options_in_order(cap):
                 "2026-12-11": {"5": 0.0470, "7": 0.0480, "10": 0.0490}},
                {"BB": {"2026-12-11": 0.0610}})
     opts = rate_options(cap, r, dt.date(2026, 12, 12), rating="BB+")
-    assert [o.key for o in opts] == ["bloomberg", "rating", "loan", "spread"]
-    assert [o.check for o in opts] == [False, False, False, True]
-    loan = opts[2]
+    assert [o.key for o in opts] == ["bloomberg", "rating", "bond", "loan", "spread"]
+    assert [o.check for o in opts] == [False, False, False, False, True]
+    loan = opts[3]
     assert loan.rate == pytest.approx(0.0559) and "Term Loan B" in loan.how and "newest secured loan" in loan.how
     market = opts[1]
     assert market.rate == 0.0610 and "BB" in market.how and "Conservative for secured debt" in market.how
-    spread = opts[3]
+    spread = opts[4]
     # the 2028 secured notes (issued May 24, 2023, 5-year term): 6.25% - 3.70% Treasury that day = 255bp, on today's
     # 5-year Treasury 4.70%; only bonds ranking like the maturing debt (secured) are used
     assert spread.rate == pytest.approx(0.0470 + 0.0625 - 0.0370, abs=1e-9)
     assert "May 24, 2023" in spread.how and "ranking differently" not in spread.how and "2031" not in spread.how
     assert choose(opts) == (market.rate, market.label)                   # today's market, not a loan + 40bp
-    assert choose([o for o in opts if o.key != "rating"]) == (loan.rate, loan.label)   # no index yield: the loan
+    assert choose([o for o in opts if o.key != "rating"])[0] == opts[2].rate    # no index yield: its newest bond
+    assert choose([o for o in opts if o.key not in ("rating", "bond")]) == (loan.rate, loan.label)
     assert choose(opts, own=0.065) == (0.065, "Your own rate")
     with_bbg = rate_options(cap, r, dt.date(2026, 12, 12), bloomberg_ytw=0.058, rating="BB+")
     assert choose(with_bbg)[0] == 0.058
@@ -281,9 +282,10 @@ def test_rate_options_offline_and_unrated(cap):
     import datetime as dt
     from engine.refinancing import choose, rate_options
     opts = rate_options(cap, _rates({}), dt.date(2026, 12, 12), rating="")
-    assert opts[3].rate is None and "could not be reached" in opts[3].how
-    assert opts[1].rate is None and "no S&P rating" in opts[1].how
-    assert choose(opts)[1] == "Newest loan rate + a fixed-rate premium"
+    by = {o.key: o for o in opts}
+    assert by["spread"].rate is None and "could not be reached" in by["spread"].how
+    assert by["rating"].rate is None and "no S&P rating" in by["rating"].how
+    assert choose(opts)[1] == "The company's newest bond"
     r = refinancing_estimate(cap, rate=0.07, rate_source="Your own rate")
     assert r.used_rate == 0.07 and r.used_source == "Your own rate"
 

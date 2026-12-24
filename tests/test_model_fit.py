@@ -185,7 +185,7 @@ def test_sofr_follows_the_feds_projections_and_the_debt_its_own_rates(xpo):
     assert "FEDTARMD" in b.sofr_why and "FEDTARMDLR" in b.sofr_why
     d = xpo.debt
     assert d["used"] and len(d["instruments"]) == 5 and 0.9 < d["cover"] < 1.0
-    assert abs(d["revolver"] - 0.01625) < 1e-9 and d["band"] == "BB" and abs(d["refi"] - 0.067) < 1e-9 and abs(d["refi_market"] - 0.0707) < 1e-9
+    assert abs(d["revolver"] - 0.01625) < 1e-9 and d["band"] == "BB" and abs(d["refi"] - 0.07125) < 1e-9 and abs(d["refi_market"] - 0.0707) < 1e-9
     ws = openpyxl.load_workbook(io.BytesIO(mf.workbook(xpo)))["Financial model input"]
     row = _rows(ws)
     sofr = row["SOFR (Secured Overnight Financing Rate) (S)"]

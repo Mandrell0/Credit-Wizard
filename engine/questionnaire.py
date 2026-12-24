@@ -1258,7 +1258,10 @@ def _model_revenue(b, ys) -> list:
                    (-0.25, 0.30), refs, note=_jumpy(yoy))]
     first = min(yoy) if yoy else ys[0]
     trough = min(worst, -MILD_FALL)
-    down = [Option(DECIDE, f"{DECIDE_LABEL}: " + (
+    own = getattr(b, "own_downturn", None)
+    down = [Option(DECIDE, f"{DECIDE_LABEL}: repeats its own worst downturn, {own.peak} to {own.trough} (revenue "
+                           f"{pct(-own.rev_fall)} in all, {pct(min(own.growth))} in the worst year)",
+                   {ys[0]: _r(min(own.growth) * own.scale)}, f"The downturn repeats {own.text()}.")] if own else [Option(DECIDE, f"{DECIDE_LABEL}: " + (
         f"falls as much as its worst year since {first} ({pct(worst)})" if worst <= -MILD_FALL else
         f"falls {MILD_FALL:.0%}, because " + (
             f"its worst year since {first} ({pct(worst)}) is too mild to test the bond" if worst < 0 else
@@ -1307,7 +1310,10 @@ def _margin_down(b, ys) -> Optional[Question]:
     odd = sorted(y for y, v in moves.items() if v < -0.25)        # a merger or a start-up year, not a downturn
     moves = {y: v for y, v in moves.items() if v >= -0.25}
     wy = min(moves, key=moves.get) if moves else None
-    opts = [Option(DECIDE, f"{DECIDE_LABEL}: the template's Weak case, 1 point of revenue every year", {},
+    own = getattr(b, "own_downturn", None)
+    opts = [Option(DECIDE, f"{DECIDE_LABEL}: down to its margin in {own.trough}, its own worst downturn "
+                           f"({own.loss * 100:.1f} points lower)", {}, f"The downturn repeats {own.text()}.")] if own else \
+        [Option(DECIDE, f"{DECIDE_LABEL}: the template's Weak case, 1 point of revenue every year", {},
                    "The template's Weak case: costs one point of revenue higher every year.")]
     if wy and moves[wy] < -0.002:
         opts.append(Option("worst", f"As much as its worst year ({wy}): {-moves[wy] * 100:.1f} points",
@@ -1831,6 +1837,10 @@ def weak_case(b, qs: list, answers: dict) -> dict:
     ys = [b.last_year + k for k in range(1, 6)]
     sh = shape(qs, answers, ys)
     out = {}
+    d, steps = getattr(b, "own_downturn", None), {}
+    if d is not None and getattr(b, "segments", None):
+        from .downturn import weak_steps
+        steps = weak_steps(d, list(b.segments[0][2]))
     for q in qs:
         if q.case != DOWN or not q.id.startswith("model|down|"):
             continue
@@ -1840,9 +1850,17 @@ def weak_case(b, qs: list, answers: dict) -> dict:
             if got and got[0]:                           # no answer: the template's own step
                 w, v = dict(zip(sh.years, sh.weights)), next(iter(got[0].values()))
                 out["margin"] = [round(v * w.get(y, 0.0), 6) for y in ys]
+            elif steps and not sh.default:               # its own worst margin, in the downturn's years you chose
+                w = dict(zip(sh.years, sh.weights))
+                out["margin"] = [round(d.loss * sh.depth * w.get(y, 0.0), 6) for y in ys]
+            elif steps:
+                out["margin"] = steps["margin"]
             continue
         if q.id == "model|down|rev_total" and getattr(b, "segments", None):
             got = resolve(q, answers.get(q.id))
+            if steps and sh.default and (not got or (answers.get(q.id) or {}).get("pick") == DECIDE):
+                out["rev"] = steps["rev"]                # its own worst downturn, year by year
+                continue
             trough = next(iter((got[0] if got else q.decide.values).values()))
             if not got:
                 trough *= sh.depth                       # the depth answer scales the app's own trough

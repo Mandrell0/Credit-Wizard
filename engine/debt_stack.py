@@ -70,6 +70,8 @@ class Instrument:
     floating: bool = False
     due: Optional[int] = None
     source: str = ""                  # what was read for the rate
+    sold: str = ""                    # the day (or month's end) it was sold, "YYYY-MM-DD", when the filing says
+    first_coupon: Optional[float] = None    # the coupon it was sold with, when rating cuts have raised it since
 
     @property
     def rate_known(self) -> bool:
@@ -599,6 +601,84 @@ def _schedule_dues(st: Stack, schedule: dict) -> None:
                             ", ".join(i.name for i in loans) + ".")
 
 
+_SOLD_TEXT = re.compile(r"\b(?:On|In) " + _MONTH + r"(?: (\d{1,2}))?,? (20\d\d),? (?:the Company|we|our|[A-Z][\w.&' ]{0,60}?)"
+                        r"[^.;%]{0,80}?\b(?:issued|sold|completed)\b(?! a notice)(?:[^%;]{0,160}?)(\d{1,2}\.\d{1,3})% ?"
+                        r"[^.;%]{0,120}?\b(?:due|maturing)\b[^.;%\d]{0,24}(?:\d{1,2}, )?(20\d\d)")
+_SOLD_ENTERED = re.compile(r"\bOn " + _MONTH + r" (\d{1,2}), (20\d\d), (?:we|the Company) (?:entered into an indenture|issued)[^%]{0,260}?"
+                           r"\b(?:issu\w+)\b[^%]{0,80}?(\d{1,2}\.\d{1,3})% (20\d\d) [\w ]{0,20}Notes", re.I)
+_WERE_SOLD = re.compile(r"(\d{1,2}\.\d{1,3})% (?:(20\d\d) )?(?:[A-Z][\w-]+ ){0,3}Notes(?: due (20\d\d))? were (?:issued|sold) (?:on|in) " +
+                        _MONTH + r"(?: (\d{1,2}))?,? (20\d\d)")
+_MONTHS = _MONTH.strip("()").split("|")
+
+
+def _sale_dates(st: Stack, facts: list, x: str) -> None:
+    """The day each bond was sold. A bond's face amount is often tagged on that day and not at a quarter's end (Ball's
+    5.50% notes: August 2025); else the filing says so ("In May 2025, we issued $600 million of 8.375% notes due 2032").
+    A day less than three years before the bond is due is a buyback or an exchange, not its sale."""
+    by = {}
+    for tag, end, mem, val in facts:
+        if tag != "DebtInstrumentFaceAmount" or not end or end[5:] in ("03-31", "06-30", "09-30", "12-31") or \
+                end > st.fiscal_end or not _num(val):
+            continue
+        ins = _instrument(mem)
+        if ins:
+            by.setdefault(ins, []).append((end, _num(val) / 1000.0))
+    for i in st.instruments:
+        days = [d for d, amt in by.get(i.member, []) if amt >= 0.5 * i.amount and i.due and i.due - int(d[:4]) >= 3]
+        if days:
+            i.sold = min(days)
+    missing = [i for i in st.instruments if not i.sold and i.coupon and i.due and not i.floating]
+    if not missing:
+        return
+    said = {}
+    for block in re.finditer(r"<[\w-]+:\w*(?:Debt|Borrowing|Note)\w*TextBlock\b[^>]*>([^<]*)<", x):
+        text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html.unescape(html.unescape(block.group(1)))))
+        for m in _SOLD_TEXT.finditer(text):
+            month = _MONTHS.index(m.group(1)) + 1
+            day = f"{m.group(3)}-{month:02d}-{int(m.group(2) or 28):02d}"
+            if day <= st.fiscal_end and int(m.group(5)) - int(m.group(3)) >= 3:
+                said.setdefault((round(float(m.group(4)) / 100, 5), int(m.group(5))), []).append(day)
+        for m in _SOLD_ENTERED.finditer(text):
+            day = f"{m.group(3)}-{_MONTHS.index(m.group(1).capitalize()) + 1:02d}-{int(m.group(2)):02d}"
+            said.setdefault((round(float(m.group(4)) / 100, 5), int(m.group(5))), []).append(day)
+        for m in _WERE_SOLD.finditer(text):
+            rate, due = round(float(m.group(1)) / 100, 5), m.group(2) or m.group(3)
+            same = [i for i in missing if round(i.first_coupon or i.coupon, 5) == rate]
+            due = int(due) if due else same[0].due if len(same) == 1 else None      # one bond with this coupon
+            if due:
+                said.setdefault((rate, due), []).append(
+                    f"{m.group(6)}-{_MONTHS.index(m.group(4)) + 1:02d}-{int(m.group(5) or 28):02d}")
+    for i in missing:
+        days = said.get((round(i.first_coupon or i.coupon, 5), i.due))
+        if days:
+            i.sold = min(days)
+
+
+MAX_STEP = 0.02                       # the usual most a coupon can rise after rating cuts: 1% for each of two agencies
+
+
+def _raised_coupons(st: Stack, facts: list, x: str) -> None:
+    """Notes whose coupon rises when the rating is cut, once the filing says the rise has reached its limit: today's
+    coupon is the first one plus 2.00%, the limit in nearly every such clause (0.25% a notch, four notches, two
+    agencies). Newell's 5.375% notes pay 7.375%. Which notes: the only ones that add up to the amount tagged."""
+    steps = [(end, _num(v)) for tag, end, mem, v in facts if end and end <= st.fiscal_end and
+             int(st.fiscal_end[:4]) - int(end[:4]) <= 1 and re.search(r"SubjectToInterestRateAdjustment$", tag) and _num(v)]
+    st.stepped = max(v for e, v in steps if e == max(e for e, _ in steps)) / 1000.0 if steps else 0.0
+    if not st.stepped or not re.search(r"reached the maximum[^.]{0,80}(?:bonds|notes|indenture|adjustment)",
+                                       re.sub(r"<[^>]+>", " ", html.unescape(html.unescape(x))), re.I):
+        return
+    bonds = [i for i in st.instruments if i.coupon and not i.floating]
+    ways = [w for n in range(1, min(len(bonds), 6) + 1) for w in itertools.combinations(bonds, n)
+            if abs(sum(i.amount for i in w) - st.stepped) <= 0.01 * st.stepped] if len(bonds) <= 14 else []
+    if len(ways) != 1:
+        return
+    for i in ways[0]:
+        i.first_coupon, i.coupon = i.coupon, i.coupon + MAX_STEP
+        i.source = (f"sold at {i.first_coupon:.3%}, plus 2.00%: the filing says rating cuts have raised it to its limit, "
+                    "which is nearly always 2.00%. Check it against the bond's page on FINRA or Bloomberg")
+    st.notes.append("Raised by rating cuts to their limit (first coupon + 2.00%): " + ", ".join(i.name for i in ways[0]) + ".")
+
+
 def parse(x: str, fiscal_end: str, acc: str = "", labels: str = "") -> Stack:
     facts = _facts(x)
     said = _labels(labels) if labels else {}
@@ -708,13 +788,12 @@ def parse(x: str, fiscal_end: str, acc: str = "", labels: str = "") -> Stack:
                         ", ".join(i.name for i in st.instruments if i.member in filled) + ".")
     _from_table(st, _table_rows(x))
     _own_margin(st, facts)
-    steps = [_num(v) for tag, end, mem, v in facts if end == fiscal_end and
-             re.search(r"SubjectToInterestRateAdjustment$", tag) and _num(v)]
-    st.stepped = max(steps) / 1000.0 if steps else 0.0
     _company_only(st, facts)
     _drop_subtotals(st, facts)
     _fill_from_table(st, _table_rows(x))
     _schedule_dues(st, schedule)
+    _raised_coupons(st, facts, x)
+    _sale_dates(st, facts, x)
     st.term_spread = statistics.median(loan_spreads) if loan_spreads else None
     if rev_spreads:
         lo, hi = min(rev_spreads), max(rev_spreads)
@@ -762,27 +841,37 @@ def _fill_from_annual(interim: Stack, annual: Optional[Stack]) -> None:
             i.spread, i.source = k.spread, k.source + ", from the 10-K"
         if not i.floating and i.coupon is None and k.coupon is not None:
             i.coupon, i.source = k.coupon, k.source + ", from the 10-K"
+        if k.first_coupon is not None and i.first_coupon is None and i.coupon == k.first_coupon:
+            i.first_coupon, i.coupon, i.source = k.first_coupon, k.coupon, k.source
+        if k.sold and (not i.sold or k.sold < i.sold):
+            i.sold = k.sold
     if annual and interim.revolver_spread is None:
         interim.revolver_spread, interim.revolver_why = annual.revolver_spread, annual.revolver_why
 
 
-def _read_one(cik: int, f, fetch: bool, cache: Path) -> Optional[Stack]:
+def instance(cik: int, f, fetch: bool, cache: Path) -> tuple:
+    """(the filing's tagged data file, its label file or ""), or (None, "")."""
     folder = cache / str(cik) / f.acc
     idx = ss._get(ss.ARCHIVE.format(cik=cik, acc=f.acc, name="index.json"), folder / "index.json", fetch)
     if not idx:
-        return None
+        return None, ""
     try:
         names = [i["name"] for i in json.loads(idx)["directory"]["item"]]
     except (ValueError, KeyError):
-        return None
+        return None, ""
     inst = next((n for n in names if n.endswith("_htm.xml")), None) or \
         next((n for n in names if n.endswith(".xml") and not re.search(r"_(cal|def|lab|pre)\.xml$|FilingSummary|"
                                                                         r"MetaLinks", n)), None)
     if not inst:
-        return None
+        return None, ""
     x = ss._get(ss.ARCHIVE.format(cik=cik, acc=f.acc, name=inst), folder / inst, fetch)
     if not x:
-        return None
+        return None, ""
     lab = next((n for n in names if n.endswith("_lab.xml")), None)
     labels = ss._get(ss.ARCHIVE.format(cik=cik, acc=f.acc, name=lab), folder / lab, fetch) if lab else None
-    return parse(x, f.period, f.acc, labels or "")
+    return x, labels or ""
+
+
+def _read_one(cik: int, f, fetch: bool, cache: Path) -> Optional[Stack]:
+    x, labels = instance(cik, f, fetch, cache)
+    return parse(x, f.period, f.acc, labels) if x else None

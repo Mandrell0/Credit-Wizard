@@ -200,6 +200,7 @@ with tab_home:      # Home: the bond, the documents, what's missing, downloads, 
     ss.refi_options = refi_options(cap, (ytw / 100) if ytw else None, ss.saved_issuer_rating)
     ss.model_sofr = model_sofr(models)
     refi_rate, refi_source = refi_engine.choose(ss.refi_options, (own / 100) if own else None)
+    one_refi_rate(base_terms.get("company") or "", ss.refi_options, own, refi_rate, refi_source)
     opts = Options(                 # SOFR comes from the model; new-debt spreads use the standard defaults
         ebitda_choice=choice, shock_bp=0.0, refi_rate=refi_rate, refi_source=refi_source,
         default_prob=(drsk / 100) if drsk is not None else None,

@@ -914,6 +914,26 @@ BUILD_SPINNER = ("Getting the 10-K and 10-Q numbers, statements and debt from SE
                  "projections and market yields from FRED (the first time for a company this can take a minute)...")
 
 
+def refi_facts(fit) -> dict:
+    """What the built model refinances debt at, and what its filings say, for the Refinancing section ({}: the model
+    keeps last year's rate, with no refinancing yield)."""
+    d = fit.debt if fit is not None else {}
+    if not d.get("used") or not d.get("refi"):
+        return {}
+    own, out = d.get("refi_own"), dict(rate=d["refi"], words=model_fit._refi_words(d), bbb=d.get("refi_bbb"))
+    if own is not None and own.coupon:
+        out["bond"] = dict(name=own.name, rate=own.coupon, recent=bool(d.get("refi_recent")),
+                           sold=dt.date.fromisoformat(own.sold) if own.sold else None)
+    if d.get("refi_market"):
+        out["guess"] = (d["refi_market"], d.get("band", "BB"), d.get("refi_date", ""))
+    return out
+
+
+def refi_given_for(company: str):
+    """The rate chosen in the Refinancing section for this company (ui/run.py keeps it), or None."""
+    return (ss.get("refi_given") or {}).get(ai.company_key(company or ""))
+
+
 def build_company_model(cik, ticker: str, answers: bool = True, workbook: bool = True):
     """The company's model from its filings (and the Revenue and Cost builds, if made): (b, xlsx bytes, fitted
     model or None, why it couldn't be fitted), or a message saying why nothing could be built. answers: the
@@ -932,6 +952,7 @@ def build_company_model(cik, ticker: str, answers: bool = True, workbook: bool =
                           outlook=outlook)
     except ValueError as e:
         return str(e)
+    b.refi_given = refi_given_for(b.company)
     pb = pb_for_model(b) if answers else None
     if pb is not None:
         pb_into_model(b, *pb)
@@ -943,7 +964,11 @@ def build_company_model(cik, ticker: str, answers: bool = True, workbook: bool =
                 stack = debt_stack.read(cik)
             except Exception:                             # noqa: BLE001  (the debt data can't be read)
                 stack = None
-            fit = model_fit.build(b, got, stmts.layout(got.statements, None), a_, c_, stack=stack)
+            try:
+                extra_ = filing_items.read(cik, b.years)
+            except Exception:                             # noqa: BLE001  (not in the data: the model says nothing of it)
+                extra_ = None
+            fit = model_fit.build(b, got, stmts.layout(got.statements, None), a_, c_, stack=stack, extra=extra_)
             if pb is not None:
                 fqs = quest.fitted_questions(fit, [b.last_year + n for n in range(1, 6)])
                 quest.apply_fitted(fit, fqs, pb[1])
@@ -1042,6 +1067,33 @@ def industry_reading(cik) -> None:
         st.caption(md(f"Industry: **{ind}**."))
 
 
+def use_built_model(cik, ticker: str) -> str:
+    """Build the company's model and make it the Base case. A message when it can't be, else ""."""
+    with st.spinner(BUILD_SPINNER):
+        built = build_company_model(cik, ticker)
+    if isinstance(built, str):
+        return built
+    b, data, fit, _ = built
+    with st.spinner("Working out the model's numbers, as Excel would (about 20 seconds)..."):
+        try:
+            values = model_values.calculate(data)
+        except Exception as e:                           # noqa: BLE001
+            return (f"The model was built but its numbers couldn't be worked out here ({e}). Download it from "
+                    "the Full Model Export tab, open and save it in Excel, and upload it above.")
+    ss["bond_unbalanced"] = model_values.unbalanced(values)
+    ss["bond_built"] = (f"{b.ticker or 'Company'} Base case ({BUILT_TAG}).xlsx", values, data, b.company)
+    ss["bond_built_from"], ss["bond_built_refi"] = (cik, ticker), refi_facts(fit)
+    try:
+        built_m = load_team_model(io.BytesIO(values), "check")
+        ss["bond_built_check"] = " ".join(x for x in (
+            mbuild.first_year_warning(b, built_m.lines["adj_ebitda"].get(f"{b.last_year + 1}P")),
+            mbuild.first_year_cash_warning(b, built_m.lines.get("free_cash_flow", {}).get(f"{b.last_year + 1}P")))
+            if x)
+    except Exception:                                    # noqa: BLE001  (only a check; loading reports its own errors)
+        ss["bond_built_check"] = ""
+    return ""
+
+
 def bond_build_box(have_uploads: bool) -> None:
     """Bond function, step 1: build the company's model from its filings and use it as the Base case."""
     if have_uploads:
@@ -1055,30 +1107,10 @@ def bond_build_box(have_uploads: bool) -> None:
         return
     ticker, name, cik = pick
     if st.button(f"Build and use the model for {name}", key="bm_build", type="primary"):
-        with st.spinner(BUILD_SPINNER):
-            built = build_company_model(cik, ticker)
-        if isinstance(built, str):
-            st.warning(built)
+        problem = use_built_model(cik, ticker)
+        if problem:
+            st.warning(problem)
             return
-        b, data, fit, why_not = built
-        with st.spinner("Working out the model's numbers, as Excel would (about 20 seconds)..."):
-            try:
-                values = model_values.calculate(data)
-            except Exception as e:                       # noqa: BLE001
-                st.warning(f"The model was built but its numbers couldn't be worked out here ({e}). Download it from "
-                           "the Full Model Export tab, open and save it in Excel, and upload it above.")
-                return
-        ss["bond_unbalanced"] = model_values.unbalanced(values)
-        ss["bond_built"] = (f"{b.ticker or 'Company'} Base case ({BUILT_TAG}).xlsx", values, data,
-                            b.company)
-        try:
-            built_m = load_team_model(io.BytesIO(values), "check")
-            ss["bond_built_check"] = " ".join(x for x in (
-                mbuild.first_year_warning(b, built_m.lines["adj_ebitda"].get(f"{b.last_year + 1}P")),
-                mbuild.first_year_cash_warning(b, built_m.lines.get("free_cash_flow", {}).get(f"{b.last_year + 1}P")))
-                if x)
-        except Exception:                                # noqa: BLE001  (only a check; loading reports its own errors)
-            ss["bond_built_check"] = ""
         st.rerun()                                       # the page again, now with the built model loaded
     got = ss.get("bond_built")
     if got:
@@ -1095,7 +1127,8 @@ def bond_build_box(have_uploads: bool) -> None:
         st.download_button("Download it (.xlsx)", got[2], key="bm_download", file_name=got[0],
                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         if st.button("Stop using it", key="bm_clear"):
-            ss.pop("bond_built", None)
+            for k in ("bond_built", "bond_built_from", "bond_built_refi", "refi_tried"):
+                ss.pop(k, None)
             st.rerun()
 
 

@@ -298,14 +298,15 @@ def make_holding(result, base_terms: dict, edited_cap: dict) -> positions.Holdin
         bond=bond_title(base_terms).split(": ", 1)[-1], call=deck_call() or ss.get("hold_new_call") or "",
         reasons=reasons, purchase_date=bought.isoformat(), purchase_price=ss.get("hold_new_price"),
         ytw=ss.get("our_ytw"), fair_value=facts.get("fair_clean"), pitch=pitch,
-        last_checked=bought.isoformat())
+        last_checked=bought.isoformat(), plan=pscore.plan_from_models(models))
 
 
 def holding_box(result, base_terms: dict, edited_cap: dict) -> None:
     """Home tab: save this bond as a holding, as a file to download (and upload in "Monitor a Position")."""
     with st.expander("Save as a holding (to monitor the bond after the fund buys it)"):
         st.caption("Keeps the call, its top reasons, the price paid and this run's figures (covenant headroom, FCCR, "
-                   "leverage, debt room, liquidity, recovery, secured debt, rating). Upload the file in \"Monitor a "
+                   "leverage, debt room, liquidity, recovery, secured debt, rating) and the model's yearly projections, so "
+                   "the pitch can be scored later. Upload the file in \"Monitor a "
                    "position\" to see what changed. Add it to a holdings file you already have by uploading both "
                    "there and downloading the updated file.")
         company = base_terms.get("company") or ""

@@ -962,6 +962,11 @@ CF_ROWS = {  # key: (pattern on the tag, pattern on the label); a row counts whe
     "buybacks": (r"^PaymentsForRepurchaseOf(CommonStock|Equity)$",
                  r"^(?!.*\b(withh\w*|excise|debt|notes|proceeds|accrued|unsettled|contracts?|amounts)\b)"
                  r"(?=.*\b(re)?purchased?s?\b)(?=.*(\b(treasury|common) (stock|shares|units)\b|\bshare repurchases))"),
+    "dna_cf": (r"^Depreciation(DepletionAndAmortization|AmortizationAndAccretionNet|AndAmortization|"
+               r"DepletionAndAmortizationExcludingAmortizationOfDebtIssuanceCosts)$", r"(?!)"),
+    # tax the company pays for employees when their shares vest, keeping back some of the shares: cash like a buyback
+    "share_tax": (r"^PaymentsRelatedToTaxWithholdingForShareBasedCompensation$",
+                  r"^(?=.*\b(tax(es)?)\b)(?=.*\bwithh\w*)(?=.*\b(shares?|stock|equity|employees?|awards?)\b)"),
 }
 # the vehicles' own rows are also kept apart ("fleet_capex"...), so a fleet company's own spending can be told from it
 FLEET_CASH = re.compile(r"(?<!non-)(?<!non )(?<!non)\bvehicles?\b", re.I)
@@ -1313,7 +1318,7 @@ def _ltm_cash(out: Fetched, cik: int, q: Filing, fy: int, fetch: bool, cache: Pa
     cur, prior = cols[:2]
     for key, (a, b) in _cash_rows(p, [cur, prior]).items():
         base = out.cf.get(key, {}).get(fy)
-        if base is not None or key in ("asset_sales",) + PAID_OUT:
+        if base is not None or key in ("asset_sales", "share_tax") + PAID_OUT:
             out.cf_ltm[key] = (base or 0.0) + (a or 0.0) - (b or 0.0)
 
 

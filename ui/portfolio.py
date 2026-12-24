@@ -20,7 +20,7 @@ from engine import timeframe as pf_tf
 
 QUARTERLY_TAB = "Quarterly Review: Check Holdings and Build the Report"
 PORTFOLIO_TABS = ["Manage the Portfolio", "Where Can We Improve", "Schedule of Quarterly Releases", QUARTERLY_TAB,
-                  "New 8-Ks"]
+                  "New 8-Ks", "Score Past Pitches"]
 # Chart colours: a colourblind-safe set, checked for contrast and for telling neighbours apart in both the light and
 # the dark theme (each theme gets its own shade of the same eight hues). Used in this order, never cycled; a line
 # beyond the eighth isn't drawn in a new colour (the charts here have at most eight).
@@ -1261,3 +1261,5 @@ def show_portfolio_function() -> None:
         pf_quarterly(positions, pitch, quarter)
     with tabs[4]:
         pf_8ks(positions)
+    with tabs[5]:
+        show_pitch_scores(points)

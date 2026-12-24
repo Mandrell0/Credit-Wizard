@@ -1337,6 +1337,10 @@ def _offline_xpo(tmp_path, monkeypatch) -> dict:
     real_stack = debt_stack.read
     monkeypatch.setattr(debt_stack, "read", lambda cik, fetch=True, cache=None:
                         real_stack(cik, fetch=False, cache=data / "sec_statements"))
+    from engine import filing_items
+    real_items = filing_items.read
+    monkeypatch.setattr(filing_items, "read", lambda cik, years, fetch=True, cache=None, any_hedge=False:
+                        real_items(cik, years, fetch=False, cache=data / "sec_statements"))
     monkeypatch.setattr(rate_outlook, "load", lambda fetch=None, today=None: rate_outlook.from_json(
         json.loads((data / "rate_outlook_sample.json").read_text())))
     real_check = secst.ltm_check

@@ -65,17 +65,51 @@ def _years(a: dt.date, b: dt.date) -> float:
     return (b - a).days / 365.25
 
 
+RECENT_DAYS = 730                      # a bond sold in the last two years: its coupon is still about today's cost
+
+
+def rate_rule(own: Optional[float], recent: bool, rated: Optional[float], bbb: Optional[float]) -> str:
+    """Which rate debt is refinanced at when nobody typed one: the one rule for the model the app builds
+    (model_fit._refi_rate) and the Refinancing section. "bond": the coupon of the company's own newest bond; "rating":
+    today's market yield for its S&P rating; "": neither (the caller's fallback).
+    own: that coupon; recent: sold in the last two years; rated: the yield for its S&P rating, None if not known;
+    bbb: today's BBB yield. An old bond that pays less than BBB companies pay today dates from cheaper times."""
+    if own and recent:
+        return "bond"
+    if rated:
+        return "rating"
+    return "bond" if own and not (bbb and own < bbb) else ""
+
+
+def _own_bond(cap: CapitalStructure, target: Optional[Instrument]) -> Optional[dict]:
+    """The company's newest fixed-rate bond in the debt table, when issue dates are known."""
+    bonds = [i for i in cap.instruments if i is not target and i.rate_type == "fixed" and i.rate and i.issue_date and
+             i.maturity_date and not i.is_revolver and not re.search(
+                 r"convert|exchang|lease|municipal|tax.?exempt|\beuros?\b|sterling", i.name, re.I) and
+             (i.maturity_date - i.issue_date).days > 3 * 365]
+    if not bonds:
+        return None
+    b = max(bonds, key=lambda i: (i.issue_date, i.maturity_date))
+    return dict(name=b.name, rate=b.rate, sold=b.issue_date, recent=(cap.as_of - b.issue_date).days <= RECENT_DAYS,
+                source=f"Debt table ({b.name})")
+
+
 def rate_options(cap: CapitalStructure, rates, today: dt.date, target: Optional[Instrument] = None,
                  bloomberg_ytw: Optional[float] = None, rating: str = "",
-                 premium: float = FIXED_OVER_FLOATING_PREMIUM) -> list:
+                 premium: float = FIXED_OVER_FLOATING_PREMIUM, model: Optional[dict] = None) -> list:
     """Every way to set the refinancing rate. Used, best first:
     1. Bloomberg yield to worst, if typed in;
-    2. the market yield for the company's rating today (ICE BofA index): what a new bond would cost in today's market
+    2. the coupon of the company's own newest bond, if it was sold in the last two years;
+    3. the market yield for the company's rating today (ICE BofA index): what a new bond would cost in today's market
        (conservative for secured debt, which usually prices a little lower);
-    3. the company's newest secured loan rate plus a fixed-rate premium, when there is no rating or index yield (a
-       term loan's rate plus 40bp can make refinancing look cheaper than the bond market would be).
+    4. an older bond's coupon, unless it is below what BBB companies pay today;
+    5. the market yield for a rating guessed from leverage (only when the app built the model);
+    6. the company's newest secured loan rate plus a fixed-rate premium (a term loan's rate plus 40bp can make
+       refinancing look cheaper than the bond market would be).
+    model: what the model the app built knows from the filings: {"bond": {name, rate, sold, recent}, "guess": (rate,
+    band, date)}; its bond is used instead of the debt table's, so both give one rate.
     Shown as a check only:
-    4. the company's spread at issue on today's rates: each fixed-rate bond's coupon less the Treasury yield for its
+    7. the company's spread at issue on today's rates: each fixed-rate bond's coupon less the Treasury yield for its
        term on the day it was issued, averaged by amount (bonds ranking like the maturing debt first), added to today's
        Treasury yield for the new bond's term. Spreads at issue can be years old, so this is a check, not the rate."""
     from .rates import INDEX_NAME, grade_of
@@ -153,7 +187,28 @@ def rate_options(cap: CapitalStructure, rates, today: dt.date, target: Optional[
         out.append(RateOption("rating", "Market yield for the company's rating", None,
                               f"Not available: {why}.", "ICE BofA via FRED",
                               "No S&P rating entered" if not grade else "Not reachable"))
-    order = ["bloomberg", "rating", "loan", "spread"]
+    bbb = rates.index_yield("BBB", today) if rates else None
+    bond = (model or {}).get("bond") or _own_bond(cap, target)
+    use = rate_rule(bond["rate"] if bond else None, bool(bond and bond["recent"]), got[0] if got else None,
+                    bbb[0] if bbb else (model or {}).get("bbb"))
+    if bond:
+        when = f"sold {bond['sold']:%B %Y}" if bond.get("sold") else "new since the 10-K" if bond["recent"] else \
+            "the filings don't say when it was sold"
+        old = not bond["recent"] and use == ""
+        why = ("Sold in the last two years, so it is close to today's cost." if bond["recent"] else
+               "Not used: it pays less than BBB companies pay today, so it dates from cheaper times." if old else
+               "More than two years old, so the market yield for the company's rating comes first." if use == "rating" else
+               "More than two years old: the best there is without an S&P rating.")
+        out.append(RateOption("bond", "The company's newest bond", bond["rate"],
+                              f"{bond['name']}, {pct(bond['rate'], 3)}, {when}. {why}",
+                              bond.get("source") or "10-K and 10-Q debt data", f"{bond['name']} ({when})", check=old))
+    guess = (model or {}).get("guess")
+    if guess and not got:
+        out.append(RateOption("guess", f"Market yield for a {guess[1]} rating (a guess)", guess[0],
+                              f"The rating is guessed from the company's leverage; {guess[1]} yield on {guess[2]}. Enter "
+                              "its S&P rating for a better one.", f"ICE BofA via FRED, {guess[2]}",
+                              "Rating guessed from leverage"))
+    order = ["bloomberg"] + (["bond", "rating"] if use == "bond" else ["rating", "bond"]) + ["guess", "loan", "spread"]
     return sorted(out, key=lambda o: order.index(o.key))
 
 

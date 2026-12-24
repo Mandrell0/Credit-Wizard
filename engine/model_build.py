@@ -33,6 +33,8 @@ from pathlib import Path
 from typing import Optional
 
 import openpyxl
+
+from . import downturn
 from openpyxl.styles import Font
 from openpyxl.utils import get_column_letter
 
@@ -197,6 +199,8 @@ class Build:
     ytd_free: Optional[float] = None  # cash from operations less capex and payouts so far this fiscal year, $000s
     break_at: int = 0                 # index in years of the first restated one (_restated_from); 0: none
     rev_long: dict = field(default_factory=dict)     # {fiscal year: total revenue, $000s}, every year SEC's data has
+    own_history: dict = field(default_factory=dict)  # {fiscal year: (like-for-like growth, Adj. EBITDA margin)}
+    own_downturn: object = None                      # engine/downturn.Downturn, or None: no real one on record
 
     @property
     def last_year(self) -> int:
@@ -244,6 +248,17 @@ def _no_double_count(facts, items: dict, fy_end, fy_start, quarter) -> None:
         items["Restructuring"] = rest - both
     for k in [k for k, x in items.items() if not x]:
         del items[k]
+
+
+def _own_history(facts) -> dict:
+    """{fiscal year: (like-for-like revenue growth, Adj. EBITDA margin)}, every year SEC has (engine/downturn.py)."""
+    rows = []
+    for end in facts.year_ends(25):
+        v, _ = _period(facts, end, end)
+        if v is not None and v["revenue"] > 0:
+            rows.append((int(fiscal_end(end)[:4]), downturn.like_for_like(facts, T["revenue"], end), v["revenue"],
+                         v["ebit"] + v["dna"] + v["sbc"] + sum(v["one_offs"].values())))
+    return downturn.history(rows)
 
 
 def _period(facts, fy_end: str, bs_day: str, fy_start: str = "", quarter=None, use_sga: bool = True,
@@ -494,6 +509,8 @@ def gather(facts, ticker: str = "", segments=None, sofr=None, market=None, today
         got = facts.annual(T["revenue"], end)
         if got is not None and got.value > 0:
             b.rev_long[int(fiscal_end(end)[:4])] = got.value / 1000.0
+    b.own_history = _own_history(facts)
+    b.own_downturn = downturn.worst(b.own_history)
     for tag in MATURITIES:
         got = facts.instant(tag, years[-1])
         b.maturities.append(got.value / 1000.0 if got is not None else None)

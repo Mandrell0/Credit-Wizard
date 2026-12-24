@@ -40,7 +40,7 @@ def test_the_third_function_shows_and_starts_empty():
     assert [t.label for t in at.tabs] == ["Manage the Portfolio", "Where Can We Improve",       # the portfolio
                                           "Schedule of Quarterly Releases",                        # tabs, none of
                                           "Quarterly Review: Check Holdings and Build the Report",
-                                          "New 8-Ks"]  # the bond's
+                                          "New 8-Ks", "Score Past Pitches"]  # the bond's
 
 
 def test_uploading_a_holdings_file_lists_it():

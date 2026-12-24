@@ -670,9 +670,9 @@ pitch.
 - **Debt instruments:** every loan and bond, with its size, rate, issue date and maturity.
 
 *Loss, recovery and value*
-- **Refinancing** (estimate): what replacing the next large maturity would cost: your Bloomberg yield to worst if
-  you type it in, otherwise today's market yield for the company's rating, otherwise the newest loan rate plus a
-  fixed-rate premium, with the spread at issue as a check.
+- **Refinancing** (estimate): what replacing the next large maturity would cost: your own rate or
+  Bloomberg yield if you type one in, otherwise the company's newest bond if it was sold in the last two years, otherwise
+  today's market yield for its rating. A model built by Credit Wizard uses the same rate.
 - **Altman Z-score:** a standard early warning of financial distress, with the S&P rating whose median score is
   closest.
 - **Recovery** (S&P method, estimate): how much bondholders would get back if the company defaulted.

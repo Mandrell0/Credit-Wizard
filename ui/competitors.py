@@ -421,9 +421,46 @@ def refi_options(cap, ytw, saved_rating: str = "") -> list:
     key = f"sp_rating_{ss.bundle_version}"
     rating = (ss.get(key) if key in ss else saved_rating) or ""
     grade = rates_engine.grade_of(rating)
-    r = market_rates(years, (grade,) if grade else (), today.isoformat())
+    r = market_rates(years, tuple(sorted({grade, "BBB"})) if grade else ("BBB",), today.isoformat())
     return refi_engine.rate_options(cap, r, today, bloomberg_ytw=ytw,
-                                    rating="" if rating == SP_NOT_RATED else rating)
+                                    rating="" if rating == SP_NOT_RATED else rating,
+                                    model=built_refi() or None)
+
+
+def built_refi() -> dict:
+    """What the model the app built refinances debt at (ui/model_function.refi_facts); {} when your own is used."""
+    return (ss.get("bond_built_refi") or {}) if built_model else {}
+
+
+def one_refi_rate(company: str, options: list, own, rate, source: str) -> None:
+    """The rate used here also goes into the model the app built: when they differ, the model is built again with it.
+    Your own rate or a Bloomberg yield always counts; a market yield counts when it is for the actual S&P rating."""
+    typed = bool(own) or source == "Bloomberg yield to worst"
+    given = None
+    rated = next((o for o in options if o.key == "rating" and o.rate), None)
+    if typed and rate:
+        words = "your own rate" if own else "the Bloomberg yield to worst you typed in"
+        given = dict(rate=rate, words=words, typed=True)
+    elif rated is not None:
+        given = dict(rate=rated.rate, words=f"today's {rated.label[0].lower()}{rated.label[1:]}", typed=False)
+    keep = ss.setdefault("refi_given", {})
+    key = ai.company_key(company or "")
+    if given:
+        keep[key] = given
+    else:
+        keep.pop(key, None)
+    now = built_refi()
+    if not now or not rate or not ss.get("bond_built_from"):
+        return
+    if abs(now["rate"] - rate) <= (0.00005 if typed else 0.0005):       # a market yield moves a little every day
+        return
+    want = (ss["bond_built_from"], round(rate, 5), bool(typed))
+    if ss.get("refi_tried") == want:                                    # tried already: the section says they differ
+        return
+    ss["refi_tried"] = want
+    st.toast(f"Building the model again at the new refinancing rate, {rate * 100:.2f}%.")
+    if not use_built_model(*ss["bond_built_from"]):
+        st.rerun()
 
 
 def show_refinancing(result) -> None:
@@ -432,9 +469,9 @@ def show_refinancing(result) -> None:
     options = ss.get("refi_options") or []
     used = r.used_source if r else ""
     if options:
-        st.markdown("**The new rate**: your Bloomberg yield to worst if typed in, otherwise today's market yield "
-                    "for the company's rating (what a new bond would cost), otherwise the newest loan rate plus a "
-                    "fixed-rate premium (or your own rate). The check is for comparison.")
+        st.markdown("**The new rate**: your own rate or Bloomberg yield if typed in. Otherwise the company's newest "
+                    "bond if it was sold in the last two years, then today's market yield for its rating. A model "
+                    "built by Credit Wizard uses the same rate.")
         table(["Rate", "How it is built", "Source"],
               [R(("✓ " if o.label == used else "") + o.label,
                  [C("n.a." if o.rate is None else f"{o.rate * 100:.2f}%"), C(o.short or o.how), C(o.source)],
@@ -468,6 +505,15 @@ def show_refinancing(result) -> None:
           card("Interest change a year", ("+" if r.change > 0 else "") + money(r.change, 1),
                f"{money(r.current_interest, 1)} → {money(r.new_interest, 1)}", "plain",
                f"{money(i.principal)} × {r.used_rate * 100:.2f}% − {money(i.principal)} × {pct(i.rate, 3)}"))
+    now = built_refi()
+    if now:
+        same = abs(now["rate"] - r.used_rate) <= 0.0005
+        cards(card("Rate used here", f"{r.used_rate * 100:.2f}%", r.used_source, "plain"),
+              card("Rate in the built model", f"{now['rate'] * 100:.2f}%",
+                   "The same rate" if same else "Different: the model could not be built again with this rate", "plain",
+                   f"In the model: {now['words']}. Change the rate in the boxes above and the model follows."))
+    elif models:
+        note("You are using your own model, so its interest rates are your own: this rate does not change them.")
     comment(cm.refinancing(result))
     note(f"If the {money(i.principal)} is refinanced at {r.used_rate * 100:.2f}% instead of today's "
          f"{pct(i.rate, 3)}, interest expense on the same amount of debt would {'rise' if r.change > 0 else 'fall'} "
