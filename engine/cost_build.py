@@ -136,7 +136,8 @@ def _volume_series(rev_seg, vol) -> dict:
 
 
 def _share_input(key: str, seg: str, name: str, values: dict, revenue: dict, projected: list, src: str,
-                 lead: str = "") -> B.Input:
+                 lead: str = "", recent: bool = False) -> B.Input:
+    """recent: the last two years only (the whole company: its mix changes, so older years are a poor guide)."""
     ys = sorted(values)
     last = ys[-1]
     share = {y: values[y] / revenue[y] for y in ys if revenue.get(y)}
@@ -145,6 +146,10 @@ def _share_input(key: str, seg: str, name: str, values: dict, revenue: dict, pro
         start = share[last]
         why = (f"Held at its {last} share of revenue ({start * 100:.1f}%): the share moved one way every year ({each}), "
                "so the latest year is the best guide; going back to the average would undo the change.")
+    elif recent:
+        two = sorted(share)[-2:]
+        start = _avg(share[y] for y in two)
+        why = f"Held at its {' and '.join(map(str, two))} average share of revenue ({start * 100:.1f}%; {each})."
     else:
         start = _avg(share.values())
         why = f"Held at its {min(share)}-{max(share)} average share of revenue ({start * 100:.1f}%; {each})."
@@ -214,7 +219,8 @@ def _plan(h, seg: str, rev_seg, projected: list, simple: bool = False) -> Option
                                   "the staff kept). It only matters in years volume falls.", "", pct=True))
             plan.append((ln, "volume"))
         else:
-            inputs.append(_share_input(key, seg, ln.item, ln.values, revenue, projected, src, lead))
+            inputs.append(_share_input(key, seg, ln.item, ln.values, revenue, projected, src, lead,
+                                       getattr(h, "whole", False)))
             plan.append((ln, "share"))
     if not has_rev:
         how = ("No revenue, so " + ("its costs are one line held at last year." if folded else

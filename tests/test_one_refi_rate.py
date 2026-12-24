@@ -53,8 +53,9 @@ def test_both_sides_give_the_same_rate(cap, coupon, sold, rating):
     assert got == pytest.approx(m["refi"])
 
 
-def test_a_rate_typed_in_the_section_rebuilds_the_model(monkeypatch, tmp_path):
-    """The whole way: the model is built, a rate is typed under Refinancing, and the model now uses it."""
+def test_an_s_and_p_rating_rebuilds_the_model(monkeypatch, tmp_path):
+    """The whole way: the model is built, an S&P rating is entered in the first tab, and both
+    use its market yield."""
     import io
     import openpyxl
     from streamlit.testing.v1 import AppTest
@@ -66,20 +67,19 @@ def test_a_rate_typed_in_the_section_rebuilds_the_model(monkeypatch, tmp_path):
         return next((r[3] for r in ws.iter_rows(min_col=3, max_col=6, values_only=True)
                      if str(r[0]).startswith("Refinancing yield")), None)
 
-    stack = _stack(.071, "2026-02-01")
+    stack = _stack(.071, "2022-02-01")                                       # an old bond: the market yield comes first
     stack.instruments[0].amount = 3.3e6
     monkeypatch.setattr(DS, "read", lambda *a, **k: stack)
     at = AppTest.from_file(APP, default_timeout=300)
     at.session_state["function"] = "Interpret the Results"
     at.run()
-    at.text_input(key="bm_query").set_value("XPO").run()
-    at.button(key="bm_build").click().run()
+    at.session_state["mx_built_as"] = (1166003, "XPO", None, False, "XPO, Inc.")
+    at.run()
+    at.checkbox(key="bm_use").check().run()
     assert not at.exception, at.exception
-    assert in_file(at) == pytest.approx(.071) and "Rate in the built model" in all_text(at)
-    assert "The same rate" in all_text(at)
-    at.number_input(key="refi_own").set_value(9.5).run()
+    rating = next(s for s in at.selectbox if str(s.key).startswith("sp_rating_"))
+    rating.set_value("B").run()
     assert not at.exception, at.exception
-    assert in_file(at) == pytest.approx(.095) and at.session_state["bond_built_refi"]["rate"] == pytest.approx(.095)
-    assert "The same rate" in all_text(at)
-    at.number_input(key="refi_own").set_value(None).run()                    # cleared: its own bond again
-    assert in_file(at) == pytest.approx(.071)
+    used = next(o for o in at.session_state["refi_options"] if o.rate and not o.check)
+    assert used.key == "rating" and "B rating" in used.label
+    assert in_file(at) == pytest.approx(used.rate, abs=0.0005)

@@ -15,10 +15,10 @@ def show_covenants(result, terms, choice) -> None:
     """Milestone 8: the scorecard, then one box per handbook category (what it is, what our documents say,
     compared with typical, what it means for us), with that category's yearly tables inside its box."""
     cats = K.build(terms, result)
-    section("Covenants, by category", [],
-            intro="Every covenant, sorted into the Simpson Thacher handbook's categories (Leveraged Finance 101) "
-                  "and compared with its typical terms: a scorecard first, then one box per category with what our "
-                  "documents say and what it means for us. 'p.' numbers are the handbook's pages.")
+    section("Covenants, by category", [])
+    if not terms.covenants and not terms.handbook_terms and not terms.other_terms:
+        st.info(md(f"{terms.company}'s covenants appear here once its indenture and credit agreement are read (first tab)."))
+        return
     EXPORT["sheet"], EXPORT["title"] = "Covenant terms", "Key findings"
     findings = K.key_findings(cats)
     with st.container(border=True, key="key_findings"):
@@ -31,9 +31,6 @@ def show_covenants(result, terms, choice) -> None:
         st.markdown(f"<ul class='findings'>{items}</ul>", unsafe_allow_html=True)
         record(["Where"], [R(text, [C(next(c.name for c in cats if c.id == cid), col)]) for text, cid, col in findings],
                "Finding", slide=False)
-        if not ss.get("review"):
-            with st.expander("Other documents worth reading (covenants can sit in documents not uploaded)"):
-                other_documents_box(terms, cats, heading=False)
         with st.expander("The covenant handbook (PDF)"):
             st.markdown(f"[Download *Leveraged Finance 101: A Covenant Handbook*]({HANDBOOK_URL}) (Simpson Thacher, "
                         "2022, free on the firm's website). The categories and the 'p.' page numbers here follow it.")
@@ -56,10 +53,7 @@ def show_covenants(result, terms, choice) -> None:
     worst = [c for c in cats if c.verdict in (K.EXPOSED, K.LOOSER) or c.color == flags.RED]
     comment([f"{c.name}: {c.verdict.lower()}. {c.summary}" for c in worst][:5] or
             ["Every category read so far is standard or tighter than the handbook's typical terms."])
-    st.caption("Hover over a covenant's name (dotted underline) to see what it means. "
-               "Green: standard or tighter than typical. Yellow: looser than typical (weaker for us). Red: a "
-               "standard protection is missing, or a test breaks. Grey: not checked yet. No colour: for "
-               "information (the handbook gives no typical term).")
+    st.caption("Green: typical or tighter. Yellow: looser. Red: missing, or a test breaks. Grey: not checked.")
     for c in cats:
         with st.container(border=True, key=f"cat_{c.id}"):
             st.markdown(f"<div class='anchor' id='cat-{c.id}'></div>", unsafe_allow_html=True)
@@ -88,9 +82,6 @@ def show_covenants(result, terms, choice) -> None:
                 show_scenario_tables(terms, choice, result, CAT_TABLES[c.id])
             st.markdown("<a class='more' href='#key-findings' target='_self'>↑ Back to the key findings</a>",
                         unsafe_allow_html=True)
-            if c.id == "rp":
-                note("Dividends and buybacks year by year, against free cash flow: see Free cash flow on the Cash flow, debt capacity "
-                     "and liquidity tab.", small=True)
 
 
 def bond_title(terms: dict) -> str:
@@ -127,8 +118,8 @@ def read_again(fingerprints: list) -> None:
     ss.setdefault("reread", set()).update(fingerprints)
 
 
-def other_documents_box(terms_, cats=None, heading: bool = True) -> None:
-    """Which other documents to read, so no covenant is missed; and a button to re-read old readings."""
+def read_again_box() -> None:
+    """A button to read again what an older version of the reading steps read."""
     stale = stale_documents()
     if stale:
         st.warning(md(f"{len(stale)} document{'s were' if len(stale) != 1 else ' was'} read with an "
@@ -138,14 +129,10 @@ def other_documents_box(terms_, cats=None, heading: bool = True) -> None:
                       "reading is used until then."))
         st.button("Read these documents again", key="read_again", on_click=read_again,
                   args=([d.fingerprint for d in stale],))
-    if heading:
-        st.markdown("**Other documents worth reading**")
-    st.caption("Covenants can sit in documents that were not uploaded. To be sure nothing is missed, also read:")
-    st.markdown(md("\n".join(f"- {b}" for b in K.other_documents(terms_, cats))))
 
 
 def review_box(top: bool = False) -> None:
-    """The review items: on the Home tab (only for terms read from documents)."""
+    """The review items: in the first tab (only for terms read from documents)."""
     if not ss.get("review"):
         return
     if not top:
@@ -153,7 +140,4 @@ def review_box(top: bool = False) -> None:
     with st.container(border=True, key="review_box"):
         st.header(f"Review ({len(review_open)})" if review_open else "Review")
         show_review(review_open, read_docs)
-        t_ = globals().get("terms")
-        if t_ is not None:
-            r_ = globals().get("result")
-            other_documents_box(t_, K.build(t_, r_) if r_ is not None else None)
+        read_again_box()

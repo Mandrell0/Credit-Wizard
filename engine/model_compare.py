@@ -20,6 +20,7 @@ from itertools import combinations
 from typing import Optional
 
 from . import model_review as R
+from .model_schedules import ours
 from . import segments as S
 
 DIFFERS = ("Actual years that differ from the 10-K",
@@ -87,6 +88,8 @@ def _rows(f, v, years: set) -> list:
     """Every row with at least two numbers in the 10-K years, read under its own block's year row."""
     out = []
     for ws in f.worksheets:
+        if ours(ws):                                 # its past years are links to the rows already compared
+            continue
         wv = v[ws.title]
         year_rows = R._year_rows(wv)
         if not year_rows:

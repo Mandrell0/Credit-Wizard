@@ -11,21 +11,6 @@ PEER_TICKERS_HELP = ("Tickers of the competitors to compare, separated by commas
                      "with the same SEC industry code and the closest revenue; SEC's codes are broad, so swap in the "
                      "real competitors (for example from Bloomberg's peer list). The list is remembered for this "
                      "company.")
-KPI_AUTO = ("Operating KPIs (volumes, prices per unit, same-store sales...) are not in SEC's tagged numbers. The app "
-            "reads them itself from each company's latest **earnings release** and **10-Q** (taken from SEC EDGAR "
-            "here): it finds the KPI's name in a table or sentence and takes the number beside it. Hover a number "
-            "to see the line it came from. Only the KPIs it can't find go to your AI, below the table.")
-KPI_STEPS = """**All the files go in one chat:**
-
-1. **Download each company's file** below (the pages most likely to report the KPIs not found, with instructions for
-   the AI).
-2. **Start one new conversation** with your AI (Claude preferred), **attach all the files**, and send the message below.
-3. The AI answers **one file at a time**. Copy each answer into that company's box and press **Check the reply**.
-   Then type **next** in the chat for the next file.
-
-Every number must be in its quote and every quote on its page; anything that can't be checked shows as **n/d**,
-never a guess. Each company keeps its own units (e.g. pounds per day vs. tons per workday)."""
-KPI_REST = "Not found automatically: read the rest with your AI"
 
 
 @st.cache_data(ttl=86400, show_spinner=False, max_entries=24)
@@ -57,30 +42,10 @@ def competitor_costs(cik: int):
         return None
 
 
-def check_kpi_reply(doc, label: str, tag: str) -> None:
-    try:
-        answer = peers_engine.parse_reply(ss.get(f"kpi_paste_{tag}", ""), peers_engine.file_name(label))
-    except segs.ReplyError as e:
-        ss[f"kpi_err_{tag}"] = (e.problems, e.message)
-        return
-    ss.pop(f"kpi_err_{tag}", None)
-    peers_engine.save_reading(SEG_CACHE, doc.fingerprint, answer)
-
-
-def forget_kpi_reply(doc, tag: str) -> None:
-    peers_engine.forget_reading(SEG_CACHE, doc.fingerprint)
-    ss.pop(f"kpi_paste_{tag}", None)
-
-
 def competitor_kpis(companies: list, heads: list, industry, short: list = None) -> None:
-    """The industry's operating KPIs for each company: read by the app itself from the latest earnings release and
-    10-Q where it finds them, the rest by the user's AI; every number keeps its quote.
-    short: the tickers for the table's column headings (full names stay in the AI's files)."""
+    """The industry's operating KPIs for each company, read by the app itself from its latest earnings release and 10-Q; a
+    number read by an AI chat before still fills a gap. short: the tickers for the table's column headings."""
     kpis = peers_engine.operating_kpis(industry)
-    st.markdown(md(KPI_AUTO))
-    st.caption("KPIs looked for: " + "; ".join(label for _, label, _ in kpis) + ".")
-    if not st.checkbox("Get each company's latest earnings release and 10-Q from SEC EDGAR", key="peer_kpi_on"):
-        return
     got = {}                                             # label -> (AI's file or None, [Kpi] found, [KPIs left])
     for (t, name, cik), label in zip(companies, heads):
         with st.spinner(f"Reading {name}'s latest earnings release and 10-Q from SEC EDGAR..."):
@@ -88,6 +53,7 @@ def competitor_kpis(companies: list, heads: list, industry, short: list = None) 
                 got[label] = competitor_filings(int(cik), label, industry or "")
             except Exception:                            # noqa: BLE001  (SEC unreachable: say so, carry on)
                 got[label] = None
+    ss["kpi_prints"] = (ss.get("bond_company_hint") or "", tuple(g[0].fingerprint for g in got.values() if g is not None and g[0] is not None))
     readings, problems = {}, []
     for label, g in got.items():
         if g is None:
@@ -115,55 +81,11 @@ def competitor_kpis(companies: list, heads: list, industry, short: list = None) 
         cols = [dict(zip(heads, short or heads)).get(c, c) for c in cols]
         table(cols, [R(label, [C(v, hover=hover(h, key)) for v, h in zip(cells, heads)])
                      for (key, _, _), (label, cells) in zip(kpis, rows)], first="Operating KPI (latest period)")
-        st.caption("Hover a number to see the line it was read from. n/d: not found in the pages read, not read "
-                   "yet, or the AI's number could not be found in its quote. Each number is for the period in "
-                   "brackets, in the company's own units.")
         for p in problems:
             st.caption(p)
-    for label, g in got.items():
-        if g is None:
-            st.caption(f"{label}: no 10-Q, 10-K or earnings release could be found on SEC EDGAR.")
-        elif g[0] is None and g[2]:                      # KPIs left, but no page of the filings mentions them
-            st.caption(f"{label}: " + "; ".join(lab for _, lab, _ in g[2]) + " not mentioned in its latest "
-                       "earnings release or 10-Q (n/d).")
-    todo = [(label, g) for label, g in got.items() if g is not None and g[0] is not None]
-    if not todo:
-        if got and all(g is not None and not g[2] for g in got.values()):
-            st.caption("Every KPI was found automatically: nothing to read with your AI.")
-        return
-    st.markdown(f"**{KPI_REST}**")
-    st.markdown(md(KPI_STEPS))
-    st.markdown("**The message to send once, with all the files attached**")
-    st.code(guide_engine.PASTE_MESSAGE, language=None, wrap_lines=True)
-    st.caption("Then, for each next file, just type: next")
-    for label, (doc, found, rest) in todo:
-        with st.container(border=True):
-            st.markdown(f"**{esc(label)}**")
-            st.caption(f"Found automatically: {len(found)} of {len(kpis)}. Left for your AI: "
-                       + "; ".join(lab for _, lab, _ in rest) + ".")
-            tag = doc.fingerprint[:12]
-            saved = peers_engine.load_reading(SEG_CACHE, doc.fingerprint)
-            if saved is not None:
-                ai = peers_engine.check_reading(saved, doc, rest)
-                c1, c2 = st.columns([3, 1])
-                c1.caption(f"✓ Read: {sum(1 for k in ai if k.ok)} of {len(rest)} KPIs checked against the filings "
-                           f"({', '.join(sorted(set(doc.sources.values())))}).")
-                c2.button("Read again", key=f"kpi_forget_{tag}", on_click=forget_kpi_reply, args=(doc, tag))
-                continue
-            c1, c2 = st.columns([1, 2])
-            text = peers_engine.reading_file(label, doc, rest)
-            c1.download_button("(1) Download this company's file", text, key=f"kpi_dl_{tag}", mime="text/plain",
-                               file_name=peers_engine.file_name(label))
-            c1.caption(f"{len(doc.pages)} pages from {', '.join(sorted(set(doc.sources.values())))}, about "
-                       f"{len(text) // 4:,} tokens.")
-            c2.text_area("(3) Paste the AI's answer for this company here, then press Ctrl + Enter", key=f"kpi_paste_{tag}", height=110,
-                         placeholder='The reply starts with {"file": ...')
-            c2.button("Check the reply", key=f"kpi_check_{tag}", on_click=check_kpi_reply, args=(doc, label, tag))
-            if ss.get(f"kpi_err_{tag}"):
-                errs, fix = ss[f"kpi_err_{tag}"]
-                c2.error(md("The reply could not be used yet:\n\n" + "\n".join(f"- {x}" for x in errs)))
-                c2.caption("Send this in the same chat, then paste the new answer:")
-                c2.code(fix, language=None, wrap_lines=True)
+    none = [label for label, g in got.items() if g is None]
+    if none:
+        st.caption(md("No recent filing on SEC EDGAR: " + ", ".join(none) + "."))
 
 
 @st.cache_data(ttl=86400, show_spinner=False, max_entries=16)
@@ -186,12 +108,7 @@ def peer_name(name: str) -> str:
 
 
 def show_competitors(terms) -> None:
-    section("Closest competitors", [],
-            intro="The company next to its closest competitors over the last 12 months, worked out the same way "
-                  "for every company from its own SEC filings, with where the company ranks. Hover a line's ▸ for "
-                  "what it is and which way is better, a number for what it is made of, and a ticker for what the "
-                  "company does. The industry's operating KPIs are read from each company's filings below. Bond "
-                  "yields, spreads and ratings stay with Bloomberg.")
+    section("Closest competitors", [])
     rows = sec_company_list()
     if not rows:
         note("SEC EDGAR's list of companies could not be read just now (SEC did not answer), so the competitors "
@@ -203,9 +120,7 @@ def show_competitors(terms) -> None:
              "competitors can't be compared here.", small=True)
         return
     ticker, name, cik = found[0]
-    if not st.checkbox("Compare it with its closest competitors", key="peer_on"):
-        st.caption("Tick to get the last 12 months for the company and its closest competitors from SEC EDGAR "
-                   "(the first time takes about a minute).")
+    if not st.checkbox("Get the closest competitors with specific KPIs for your industry", key="peer_on"):
         return
     with st.spinner("Getting the company's 10-K and 10-Q numbers from SEC EDGAR..."):
         own, msg, suggested = premake_company(int(cik), ticker)
@@ -269,7 +184,7 @@ def show_competitors(terms) -> None:
     chosen_by = {str(c[0]).upper(): c for c in chosen}
     companies = [(ticker, name, cik)] + [chosen_by.get(str(b.ticker).upper(), (b.ticker, b.company, c))
                                          for b, c in zip(builds, ciks[1:])]          # in the table's order
-    with st.expander(f"Industry KPIs ({industry or 'general'}): read from each company's latest filings"):
+    with st.expander(f"{industry or 'Industry'} KPIs", expanded=True):
         competitor_kpis(companies, heads, industry, short)
 
 
@@ -293,9 +208,7 @@ def published_recovery(sp: dict) -> tuple | None:
 def show_expected_loss(result, terms, sp=None) -> None:
     s = result.scenarios[0]
     section("Expected loss and market-implied default", [], estimate=True,
-            intro="Expected loss: the chance of default × the share we would lose. Market-implied default: the "
-                  "chance of default the bond's spread is paying us for. If the market's number is higher than "
-                  "Bloomberg's, the market may be overpricing the risk, which supports a buy.")
+            intro="A market-implied default above Bloomberg's supports a buy: the spread pays for more risk than there is.")
     a1, a2, a3 = st.columns([2, 2, 3])
     a1.number_input("Input default rate from Bloomberg DRSK (%)", value=None, min_value=0.0, max_value=100.0,
                     step=0.1, format="%.2f", key="drsk", placeholder="e.g. 1.50",
@@ -383,12 +296,6 @@ def show_expected_loss(result, terms, sp=None) -> None:
                    f"{el.bond_yield * 100:.3f}% − yearly expected loss {life.yearly_loss_rate * 100:.2f}% "
                    f"({life.annual_prob * 100:.2f}% a year × {life.loss_given_default * 100:.1f}% loss if it "
                    "defaults)."))
-        if not used_other:
-            note("Expected yield until maturity matches the 1-year figure because the same yearly chance is assumed "
-                 "every year. Enter Bloomberg's longer time frame above to see how the risk over the bond's life "
-                 "changes it.", small=True)
-        note("Not 1-year chance × years: a company can only default once, so the chances compound "
-             "(1 − (1 − yearly)^years). Multiplying overstates it, more so for big chances.", small=True)
     oas = ss.get("px_oas")
     if oas is None:
         note("Enter the current spread / OAS in the fair price section below to compare with the market.",
@@ -413,18 +320,28 @@ def market_rates(years: tuple, grades: tuple, day: str):
     return rates_engine.load(list(years), list(grades), today=dt.date.fromisoformat(day))
 
 
-def refi_options(cap, ytw, saved_rating: str = "") -> list:
-    """saved_rating: the S&P issuer rating saved with the recovery inputs, used until the S&P box is drawn
-    (the box starts from the same value, but is drawn after this runs)."""
+def guessed_yield(day: dt.date):
+    """(yield, rating, date): today's market yield for the rating the model's leverage points to, or None."""
+    try:
+        m = models[0]
+        k = "LTM" if m.total_debt("LTM") is not None else [p.key for p in m.periods if p.kind == "A"][-1]
+        band = rate_outlook.band_for(m.total_debt(k) / (m.value("adj_ebitda", k) or m.value("ebitda", k)))
+        got = market_rates((day.year,), tuple(sorted({band, "BBB"})), day.isoformat()).index_yield(band, day)
+        return (got[0], band, got[1]) if got else None
+    except Exception:                                    # noqa: BLE001  (no debt or EBITDA in the model)
+        return None
+
+
+def refi_options(cap, saved_rating: str = "") -> list:
+    """The market yield for the company's rating and its newest bond, the one used first."""
     today = dt.date.today()
-    years = tuple(sorted({today.year} | {i.issue_date.year for i in cap.instruments if i.issue_date}))
-    key = f"sp_rating_{ss.bundle_version}"
-    rating = (ss.get(key) if key in ss else saved_rating) or ""
+    rating = saved_rating or ""
     grade = rates_engine.grade_of(rating)
-    r = market_rates(years, tuple(sorted({grade, "BBB"})) if grade else ("BBB",), today.isoformat())
-    return refi_engine.rate_options(cap, r, today, bloomberg_ytw=ytw,
-                                    rating="" if rating == SP_NOT_RATED else rating,
-                                    model=built_refi() or None)
+    r = market_rates((today.year,), tuple(sorted({grade, "BBB"})) if grade else ("BBB",), today.isoformat())
+    known = dict(built_refi())
+    if not grade and not known.get("guess"):
+        known["guess"] = guessed_yield(today)
+    return refi_engine.rate_options(cap, r, today, rating=rating, model=known)
 
 
 def built_refi() -> dict:
@@ -432,16 +349,11 @@ def built_refi() -> dict:
     return (ss.get("bond_built_refi") or {}) if built_model else {}
 
 
-def one_refi_rate(company: str, options: list, own, rate, source: str) -> None:
-    """The rate used here also goes into the model the app built: when they differ, the model is built again with it.
-    Your own rate or a Bloomberg yield always counts; a market yield counts when it is for the actual S&P rating."""
-    typed = bool(own) or source == "Bloomberg yield to worst"
+def one_refi_rate(company: str, options: list, rate) -> None:
+    """The rate used here also goes into the model the app built: when they differ, the model is built again with it."""
     given = None
     rated = next((o for o in options if o.key == "rating" and o.rate), None)
-    if typed and rate:
-        words = "your own rate" if own else "the Bloomberg yield to worst you typed in"
-        given = dict(rate=rate, words=words, typed=True)
-    elif rated is not None:
+    if rated is not None:
         given = dict(rate=rated.rate, words=f"today's {rated.label[0].lower()}{rated.label[1:]}", typed=False)
     keep = ss.setdefault("refi_given", {})
     key = ai.company_key(company or "")
@@ -452,9 +364,9 @@ def one_refi_rate(company: str, options: list, own, rate, source: str) -> None:
     now = built_refi()
     if not now or not rate or not ss.get("bond_built_from"):
         return
-    if abs(now["rate"] - rate) <= (0.00005 if typed else 0.0005):       # a market yield moves a little every day
+    if abs(now["rate"] - rate) <= 0.0005:       # a market yield moves a little every day
         return
-    want = (ss["bond_built_from"], round(rate, 5), bool(typed))
+    want = (ss["bond_built_from"], round(rate, 5))
     if ss.get("refi_tried") == want:                                    # tried already: the section says they differ
         return
     ss["refi_tried"] = want
@@ -463,58 +375,39 @@ def one_refi_rate(company: str, options: list, own, rate, source: str) -> None:
         st.rerun()
 
 
+def rate_text(rate: float) -> str:
+    """6.625% as it is written on the bond, 6.21% for an index yield."""
+    t = f"{rate * 100:.3f}"
+    return (t[:-1] if t.endswith("0") else t) + "%"
+
+
 def show_refinancing(result) -> None:
     r = result.refinancing
     section("Refinancing the next large maturity", [r.explanation] if r else [], estimate=True)
     options = ss.get("refi_options") or []
     used = r.used_source if r else ""
     if options:
-        st.markdown("**The new rate**: your own rate or Bloomberg yield if typed in. Otherwise the company's newest "
-                    "bond if it was sold in the last two years, then today's market yield for its rating. A model "
-                    "built by Credit Wizard uses the same rate.")
-        table(["Rate", "How it is built", "Source"],
+        table(["Rate", "Source"],
               [R(("✓ " if o.label == used else "") + o.label,
-                 [C("n.a." if o.rate is None else f"{o.rate * 100:.2f}%"), C(o.short or o.how), C(o.source)],
-                 hover=o.how, cls="total" if o.label == used else "") for o in options], first="Way")
-    a1, a2, _ = st.columns([2, 2, 3])
-    a1.number_input("Optional: Bloomberg yield to worst (%)", value=None, min_value=0.0, max_value=50.0, step=0.05,
-                    format="%.3f", key="ytw", placeholder="e.g. 5.80",
-                    help="Where: Bloomberg YAS on the maturing bond (or a similar recent new issue) → Yield to "
-                         "worst. The most exact rate; it is used first.")
-    a2.number_input("Optional: your own rate (%)", value=None, min_value=0.0, max_value=50.0, step=0.05,
-                    format="%.3f", key="refi_own", placeholder="e.g. 6.50",
-                    help="Any rate you prefer; it replaces all of the above and every number follows.")
+                 [C("n.a." if o.rate is None else rate_text(o.rate)), C(o.short or o.how)],
+                 hover=o.how, cls="total" if o.label == used else "") for o in options], first="New rate",
+              col_cls=["", "left wrap"])
     if not r:
-        nxt = next_large_maturity(capital_structure_from_dict(edited_cap))
-        if nxt is not None and nxt.rate is None:
-            note(f"The next large maturity is {nxt.name}, but its interest rate was not found in the documents, so "
-                 "the cost of refinancing it cannot be worked out. Enter its coupon in the Rate % column of the debt table above to "
-                 "see the estimate.")
-        else:
-            note("No large maturity found in the debt table.")
+        nxt = next_large_maturity(capital_structure_from_dict(edited_cap, problems=[]))
+        note("No large maturity found in the company's debt." if nxt is None or nxt.rate is not None else
+             f"The next large maturity is {nxt.name}, but its interest rate is not in the filings.")
         return
     i = r.instrument
     when = "n.a." if not i.maturity_date else \
         f"{i.maturity_date:%Y}" if getattr(i, "maturity_year_only", False) else f"{i.maturity_date:%b %Y}"
-    is_bbg = "Bloomberg" in r.used_source
     cards(card("Next large maturity", money(i.principal), f"{i.name} · due {when} · {pct(i.rate, 3)} today", "plain",
                "The first maturity that is at least 10% of total debt."),
-          card("New rate", f"{r.used_rate * 100:.2f}%", r.used_source, "main",
-               "The Bloomberg yield to worst you entered." if is_bbg else
+          card("New rate", rate_text(r.used_rate), r.used_source, "main",
                "The rate the maturing debt would be refinanced at (the ✓ row in the table above)."),
           card("Interest change a year", ("+" if r.change > 0 else "") + money(r.change, 1),
                f"{money(r.current_interest, 1)} → {money(r.new_interest, 1)}", "plain",
-               f"{money(i.principal)} × {r.used_rate * 100:.2f}% − {money(i.principal)} × {pct(i.rate, 3)}"))
+               f"{money(i.principal)} × {rate_text(r.used_rate)} − {money(i.principal)} × {pct(i.rate, 3)}"))
     now = built_refi()
-    if now:
-        same = abs(now["rate"] - r.used_rate) <= 0.0005
-        cards(card("Rate used here", f"{r.used_rate * 100:.2f}%", r.used_source, "plain"),
-              card("Rate in the built model", f"{now['rate'] * 100:.2f}%",
-                   "The same rate" if same else "Different: the model could not be built again with this rate", "plain",
-                   f"In the model: {now['words']}. Change the rate in the boxes above and the model follows."))
-    elif models:
-        note("You are using your own model, so its interest rates are your own: this rate does not change them.")
+    if now and abs(now["rate"] - r.used_rate) > 0.0005:
+        note(f"The built model still uses {now['rate'] * 100:.2f}%: it could not be built again with this rate.", small=True)
     comment(cm.refinancing(result))
-    note(f"If the {money(i.principal)} is refinanced at {r.used_rate * 100:.2f}% instead of today's "
-         f"{pct(i.rate, 3)}, interest expense on the same amount of debt would {'rise' if r.change > 0 else 'fall'} "
-         f"by {money(abs(r.change), 1)} a year (from {money(r.current_interest, 1)} to {money(r.new_interest, 1)}).")

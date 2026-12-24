@@ -216,6 +216,9 @@ def _source(raw: dict, documents: dict, where: str) -> Source:
         doc = raw.get("document", "")
         page = int(raw["page"]) if str(raw.get("page") or "").isdigit() else None
         return Source(documents.get(doc, {}).get("short_name", doc), page, TYPED_NO_QUOTE, "")
+    if raw.get("tagged"):                                  # a number SEC publishes with the filing: no page to cite
+        doc = raw.get("document", "")
+        return Source(documents.get(doc, {}).get("short_name", doc), None, raw.get("section", ""), raw.get("quote", ""))
     for key in ("document", "page", "section", "quote"):
         if raw.get(key) in (None, ""):
             raise TermsError(f"{where}: source is missing '{key}'. Every term needs a document, page, "

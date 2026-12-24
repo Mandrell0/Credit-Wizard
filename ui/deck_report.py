@@ -10,16 +10,6 @@ from engine import deck_report as dreport
 from engine import pitch_report as preport
 from engine import report_docx
 
-DECK_INTRO = """Upload the pitch deck the team already made (**PowerPoint .pptx**, or a **PDF** of the slides; from
-Google Slides or Keynote, export one of those). The app reads every slide and pulls out what the two-page pitch
-report needs: the company and bond, the analysts and the call, the bond's terms, the thesis, the paragraphs about the
-business, the risks and mitigants, recent events, and FCCR, leverage, recovery and expected loss where the slides
-show them. You then check and fix every field before the report is made. Nothing is made up: anything the deck does
-not have says **Missing info** on the report."""
-DECK_AI = """The app's own reading works best on slides with clear titles ("Investment Thesis", "Key Risks",
-"Management") and labelled terms ("Coupon: 6.875%"). If it missed things, your AI chat can read the deck instead
-(free, the same route as the credit story): download the file, attach it in your AI (Claude preferred) with the
-message below, and paste the reply back. Every quote and number it gives is checked against the slides."""
 LIKELIHOODS = ["", "Low", "Medium", "High"]
 
 
@@ -112,7 +102,6 @@ def show_deck_report(company: str = "", bond: str = "", app_export: dict | None 
     app_facts), when there are any, fill what the deck leaves out."""
     app_facts = dict(app_facts or {})
     has_results = bool((app_export or {}).get("tables"))
-    st.markdown(md(DECK_INTRO))
     up = st.file_uploader("Your pitch deck (.pptx or .pdf)", type=["pptx", "pdf"], key="deck_file")
     if up is None:
         st.caption("Old .ppt files: open them in PowerPoint and save as .pptx first.")
@@ -127,9 +116,9 @@ def show_deck_report(company: str = "", bond: str = "", app_export: dict | None 
     # ---- optional: the team's AI reads the deck
     ai = None
     reply = ""
-    with st.expander("Optional: let your AI read the deck instead (free)", expanded=False):
-        st.markdown(md(DECK_AI))
-        st.download_button("Download the deck file for your AI (.txt)",
+    with st.expander("For a deeper analysis: let your AI read the deck", expanded=False):
+        st.markdown(AI_LINE)
+        st.download_button("Download the file",
                            data=dreport.deck_file(deck_, company, bond).encode("utf-8"),
                            file_name=f"{slug(up.name.rsplit('.', 1)[0])}_deck_for_your_AI.txt", mime="text/plain",
                            key="deck_ai_file")
@@ -207,10 +196,7 @@ def show_deck_report(company: str = "", bond: str = "", app_export: dict | None 
 
     with st.container(border=True):
         st.markdown("**Figures from the deck**")
-        if has_results:
-            st.caption("The app's own results (worked out from your model and the filings) are used for FCCR, "
-                       "leverage, recovery and expected loss; these deck figures fill only what the app has none of.")
-        else:
+        if not has_results:
             st.caption("FCCR and net leverage show on the report only with both the base and the downside rows. "
                        "Use P after projected years (2027P) and A after actual ones.")
         figs_df = st.data_editor(ss["deck_df_figures"], hide_index=True, width="stretch", key=k("ed_figures"),

@@ -36,6 +36,7 @@ from openpyxl.worksheet.formula import DataTableFormula
 
 from . import line_help
 from . import model_build as MB
+from . import model_schedules as SCH
 from . import model_stretch as MS
 from . import company_ebitda
 from . import projection_ways as W
@@ -1824,8 +1825,9 @@ def _sum(cells: list) -> str:
 
 
 # --------------------------------------------------------------------------------------------- writing the model
-def workbook(f: Fitted, to_year: Optional[int] = None) -> bytes:
-    """to_year: the last year to project (the bond's maturity); at least five years are."""
+def workbook(f: Fitted, to_year: Optional[int] = None, schedules: bool = False) -> bytes:
+    """to_year: the last year to project (the bond's maturity); at least five years are. schedules: Credit Wizard's own
+    schedules (engine/model_schedules.py) drive the model instead of the typical format's."""
     b = f.b
     wb = openpyxl.load_workbook(MB.TEMPLATE)
     ws = wb[IN]
@@ -1881,6 +1883,7 @@ def workbook(f: Fitted, to_year: Optional[int] = None) -> bytes:
         {k_: R[k_] for k_ in ("ltd_beg", "ltd_cur", "ltd_cur_pct", "ltd_iss_pct", "ltd_am")}, fy=fy,
         dn=(R["dn_0"], R[f"dn_{len(ins) - 1}"]) if ins else None, early=bool(M.get("early"))),
         blocks=[("Segment analysis", 3, 30, "L")] if b.rev_build is None else [])
+    f.schedules = SCH.add(wb, f, R, MS.years_needed(b.last_year, to_year)) if schedules else ([], [])
     _name_rows(wb, f, R)
     wb.calculation.iterate = True
     wb.calculation.iterateCount = 100

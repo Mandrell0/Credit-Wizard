@@ -75,16 +75,48 @@ def test_replies_that_cannot_be_used_say_why():
 
 def test_every_number_must_be_in_its_quote_and_every_quote_on_its_page():
     items = [item("Trucks", "Revenue", "revenue", {2025: 600, 2024: 555}, "Trucks $ 600 $ 550 $ 500"),  # 555 wrong
-             item("Boats", "Revenue", "revenue", {2025: 400}, "Boats 999 380 350"),                     # not on page
+             item("Boats", "Revenue", "revenue", {2025: 999}, "Boats 999 380 350"),                     # not on page
              item("Trucks", "Salaries", "cost", {2025: 200}, "Trucks 200 190 180", page=1),             # other page
              item("Boats", "Salaries", "cost", {2025: 150}, "")]
     rd = S.check_reading(answer(items), doc())
     checked = {i.segment + " " + i.item: (i.checked, i.problem) for i in rd.items}
-    assert checked["Trucks Revenue"] == (False, "the number for 2024 is not in the quotes")
+    assert checked["Trucks Revenue"] == (True, "")                              # 2025 is proven: only 2024 is left out
+    assert rd.items[0].values == {2025: 600} and rd.items[0].dropped == [2024]
     assert checked["Boats Revenue"] == (False, "a quote is not on its page")
     assert checked["Trucks Salaries"][0] is True                                # found on p.2 instead: fine
     assert checked["Boats Salaries"][0] is False
     assert len(S.combine([rd]).unverified) == 3
+
+
+SM_PAGE = """For the year ended December 31, 2025
+Midland Basin South Texas Uinta Basin
+Total
+(in millions)
+Oil production revenue $1,249 $465 $847 $2,561
+Total $1,372 $891 $875 $3,138
+For the year ended December 31, 2024
+Midland Basin South Texas Uinta Basin
+Total
+Oil production revenue $1,448 $543 $197 $2,187
+Total $1,567 $900 $204 $2,671"""
+
+
+def test_a_quote_that_is_not_word_for_word_is_replaced_by_the_line_the_10k_prints():
+    """SM Energy: one table a year, and the AI put the column's heading in its quotes, so every line was left out."""
+    def many(seg, name, kind, vals, quotes):
+        return {**item(seg, name, kind, vals, ""), "sources": [{"page": 2, "quote": q} for q in quotes]}
+    d = doc(SM_PAGE)
+    rd = S.check_reading(answer([
+        many("Midland Basin", "Revenue", "revenue", {2025: 1372, 2024: 1567},
+             ["Midland Basin: Total $1,372", "Midland Basin: Total $1,567"]),
+        many("South Texas", "Revenue: Oil production", "revenue_part", {2025: 465, 2024: 777},       # 777 is nowhere
+             ["Oil production revenue South Texas $465", "Oil production revenue South Texas $777"])],
+        years=(2025, 2024)), d)
+    a, b = rd.items
+    assert a.checked and a.values == {2025: 1372, 2024: 1567}
+    assert a.sources[0]["quote"] == "Total $1,372 $891 $875 $3,138"
+    assert b.checked and b.values == {2025: 465} and b.dropped == [2024]
+    assert any("only 2024 left out" in x for x in S.combine([rd]).unverified)
 
 
 def test_the_newer_10k_wins_a_year_both_give_and_the_difference_is_noted():

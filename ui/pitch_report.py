@@ -8,17 +8,8 @@ from engine import default_history as dh
 from engine import pitch_report as preport
 from engine import report_docx
 
-REPORT_INTRO = """**The pitch report**: the whole pitch on two pages, in CREDIT's standard format and Virginia Tech
-colours: what the company is and where its revenue comes from, our thesis, the bond's terms, how strict the
-covenants are, FCCR against the buy floors (**1.50x** in the base case, **1.25x** in the downside), the risks and their mitigants,
-maturities, recovery and expected loss, the industry and peers, management and capital allocation, how we expect it
-to do until maturity, and our scorecard rating.
-
-The numbers come from the other tabs. The story comes from the Credit Story tab. Your AI writes the short
-paragraphs about the business (step 2). Anything not there yet says **Missing info** in grey, so you can see what
-to fill."""
 REPORT_EXAMPLE = ROOT / "fixtures" / "pitch_report"
-REPORT_FROM_APP, REPORT_FROM_DECK = "The app's results (steps below)", "Your own slide deck"
+REPORT_FROM_APP, REPORT_FROM_DECK = "The app's results", "Your own slide deck"
 
 
 def check_report_reply(reply: str, key: tuple, _docs: list, _allowed: tuple):
@@ -62,24 +53,19 @@ def report_word(header, sections):
 
 def show_pitch_report_tab(company: str, bond: str, terms: dict, cap: dict, read_docs: list) -> None:
     st.subheader("Build the Pitch Report")
-    st.markdown(md(REPORT_INTRO))
-    xpo = bool(globals().get("use_samples")) or company.upper().startswith("XPO")
     secs = deck.sections(list(EXPORT["tables"]), dict(EXPORT["notes"]), dict(EXPORT["charts"]))
     facts = deck_facts(terms or {}, cap or {}, ss.get("our_ytw"))
     allowed = deck_writer.allowed_numbers(secs, facts)
     story = ss.get("credit_story_obj")
     source = st.radio("Build the report from", [REPORT_FROM_DECK, REPORT_FROM_APP], key="report_source",
-                      horizontal=True, captions=["Upload the deck the team already made; the app's results fill "
-                                                 "what the deck leaves out.",
-                                                 "The numbers from the other tabs, the story from the Credit Story "
-                                                 "tab, the paragraphs from your AI."])
+                      horizontal=True, label_visibility="visible")
     if source == REPORT_FROM_DECK:
         show_deck_report(company, bond, dict(EXPORT), story, facts)
         return
 
     # ---- step 1: what only the team knows
     with st.container(border=True):
-        st.markdown("**Step 1.** The team's part")
+        st.markdown("**The team's part**")
         c1, c2 = st.columns(2)
         analysts = c1.text_input("Analysts", key="report_analysts", placeholder="e.g. Firstname Lastname, Firstname Lastname",
                                  help="Every analyst on the pitch, as they should appear on the report.")
@@ -102,15 +88,15 @@ def show_pitch_report_tab(company: str, bond: str, terms: dict, cap: dict, read_
                              placeholder="One or two sentences: the factors that moved the score.")
         call_radio("report_call")
         if story is None:
-            st.caption("No credit story yet: the thesis and risks fill in once the Credit Story tab has one.")
+            st.caption("The thesis and risks come from the Credit Story tab.")
 
     # ---- step 2: the AI's paragraphs
     writing = None
-    example = example_report_writing(allowed) if xpo else None
+    example = example_report_writing(allowed) if use_samples else None
     with st.container(border=True):
-        st.markdown("**Step 2.** The paragraphs about the business, written by your AI")
+        st.markdown("**The paragraphs about the business**")
         if example is not None and st.checkbox("Use the XPO example paragraphs", key="report_example",
-                                               value=bool(globals().get("use_samples")),
+                                               value=True,
                                                help="Written before from the XPO sample documents and checked. "
                                                     "Untick it to write your own company's."):
             writing = example
@@ -118,16 +104,15 @@ def show_pitch_report_tab(company: str, bond: str, terms: dict, cap: dict, read_
         else:
             docs = story_documents(read_docs)
             if not docs:
-                st.info("Add the company's 10-K, 10-Qs and earnings call or presentation first (in the sidebar or "
-                        "the Slides and Downloads tab). Until then those paragraphs say Missing info.")
+                sec_pull_here("report")
             else:
                 maturity = facts.get("maturity", "")
                 text = preport.report_file(company, bond, docs, secs, facts, call=deck_call(), maturity=maturity,
                                            story=story)
-                st.download_button("Download the file for your AI (.txt)", data=text.encode("utf-8"),
+                st.markdown(AI_LINE)
+                st.download_button("Download the file", data=text.encode("utf-8"),
                                    file_name=f"{slug(company)}_pitch_report_for_your_AI.txt", mime="text/plain",
                                    key="report_file")
-                st.markdown("Attach it in your AI (Claude preferred) with this message:")
                 st.code(preport.first_message(), language=None, wrap_lines=True)
                 reply = st.text_area("Paste the AI's reply here, then press Ctrl + Enter", key="report_reply", height=100)
                 if (reply or "").strip():
@@ -149,7 +134,7 @@ def show_pitch_report_tab(company: str, bond: str, terms: dict, cap: dict, read_
 
     # ---- step 3: the report
     with st.container(border=True):
-        st.markdown("**Step 3.** The report")
+        st.markdown("**The report**")
         logo_bytes = logo.getvalue() if logo is not None else None
         if logo_bytes is None and writing is not None and writing is example and \
                 (REPORT_EXAMPLE / "xpo_logo.png").exists():

@@ -4,6 +4,7 @@ The results tables are drawn as HTML (so they can show hover tips), so these tes
 read the HTML text of each table.
 """
 
+import json
 import os
 import re
 import tempfile
@@ -230,28 +231,19 @@ def test_zscore_grey_zone_is_grey():
     z = find_table(at, "Base case")
     assert "background-color:#c6cacf" in z                        # LTM 4.79 is in the grey zone
     assert "Between the BBB- median (5.05) and the BB+ median (4.65)" in z
-    assert "actual issuer rating is BB+" in all_text(at)
 
 
 def test_refinancing_rate_table_on_first_open():
     at = run_app()
     assert not at.exception, at.exception
     opts = {o.key: o for o in at.session_state["refi_options"]}
-    assert opts["loan"].rate == pytest.approx(0.0559)                       # newest loan + 40bp: a comparison
+    assert set(opts) == {"rating", "bond"}                       # only these two
     assert opts["rating"].rate and "BB+" in opts["rating"].how    # the saved rating at once (saved BB index yield)
-    text = all_text(at)
-    assert "✓ Market yield for a BB rating" in text and "Newest loan rate + a fixed-rate premium" in text
-    assert "Check: spread at issue" in text
-    at.number_input(key="refi_own").set_value(6.5).run()                     # your own rate replaces it
-    assert not at.exception, at.exception
-    assert "Your own rate" in all_text(at) and "6.50%" in all_text(at)
-
-
-def test_bloomberg_ytw_in_refinancing():
-    at = run_app()
-    at.number_input(key="ytw").set_value(5.8).run()
-    assert not at.exception, at.exception
-    assert "Bloomberg yield to worst you entered" in all_text(at)
+    text = all_text(at).replace("&#x27;", "'")
+    assert "✓ Market yield for a BB rating" in text and "The company's newest bond" in text
+    for gone in ("Newest loan rate", "Check: spread at issue", "Your own rate", "Bloomberg yield to worst you entered"):
+        assert gone not in text
+    assert not [n for n in at.number_input if n.key in ("refi_own", "ytw")]
 
 
 # ------------------------------------------------------------ Milestone 4: documents in the sidebar, read by Claude
@@ -272,11 +264,22 @@ def ai_app(monkeypatch, tmp_path, online=False, samples=False):
     return at
 
 
+@pytest.fixture
+def fresh_cache():
+    """For tests that fake the readings: what the app remembers of them is cleared before the next test."""
+    import streamlit as st
+    st.cache_data.clear()
+    yield
+    st.cache_data.clear()
+
+
 def free_rows(at) -> list:
     """[(document type, its reply box key)] for every document still to read, in screen order."""
-    labels = [m.value for m in at.markdown if re.match(r"\*\*\d+\. .+:\*\* ", str(m.value))]
     boxes = [t.key for t in at.text_area if t.key.startswith("free_paste_")]
-    return [(TYPE_OF[re.match(r"\*\*\d+\. (.+?):\*\*", l).group(1)], b) for l, b in zip(labels, boxes)]
+    kinds = [re.match(r"\*\*(.+?):\*\* ", str(m.value)) for m in at.markdown]
+    kinds = [TYPE_OF[k.group(1)] for k in kinds if k and k.group(1) in TYPE_OF]
+    assert len(kinds) == len(boxes), (kinds, boxes)
+    return list(zip(kinds, boxes))
 
 
 def answers_by_type() -> dict:
@@ -288,14 +291,13 @@ def test_no_documents_tab_and_the_sidebar_steps():
     at = run_app()
     assert not at.exception, at.exception
     labels = [t.label for t in at.tabs if not t.label.startswith(("BUY", "HOLD", "SELL"))]   # the XPO story's
-    assert labels == ["Home", "EBITDA and Covenants", "Cash Flow, Debt Capacity and Liquidity",
-                      "Loss, Recovery and Value", "Defaults", "Credit Story", "Slides and Downloads",
+    assert labels == ["Read your documents first", "EBITDA and Covenants", "Cash Flow, Debt Capacity and Liquidity",
+                      "Loss, Recovery and Value", "Defaults", "Credit Story", "Slides",
                       "Pitch Report"]   # no debt tab
-    assert any(e.label.startswith("Change the debt table") for e in at.expander)
+    assert not any(e.label.startswith("Change the debt table") for e in at.expander)
     assert any(e.label.startswith("Change the recovery assumptions") for e in at.expander)
     heads = [h.value for h in at.sidebar.header]
-    assert heads == ["1. Your Models", "2. Company Documents", "3. Read Them with Your AI Chat (Free)",
-                     "Saved Companies"]   # one company:
+    assert heads == ["1. Your Models", "2. Company Documents", "Saved Companies"]   # one company:
     assert not [s for s in at.selectbox if s.key == "company_choice"]                            # no picker
     assert any(e.label == "Save or load terms (.json)" for e in at.sidebar.expander)
     assert any("Terms and sources" in e.label for e in at.expander)
@@ -305,27 +307,26 @@ def test_free_route_has_one_row_per_document(monkeypatch, tmp_path):
     from engine.extraction import PASTE_MESSAGE
     at = ai_app(monkeypatch, tmp_path, samples=True)
     assert not at.exception, at.exception
-    assert "Read your documents with your AI chat (free)" in [s.value for s in at.subheader]
+    assert "Download the file and paste the message below to AI (Claude preferred)." in [m.value for m in at.markdown]
     assert [c.value for c in at.code].count(PASTE_MESSAGE) == 1          # the same message for every document
-    assert len([b for b in at.get("download_button") if b.label == "(1) Download this document's file"]) == 4
+    assert len([b for b in at.get("download_button") if b.label == "Download the file" and b.key.startswith("free_dl_")]) == 4
     assert sorted(t for t, _ in free_rows(at)) == ["10q", "indenture", "revolver", "term_loan"]
     ups = [u for u in at.get("file_uploader") if str(u.proto.id).find("free_up_") >= 0 or
            "AI's response" in u.proto.label]
     assert len(ups) == 4                                                  # a reply upload box for each document
-    copies = [c for c in at.code if c.value.startswith("INSTRUCTIONS FOR THE AI")]
-    assert len(copies) == 4                                               # and the text to copy, if attaching fails
     text = all_text(at)
     assert "75 quotes, 74 on the cited page, 1 in a document not uploaded" in \
         " ".join(e.label for e in at.expander)          # saved terms checked (the lease table is in the 10-K)
     assert "Secured net leverage" in text                                 # results still show meanwhile
-    # the documents come first: a yellow tab in front of Home, and a reminder at the top of every other tab
+    # the documents come first: the yellow tab, and a reminder at the top of every other tab
     labels = [t.label for t in at.tabs]
-    assert labels[:2] == ["Read your documents first (4)", "Home"]
+    assert labels[0].startswith("Read your documents first (") and labels[1] == "EBITDA and Covenants"
     first = at.tabs[0]
-    assert [x.value for x in first.subheader] == ["Read your documents with your AI chat (free)"]
-    home_html = " ".join(str(m.value) for m in at.tabs[1].markdown)
-    assert "<div class='todo'>4 documents still to read" in home_html and "href='#read-first'" in home_html
-    assert "Read your documents with your AI chat" not in [x.value for x in at.tabs[1].subheader]
+    assert "Download the file and paste the message below to AI (Claude preferred)." in [x.value for x in first.markdown]
+    assert any(x.key and "bond" in str(x.key) for x in first.selectbox)              # the bond is chosen here
+    other = " ".join(str(m.value) for m in at.tabs[1].markdown)
+    assert "still to read" in other and "href='#read-first'" in other
+    assert "paste the message below to AI" not in other
 
 
 def test_pasting_each_reply_reads_the_company_and_runs_the_results(monkeypatch, tmp_path):
@@ -335,8 +336,7 @@ def test_pasting_each_reply_reads_the_company_and_runs_the_results(monkeypatch, 
     rows = free_rows(at)
     for kind, box in rows[:3]:
         at.text_area(key=box).set_value("```json\n" + json.dumps(answers[kind]) + "\n```").run()
-    assert at.button(key="free_run").disabled                            # not ready: one box still empty
-    assert "3 of 4 replies pasted" in " ".join(c.value for c in at.caption)
+    assert not at.button(key="free_run").disabled                        # any reply pasted can be checked now
     kind, box = rows[3]
     at.text_area(key=box).set_value(json.dumps(answers[kind])).run()
     assert not at.button(key="free_run").disabled
@@ -344,7 +344,7 @@ def test_pasting_each_reply_reads_the_company_and_runs_the_results(monkeypatch, 
     assert not at.exception, at.exception
     assert not free_rows(at)
     assert at.selectbox(key="company_choice").value == "XPO, Inc. (from your documents)"
-    assert "4. Company" in [h.value for h in at.sidebar.header]                # two to choose from: shown
+    assert "3. Company" in [h.value for h in at.sidebar.header]                # two to choose from: shown
     assert not at.error, [e.value for e in at.error]
     assert any(e.label == "Terms and sources: 33 quotes, 33 on the cited page" for e in at.expander)
     text = all_text(at)
@@ -362,9 +362,7 @@ def test_the_ai_used_is_saved_with_each_reading(monkeypatch, tmp_path):
     answers = answers_by_type()
     at = ai_app(monkeypatch, tmp_path, samples=True)
     words = lambda: " ".join(str(m.value) for m in list(at.markdown) + list(at.caption))
-    assert "Download each of the files the wizard made for you" in words()
-    assert "paste it into your AI of choice (Claude preferred)" in words()
-    assert "Wait up to 2 minutes for it to run" in words()
+    assert "Download the file and paste the message below to AI (Claude preferred)." in words()
     assert at.selectbox(key="ai_used").value == "Claude"                  # Claude is the first choice
     at.selectbox(key="ai_used").set_value("ChatGPT")
     for kind, box in free_rows(at):
@@ -402,9 +400,10 @@ def test_everything_is_free_no_key_box_and_an_online_copy_has_no_folder_option(m
     at = ai_app(monkeypatch, tmp_path, online=True, samples=True)
     assert not at.exception, at.exception
     assert not [t for t in at.text_input if t.key in ("ai_typed_key", "doc_folder")]
-    assert "3. Read Them with Your AI Chat (Free)" in [h.value for h in at.sidebar.header]
+    assert not any("Read Them" in h.value for h in at.sidebar.header)              # only the yellow tab has it
+    assert at.tabs[0].label.startswith("Read your documents first")
     side = " ".join(str(m.value) for m in at.sidebar.markdown)
-    assert "4 documents to read with your AI of choice (Claude preferred" in side and "API" not in side
+    assert "API" not in side
 
 
 def test_folder_option_reads_every_pdf(monkeypatch, tmp_path):
@@ -424,9 +423,8 @@ def test_the_sample_documents_come_already_read(monkeypatch, tmp_path):
     monkeypatch.delenv("CREDIT_NO_SAMPLE_READINGS", raising=False)                # as on the live app
     at = ai_app(monkeypatch, tmp_path, samples=True)                              # an empty reading folder
     assert not at.exception, at.exception
-    assert not any(t.label.startswith("Read your documents first") for t in at.tabs)
-    assert [t.label for t in at.tabs][0] == "Home"
-    assert any("All 4 documents read." in str(m.value) for m in at.sidebar.markdown)
+    assert [t.label for t in at.tabs][0] == "Read your documents first"              # nothing left to count
+    assert not any(str(b.key) == "free_run" for b in at.button)                      # nothing to read
     assert len(list(tmp_path.glob("*.json"))) == 4                                 # the shipped readings, copied in
 
 
@@ -461,7 +459,7 @@ def test_review_tab_lists_only_the_open_items_and_decisions_change_the_results(m
     at = read_xpo_with_two_open_items(monkeypatch, tmp_path)
     assert "Review" not in [t.label for t in at.tabs]                          # a box, not a tab
     assert review_header(at) == "Review (2)" and at.main.header[0].value == "Review (2)"    # first in tab 1
-    assert any("2 items to review: see Review further down this tab" in i.value for i in at.info)
+    assert any("2 items to review: see Review further down" in i.value for i in at.info)
     assert len([r for r in at.radio if r.key.startswith("rv_choice_")]) == 2      # nothing else is repeated
     lien = lambda a: next(b for b in a.session_state["base_bundle"]["terms"]["baskets"] if b["id"] == "general_liens")
     assert lien(at)["greater_of_amount"] == 480000
@@ -545,22 +543,31 @@ def test_covenants_sorted_into_handbook_categories_with_a_scorecard():
     assert at.get("download_button")
 
 
-def test_the_excel_download_matches_the_screen(result):
-    from engine import export as XL
+def results_tables(monkeypatch, tmp_path) -> tuple:
+    """(the app, {sheet: rows of every table}): what the slides are made from."""
+    out = tmp_path / "results.json"
+    monkeypatch.setenv("CREDIT_DUMP_EXPORT", str(out))
     at = run_app()
-    data = at.session_state["export_xlsx_bytes"]
-    book = XL.read_back(data)
+    book = {}
+    for t in json.loads(out.read_text(encoding="utf-8"))["tables"]:
+        book.setdefault(t["sheet"], []).extend(t["rows"])
+    return at, book
+
+
+def test_the_results_for_the_slides_match_the_screen(result, monkeypatch, tmp_path):
+    at, book = results_tables(monkeypatch, tmp_path)
     assert list(book) == ["Terms and sources", "EBITDA", "Covenant terms", "Base case", "Downside case",
                           "Company-wide", "Default history"]
     for sheet, s in zip(("Base case", "Downside case"), result.scenarios):
-        row = next(r for r in book[sheet] if r[0][0] == "Your FCCR")
-        values = [v for v, _ in row[2:2 + len(s.periods)]]
-        assert values == [round(s.fccr[k]["credit"].value, 2) for k in s.periods]   # real numbers, every scenario
-    assert row[2][1] == "00F5C6CB"                                   # 2023A red, as on screen
-    cross = next(r for r in book["Covenant terms"] if r[0][0] and r[0][0].startswith("Cross-acceleration"))
-    assert any("p.85" in str(c[0]) for c in cross)
-    assert any(r[0][0] and r[0][0].startswith("Change of control put") for r in book["Covenant terms"])
-    assert at.download_button(key="export_xlsx").label == "Download the results (Excel)"
+        row = next(r for r in book[sheet] if r["label"] == "Your FCCR")
+        assert [x["text"] for x in row["cells"][:len(s.periods)]] == [
+            f"{s.fccr[k]['credit'].value:.2f}x" for k in s.periods]                 # every scenario
+    assert row["cells"][0]["color"] == "red"                         # 2023A red, as on screen
+    cross = next(r for r in book["Covenant terms"] if r["label"].startswith("Cross-acceleration"))
+    assert any("p.85" in str(x["text"]) for x in cross["cells"])
+    assert any(r["label"].startswith("Change of control put") for r in book["Covenant terms"])
+    offered = [b.label for b in at.get("download_button")]
+    assert not any("Excel" in x or "web page" in x for x in offered)       # the results leave as slides only
 
 
 # ---------------------------------------------------------------- the company and bond at the top; reading models
@@ -572,26 +579,11 @@ def test_the_company_and_bond_are_at_the_top():
     assert any(str(s.value).startswith("What the bond lets XPO, Inc. do") for s in at.subheader)
 
 
-def test_how_the_model_was_read_and_picking_a_row(monkeypatch, tmp_path):
-    monkeypatch.setenv("CREDIT_MODEL_CHOICES", str(tmp_path / "choices.json"))
-    import streamlit as st
-    st.cache_data.clear()
+def test_the_removed_boxes_stay_removed():
     at = run_app()
-    box = next(e for e in at.sidebar.expander if e.label == "How your model was read")
-    text = " ".join(str(m.value) for m in box.markdown)
-    assert "Adjusted EBITDA" in text and "found" in text
-    name = "XPO_CREDIT_Underwriting_Model Base.xlsx"
-    at.selectbox(key=f"rowkey_{name}").set_value("adj_ebitda").run()
-    revenue_row = next(r for r in at.selectbox(key=f"rowpick_{name}").options if "Revenue" in r)
-    row = int(revenue_row.split(":")[0].replace("Row ", ""))
-    at.selectbox(key=f"rowpick_{name}").set_value(row).run()
-    at.button(key=f"rowsave_{name}").click().run()
-    assert not at.exception, at.exception
-    import json
-    assert json.loads((tmp_path / "choices.json").read_text())[name] == {"adj_ebitda": row}   # saved per file
-    box = next(e for e in at.sidebar.expander if e.label == "How your model was read")
-    assert "picked by you" in " ".join(str(m.value) for m in box.markdown)
-    st.cache_data.clear()
+    labels = [e.label for e in at.expander]
+    assert "How your model was read" not in labels and not any("No model yet" in x for x in labels)
+    assert not any("One AI file for everything" in str(m.value) for m in at.markdown)
 
 
 def test_sp_boxes_in_the_recovery_section(tmp_path):
@@ -599,12 +591,8 @@ def test_sp_boxes_in_the_recovery_section(tmp_path):
     box = lambda label: next(w for w in list(at.selectbox) + list(at.text_input) if w.label == label)
     assert box("S&P issuer rating").value == "BB+" and box("S&P recovery rating on our bond").value == "6"
     assert "S&P recovery %" not in [w.label for w in at.number_input]          # one recovery box, not two
-    assert box("Date of the S&P report (optional)").value == "2023-12-05"
-    md = " ".join(str(m.value) for m in at.markdown)
-    assert "spglobal.com/ratings" in md and "google.com/search" in md
-    caps = " ".join(str(c.value) for c in at.caption)
-    assert "follow the criteria S&P has used since March 31, 2026" in caps     # S&P's 2023 report cites 2016's
-    assert "would publish 20% (it rounds down to the nearest 5%)" in md         # today's 24.3%
+    assert not [w for w in list(at.selectbox) + list(at.text_input) if w.label == "Date of the S&P report (optional)"]
+    assert "S&P issuer rating" in [w.label for w in at.tabs[0].selectbox]       # beside the bond, in the first tab
     # a new grade: its % range is shown (the saved 0% of grade '6' is not kept)
     box("S&P recovery rating on our bond").set_value("3")
     box("S&P issuer rating").set_value("BBB-")
@@ -620,15 +608,13 @@ def test_slides_tab_makes_a_deck():
     import io
     from pptx import Presentation
     at = run_app()
-    assert any(t.label == "Slides and Downloads" for t in at.tabs)
+    assert any(t.label == "Slides" for t in at.tabs)
     fmt = at.radio(key="slide_fmt")
     assert fmt.value == "Format 1: the XPO deck" and "Format 2: the SM Energy deck" in fmt.options
     assert at.radio(key="slide_what").value == "Only the Credit Wizard slides"
     text = all_text(at)
-    assert "How to make the slides" in text and 'Press "Make the slides"' in text      # numbered directions
+    assert "How to make the slides" not in text and "agree with the call" not in text
     assert "A link can't do this" not in text and "uses the full width" not in text
-    captions = " ".join(str(c.value) for c in at.caption)
-    assert "Headings only" in captions and "Full detail" in captions
     for choice, name in (("Format 1: the XPO deck", "format1"), ("Format 2: the SM Energy deck", "format2")):
         fmt = at.radio(key="slide_fmt").set_value(choice)
         at.run()
@@ -657,7 +643,7 @@ def test_slide_list_has_headings_and_a_downside_tick_per_slide():
     from pptx import Presentation
     at = run_app()
     heads = [re.sub("<[^>]+>", "", str(m.value)) for m in at.markdown if "class='sl-head'" in str(m.value)]
-    assert heads[:4] == ["Home", "EBITDA and Covenants", "Cash Flow, Debt Capacity and Liquidity",
+    assert heads[:4] == ["Documents", "EBITDA and Covenants", "Cash Flow, Debt Capacity and Liquidity",
                          "Loss, Recovery and Value"]
     subs = [re.sub("<[^>]+>", "", str(m.value)) for m in at.markdown if "class='sl-sub'" in str(m.value)]
     assert {"EBITDA", "Covenants", "Default Risk", "Recovery and Value"} <= set(subs)
@@ -706,12 +692,12 @@ def test_full_presentation_takes_the_ais_writing():
     at = run_app()
     at.radio(key="slide_what").set_value("The full presentation")
     at.run()
-    assert "Add the company's 10-K" in " ".join(str(i.value) for i in at.info)       # no documents yet
+    assert not any(b.key == "deck_write_file" for b in at.get("download_button"))       # no documents yet
     at.checkbox(key="slide_seg_sample").check()
     at.checkbox(key="slide_gd_sample").check()
     at.run()
     assert not at.exception, at.exception
-    assert any(b.label.startswith("Download the file for your AI") for b in at.get("download_button"))
+    assert any(b.key == "deck_write_file" for b in at.get("download_button"))
     assert any("Reply with part 1 of" in str(c.value) for c in at.code)
     box = next(t for t in at.text_area if (t.key or "").startswith("deck_reply_") and t.key.endswith("_1"))
     tenk = "XPO 2025 10-K.pdf"
@@ -732,7 +718,6 @@ def test_full_presentation_takes_the_ais_writing():
     words = " ".join(sh.text_frame.text for s in prs.slides for sh in s.shapes if sh.has_text_frame)
     assert "Why the 2031 Notes Work" in words and "Room to grow:" in words and "18 billion" not in words
     assert "Sources: XPO 2025 10-K, p. 7." in words                     # where the fact came from, on the slide
-    assert "What the documents cover" in " ".join(str(m.value) for m in at.markdown)
     assert any("Left out (18 not in its quotes" in what for _, what in at.session_state["slides_verify"])
 
 
@@ -758,7 +743,7 @@ def test_slides_tab_pulls_the_filings_from_sec_edgar(monkeypatch, tmp_path):
     assert [d.name for d in got["tenks"]] == ["XPO 10-K FY2025 (SEC EDGAR)", "XPO 10-K FY2023 (SEC EDGAR)"]
     assert [d.name for d in got["guides"]] == ["XPO 10-Q 2026-09-30 (SEC EDGAR)",
                                                "XPO earnings release 2026-11-02 (SEC EDGAR)"]   # 8-K item 2.02, ex. 99.1
-    assert any("Copy this into your AI of choice with web search on" in str(m.value) for m in at.markdown)
+    assert any(t.key.startswith("slide_lb_reply_") for t in at.text_area if t.key)
     next(t for t in at.text_area if str(t.key).startswith("slide_lb_reply_")).set_value(json.dumps({
         "events": [{"date": "2024-01-15", "kind": "acquisition", "what": "Bought Yellow terminals for $870 million.",
                     "source": "https://example.com/yellow", "eight_k": "0001166003-24-000005"}],
@@ -770,10 +755,9 @@ def test_slides_tab_pulls_the_filings_from_sec_edgar(monkeypatch, tmp_path):
     assert not at.exception, at.exception
     assert [d.name for d in at.session_state["slide_edgar"]["eightks"]] == ["XPO 8-K 2024-01-15 (SEC EDGAR)"]
     text = " ".join(str(m.value) for m in at.markdown)
-    assert "What the documents cover" in text and "✓ **Deal history" in text
-    assert "✓ **Latest 10-Q:** XPO 10-Q 2026-09-30 (SEC EDGAR)" in text
-    assert "✓ **Earnings call or investor presentation" in text          # the earnings release, from its 8-K
-    assert "XPO 8-K 2024-01-15 (SEC EDGAR)" in text                       # the slide writer's file uses it
+    assert "XPO 10-Q 2026-09-30 (SEC EDGAR)" in text and "XPO 8-K 2024-01-15 (SEC EDGAR)" in text
+    missing = " ".join(str(w.value) for w in at.warning if "Not in the documents" in str(w.value))
+    assert "Deal history" not in missing and "10-Q" not in missing and "Earnings call" not in missing
 
 
 def test_model_review_pulls_the_10ks_from_sec_edgar(monkeypatch, tmp_path):
@@ -855,7 +839,7 @@ def test_filings_pulled_from_sec_are_saved_with_the_company_and_load_without_a_c
     assert not new.exception and not new.session_state["sec_core"]         # another company never sees them
 
 
-def test_ten_ks_without_checked_segment_numbers_give_a_message_in_every_build_tab(monkeypatch):
+def test_ten_ks_without_checked_segment_numbers_still_build(monkeypatch, fresh_cache):
     from engine import segments
     real = segments.check_reading
 
@@ -870,14 +854,13 @@ def test_ten_ks_without_checked_segment_numbers_give_a_message_in_every_build_ta
     at.radio(key="function").set_value("Build and Improve the Model").run()
     at.checkbox(key="seg_sample").check().run()
     assert not at.exception, at.exception
-    said = [w.value for w in at.warning if "needs each segment's revenue" in w.value]
-    assert len(said) == 3 and all("Read again" in w for w in said)
+    assert not [w.value for w in at.warning if "needs each segment's revenue" in w.value]     # it always builds
     at.radio(key="function").set_value("Interpret the Results").run()
     at.checkbox(key="slide_seg_sample").check().run()
     assert not at.exception, at.exception
 
 
-def test_the_build_tabs_and_slides_work_when_a_segment_has_ended(monkeypatch):
+def test_the_build_tabs_and_slides_work_when_a_segment_has_ended(monkeypatch, fresh_cache):
     from engine import segments
     real = segments.check_reading
 
@@ -906,7 +889,6 @@ def test_slides_tab_adds_the_revenue_and_cost_build_slides():
     at.checkbox(key="slide_gd_sample").check()
     at.run()
     assert not at.exception, at.exception
-    assert "build slides added" in " ".join(str(c.value) for c in at.caption)
     next(b for b in at.button if b.key == "make_slides").click()
     at.run()
     assert not at.exception, at.exception
@@ -969,23 +951,6 @@ def test_a_change_in_the_recovery_box_reruns_the_results():
     assert html_blocks(at) != before                              # the recovery used the new multiple
 
 
-def test_share_page_has_every_section_and_the_commentary():
-    at = run_app()
-    assert not at.exception, at.exception
-    btn = next(b for b in at.get("download_button") if b.proto.label.startswith("Share: download a web page"))
-    assert btn.proto.label
-    from engine import share
-    page = share.html_report(
-        [{"sheet": "Base case", "title": "FCCR", "first": "", "columns": ["2024A", "2025A", "LTM"],
-          "rows": [{"label": "FCCR", "formula": "", "cls": "", "cells": [
-              {"text": "1.50x", "color": "green", "under": ""}, {"text": "1.20x", "color": "red", "under": ""},
-              {"text": "1.30x", "color": "", "under": ""}]}]}],
-        {"Base case | FCCR": ["FCCR falls to 1.20x."]},
-        {"FCCR": {"categories": ["2024A", "2025A", "LTM"], "series": [("FCCR", [1.5, 1.2, 1.3])]}},
-        {"green": ("#c3e6cb", "#155724"), "red": ("#f5c6cb", "#721c24")}, "Acme", "5% Notes", "Nov 2026")
-    assert page.startswith("<!doctype html>") and "<h3>FCCR</h3>" in page
-    assert "background:#f5c6cb" in page and "FCCR falls to 1.20x." in page and "<svg" in page
-    assert "<script" not in page                                     # nothing that runs: safe to email
 
 
 def test_bond_picker_choice_changes_the_title_and_is_remembered(tmp_path, monkeypatch):
@@ -1008,8 +973,8 @@ def test_nothing_loaded_shows_the_steps_and_no_company():
     assert not at.exception, at.exception
     assert not at.sidebar.checkbox(key="use_samples").value                 # XPO is not ticked at the start
     text = " ".join(m.value for m in at.markdown)
-    assert "Follow the steps on the left-hand side" in text and "Read them with your AI chat (free)" in text
-    assert "Function's Purpose:" in text and "What it finds" in text
+    assert any("Upload your model on the left" in str(i.value) for i in at.info)
+    assert "Follow the steps" not in text and "Function's Purpose" not in text
     assert "XPO, Inc." not in text and "7.125%" not in text                  # no bond is named
     assert not [s for s in at.selectbox if s.label == "Bond we're analyzing"]
     at.sidebar.checkbox(key="use_samples").check().run()                     # ticking XPO brings the results
@@ -1032,18 +997,17 @@ def test_tabs_hold_their_sections_and_the_free_cash_flow_table_adds_up(result):
     assert "Dividends and buybacks" not in heads(1)                   # one table now, called Free cash flow
 
 
-def test_home_tab_holds_what_was_above_the_ebitda_add_backs():
+def test_the_first_tab_holds_what_was_above_the_ebitda_add_backs():
     at = run_app()
     assert not at.exception, at.exception
     home, cov = at.tabs[0], at.tabs[1]
-    assert home.label == "Home"
+    assert home.label == "Read your documents first"
     home_text = " ".join(str(m.value) for m in home.markdown)
     cov_text = " ".join(str(m.value) for m in cov.markdown)
     assert any("Terms and sources" in e.label for e in home.expander)          # documents and quotes
     assert "Breaks the limit" not in home_text                                  # no colour key on Home
     assert [b.label for b in home.get("download_button")] == ["Save as a holding (download)"]   # the rest: slides
-    slides = next(t for t in at.tabs if t.label == "Slides and Downloads")
-    assert any(b.label.startswith("Download the results") for b in slides.get("download_button"))
+    assert any(t.label == "Slides" for t in at.tabs)
     assert "Breaks the limit" not in cov_text and not any("Terms and sources" in e.label for e in cov.expander)
     assert "EBITDA" in cov_text                                                 # the first tab starts at EBITDA
 
@@ -1052,22 +1016,20 @@ def test_which_function_question_switches_between_the_bond_and_modeling_help():
     at = run_app()
     assert not at.exception, at.exception
     q = at.radio(key="function")
-    assert q.label == "Which function do you want to use?" and q.value == "Interpret the Results"
+    assert "Which function" not in q.label and q.value == "Interpret the Results"
     assert list(q.options) == ["Build and Improve the Model", "Interpret the Results",
                               "Monitor a Position"]                       # model first
     assert len([t for t in at.tabs if not t.label.startswith(("BUY", "HOLD", "SELL"))]) == 8   # the bond side
     q.set_value("Build and Improve the Model").run()
     assert not at.exception, at.exception
-    assert [t.label for t in at.tabs] == ["Home", "Model Check and Consolidations", "Projections", "Revenue Build",
+    assert [t.label for t in at.tabs] == ["Read your documents first", "Model Check and Consolidations", "Projections", "Revenue Build",
                                           "Cost Build", "Projection Building", "Full Model Export"]   # no bond tabs
-    assert "Function's Purpose" in " ".join(str(m.value) for m in at.tabs[0].markdown)   # the Home tab explains it
     text = " ".join(str(m.value) for m in at.markdown)
-    assert "It never changes your model" in text and "No model yet?" in text
+    assert "**Recommended:** the latest 10-K" in text and "Function's Purpose" not in text
     at.checkbox(key="review_sample").check().run()                     # the XPO sample model is checked
     assert not at.exception, at.exception
-    assert [t.label for t in at.tabs] == ["Home", "Model Check and Consolidations", "Projections", "Revenue Build",
+    assert [t.label for t in at.tabs] == ["Read your documents first", "Model Check and Consolidations", "Projections", "Revenue Build",
                                           "Cost Build", "Projection Building", "Full Model Export"]
-    assert "Function's Purpose" in " ".join(str(m.value) for m in at.tabs[0].markdown)   # still there with uploads
     assert [s.value for s in at.tabs[1].subheader] == [
         "Suggestions for XPO_CREDIT_Underwriting_Model Base.xlsx", "Against the 10-Ks",
         "Income statement and balance sheet: keep separate or combine"]
@@ -1111,7 +1073,7 @@ def test_the_segment_analysis_builds_xpo_revenue_and_takes_edits():
     assert not at.exception, at.exception
     seg = at.tabs[3]
     assert [s.value for s in seg.subheader] == ["Revenue Build"]
-    assert any("checks a model against the filings" in str(i.value) and "Full Model Export" in str(i.value) for i in at.tabs[1].info)
+    assert any("Upload your model" in str(i.value) and "Full Model Export" in str(i.value) for i in at.tabs[1].info)
     html_ = " ".join(str(m.value) for m in seg.markdown)
     assert "#### North American LTL" in html_ and "#### European Transportation" in html_
     assert "Working days" in html_ and "2030E" in html_ and "10,319" not in html_   # no guidance yet
@@ -1126,7 +1088,7 @@ def test_the_model_is_compared_with_the_xpo_sample_10ks():
     at = run_app()
     at.radio(key="function").set_value("Build and Improve the Model").run()
     at.checkbox(key="review_sample").check().run()
-    assert any("Upload the company's 10-Ks" in str(i.value) for i in at.info)
+    assert any("compares your model with the company's 10-Ks" in str(i.value) for i in at.info)
     at.checkbox(key="seg_sample").check().run()
     assert not at.exception, at.exception
     assert "Against the 10-Ks" in [s.value for s in at.subheader]
@@ -1148,7 +1110,7 @@ def test_the_projections_are_checked_against_the_xpo_sample_guidance():
     assert any("needs the 10-K comparison in the Model Check and Consolidations tab first" in str(i.value)
                for i in at.info)
     at.checkbox(key="seg_sample").check().run()
-    assert any("Upload the latest earnings call transcript" in str(i.value) for i in at.info)
+    assert any("No guidance yet" in str(i.value) for i in at.info)
     at.checkbox(key="gd_sample").check().run()
     assert not at.exception, at.exception
     labels = [e.label for e in at.expander]
@@ -1179,7 +1141,7 @@ def test_a_transcript_can_be_pasted_instead_of_uploaded(monkeypatch, tmp_path):
     assert len(at.session_state["gd_pasted"]) == 1 and at.text_area(key="gd_ptext").value == ""
     text = " ".join(str(m.value) for m in at.markdown)
     assert "Q3 2026 call" in text and "(Earnings call transcript" in text                # listed and waiting
-    assert any(b.label == "(1) Download this document's file" for b in at.get("download_button"))
+    assert any(b.label == "Download the file" for b in at.get("download_button"))
     assert "**Q3 2026 call** (Earnings" in text                                  # its own reading box
     rm = next(b for b in at.button if b.key.startswith("gd_prm_"))
     rm.click().run()
@@ -1304,8 +1266,6 @@ def test_build_tabs_download_excel():
     labels = [str(e.proto.label) for e in at.get("download_button")]
     assert "Download the revenue build (Excel)" in labels
     assert "Download the revenue and cost builds (Excel)" in labels
-    words = " ".join(str(c.value) for c in at.tabs[4].caption)
-    assert "The downside case with your changes" in words
 
 
 def test_debt_capacity_explains_each_line_and_shows_the_maturity_chart():
@@ -1326,9 +1286,8 @@ def test_zscore_names_its_version_industry_rank_and_explains_each_piece():
     at = run_app()
     assert not at.exception, at.exception
     text = " ".join(str(m.value) for m in at.markdown)
-    assert "Used for XPO, Inc.: Z\"-score (non-manufacturers)" in text and "industry code 4700" in text
-    assert "Industry: **Transportation**" in text and "US public companies with at least" in text
-    assert "500mm of assets" in text and "43%" in text                      # its rank among them
+    assert "Z\"-score (non-manufacturers)" in text and "· Transportation" in text     # one line, chosen by the app
+    assert not [r for r in at.radio if "Z-score" in r.label or "formula" in r.label.lower()]
     how = next(e for e in at.expander if e.label == "How the Z-score is worked out")
     inner = " ".join(str(m.value) for m in how.markdown)
     for x in ("X1", "X2", "X3", "X4"):
@@ -1345,11 +1304,8 @@ def test_fred_adds_the_rating_index_spread_and_todays_sofr():
     caps = " ".join(str(c.value) for c in at.caption)
     assert "SOFR today:" in caps and "in your model for 2026P" in caps
     assert "fred.stlouisfed.org/series/BAMLH0A1HYBB" in caps and "BAMLC0A4CBBB" in caps    # both indices cited
-    assert re.search(r"the BB\+ spread of \d{2,3}bp today", caps)     # the notch estimate (FRED's latest day)
-    assert "67% of the way from the BBB index to the BB index" in text
-    at.number_input(key="px_notch_oas").set_value(175).run()             # Bloomberg's real BB+ spread replaces it
-    assert not at.exception, at.exception
-    assert "the BB+ spread of 175bp today" in " ".join(str(c.value) for c in at.caption)
+    assert re.search(r"The BB\+ .*?spread is \d{2,3}bp today", caps)     # the notch estimate (FRED's latest day)
+    assert "67% of the way" not in caps and not [n for n in at.number_input if n.key == "px_notch_oas"]
 
 
 def test_fred_checks_the_builds_against_industry_demand_and_wages():
@@ -1375,7 +1331,7 @@ def test_oil_and_gas_demand_check_adds_oil_and_gas_prices():
     assert "WTI crude oil price" in rev and "Henry Hub natural gas price" in rev
     assert "2015" in rev and "together moved revenue by about -44%" in rev
     caps = " ".join(str(c.value) for c in at.tabs[3].caption)
-    assert "Revenue follows prices more than volumes" in caps and "DCOILWTICO" in caps
+    assert "DCOILWTICO" in caps
 
 
 def test_wrds_sections_hidden_and_free_forecasts_shown(tmp_path, monkeypatch):
@@ -1393,19 +1349,20 @@ def test_wrds_sections_hidden_and_free_forecasts_shown(tmp_path, monkeypatch):
     at = run_app()
     assert not at.exception, at.exception
     text = " ".join(str(m.value) for m in at.markdown)
-    assert "Revenue: consensus (average)" not in text                 # moved to the model's Projections tab
-    assert "see the Projections tab of *Build and Improve the Model*" in text
+    assert "Analysts' average" not in text                 # moved to the model's Projections tab
+    assert "see the Projections tab of *Build and Improve the Model*" not in text
     assert "IBES consensus" not in text and "Credit default swap spread" not in text
     assert "Upload the IBES consensus file" not in [u.label for u in at.get("file_uploader")]
     at.radio(key="function").set_value("Build and Improve the Model").run()
     at.checkbox(key="review_sample").check().run()
     assert not at.exception, at.exception
     proj = " ".join(str(m.value) for m in next(t for t in at.tabs if t.label == "Projections").markdown)
-    assert "Revenue: consensus (average)" in proj and "9,000mm" in proj and "9,500mm" in proj
-    assert "Revenue: your model" in proj, proj[:3000]
-    assert "EPS: consensus (average)" in proj and "&#36;5.00" in proj
-    assert "Revenue growth: consensus" in proj and "+5.6%" in proj              # 9,500 / 9,000
-    assert "earnings-per-share forecasts, not" in proj and "capex or cash flow" in proj
+    import html
+    proj = html.unescape(proj)
+    assert "Analysts' average" in proj and "9,000mm" in proj and "9,500mm" in proj
+    assert "Your model" in proj and "Yours against theirs" in proj, proj[:3000]
+    assert "2. Growth: do you grow faster or slower?" in proj and "+5.6%" in proj          # 9,500 / 9,000
+    assert "3. How sure are the analysts?" in proj and "EPS" not in proj and "earnings per share" not in proj.lower()
 
 
 def test_ibes_and_markit_files_add_their_sections(monkeypatch):
@@ -1436,13 +1393,9 @@ def test_without_an_sp_report_the_app_estimates_the_recovery_assumptions():
     at.session_state["bundle_version"] = at.session_state["bundle_version"] + 1     # fresh boxes
     at.run()
     assert not at.exception, at.exception
-    text = all_text(at) + " ".join(str(i.value) for i in at.info)
-    assert "the app worked out each starting number itself" in text
-    assert "How each starting number was worked out" in text and "typical distressed multiple for Transportation" in text
     ebitda = next(w for w in at.number_input if w.label == "EBITDA at default ($mm)")
     assert 380 < ebitda.value < 480
     caps = " ".join(str(c.value) for c in at.caption)
-    assert "Recovery Rating Criteria For Corporate Issuers, Mar. 31, 2026 (approach)" in caps
     assert "has used since March 31, 2026" not in caps
 
 
@@ -1496,25 +1449,39 @@ def test_full_model_export_builds_the_template_for_any_company(tmp_path, monkeyp
     assert tab.label == "Full Model Export"
     tab.text_input(key="mx_query").set_value("XPO").run()
     assert at.selectbox(key="mx_pick").value[1] == "XPO, Inc."
+    ask = next(x for x in at.selectbox if x.label == "Which XPO, Inc. bond are you analyzing?")
+    assert ask.value is None and at.button(key="mx_build").disabled                # the app can't know: it asks first
+    ask.set_value("another").run()
+    next(x for x in at.number_input if x.label == "The year it matures").set_value(2031).run()
     at.button(key="mx_build").click().run()
     assert not at.exception, at.exception
     text = " ".join(str(m.value) for m in at.markdown) + " ".join(str(m.value) for m in at.success)
     assert "fiscal years 2021-2025" in text and "2026-09-30" in text
     assert "add up to the 10-K's net income in every year" in text and "net income 316mm vs. the 10-K" in text
     assert "Salaries, wages and employee benefits" in text and "Worth checking against the documents" in text
-    assert "Recommended: build the model yourself" in text and "What to read** (0 of 5 read)" in text
+    assert any("What to read first (0 of 5 read)" in e.label for e in at.expander)
     assert "fitted to the company" not in text and "Numbers: SEC EDGAR" not in " ".join(str(c.value) for c in at.caption)
     assert any("Industry: **Transportation**" in str(c.value) and "TRUCKD11" in str(c.value) for c in at.caption)
     assert not [w for w in at.warning if "No share price" not in str(w.value)]     # the fitted model, not the template
-    assert any("No segment analysis available" in str(i.value) for i in at.info)
+    assert any("projects revenue for the company as a whole" in str(i.value) for i in at.info)
     built = at.session_state["mx_result"][2]                                # its numbers are in the file, and it is checked
     from engine import model_values
     assert not model_values.no_numbers(built)
     assert "Suggestions for XPO, Inc. (built by the app)" in " ".join(str(h.value) for h in at.subheader)
     assert any("LTM column:" in str(i.value) and "Q3" in str(i.value) for i in at.info)   # said before the build
     assert "Where this model needed the most judgment" in text
-    got = at.get("download_button")[0]
-    assert got.proto.label == "Download the model (.xlsx)"
+    offered = [b.proto.label for b in at.get("download_button")]
+    assert "Download the model (.xlsx)" in offered
+    assert "Download the revenue and cost builds (Excel)" in offered          # built from the model: no 10-K was read
+    import io
+    import openpyxl
+    assert "Schedules" not in openpyxl.load_workbook(io.BytesIO(built)).sheetnames      # the box is off to start
+    at.checkbox(key="mx_schedules").check().run()
+    assert any("Press the button again to build it with Credit Wizard's" in str(c.value) for c in at.caption)
+    at.button(key="mx_build").click().run()
+    assert not at.exception, at.exception
+    assert any("(Schedules tab) drive this model" in str(i.value) for i in at.info)
+    assert "Schedules" in openpyxl.load_workbook(io.BytesIO(at.session_state["mx_result"][2])).sheetnames
     # the statement pages can't be read: the template layout instead, and the app says so
     pages["ok"] = False
     at.button(key="mx_build").click().run()
@@ -1531,8 +1498,9 @@ def test_the_bond_function_can_build_the_model_from_the_filings(tmp_path, monkey
     at.session_state["function"] = "Interpret the Results"
     at.run()
     assert not at.exception, at.exception
-    at.text_input(key="bm_query").set_value("XPO").run()
-    at.button(key="bm_build").click().run()
+    at.session_state["mx_built_as"] = (1166003, "XPO", None, False, "XPO, Inc.")       # as the Full Model Export tab leaves it
+    at.run()
+    at.checkbox(key="bm_use").check().run()
     assert not at.exception, at.exception
     assert any("Using the model built for **XPO, Inc.**" in str(x.value) for x in at.success)
     text = " ".join(str(m.value) for m in at.markdown)
@@ -1547,9 +1515,8 @@ def test_the_bond_function_can_build_the_model_from_the_filings(tmp_path, monkey
     paid = next(r for r in ws.iter_rows(min_col=3, max_col=8, values_only=True) if r[0] == "Share repurchases")
     assert any(isinstance(v, (int, float)) and v < 0 for v in paid[1:])
     assert at.checkbox(key="use_samples").disabled                      # the built model is used, not the samples
-    assert any("Base case (built by Credit Wizard)" in str(e.label) for e in at.expander) or \
-        "Base case (built by Credit Wizard)" in " ".join(str(m.value) for m in at.sidebar.markdown)
-    at.button(key="bm_clear").click().run()
+    assert "Base case (built by Credit Wizard)" in at.session_state["bond_built"][0]
+    at.checkbox(key="bm_use").uncheck().run()
     assert not at.exception and "bond_built" not in at.session_state
 
 
@@ -1600,7 +1567,7 @@ def test_projection_building_asks_about_every_line_and_its_answers_reach_the_bui
     html_ = " ".join(str(m.value) for m in pb.markdown)
     assert "questions for XPO" in html_ and "Downside" in html_
     assert "A sale or spin-off: European business" in html_            # a deal found in the 10-Q, p.32
-    assert "Let Credit Wizard decide" in html_ and "Other" in html_
+    assert any("Let Credit Wizard decide everything left" in b.label for b in at.button)
     assert "10,319" in " ".join(str(m.value) for m in at.tabs[3].markdown)    # the app's own projections first
     at.session_state["pb_ans"] = {"xpo_inc": {"rev|base|North American LTL|Shipments per day": {
         "pick": "other", "text": "grows 2% a year", "values": {str(y): 0.02 for y in range(2026, 2031)},
@@ -1610,15 +1577,6 @@ def test_projection_building_asks_about_every_line_and_its_answers_reach_the_bui
     rev = " ".join(str(m.value) for m in at.tabs[3].markdown)
     assert "10,319" not in rev and "10,345" in rev                      # total revenue 2030E from the answer
     assert any("Your answers" in str(m.value) for m in at.tabs[5].markdown)
-
-
-def test_the_start_page_lists_what_each_of_the_three_functions_needs():
-    at = run_app(xpo=False)
-    assert not at.exception, at.exception
-    text = all_text(at)
-    for name in ("**Build and Improve the Model**", "**Interpret the Results**", "**Monitor a Position**"):
-        assert name in text, name
-    assert "in both functions" not in text and "in all three functions" in text
 
 
 def test_free_cash_flow_note_says_where_money_beyond_free_cash_flow_comes_from():
@@ -1646,7 +1604,6 @@ def test_two_people_on_the_same_company_keep_their_own_projection_answers():
     assert one.session_state["pb_ans"]["xpo_inc"]
     two.run()
     assert not (two.session_state["pb_ans"].get("xpo_inc") or {})        # person two still has none
-    assert any("yours alone" in str(c.value) for c in one.caption)        # and person one is told so
 
 
 def test_answers_are_shared_only_when_saved_with_the_company():

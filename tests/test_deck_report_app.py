@@ -105,7 +105,7 @@ def test_the_apps_own_results_still_build_the_report_when_picked():
     at.session_state["function"] = "Interpret the Results"
     at.session_state["use_samples"] = True
     at.run()
-    at.radio(key="report_source").set_value("The app's results (steps below)")
+    at.radio(key="report_source").set_value("The app's results")
     run_with_dump(at, out)
     assert not at.exception
     assert "The team's part" in " ".join(str(m.value) for m in at.markdown)

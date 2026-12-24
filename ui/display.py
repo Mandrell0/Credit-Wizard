@@ -161,21 +161,12 @@ def forecast_button(cik: str, fetched: str) -> None:
         st.rerun()
 
 
-ANALYSTS_INTRO = ("What Wall Street's analysts expect, next to your projections: revenue and earnings per share "
-                  "(EPS) for each year and the coming quarters, where the estimates are heading, how much analysts "
-                  "disagree, and the net income their EPS implies. Projections well above the consensus need a "
-                  "reason; well below it may be too cautious.")
 
 
-def model_lines(m) -> tuple:
-    """({year: revenue $mm}, {year: net income $mm}) of a team model's projected years."""
-    rev, ni = {}, {}
-    for pp in (m.projected if m else []):
-        for key, out in (("revenue", rev), ("net_income", ni)):
-            v = m.value(key, pp.key) if m.lines.get(key) else None
-            if v is not None:
-                out[pp.year] = v / 1000.0
-    return rev, ni
+def model_lines(m) -> dict:
+    """{year: revenue $mm} of a team model's projected years."""
+    vals = {pp.year: m.value("revenue", pp.key) for pp in (m.projected if m and m.lines.get("revenue") else [])}
+    return {y: v / 1000.0 for y, v in vals.items() if v is not None}
 
 
 def build_lines() -> dict:
@@ -201,18 +192,17 @@ def analysts_company() -> tuple:
     return "", ""
 
 
-def show_analysts(ours_rev: dict, ours_ni: dict, ours_label: str, models_for_ibes=None) -> None:
+def show_analysts(ours_rev: dict, ours_label: str, models_for_ibes=None) -> None:
     """The analysts' forecasts against the projections: every figure the free source gives, then the IBES upload.
     The IBES file stands on its own: it shows with no Alpha Vantage key and when the free source has nothing."""
     st.markdown("#### Analysts' forecasts")
-    st.caption(ANALYSTS_INTRO)
-    show_free_forecasts(ours_rev, ours_ni, ours_label)
+    show_free_forecasts(ours_rev, ours_label)
     if WRDS_UPLOADS and models_for_ibes:
         show_ibes(models_for_ibes)
 
 
-def show_free_forecasts(ours_rev: dict, ours_ni: dict, ours_label: str) -> None:
-    """The Alpha Vantage forecasts (revenue, EPS, their trend and the coming quarters) against the projections."""
+def show_free_forecasts(ours_rev: dict, ours_label: str) -> None:
+    """The Alpha Vantage revenue forecasts against the projections: one short table per question."""
     cik, name = analysts_company()
     if not cik:
         note("Pick the company in an SEC box on the left (or upload its model) to see the analysts' forecasts.",
@@ -225,7 +215,7 @@ def show_free_forecasts(ours_rev: dict, ours_ni: dict, ours_label: str) -> None:
         st.warning(md(ss.pop("forecast_msg")))
     hit = market.saved_estimates(cik)
     ests = analysts.parse(hit.get("raw"))
-    ys = [e for e in analysts.years(ests) if e.revenue or e.eps is not None]
+    ys = [e for e in analysts.years(ests) if e.revenue]
     if not ys:
         note(msg or "No forecasts for this company.", small=True)
         return
@@ -239,82 +229,48 @@ def show_free_forecasts(ours_rev: dict, ours_ni: dict, ours_label: str) -> None:
             return C("n.a.")
         d = ours / cons - 1
         return C(f"{d * 100:+.1f}%", flags.RED if abs(d) > 0.10 else "")
-    # 1. revenue and EPS
-    rows = [R("Revenue: consensus (average)", [money_(e.revenue) for e in ys]),
-            R("Range (lowest to highest analyst)",
-              [C(f"${e.revenue_low:,.0f}-{e.revenue_high:,.0f}mm" if e.revenue_low and e.revenue_high else "n.a.")
-               for e in ys]),
-            R("Analysts", [C(str(e.revenue_analysts or "n.a.")) for e in ys])]
-    if ours_rev:
-        rows += [R(f"Revenue: {ours_label}", [money_(ours_rev.get(e.year)) for e in ys]),
-                 R("Difference", [diff(ours_rev.get(e.year), e.revenue) for e in ys], cls="total")]
+    mine = ours_label[:1].upper() + ours_label[1:]
     g = analysts.growth(ests)
     ours_g = {y: ours_rev[y] / ours_rev[y - 1] - 1 for y in ours_rev if y - 1 in ours_rev and ours_rev[y - 1]}
-    if g:
-        rows.append(R("Revenue growth: consensus", [C(f"{g[e.year]:+.1%}" if e.year in g else "n.a.") for e in ys]))
-        if ours_g:
-            rows.append(R(f"Revenue growth: {ours_label}",
-                          [C(f"{ours_g[e.year]:+.1%}" if e.year in ours_g else "n.a.") for e in ys]))
-    rows += [R("EPS: consensus (average)", [C(f"${e.eps:.2f}" if e.eps is not None else "n.a.") for e in ys]),
-             R("EPS range", [C(f"${e.eps_low:.2f}-{e.eps_high:.2f}" if e.eps_low is not None and e.eps_high
-                               is not None else "n.a.") for e in ys]),
-             R("EPS analysts", [C(str(e.eps_analysts or "n.a.")) for e in ys]),
-             R("How much analysts disagree (range ÷ average)",
-               [C("revenue " + (f"{e.spread('revenue'):.0%}" if e.spread("revenue") is not None else "n.a.")
-                  + ", EPS " + (f"{e.spread('eps'):.0%}" if e.spread("eps") is not None else "n.a."),
-                  flags.RED if max(e.spread("revenue") or 0, e.spread("eps") or 0) > analysts.WIDE else "")
-                for e in ys])]
-    shares = (hit.get("shares") or 0) / 1e6
-    if shares:
-        ni = {e.year: analysts.implied_net_income(e, shares) for e in ys}
-        rows.append(R("Net income the EPS implies (worked out)", [money_(ni[e.year]) for e in ys],
-                      hover=f"EPS × {shares:,.1f}mm shares outstanding ({hit.get('shares_form', 'filing')} cover, "
-                            f"{hit.get('shares_date', '')}), as the app works it out."))
-        rows.append(R("Net margin the consensus implies", [C(f"{ni[e.year] / e.revenue:.1%}" if ni[e.year] and
-                                                            e.revenue else "n.a.") for e in ys]))
-        if ours_ni:
-            rows += [R(f"Net income: {ours_label}", [money_(ours_ni.get(e.year)) for e in ys]),
-                     R("Difference ", [diff(ours_ni.get(e.year), ni[e.year]) for e in ys], cls="total")]
+    st.markdown("**1. Revenue: is yours close to what analysts expect?**")
+    rows = [R("Analysts' average", [money_(e.revenue) for e in ys])]
+    if ours_rev:
+        rows += [R(mine, [money_(ours_rev.get(e.year)) for e in ys]),
+                 R("Yours against theirs", [diff(ours_rev.get(e.year), e.revenue) for e in ys], cls="total")]
     table(cols, rows, first="Fiscal year")
-    red = any(e.year in ours_rev and e.revenue and abs(ours_rev[e.year] / e.revenue - 1) > 0.10 for e in ys)
-    lines = [("Red: more than 10% away from the consensus. Check the assumptions behind those years."
-              if red else "Your revenue is within 10% of the consensus in every year both cover.") if ours_rev
-             else "Upload your model (or make the Revenue build) to compare your projections.",
-             analysts.growth_reading(g, ours_g), analysts.spread_reading(ests)]
-    bullets([x for x in lines if x])
-    # 2. where the estimates are heading
-    trend = [e for e in ys if any(e.eps_ago.get(d) is not None for d in analysts.AGO)]
-    if trend:
-        st.markdown("**Where the estimates are heading (EPS)**")
-        rows = [R(f"Change on {d} days ago", [C(f"{e.change(d):+.1%}" if e.change(d) is not None else "n.a.",
-                                                 flags.RED if (e.change(d) or 0) < -0.02 else "") for e in trend])
-                for d in analysts.AGO]
-        rows += [R("Analysts raising / cutting, last 7 days", [C(f"{e.up[7]} / {e.down[7]}") for e in trend]),
-                 R("Analysts raising / cutting, last 30 days", [C(f"{e.up[30]} / {e.down[30]}") for e in trend])]
-        table([e.label for e in trend], rows, first="Fiscal year")
-        t = analysts.trend_reading(ests)
-        if t:
-            bullets([t])
-    # 3. the coming quarters
-    qs = analysts.quarters(ests, dt.date.today().isoformat())[:4]
+    both = [e for e in ys if e.year in ours_rev]
+    red = [str(e.year) for e in both if abs(ours_rev[e.year] / e.revenue - 1) > 0.10]
+    bullets([f"More than 10% away from the analysts in {', '.join(red)} (in red): check the assumptions behind those years."
+             if red else "Your revenue is within 10% of the analysts' average in every year both cover." if both else
+             "Your projections and the analysts' forecasts have no year in common." if ours_rev else
+             "Upload your model (or make the Revenue build) to compare your projections."])
+    if g:
+        st.markdown("**2. Growth: do you grow faster or slower?**")
+        shown = [e for e in ys if e.year in g]
+        rows = [R("Analysts", [C(f"{g[e.year]:+.1%}") for e in shown])]
+        if ours_g:
+            rows.append(R(mine, [C(f"{ours_g[e.year]:+.1%}" if e.year in ours_g else "n.a.") for e in shown]))
+        table([e.label for e in shown], rows, first="Revenue growth")
+        said = analysts.growth_reading(g, ours_g)
+        if said:
+            bullets([said])
+    st.markdown(f"**{3 if g else 2}. How sure are the analysts?**")
+    table(cols, [R("Lowest forecast", [money_(e.revenue_low) for e in ys]),
+                 R("Highest forecast", [money_(e.revenue_high) for e in ys]),
+                 R("Gap between them", [C(f"{e.spread:.0%}" if e.spread is not None else "n.a.",
+                                          flags.RED if (e.spread or 0) > analysts.WIDE else "") for e in ys],
+                   hover="The highest less the lowest forecast, as a share of the average."),
+                 R("Number of analysts", [C(str(e.revenue_analysts or "n.a.")) for e in ys])], first="Fiscal year")
+    said = analysts.spread_reading(ests)
+    if said:
+        bullets([said])
+    qs = [q for q in analysts.quarters(ests, dt.date.today().isoformat()) if q.revenue][:4]
     if qs:
-        st.markdown("**The coming quarters**")
-        table([q.label for q in qs],
-              [R("Revenue: consensus", [money_(q.revenue) for q in qs]),
-               R("EPS: consensus", [C(f"${q.eps:.2f}" if q.eps is not None else "n.a.") for q in qs]),
-               R("Analysts (revenue / EPS)", [C(f"{q.revenue_analysts or '?'} / {q.eps_analysts or '?'}")
-                                              for q in qs])], first="Quarter")
-        note("The next earnings release is the first check on these: a miss on the coming quarter usually moves "
-             "the yearly estimates too.", small=True)
-    note("The free source gives revenue and earnings-per-share forecasts, not EBITDA, capex or cash flow.",
-         small=True)
+        st.markdown(f"**{4 if g else 3}. The coming quarters**")
+        table([q.label for q in qs], [R("Analysts' average revenue", [money_(q.revenue) for q in qs]),
+                                      R("Number of analysts", [C(str(q.revenue_analysts or "n.a.")) for q in qs])],
+              first="Quarter")
     st.caption(md(f"Source: analysts' estimates from Alpha Vantage ({ticker or name}), saved {fetched or 'n.a.'}."))
-
-
-def show_consensus(models, terms) -> None:
-    """The bond function points to the Projections tab, where the forecasts now sit."""
-    note("Analysts' forecasts: see the Projections tab of *Build and Improve the Model*, next to the "
-         "projections they check.", small=True)
 
 
 def show_ibes(models) -> None:
@@ -378,9 +334,9 @@ def show_modeling_function() -> None:
         st.checkbox("Use the XPO sample model", key="review_sample", disabled=up is not None,
                     help="To try the checks. Ignored when you upload your own file.")
         st.header("2. The Company's 10-Ks")
-        tenks = st.file_uploader("Upload the 10-Ks (.pdf)", type=["pdf"], accept_multiple_files=True,
-                                 key="seg_upload")
         pulled = edgar_box("mr", st)
+        tenks = st.file_uploader("Or upload the 10-Ks (.pdf)", type=["pdf"], accept_multiple_files=True,
+                                 key="seg_upload")
         if not tenks and pulled.get("tenks") and not (pulled.get("from_saved") and saved("tenks")):
             tenks = pulled["tenks"]
         elif not tenks:
@@ -388,9 +344,10 @@ def show_modeling_function() -> None:
             using_saved(tenks)
         st.checkbox("Use the XPO sample 10-Ks (2025 and 2023)", key="seg_sample", disabled=bool(tenks),
                     help="Readings of XPO's 2025 and 2023 10-Ks, already checked, to try the comparison.")
-        st.caption("The latest 10-K and the one from two years earlier give five years.")
         st.header("3. Management's Guidance")
-        guides = st.file_uploader("Upload the earnings call transcript, investor presentation and 10-Q (.pdf)",
+        if pulled.get("guides"):
+            st.caption(md("From SEC: " + ", ".join(d.name for d in pulled["guides"]) + "."))
+        guides = st.file_uploader("Or upload the earnings call transcript, investor presentation and 10-Q (.pdf)",
                                   type=["pdf"], accept_multiple_files=True, key="gd_upload")
         if not guides:
             guides = saved("guidance")
@@ -399,7 +356,6 @@ def show_modeling_function() -> None:
         st.checkbox("Use the XPO sample (Q3 2026 call, presentation and 10-Q)", key="gd_sample",
                     disabled=bool(guides), help="Readings of XPO's Q3 2026 documents, already checked.")
         guides = with_outlook(guides, tenks or [], bool(ss.get("gd_sample")))
-        st.caption("The most recent ones: guidance changes every quarter.")
         saved_companies_box()
     built = ss.get("mx_result")
     if up is not None:
@@ -410,31 +366,36 @@ def show_modeling_function() -> None:
         data, name = built[2], f"{built[1].company} (built by the app)"
     else:
         data, name = None, None
+    ss["mr_model_data"] = data                # the tabs that work without 10-Ks ask it which company this is
+    sampled = bool(ss.get("seg_sample")) and not tenks
+    to_read = len(tenk_readings(tenks, False)[1]) if tenks else 0
+    if to_read or not (tenks or sampled):
+        yellow_first_tab("model_tabs")
     with st.container(key="model_tabs"):
-        home_tab, check_tab, proj_tab, rev_tab, cost_tab, pb_tab, export_tab = st.tabs(list(MODEL_TABS))
+        first_tab, check_tab, proj_tab, rev_tab, cost_tab, pb_tab, export_tab = st.tabs(
+            [read_first_label(to_read), *MODEL_TABS[1:]])
     with st.container(key="model_tab_script"):
         st.iframe(MODEL_TAB_SCRIPT, height=1)
-    with home_tab:                           # what the function does and how to start: there with or without uploads
-        st.markdown(MODEL_PURPOSE)
-        documents_needed()
-        st.divider()
-        st.markdown(MODEL_STEPS)
+    with first_tab:
+        if sampled:
+            st.success("The XPO sample is already read.")
+        if not sampled or (guides and guidance_readings(guides, False)[1]):
+            model_reading(tenks or [], guides or [], sampled)
+    if to_read:
+        for tab in (check_tab, proj_tab, rev_tab, cost_tab, pb_tab):
+            with tab:
+                read_first_note(to_read, f"<a class='tablink' href='#tab-first' target='_self'>{read_first_label(to_read)}</a>")
     if data is None and not tenks and not ss.get("seg_sample"):
         with check_tab:
-            st.info("No model needed to start: build one in the Full Model Export tab and it is checked here, against the "
-                    "10-K numbers SEC publishes. Or upload your own on the left.")
+            st.info("Upload your model on the left, or build one in the Full Model Export tab.")
         for tab, k in ((proj_tab, "nomodel_proj"), (rev_tab, "nomodel_rev"), (cost_tab, "nomodel_cost")):
             with tab:
-                st.info("Upload your model or the company's 10-Ks on the left first.")
-                sec_pull_here(k, "the company's 10-Ks, latest 10-Q and earnings release.")
+                sec_pull_here(k)
         with proj_tab:
             with st.container(border=True):
-                show_analysts({}, {}, "")
+                show_analysts({}, "")
         with pb_tab:
-            st.markdown(md(PB_INTRO))
-            st.info("Upload the company's 10-Ks on the left (or tick the XPO sample) and read them in the first tab: "
-                    "the questions are made from them.")
-            sec_pull_here("nomodel_pb", "the 10-Ks the questions are made from.")
+            sec_pull_here("nomodel_pb")
         with export_tab:
             show_export_tab()
         return
@@ -445,15 +406,14 @@ def show_modeling_function() -> None:
     with cost_tab:
         show_cost_tab(tenks or [], bool(ss.get("seg_sample")), guides or [], bool(ss.get("gd_sample")))
     with export_tab:
-        show_export_tab("XPO" if ss.get("review_sample") or ss.get("seg_sample") else "")
+        show_export_tab("XPO" if (ss.get("review_sample") and up is None) or sampled else "")
     if data is None:
         with proj_tab:
             with st.container(border=True):
-                show_analysts(build_lines(), {}, "your Revenue build")
+                show_analysts(build_lines(), "your Revenue build")
         for tab in (check_tab, proj_tab):
             with tab:
-                st.info("This tab checks a model against the filings. Build one in the Full Model Export tab (it is then "
-                        "used here), or upload your own on the left.")
+                st.info("Upload your model on the left, or build one in the Full Model Export tab.")
         return
     with st.spinner("Checking the model..."):
         res = review_model(data, name)
@@ -475,8 +435,7 @@ def show_modeling_function() -> None:
             except Exception as e:                  # noqa: BLE001  (a model the loader can't read: no comparison)
                 ss["analysts_model_problem"] = f"{type(e).__name__}: {e}"
                 m = None
-            rev_, ni_ = model_lines(m)
-            show_analysts(rev_, ni_, "your model", [m] if m else None)
+            show_analysts(model_lines(m), "your model", [m] if m else None)
 
 
 INTRO = ROOT / "assets" / "intro.html"
@@ -495,7 +454,7 @@ with st.container(key="cw_head"):
         head_l.image(str(LOGO), width=150)
     head_r.markdown(brand_html(is_dark()), unsafe_allow_html=True)
 ss.setdefault("function", MODEL_FUNCTION)
-FUNCTION = st.radio("Which function do you want to use?", [MODEL_FUNCTION, BOND_FUNCTION, POSITION_FUNCTION],
+FUNCTION = st.radio("Function", [MODEL_FUNCTION, BOND_FUNCTION, POSITION_FUNCTION], label_visibility="collapsed",
                     key="function", horizontal=True, width="stretch",       # drawn as three cards (ui/common.py)
                     captions=["Check your model, or build one from filings.",
                               "Test covenants, debt capacity and recovery.", POSITION_CAPTION])
@@ -521,13 +480,12 @@ with st.sidebar:
     use_samples = st.checkbox("Use the XPO sample models (Base + Downside)", key="use_samples",
                               disabled=bool(uploads) or bool(built_model),
                               help="To try the app. Ignored when you upload your own files.")
-    with st.expander("No model yet? Build the model from the company's filings", expanded=False):
-        bond_build_box(bool(uploads))
-        built_model = ss.get("bond_built") if not uploads else None
-    models_box = st.container()     # how each model was read (filled once the models are loaded)
+    models_box = st.container()     # a main line read from a row with a similar name (filled once the models are loaded)
+    bond_build_box(bool(uploads))
+    built_model = ss.get("bond_built") if not uploads else None
+    use_samples = bool(use_samples and not uploads and not built_model)      # never next to your own model
 
     docs_box = st.container()       # 2. company documents   (filled below, once that code is defined)
-    read_box = st.container()       # 3. reading them with an AI chat
-    company_box = st.container()    # 4. which company the Results tab shows
-    with st.container():            # 5. saved companies, at the end
+    company_box = st.container()    # 3. which company the Results tab shows
+    with st.container():            # 4. saved companies, at the end
         saved_companies_box()

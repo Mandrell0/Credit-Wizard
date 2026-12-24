@@ -12,10 +12,9 @@ model_files = []        # (name, bytes) for each loaded model, in the same order
 sources = [(f.name, f.getvalue()) for f in uploads] if uploads else \
     [(built_model[0], built_model[1])] if built_model else \
     ([(p.name, p.read_bytes()) for p in SAMPLE_MODELS if p.exists()] if use_samples else [])
-row_choices = load_row_choices()
 for name, data in sources:
     try:
-        models.append(load_model_bytes(name, data, tuple(sorted(row_choices.get(name, {}).items()))))
+        models.append(load_model_bytes(name, data))
         model_files.append((name, data))
     except ModelFormatError as e:
         model_errors.append(str(e))
@@ -24,43 +23,17 @@ for name, data in sources:
 
 
 
-READ_COLOUR = {"exact": "green", "chosen": "green", "close": "yellow", "missing": "red"}
-READ_TEXT = {"exact": "found", "chosen": "picked by you", "close": "close match: check it", "missing": "not found"}
+def note_close_matches() -> None:
+    """Under the models: a main line item read from a row with a similar name, so a wrong one is noticed."""
+    said = [f"{r.title}: row {r.row} '{r.label}'" + (f" ({m.scenario_name})" if len(models) > 1 else "")
+            for m in models for r in m.read if r.need != "extra" and r.status == "close"]
+    if said:
+        with st.sidebar:
+            models_box.caption(md("Read from a row with a similar name (rename the row in your model if it is the wrong one): "
+                                  + "; ".join(said) + "."))
 
 
-def pick_row(model_name: str) -> None:
-    key, row = ss.get(f"rowkey_{model_name}"), ss.get(f"rowpick_{model_name}")
-    save_row_choice(model_name, key, None if row == "auto" else row)
-
-
-def show_how_models_were_read() -> None:
-    """Sidebar: for each model, which row each main line item came from, and a way to pick another row."""
-    if not models:
-        return
-    with models_box.expander("How your model was read", expanded=False):
-        for m in models:
-            name = Path(m.path).name
-            st.markdown(f"**{esc(name)}** ({esc(m.scenario_name)})")
-            shown = [r for r in m.read if r.need != "extra" or r.status in ("close", "chosen")]
-            lis = "".join(
-                f"<li><span style='{colour_css(READ_COLOUR[r.status])};padding:0 4px;border-radius:3px'>"
-                f"{esc(READ_TEXT[r.status])}</span> <b>{esc(r.title)}</b>"
-                + (f": row {r.row} '{esc(r.label)}'" if r.row else
-                   (": the results that use it show n.a." if r.need == "main" else "")) + "</li>"
-                for r in shown)
-            st.markdown(f"<ul class='note' style='font-size:0.85em'>{lis}</ul>", unsafe_allow_html=True)
-            items = {r.key: r for r in m.read}
-            key = st.selectbox("Change a line item", list(items), key=f"rowkey_{name}",
-                               format_func=lambda k: items[k].title)
-            sheet = items[key].sheet
-            rows = ["auto"] + [r for r, _ in m.row_labels.get(sheet, [])]
-            labels = dict(m.row_labels.get(sheet, []))
-            current = items[key].row if items[key].status == "chosen" else "auto"
-            st.selectbox(f"Row to use ('{sheet}' tab)", rows, index=rows.index(current) if current in rows else 0,
-                         key=f"rowpick_{name}",
-                         format_func=lambda r: "Let the app find it" if r == "auto" else f"Row {r}: {labels[r]}")
-            st.button("Use this row", key=f"rowsave_{name}", on_click=pick_row, args=(name,),
-                      help="Saved for this model file; the results update at once.")
+note_close_matches()
 
 
 @st.cache_resource(show_spinner=False)
@@ -69,68 +42,14 @@ def open_workbook(name: str, data: bytes):
     return openpyxl.load_workbook(io.BytesIO(data), data_only=True)
 
 
-# ================================================ editable debt and recovery
-
-def src_cols(src: dict) -> dict:
-    src = src or {}
-    return {"source_doc": src.get("document"), "page": src.get("page"),
-            "section": src.get("section"), "quote": src.get("quote")}
-
-
-def src_from(row: dict, default_doc=None) -> dict:
-    page = clean(row.get("page"))
-    return {"document": clean(row.get("source_doc")) or default_doc,
-            "page": int(page) if page is not None else None,
-            "section": clean(row.get("section")) or "", "quote": clean(row.get("quote")) or ""}
-
-
-def editor(df: pd.DataFrame, key: str, column_config: dict, ui=st) -> list:
-    if isinstance(ui, _Quiet):          # not drawn here: apply the edits typed into the table (kept by Streamlit)
-        return _with_edits(df, ss.get(f"{key}_{ss.bundle_version}"))
-    out = st.data_editor(df, key=f"{key}_{ss.bundle_version}", num_rows="dynamic", hide_index=True,
-                         column_config=column_config, width="stretch")
-    return [{k: clean(v) for k, v in r.items()} for r in out.to_dict("records")]
-
-
 class _Quiet:
-    """Stands in for st while the debt and recovery inputs are only read: the boxes are drawn further down the
-    Results tab (under Liquidity and Recovery), but the analysis above needs their values first."""
+    """Stands in for st while the recovery inputs are only read: the boxes are drawn further down, in the Recovery section,
+    but the analysis above needs their values first."""
     def columns(self, n):
         return [self] * (n if isinstance(n, int) else len(n))
 
-    def caption(self, *a, **k):
-        pass
-
-    subheader = info = markdown = caption
-
     def number_input(self, label, value=None, key=None, **k):
         return ss.get(key, value)
-
-    def date_input(self, label, value=None, key=None, **k):
-        return ss.get(key, value)
-
-
-def _with_edits(df: pd.DataFrame, state) -> list:
-    """The table's rows after the edits Streamlit keeps for a data editor (changed, deleted and added rows)."""
-    rows = [{k: clean(v) for k, v in r.items()} for r in df.to_dict("records")]
-    if not isinstance(state, dict):
-        return rows
-    for i, change in (state.get("edited_rows") or {}).items():
-        if int(i) < len(rows):
-            rows[int(i)].update(change)
-    gone = {int(i) for i in state.get("deleted_rows") or []}
-    rows = [r for j, r in enumerate(rows) if j not in gone]
-    return rows + [dict(r) for r in state.get("added_rows") or []]
-
-
-def source_config(doc_keys: list) -> dict:
-    return {
-        "source_doc": st.column_config.SelectboxColumn("Source document", options=doc_keys, required=True),
-        "page": st.column_config.NumberColumn("PDF page", min_value=1, step=1, format="%d", required=True,
-                                              help="The PDF page number, not the number printed on the page."),
-        "section": st.column_config.TextColumn("Section", required=True),
-        "quote": st.column_config.TextColumn("Short quote", required=True, width="large"),
-    }
 
 
 # ---------------------------------------------------------------- S&P rating look-up (top of Results)
@@ -141,140 +60,60 @@ SP_RATINGS = [SP_NOT_RATED] + RATING_LADDER[::-1]
 SP_GRADES = [SP_NO_GRADE] + [g for g, _, _ in SP_SCALE]
 
 
-def sp_links(company: str) -> tuple:
-    """(S&P's ratings site, a web search for the company's page on it). S&P's company pages are addressed by
-    an internal number, not the name, so there is no direct link."""
-    q = urllib.parse.quote_plus(f'"{company}" site:spglobal.com/ratings')
-    return "https://www.spglobal.com/ratings/en", f"https://www.google.com/search?q={q}"
+def rating_key(company: str) -> str:
+    return ai.company_key(company or "") or "company"
 
 
-def apply_sp_lookup(r: dict) -> None:
-    """Copy what was typed in the S&P boxes (Recovery section of Results) into the recovery inputs.
-    Either the grade or the % is enough: a % alone gives its grade; a grade alone gives its % range."""
+def apply_sp_lookup(r: dict, company: str = "") -> None:
+    """Copy the S&P rating (first tab) and S&P's recovery rating (Recovery section) into the recovery inputs."""
     v = ss.get("bundle_version", 0)
-    pub, src = r.setdefault("published", {}), r.setdefault("source", {})
-    if f"sp_grade_{v}" not in ss:                 # boxes not shown yet: keep the saved S&P inputs
+    pub = r.setdefault("published", {})
+    rating = ss[f"sp_rating_{v}"] if f"sp_rating_{v}" in ss else ss.get("ratings_typed", {}).get(rating_key(company))
+    if rating is not None:
+        pub["issuer_rating"] = "n.a." if rating == SP_NOT_RATED else rating
+    if f"sp_grade_{v}" not in ss:                 # the box isn't drawn yet: keep the saved recovery rating
         return
-    rating, grade, p = ss.get(f"sp_rating_{v}"), ss.get(f"sp_grade_{v}"), ss.get(f"sp_pct_{v}")
-    pub["issuer_rating"] = "n.a." if rating in (None, SP_NOT_RATED) else rating
-    grade = None if grade in (None, SP_NO_GRADE) else grade
-    if p is not None and grade is not None and sp_grade(float(p))[0] != grade:
-        p = None                       # the saved % belongs to an older grade: the grade picked now wins
-    if p is not None and grade is None:
-        grade = sp_grade(float(p))[0]
-        pub["filled_in"] = f"grade '{grade}' worked out from the {p:.0f}% you entered"
-    elif grade is not None and p is None:
-        pub["filled_in"] = f"S&P's '{grade}' grade covers {grade_range(grade)} recovery"
-    else:
+    grade, p = ss[f"sp_grade_{v}"], pub.get("unsecured_recovery_pct")
+    if grade in (None, SP_NO_GRADE):
+        pub.update(unsecured_recovery_grade="n.a.", unsecured_recovery_pct=None)
         pub.pop("filled_in", None)
-    pub["unsecured_recovery_grade"] = grade or "n.a."
-    pub["unsecured_recovery_pct"] = p
-    if ss.get(f"sp_date_{v}"):
-        src["date"] = ss[f"sp_date_{v}"]
+        return
+    if p is None or pub.get("unsecured_recovery_grade") != grade or sp_grade(float(p))[0] != grade:
+        pub["unsecured_recovery_pct"] = None      # the saved % belongs to another grade
+        pub["filled_in"] = f"S&P's '{grade}' grade covers {grade_range(grade)} recovery"
+    pub["unsecured_recovery_grade"] = grade
 
 
-def show_sp_inputs(company: str, r: dict) -> None:
-    """The S&P boxes, each with a line saying what it does."""
+def rating_box(company: str, r: dict) -> None:
+    """The company's S&P rating, beside the bond: the refinancing yield, Z-score, spreads and default rates use it."""
     v = ss.bundle_version
-    pub, src = r.get("published", {}), r.get("source", {})
-    site, search = sp_links(company)
-    st.markdown("**What S&P says** (optional: type it from S&P's site or report)")
-    note("S&P's reports are behind a paywall, so the app cannot fetch them. Ratings are free to see after "
-         "signing up on S&P's site. S&P usually gives recovery grades only to companies rated BB+ or lower, so "
-         "an investment-grade company often has none.", small=True)
-    st.markdown(f"[Open S&P Global Ratings]({site}) (search the company name there) · "
-                f"[Find {md(company)}'s S&P page with a web search]({search})")
-    # Each box starts from the saved S&P inputs once; after that the box keeps what you typed.
-    grade, saved, rating = (pub.get("unsecured_recovery_grade"), pub.get("unsecured_recovery_pct"),
-                            pub.get("issuer_rating"))
-    date = src.get("date", "")
-    ss.setdefault(f"sp_grade_{v}", grade if grade in SP_GRADES else SP_NO_GRADE)
-    ss.setdefault(f"sp_pct_{v}", None if saved is None or grade not in SP_GRADES else int(saved))
+    kept = ss.setdefault("ratings_typed", {})
+    rating = kept.get(rating_key(company)) or (r.get("published") or {}).get("issuer_rating")
     ss.setdefault(f"sp_rating_{v}", rating if rating in SP_RATINGS else SP_NOT_RATED)
-    ss.setdefault(f"sp_date_{v}", "" if date == "not entered" else date)
-    c1, c2, c3 = st.columns([1.1, 1.3, 1])
-    c1.selectbox("S&P issuer rating", SP_RATINGS, key=f"sp_rating_{v}")
-    c1.caption("The company's overall S&P rating: picks the market spread and default rates used elsewhere.")
-    c2.selectbox("S&P recovery rating on our bond", SP_GRADES, key=f"sp_grade_{v}",
-                 format_func=lambda g: g if g == SP_NO_GRADE else f"'{g}' ({grade_range(g)} back)")
-    c2.caption("From '1+' (all of it back) to '6' (0-10% back). Moves our bond's rating up or down from the "
-               "issuer's (e.g. '2' = one notch up).")
-    c3.text_input("Date of the S&P report (optional)", key=f"sp_date_{v}", placeholder="e.g. 2026-03-15")
-    c3.caption("Shows how old the numbers are.")
+    kept[rating_key(company)] = st.selectbox(
+        "S&P issuer rating", SP_RATINGS, key=f"sp_rating_{v}",
+        help="The company's overall S&P rating (free on spglobal.com/ratings after signing up, or on Bloomberg). It sets the "
+             "market yield, spread and default rates the results use.")
 
 
-def debt_inputs(base: dict, draw: str = "") -> tuple:
-    """(capital structure, recovery inputs) with what was typed applied. draw="debt" draws the 10-Q debt boxes,
-    draw="recovery" the S&P recovery assumptions; anything else only reads them."""
+def recovery_grade_box(r: dict) -> None:
+    """The one input of the Recovery section."""
+    v = ss.bundle_version
+    grade = (r.get("published") or {}).get("unsecured_recovery_grade")
+    ss.setdefault(f"sp_grade_{v}", grade if grade in SP_GRADES else SP_NO_GRADE)
+    st.columns([1.3, 2])[0].selectbox("S&P recovery rating on our bond", SP_GRADES, key=f"sp_grade_{v}",
+                                      format_func=lambda g: g if g == SP_NO_GRADE else f"'{g}' ({grade_range(g)} back)")
+
+
+def debt_inputs(base: dict, draw: bool = False) -> tuple:
+    """(capital structure, recovery inputs) with what was typed applied. draw: show the S&P recovery assumptions' boxes."""
     c = copy.deepcopy(base["capital_structure"])
     r = copy.deepcopy(base["recovery"])
-    apply_sp_lookup(r)
-    quiet = _Quiet()
-    ui = st if draw == "debt" else quiet
-    ui.caption("From the latest 10-Q debt table. Amounts in $ millions, rates in %. Changes here re-run every "
-               "result.")
-    col1, col2 = ui.columns(2)
-    as_of = col1.date_input("Balance sheet date", value=as_date(c.get("as_of")) or dt.date.today(),
-                            key=f"asof_{ss.bundle_version}")
-    cash = col2.number_input("Cash ($mm)", value=float(to_mm(c.get("cash")) or 0), key=f"cash_{ss.bundle_version}")
-    c["as_of"], c["cash"] = as_of.isoformat(), from_mm(cash)
-
-    ui.subheader("Debt instruments")
-    yn = {True: "Yes", False: "No", None: "Unknown"}
-    df = pd.DataFrame([{
-        "id": i.get("id"), "name": i.get("name"), "principal_mm": to_mm(i.get("principal")),
-        "commitment_mm": to_mm(i.get("commitment")), "maturity_date": as_date(i.get("maturity_date")),
-        "rate_pct": to_pct(i.get("rate")), "rate_type": i.get("rate_type", "fixed"),
-        "sofr_margin_pct": to_pct(i.get("sofr_margin")), "secured": yn[i.get("secured")],
-        "basket": i.get("basket"), "is_revolver": i.get("is_revolver", False),
-        "is_latest_secured_borrowing": i.get("is_latest_secured_borrowing", False),
-        "issue_date": as_date(i.get("issue_date")),
-        "note": i.get("note", ""), **src_cols(i.get("source"))} for i in c.get("instruments", [])],
-        columns=["id", "name", "principal_mm", "commitment_mm", "maturity_date", "issue_date", "rate_pct",
-                 "rate_type",
-                 "sofr_margin_pct", "secured", "basket", "is_revolver",
-                 "is_latest_secured_borrowing", "note", "source_doc", "page", "section", "quote"])
-    doc_keys = list(base["terms"].get("documents", {})) + ["10q"]
-    rows = editor(df, "debt", {
-        "id": st.column_config.TextColumn("Id"),
-        "name": st.column_config.TextColumn("Instrument", required=True, width="medium"),
-        "principal_mm": st.column_config.NumberColumn("Outstanding $mm", required=True),
-        "commitment_mm": st.column_config.NumberColumn("Commitment $mm (revolver)"),
-        "maturity_date": st.column_config.DateColumn("Matures"),
-        "issue_date": st.column_config.DateColumn("Issued", help="When the bond was issued: the refinancing "
-                                                  "rate uses its spread over Treasuries on that day."),
-        "rate_pct": st.column_config.NumberColumn("Rate %", format="%.3f"),
-        "rate_type": st.column_config.SelectboxColumn("Fixed / floating", options=["fixed", "floating"]),
-        "sofr_margin_pct": st.column_config.NumberColumn("SOFR margin %", format="%.3f"),
-        "secured": st.column_config.SelectboxColumn("Secured", options=["Yes", "No", "Unknown"]),
-        "basket": st.column_config.SelectboxColumn("Uses basket", options=["credit_facilities"]),
-        "is_revolver": st.column_config.CheckboxColumn("Revolver"),
-        "is_latest_secured_borrowing": st.column_config.CheckboxColumn("Latest secured borrowing"),
-        "note": st.column_config.TextColumn("Note"),
-        **source_config(sorted(set(doc_keys)))} if ui is st else {}, ui)
-    old = {i.get("id"): i for i in c.get("instruments", [])}
-    back = {"Yes": True, "No": False, "Unknown": None}
-    c["instruments"] = []
-    for row in rows:
-        if not row.get("name"):
-            continue
-        iid = row.get("id") or slug(row["name"])
-        c["instruments"].append({
-            **old.get(iid, {}),                       # keeps fields not shown here (e.g. springing terms)
-            "id": iid, "name": row["name"], "principal": from_mm(row.get("principal_mm")) or 0,
-            "commitment": from_mm(row.get("commitment_mm")) or 0, "maturity_date": iso(row.get("maturity_date")),
-            "issue_date": iso(row.get("issue_date")),
-            "rate": from_pct(row.get("rate_pct")), "rate_type": row.get("rate_type") or "fixed",
-            "sofr_margin": from_pct(row.get("sofr_margin_pct")), "secured": back.get(row.get("secured")),
-            "basket": row.get("basket"), "is_revolver": bool(row.get("is_revolver")),
-            "is_latest_secured_borrowing": bool(row.get("is_latest_secured_borrowing")),
-            "note": row.get("note") or "", "source": src_from(row, "10q")})
-
-    ui = st if draw == "recovery" else quiet
-    est = None
+    company = (base.get("terms") or {}).get("company") or r.get("company") or ""
+    apply_sp_lookup(r, company)
+    ui, est = (st if draw else _Quiet()), None
     if not rec_est.has_sp_assumptions(r):          # no S&P report: start from the app's own estimate (S&P method)
         try:
-            company = (base.get("terms") or {}).get("company") or r.get("company") or ""
             found = dh.lookup_sic(company, online=False) or dh.lookup_sic(company)
             est = rec_est.estimate(capital_structure_from_dict(c), models[0] if models else None,
                                    dh.industry_of_sic(found["sic"]) if found else None)
@@ -282,53 +121,23 @@ def debt_inputs(base: dict, draw: str = "") -> tuple:
             r["source"] = {"document": "Estimated by Credit Wizard from your model and the 10-Q (S&P's method)",
                            "url": "", "criteria": "Recovery Rating Criteria For Corporate Issuers, "
                                                   "Mar. 31, 2026 (approach)", "date": "today"}
-        except Exception:                          # noqa: BLE001  (a debt table still being filled in)
+        except Exception:                          # noqa: BLE001  (no debt could be read)
             est = None
-    refreshed = None
     if est is None:                                # an S&P report more than a year older than the debt table
         try:
-            refreshed = rec_est.refresh_old_report(r, capital_structure_from_dict(c), models[0] if models else None)
-        except Exception:                          # noqa: BLE001  (a debt table still being filled in)
-            refreshed = None
+            rec_est.refresh_old_report(r, capital_structure_from_dict(c), models[0] if models else None)
+        except Exception:                          # noqa: BLE001  (no debt could be read)
+            pass
     a = r["assumptions"]
     v = ss.bundle_version
-    if refreshed is not None:
-        ui.info(md(f"**S&P's report is from {r['source'].get('date', '')}, more than a year before the 10-Q**, so the "
-                   "app redid EBITDA at default and priority claims for today's debt, the way S&P's criteria do. "
-                   "S&P's multiple, asset value and other figures are kept. Enter S&P's latest report when you have "
-                   "it."))
-        ui.markdown(md("\n".join(f"- **{lab}:** {refreshed.how[k]}" for k, lab in (
-            ("ebitda_at_emergence", "EBITDA at default"), ("priority_claims", "Priority claims")))))
-        ui.caption(md("EBITDA at default = " + " + ".join(f"{n} {money(x)}" for n, x in refreshed.parts)
-                      + f" = **{money(sum(x for _, x in refreshed.parts))}**."))
-    if est is not None:
-        ui.info(md("**No S&P recovery report entered, so the app worked out each starting number itself**, the way "
-                   "S&P's recovery criteria do. Change any box below; S&P's own numbers are better when you have "
-                   "its report."))
     c1, c2, c3 = ui.columns(3)
     a["ebitda_at_emergence"] = from_mm(c1.number_input("EBITDA at default ($mm)", value=float(to_mm(a.get("ebitda_at_emergence")) or 0), key=f"r1_{v}"))
     a["ebitda_multiple"] = c2.number_input("EBITDA multiple (x)", value=float(a.get("ebitda_multiple") or 5.0), step=0.25, key=f"r2_{v}")
-    a["discrete_asset_value"] = from_mm(c3.number_input("Discrete asset value ($mm, after realization)", value=float(to_mm(a.get("discrete_asset_value")) or 0), key=f"r3_{v}"))
+    a["discrete_asset_value"] = from_mm(c3.number_input("Discrete asset value ($mm)", value=float(to_mm(a.get("discrete_asset_value")) or 0), key=f"r3_{v}"))
     a["admin_cost_pct"] = from_pct(c1.number_input("Admin costs (%)", value=float(to_pct(a.get("admin_cost_pct")) or 5), key=f"r4_{v}"))
     a["priority_claims"] = from_mm(c2.number_input("Priority claims ($mm)", value=float(to_mm(a.get("priority_claims")) or 0), key=f"r5_{v}"))
     a["revolver_draw_at_default"] = from_pct(c3.number_input("Revolver drawn at default (%)", value=float(to_pct(a.get("revolver_draw_at_default")) or 85), key=f"r6_{v}"))
-    if est is not None:
-        ui.markdown("**How each starting number was worked out**")
-        ui.markdown(md("\n".join(f"- **{lab}:** {est.how[k]}" for k, lab in (
-            ("ebitda_at_emergence", "EBITDA at default"), ("ebitda_multiple", "EBITDA multiple"),
-            ("discrete_asset_value", "Discrete asset value"), ("admin_cost_pct", "Admin costs"),
-            ("priority_claims", "Priority claims"), ("revolver_draw_at_default", "Revolver drawn at default")))))
-        ui.caption(md("EBITDA at default = " + " + ".join(f"{n} {money(x)}" for n, x in est.parts)
-                      + f" = **{money(sum(x for _, x in est.parts))}**."))
-    src = r.get("source", {})
-    crit = src.get("criteria", "")
-    newer = ("" if "2026" in crit or not crit else
-             " The grades, notches and unsecured cap shown follow the criteria S&P has used since March 31, 2026.")
-    ui.caption(md(f"Source: {src.get('document', '')} ({src.get('date', '')}); criteria: {crit}.{newer} "
-                  f"{src.get('url', '')}"))
     return c, r
-
-
 
 
 def card(label: str, value: str, sub: str = "", kind: str = "plain", explain: str = "") -> str:
@@ -367,7 +176,8 @@ def section(title: str, explanations: list, estimate: bool = False, intro: str =
                 for s in srcs:
                     page = f", p.{s.page}" if s.page else ""
                     st.markdown(md(f"**{s.document}{page}** · {s.section}"))
-                    st.caption(md(f"“{s.quote}”"))
+                    if s.quote:
+                        st.caption(md(f"“{s.quote}”"))
     if intro:
         note(intro)
 
@@ -492,9 +302,7 @@ def show_fccr(s, terms, p, choice) -> None:
     bond_cov = calc.bond_coverage_covenant(terms)
     limit = f"{bond_cov.limit:.2f}x" if bond_cov else "its limit"
     section("FCCR (fixed charge coverage)", [s.fccr[k]["indenture"].explanation for k in ks],
-            intro=f"How many times earnings cover the interest bill. Your FCCR takes capex out first. "
-                  f"The indenture's version is the bond's ratio debt test: below {limit} {terms.company} cannot "
-                  "borrow more under it, but it is not a default.")
+            intro=f"Below {limit} on the indenture's version, {terms.company} cannot borrow more under it. It is not a default.")
     if cm.vehicle_debt(s):
         note(cm.vehicle_debt(s), small=True)
     key = f"{p}_fccr"
@@ -615,10 +423,7 @@ def show_permissions(s, terms, p, choice, home: str = "") -> None:
     what = {"liens": ": secured debt", "rp": ": payouts"}.get(home, " (permissions)")
     section(f"What the bond lets {terms.company} do{what}",
             [m.explanation for m in perms0],
-            intro=f"These tests can never cause a default. They decide whether {terms.company} is allowed to do "
-                  "things that can hurt bondholders, such as adding secured debt that gets repaid before us, or "
-                  "paying cash out to shareholders. 'Allowed' is the riskier result for us; 'Not allowed' means "
-                  "the bond is holding the company back.")
+            intro="'Allowed' is the riskier result for us. These tests never cause a default.")
     rows = []
     for m in perms0:
         c = by_name.get(m.label)
@@ -686,10 +491,7 @@ def show_capacity(s, terms, p, result, choice) -> None:
     key = f"{p}_cap"
     bp, mode = shock_values(key)
     section("New debt capacity", [s.capacity[k].explanation for k in ks], estimate=True,
-            intro=f"How much more debt {terms.company} could borrow under the bond's rules: (1) ratio debt, which "
-                  "the FCCR test allows, plus what is left of (2) the bank-loan basket and (3) the general debt "
-                  "basket. The more it can borrow, the "
-                  "more lenders can end up ahead of us or beside us.")
+            intro=f"How much more {terms.company} could borrow under the bond's rules, ahead of us or beside us.")
     caps, hov = {}, {}
     for k in ks:
         q, _ = shocked(s.pdata[k], bp, mode)
@@ -759,10 +561,7 @@ def show_maturities(cap_) -> None:
     years = [str(y) for y in prof.years]
     key = dict(zip(years, prof.years))
     st.markdown(f"#### {MATURITY_TITLE}")
-    note("When each piece of debt comes due, from the debt table (the same view as Bloomberg's DDIS screen), every "
-         "loan, bond, finance lease and other debt included. The revolver shows its full commitment in the year it "
-         "matures: the drawn part is debt, the undrawn part is money the company can still borrow until then. "
-         "Hover over a bar for what it is.", small=True)
+    note("The revolver shows its full commitment in the year it matures.", small=True)
     order = {k: n for n, k in enumerate(prof.kinds)}
     df = pd.DataFrame([{"Year": y, "Kind": k, "Amount": v / 1000.0, "Order": order[k],
                         "What": "; ".join(prof.items.get(key[y], []))}
@@ -871,8 +670,6 @@ def capacity_explainer(s, terms, ks, caps, bp, mode, result, lim) -> None:
          if bank and e is not None and c.bank_secured_room is not None else ""),
     ]
     with st.expander("How each line is worked out"):
-        st.caption(f"Each line in plain words, its formula, and {k} worked through. Every year works the same way "
-                   "with that year's EBITDA and interest; hover over any number for its own figures.")
         for name, what, formula, example in parts:
             st.markdown(md(f"**{name}**  \n{what}  \nFormula: {formula}" +
                            (f"  \n{k}: {example}" if example else "")))
@@ -880,9 +677,7 @@ def capacity_explainer(s, terms, ks, caps, bp, mode, result, lim) -> None:
 
 def show_liquidity(s, terms, p) -> None:
     section("Liquidity vs. maturities", [ly.explanation for ly in s.liquidity],
-            intro="Can the company repay the debt coming due each year from cash and its revolver? "
-                  "Below 1.00x it would need new borrowing to pay it off. The revolver is assumed to be "
-                  "extended when it matures.")
+            intro="Below 1.00x, cash and the revolver don't cover the debt due that year. The revolver is assumed to be extended.")
     yrs = [str(ly.year) for ly in s.liquidity]
     by_name = {i.name: i for i in cap.instruments}
     due_tip = lambda ly: "; ".join(f"{n} {money(by_name[n].principal) if n in by_name else ''}" for n in ly.instruments)
@@ -909,9 +704,7 @@ def show_liquidity(s, terms, p) -> None:
 def show_payout(s, terms) -> None:
     rp = next((c for c in terms.covenants if c.kind == "permission" and c.family == "total_leverage"), None)
     section("Free cash flow", [s.payout_note] + ([rp] if rp else []),
-            intro="The cash left each year after running the business, capex and interest, and where it goes: to "
-                  "shareholders, or to paying down debt. Money paid to shareholders is money that is no longer "
-                  "there to pay us. Years ending in A are actuals.")
+            intro="Where each year's free cash flow goes: to shareholders, or to paying down debt.")
     rows = s.payout_rows
     if not rows:
         note("No years with cash flow data in the model.")
@@ -1046,7 +839,7 @@ TABLE_TITLES = {"fccr": "FCCR", "covenant tests": "Covenant tests",
                 "payout": "Free cash flow"}
 
 
-def show_scenario_tables(terms, choice: str, result, keys: list, after: dict = None) -> None:
+def show_scenario_tables(terms, choice: str, result, keys: list) -> None:
     """The tables that depend on the team's models (only those in keys, in that order), each with its own
     scenario switch."""
     tables_ = [("fccr", lambda s, p: show_fccr(s, terms, p, choice)),
@@ -1078,8 +871,6 @@ def show_scenario_tables(terms, choice: str, result, keys: list, after: dict = N
         flush_cards()
         run_section("The graph", show_graph, [t for t in EXPORT["tables"][start:] if t.get("first", "") == "" and
                                               t.get("columns") != ["Value", "Note"]])
-        if after and key in after:
-            run_section("The debt table", after[key])
     EXPORT["sheet"] = "Company-wide"
 
 
@@ -1103,7 +894,7 @@ def build_alerts(result, terms, cap) -> tuple:
         for w in s.warnings:
             add(errors if w.startswith(("Optional row", "No '")) else app_issues, s.name, w.replace("WARNING: ", ""))
         out = m.output_rows.get("FCCR", {})
-        if BUILT_TAG in fname:          # a model the app built: its Output tab uses the template's FCCR definition
+        if BUILT_TAG in fname or "Projection Explanations" in open_workbook(fname, data).sheetnames:      # a model the app built: its Output tab uses the template's FCCR definition
             out = {}
         off = [k for k in s.periods if isinstance(out.get(k), (int, float)) and s.fccr[k]["credit_team"].value
                is not None and abs(out[k] - s.fccr[k]["credit_team"].value) > 0.01]
@@ -1210,9 +1001,6 @@ def show_ebitda(result) -> None:
         table(hist, by_year, first="By year", slide=False)
     st.radio("EBITDA to use for every ratio below", [CREDIT, SUGGESTED, ISSUER, REPORTED], format_func=SHORT.get,
              key="ebitda_choice", horizontal=True)
-    note("Changes every ratio, test and capacity number below. Issuer and Suggested Adj. EBITDA only exist for past "
-         "years and LTM, so projected years stay on your Adj. EBITDA. Reported EBITDA changes every year.",
-         small=True)
 
 
 # ------------------------------------------------------------ company-wide
@@ -1231,16 +1019,14 @@ Z_PIECES = {   # what each piece measures, its formula and its weight in each ve
 
 
 def z_setup(company: str):
-    """(formula picked from the industry, why, industry, SEC code); the person's own choice wins for the formula."""
+    """(the formula that fits the company's industry, why, industry, SEC code)."""
     found = dh.lookup_sic(company)
     sic = found["sic"] if found else None
     auto, why = zind.formula_for_sic(sic)
-    if ss.get("z_formula") not in (zs.Z_DOUBLE_PRIME, zs.Z_ORIGINAL) or ss.get("z_formula_for", company) != company:
-        ss["z_formula"] = auto or zs.Z_DOUBLE_PRIME
-        if auto == zs.Z_ORIGINAL and models and all(m.market_cap is None for m in models):
-            ss["z_formula"] = zs.Z_DOUBLE_PRIME      # the original needs a share price: without one it would be blank
-    ss["z_formula_for"] = company                    # another company starts from its own industry's formula
-    return auto, why, dh.industry_of_sic(sic), found
+    formula = auto or zs.Z_DOUBLE_PRIME
+    if auto == zs.Z_ORIGINAL and models and all(m.market_cap is None for m in models):
+        formula, why = zs.Z_DOUBLE_PRIME, "it is a manufacturer, but the original Z needs a share price and your model has none"
+    return auto, formula, why, dh.industry_of_sic(sic), found
 
 
 def z_explainer(first, formula, ks, lines_, safe, distress, auto, why, industry) -> None:
@@ -1290,40 +1076,22 @@ def z_explainer(first, formula, ks, lines_, safe, distress, auto, why, industry)
 
 
 def show_zscore(result, sp) -> None:
-    auto, why, industry, found = z_setup(terms.company)
-    formula = ss["z_formula"]
+    auto, formula, why, industry, found = z_setup(terms.company)
     first = result.scenarios[0]
-    section("Altman Z-score", [z.explanation for z in first.zscores[formula].values() if z.explanation],
-            intro="Financial health from the balance sheet and earnings; higher is safer. The colour is the zone "
-                  "(safe, grey or distress), judged against the company's own industry where its past defaults "
-                  "allow; underneath is the S&P rating with the closest 2022 median score.")
+    section("Altman Z-score", [z.explanation for z in first.zscores[formula].values() if z.explanation])
     if auto is None:
         st.warning(f"{terms.company}: {why}, so the score is shown for reference only.")
-    st.radio("Formula", [zs.Z_DOUBLE_PRIME, zs.Z_ORIGINAL], format_func=zs.FORMULA_LABELS.get, key="z_formula",
-             horizontal=True)
     lines_ = zind.lines_for(industry, formula)
     safe, distress = (lines_.safe, lines_.distress) if lines_ else zs.ZONES[formula]
     zone_of = lines_.zone if lines_ else (lambda v: zs.zone(v, formula))
-    used = zs.FORMULA_LABELS[formula]
-    no_price = auto == zs.Z_ORIGINAL and formula != auto and all(s.model.market_cap is None for s in result.scenarios)
-    label = (f"**Used for {terms.company}: {used}**, because {why}." if formula == auto else
-             f"**Used for {terms.company}: {used}**. By its industry it would be {zs.FORMULA_LABELS[auto]}, but that "
-             "needs the share price and shares outstanding, and your model has none." if no_price else
-             f"**Used for {terms.company}: {used}** (your choice; by its industry it would be "
-             f"{zs.FORMULA_LABELS.get(auto, 'none')}).")
+    label = f"**{zs.FORMULA_LABELS[formula]}**" + (f" · {industry}" if industry else "") + "."
     ks = first.periods
     zl0 = first.zscores[formula].get("LTM" if "LTM" in ks else ks[0])
     if lines_ and zl0 and zl0.value is not None:
         r_ = lines_.rank(zl0.value)
         if r_ is not None:
-            label += (f" Industry: **{industry}**. Its {zl0.period} score of {zl0.value:.2f} is higher than "
-                      f"**{r_:.0f}%** of the industry's {lines_.n_peers:,} US public companies with at least "
-                      f"${zind.MIN_ASSETS_MM:,}mm of assets (median "
-                      f"{lines_.peer_median:.2f}).")
-        label += (f" Lines from the industry's own {lines_.n_defaults} past defaults: distress below "
-                  f"{distress:.2f}, safe above {safe:.2f}." if lines_.own_lines else
-                  f" Too few past defaults in the industry ({lines_.n_defaults}) for its own lines, so Altman's "
-                  "standard lines are used.")
+            label += (f" Its {zl0.period} score of {zl0.value:.2f} is higher than **{r_:.0f}%** of the industry's "
+                      f"{lines_.n_peers:,} larger US public companies (median {lines_.peer_median:.2f}).")
     st.markdown(md(label))
     rows = []
     for s in result.scenarios:
@@ -1351,14 +1119,6 @@ def show_zscore(result, sp) -> None:
                      ((zs.SAFE, f"Safe: above {safe:.2f}"), (zs.GREY, f"Grey zone: {distress:.2f} to {safe:.2f}"),
                       (zs.DISTRESS, f"Distress: below {distress:.2f}")))
     st.markdown(f"<div style='margin:2px 0 4px 0'>{chips}</div>", unsafe_allow_html=True)
-    actual = (sp.get("published") or {}).get("issuer_rating")
-    ltm = next((k for k in ks if k == "LTM"), None)
-    zl = result.scenarios[0].zscores[formula].get(ltm) if ltm else None
-    compare = ""
-    if actual and zl and zl.value is not None:
-        compare = (f" For comparison, S&P's actual issuer rating is {actual}; the {ltm} score's closest median is "
-                   f"{zl.rating}" + (" (a match)." if zl.rating == actual else "."))
-    note(zs.ZONE_NOTE + compare + " Years ending in P are projections.", small=True)
     if not st.toggle("Show as a graph", key="graph_zscore", value=False,
                      help="Draws the score for every scenario over the years, on the safe, grey and distress "
                           "zones, with the closest S&P rating next to each point."):
@@ -1411,17 +1171,9 @@ def show_zscore(result, sp) -> None:
 
 def show_recovery(result, sp, terms) -> None:
     s = result.scenarios[0]
-    a, pub = sp["assumptions"], sp.get("published") or {}
+    pub = sp.get("published") or {}
     section("Recovery (S&P method)", [r.explanation for r in s.recovery], estimate=True)
-    note(f"If {terms.company} defaulted, how much of our bond would we get back? S&P imagines a default in "
-         f"{a.get('default_year', 'a future year')} ({str(a.get('default_scenario', '')).lower() or 'a downturn'}). "
-         f"It values the business at {a.get('ebitda_multiple', 0):.1f}x the EBITDA it would still earn then "
-         f"({money(a.get('ebitda_at_emergence'))}), adds {money(a.get('discrete_asset_value', 0))} for assets "
-         f"valued on their own, and takes off {pct(a.get('admin_cost_pct', 0), 0)} for bankruptcy costs. "
-         f"Priority claims ({money(a.get('priority_claims'))}) are paid first, then secured lenders (the revolver "
-         f"is assumed {pct(a.get('revolver_draw_at_default', 0), 0)} drawn). Whatever is left is shared by "
-         f"unsecured creditors like us.")
-    show_sp_inputs(terms.company, sp)
+    recovery_grade_box(sp)
     comment(cm.recovery(result, sp, history=ss.get("default_history_medians")))
     items = []
     for r in s.recovery:
@@ -1438,8 +1190,7 @@ def show_recovery(result, sp, terms) -> None:
                           f"S&P grade '{r.grade}' → issue rating {r.issue_rating or 'n.a.'}", "plain", explain))
     grade, sp_pct = pub.get("unsecured_recovery_grade"), pub.get("unsecured_recovery_pct")
     if grade in (None, "", "n.a."):
-        items.append(card("S&P published", "n.a.", "nothing entered", "rep",
-                          "Type S&P's grade or % in the boxes above."))
+        pass                                       # nothing entered: nothing to show
     else:
         value = f"{sp_pct:.0f}%" if sp_pct is not None else grade_range(grade)
         date = sp["source"].get("date", "")
@@ -1460,7 +1211,7 @@ PRICE_INPUTS = [
 
 
 def saved_rating() -> str:
-    """The S&P issuer rating: the Recovery box if drawn, else the one saved with the recovery inputs."""
+    """The S&P issuer rating: the box in the first tab if drawn, else the one saved with the recovery inputs."""
     key = f"sp_rating_{ss.bundle_version}"
     r = (ss.get(key) if key in ss else ss.get("saved_issuer_rating")) or ""
     return "" if r == SP_NOT_RATED else r
@@ -1483,17 +1234,8 @@ def show_spread_benchmark(terms) -> None:
     if notch is not None and notch.series.latest() is None:
         notch = None
     who = (f"{rating} bonds (S&P rates {terms.company} {rating})" if notch else f"{band} bonds (S&P rates "
-           f"{terms.company} {rating})" if grade else "all high-yield bonds (no S&P rating entered in Recovery above)")
+           f"{terms.company} {rating})" if grade else "all high-yield bonds (no S&P rating entered in the first tab)")
     st.markdown(f"**The market's spread for {who}**")
-    typed = None
-    if notch is not None and len(notch.between) == 2:
-        a, b = st.columns([1, 2.2], vertical_alignment="center")
-        typed = a.number_input(f"Bloomberg spread for {rating} bonds (bp), optional", value=None, format="%.0f",
-                               key="px_notch_oas", placeholder="e.g. 180",
-                               help=f"The option-adjusted spread of a {rating} index or rating breakdown on "
-                                    "Bloomberg. When filled in, it replaces the estimate below.")
-        b.markdown(f"<div class='note small'>{esc(notch.how)} Have Bloomberg? Type the real {esc(rating)} spread "
-                   "and it replaces the estimate.</div>", unsafe_allow_html=True)
     main = notch.series if notch else s
     day, v = main.latest()
     since = dt.date.fromisoformat(day) - dt.timedelta(days=round(365.25 * fred.SPREAD_YEARS))
@@ -1504,16 +1246,12 @@ def show_spread_benchmark(terms) -> None:
              "wide: higher than most of the period" if pctl > 67 else "about average for the period")
     estimated = notch is not None and len(notch.between) == 2
     name = rating if notch else band
-    today_bp = typed if typed is not None else v * 100
+    today_bp = v * 100
     ours = ss.get("px_oas")
     items = []
-    if typed is not None:
-        items.append(card(f"{rating} spread today", f"{typed:,.0f}bp", "from Bloomberg (typed in)", "plain",
-                          f"Our estimate from the ICE BofA indices is {fred_bp(v)}."))
-    else:
-        items.append(card(f"{name} spread today", fred_bp(v), day + (" · estimate" if estimated else ""), "plain",
-                          (notch.how + " " if estimated else "") + "The extra yield over Treasuries the average "
-                          f"{name} bond pays (option-adjusted). Source: {s.source()}"))
+    items.append(card(f"{name} spread today", fred_bp(v), day + (" · estimate" if estimated else ""), "plain",
+                      (notch.how + " " if estimated else "") + "The extra yield over Treasuries the average "
+                      f"{name} bond pays (option-adjusted). Source: {s.source()}"))
     if estimated:
         for g in notch.between:                     # on the estimate's day (the latest day both indices have)
             x = by[g].on_or_before(dt.date.fromisoformat(day))
@@ -1551,68 +1289,29 @@ def show_spread_benchmark(terms) -> None:
     title = (f"{rating} spread (estimate) between the ICE BofA {notch.between[0]} and {notch.between[1]} indices"
              if estimated else f"ICE BofA {band} index spread (OAS)")
     cw_chart(alt.layer(*layers).properties(height=200, title=title), width="stretch")
-    st.caption(md(f"A starting point for the fair spread: the {name} spread of {today_bp:,.0f}bp today, adjusted for "
-                  f"how our bond differs from the average {name} bond (covenants, recovery, size, maturity). Source: "
+    st.caption(md(f"The {name} spread is {today_bp:,.0f}bp today: a starting point for the fair spread. Source: "
                   + "; ".join(by[g].source() for g in (notch.between if estimated else (band,)))))
 
 
-def price_button(cik: str, mv) -> None:
-    """Alpha Vantage's free key allows 25 requests a day for everyone using the app: fetched only on a press."""
-    left = market.uses_left()
-    today = dt.date.today()
-    friday = today - dt.timedelta(days=today.weekday() - 4)
-    fresh = mv is not None and (mv.fetched == today.isoformat() or         # got today, or a weekend with
-                                (today.weekday() >= 5 and mv.price_date >= friday.isoformat()))  # Friday's close
-    a, b = st.columns([1.4, 3], vertical_alignment="center")
-    pressed = a.button("Get today's share price", key="get_price", disabled=not cik or left == 0 or fresh,
-                       help="Uses one of the day's requests on the shared Alpha Vantage key.")
-    b.markdown(md(f"**{left} of {market.DAILY_LIMIT} uses left today.** Limited use per day for all users, so be "
-                  "careful using it too much." + (" The saved price is recent enough: no need to use one." if fresh
-                                                   else "")))
-    if pressed:
-        with st.spinner("Getting the share price..."):
-            got, msg = market.load(cik, today=dt.date.today(), fetch=True)
-        ss.price_msg = msg
-        st.rerun()
-
-
-def show_equity_cushion(terms, cap, models) -> None:
-    section("Equity cushion (market value)", [],
-            intro="How much the stock market says the company's shares are worth, sitting below all the debt. "
-                  "The bigger that cushion, the further the business's value could fall before lenders lose "
-                  "money. Loan-to-value = debt ÷ (debt + market value of the shares).")
-    found = dh.lookup_sic(terms.company)
-    cik = found["cik"] if found else ""
-    mv, msg = market.load(cik, today=dt.date.today(), fetch=False)
-    if found and keys.secret(keys.ALPHA_VANTAGE):
-        price_button(cik, mv)
-    if ss.get("price_msg"):
-        note(ss.pop("price_msg"), small=True)
-    if mv is None:
-        note(msg, small=True)
-        return
-    debt = cap.total_debt / 1000.0                     # the debt table is in $ thousands
-    ltv = market.loan_to_value(debt, mv)
-    level = ("a large cushion" if ltv < 0.4 else "a moderate cushion" if ltv <= 0.6 else "a thin cushion")
-    cards(card("Share price", f"${mv.price:,.2f}", f"{mv.ticker}, {mv.price_date}", "plain", mv.source()),
-          card("Shares outstanding", f"{mv.shares / 1e6:,.1f}mm", f"{mv.shares_form} cover, {mv.shares_date}",
-               "plain", "From the cover page of the company's latest 10-K or 10-Q on SEC EDGAR."),
-          card("Market value of equity", f"${mv.value_mm:,.0f}mm", "price × shares", "plain"),
-          card("Loan-to-value", f"{ltv * 100:.0f}%", level, "main",
-               f"Debt ${debt:,.0f}mm (the debt table) ÷ (debt + ${mv.value_mm:,.0f}mm of equity). A rough guide "
-               "used by many high-yield investors: under 40% a large cushion, 40-60% moderate, over 60% thin."))
-    m = models[0] if models else None
-    px, day = (m.scalars.get("share_price"), m.scalars.get("share_price_date")) if m else (None, None)
-    if px:
-        gap = mv.price / px - 1
-        note(f"Your model's share price: ${px:,.2f}" + (f" (as of {str(day)[:10]})" if day else "") +
-             f"; today's is ${mv.price:,.2f} ({gap * 100:+.0f}%). The original Z-score's market-value piece uses "
-             "the model's price" + (", so consider updating it." if abs(gap) >= 0.05 else ", which is up to date."),
+def show_loan_to_value(models) -> None:
+    """Debt against debt plus the shares' market value, all from the model."""
+    section("Loan-to-value", [])
+    m = models[0]
+    k = "LTM" if any(p.key == "LTM" for p in m.periods) and m.total_debt("LTM") is not None else \
+        next((p.key for p in reversed(m.periods) if p.kind == "A"), None)
+    debt, equity = (m.total_debt(k) if k else None), m.market_cap
+    if not debt or not equity:
+        note("Your model has no " + ("debt" if not debt else "share price or share count") + ", so it can't be worked out.",
              small=True)
-    if msg:
-        note(msg, small=True)
-    st.caption("The stock market's value moves every day and can fall fast in a downturn, exactly when lenders need "
-               "the cushion. Use it next to the recovery analysis, not instead of it.")
+        return
+    ltv, px = debt / (debt + equity), m.scalars.get("share_price")
+    day = str(m.scalars.get("share_price_date") or "")[:10]
+    cards(card("Loan-to-value", f"{ltv * 100:.0f}%", "a large cushion" if ltv < 0.4 else "a moderate cushion" if ltv <= 0.6
+               else "a thin cushion", "main", f"Debt {money(debt)} ÷ (debt + equity {money(equity)}). Under 40% is a large "
+               "cushion of equity below the lenders, 40-60% moderate, over 60% thin."),
+          card("Debt", money(debt), k, "plain"),
+          card("Market value of equity", money(equity), "price × shares", "plain"),
+          card("Share price", f"${px:,.2f}", day or "from your model", "plain"))
 
 
 MARKIT_HOW = ("**Where:** WRDS → Markit → CDS → CDS Composites (daily). Company: its Markit ticker or RED code. "
@@ -1622,9 +1321,7 @@ MARKIT_HOW = ("**Where:** WRDS → Markit → CDS → CDS Composites (daily). Co
 
 def show_cds(terms) -> None:
     section("Credit default swap spread (Markit)", [],
-            intro="A CDS is insurance against the company defaulting: its price (the spread) is the market's "
-                  "yearly charge for that risk. Spread ÷ (1 − recovery) gives the chance of default it prices in, "
-                  "the same way as the bond's market-implied default above.")
+            intro="The market's yearly price for insurance against a default.")
     got = wrds_upload("markit_file", "Upload the Markit CDS file", MARKIT_HOW)
     if got is None:
         return
@@ -1663,232 +1360,8 @@ def show_cds(terms) -> None:
     st.caption(f"Source: Markit CDS Composites via WRDS ({name}).")
 
 
-# ------------------------------------------------ fill the price boxes from a price (Milestone 19 part D)
-from engine import bond_math, finra  # noqa: E402
-
-# The boxes a price can fill, and their names on screen. our_ytw is the yield box in "Expected loss" above.
-PRICE_FILL = {"px_clean": "Clean price", "px_accrued": "Accrued interest", "px_duration": "Modified duration",
-              "px_oas": "Spread (bp)", "our_ytw": "Our bond's yield to worst (Expected loss)"}
-PRICE_FILE_HOW = ("**Where:** Bloomberg (the bond → HP, export, save as CSV), TRACE through WRDS (Bond Trades: "
-                  "trade date, price, size, CUSIP) or a broker's sheet. Needs a date column and a price column; a "
-                  "CUSIP column and a trade size column are optional (the size gives the 5-day size-weighted "
-                  "price). Save it as CSV or .xlsx.")
-USE_LAST, USE_VWAP = "Last trade", "5-day size-weighted price"
-STALE_DAYS = 7          # a price older than this is flagged
-
-
-def pricing_bond(terms):
-    """{coupon_pct, maturity, name} for our bond, or None when its coupon or maturity is missing."""
-    b = getattr(terms, "our_bond", None) or {}
-    try:
-        return {"coupon_pct": float(b["coupon"]) * 100, "maturity": dt.date.fromisoformat(str(b["maturity_date"])),
-                "name": terms.bond_short_name}
-    except (KeyError, TypeError, ValueError):
-        return None
-
-
-def call_text_of(terms, maturity) -> str:
-    """The call schedule as read from the indenture: the quoted language when call dates can be read from it
-    (indenture tables look like "2027 101.781%"), else the reader's summary."""
-    h = next((x for x in getattr(terms, "handbook_terms", []) or [] if x.id == "call_schedule"), None)
-    if h is None:
-        o = (getattr(terms, "other_terms", {}) or {}).get("call_schedule")
-        return getattr(o, "text", "") or ""
-    quote = getattr(h.source, "quote", "") or ""
-    from_quote, from_text = bond_math.parse_calls(quote, maturity), bond_math.parse_calls(h.text or "", maturity)
-    # the indenture's quote is often cut short ("... 2026 103.563%"): the reader's summary then has the later calls
-    return quote if len(from_quote) >= len(from_text) and from_quote else (h.text or quote)
-
-
-def treasury_curve(day: dt.date) -> dict:
-    """{years: Treasury yield %} on the trade date (or the last day before it), from FRED's DGS series."""
-    got = fred_series(tuple(fred.TREASURY.values()), dt.date.today().isoformat())
-    out = {}
-    for years, sid in fred.TREASURY.items():
-        x = got[sid].on_or_before(day) if sid in got else None
-        if x and x[1] is not None:
-            out[years] = x[1]
-    return out
-
-
-def price_file_points():
-    """(PricePoints, file name, problem) for the uploaded price file; ([], None, None) when none is uploaded."""
-    up = ss.get("px_price_file")
-    data, name = (up.getvalue(), up.name) if up is not None else (ss.get("px_price_file_given") or (None, None))
-    if data is None:                    # px_price_file_given: a (bytes, name) pair set by the tests
-        return [], None, None
-    try:
-        return bond_math.read_price_file(data, name, ss.get("px_cusip") or ""), name, None
-    except bond_math.PriceFileProblem as e:
-        return [], name, str(e)
-
-
-def chosen_price(last: float, vwap) -> tuple:
-    """(price, which) following the 'Which price' choice; the last trade when there is no size-weighted price."""
-    if ss.get("px_fill_which") == USE_VWAP and vwap is not None:
-        return vwap, USE_VWAP.lower()
-    return last, USE_LAST.lower()
-
-
-def fill_price_boxes(how: str, bond: dict) -> None:
-    """Button callback (runs before the page is drawn, so it may set the boxes' values, including the yield box
-    drawn earlier in "Expected loss"). Works the pricing numbers out from one price and fills ONLY the boxes that
-    are still empty: values typed in from Bloomberg always win."""
-    res = {"how": how, "price": None, "day": None, "which": "", "vwap": None, "trades": None, "filled": [],
-           "kept": [], "explain": [], "problem": None, "message": ""}
-    if how == "typed":
-        res["price"], res["day"], res["source"] = ss.get("px_fill_price"), dt.date.today().isoformat(), \
-            "the price you typed"
-        if res["price"] is None:
-            res["problem"] = "type a clean price first"
-    elif how == "file":
-        pts, name, problem = price_file_points()
-        res["source"] = f"the price file {name}" if name else "the price file"
-        if problem or not pts:
-            res["problem"] = f"could not read the price file: {problem}" if problem else "upload a price file first"
-        else:
-            last, vwap = bond_math.latest(pts)
-            res["price"], res["which"] = chosen_price(last.price, vwap)
-            res.update(day=last.day, vwap=vwap, last=last.price, trades=len(pts))
-    else:                                                   # FINRA TRACE
-        res["source"] = finra.SOURCE
-        got = finra.latest_price(ss.get("px_cusip") or "")
-        res["message"] = got.get("message") or ""
-        if got.get("price") is None:
-            res["problem"] = "FINRA gave no price" + (f": {res['message']}" if res["message"] else "")
-        else:
-            res["price"], res["which"] = chosen_price(got["price"], got.get("vwap_5d"))
-            res.update(day=got.get("day"), vwap=got.get("vwap_5d"), last=got["price"], trades=got.get("trades"))
-    if res["problem"] is None:
-        try:
-            trade = dt.date.fromisoformat(str(res["day"])[:10])
-        except ValueError:
-            trade = dt.date.today()
-        got = bond_math.fill_from_price(res["price"], bond["coupon_pct"], bond["maturity"],
-                                        ss.get("px_call_text") or "", trade, treasury_curve(trade))
-        res["problem"], res["explain"], res["note"] = got["problem"], got["explain"], got["note"]
-        if not got["problem"]:
-            ours = dict(ss.get("px_autofilled") or {})     # boxes this tool filled last time (not typed by you)
-            for k in PRICE_FILL:
-                v = got.get(k)
-                if v is None and got["note"] and k in ours and ss.get(k) == ours[k]:
-                    ss[k] = None                           # our own fill from another price: it no longer holds
-                    ours.pop(k)
-                if v is None or (k == "our_ytw" and not 0 <= v <= 50):     # the yield box takes 0% to 50%
-                    continue
-                now = ss.get(k)
-                if now is None or (k in ours and now == ours[k]):        # empty, or our own earlier fill
-                    ss[k] = ours[k] = float(v)
-                    res["filled"].append(k)
-                else:
-                    res["kept"].append(k)
-                    ours.pop(k, None)
-            ss.px_autofilled = ours
-            res["typed_clean"] = ss.get("px_clean") if "px_clean" in res["kept"] else None
-    ss.px_fill_result = res
-
-
-def show_fill_result(res: dict) -> None:
-    """What the last fill did: the price and its trade date (flagged when old), the boxes filled and kept,
-    and how each number was worked out."""
-    if res.get("problem"):
-        st.warning(md(f"Nothing was filled: {res['problem']}."))
-        return
-    day = str(res.get("day") or "")[:10]
-    age = (dt.date.today() - dt.date.fromisoformat(day)).days if day else None
-    extra = ""
-    if res.get("vwap") is not None:
-        extra = f" (last trade {res['last']:.3f}; 5-day size-weighted {res['vwap']:.3f})"
-    if res.get("trades"):
-        extra += f", from {res['trades']} trades"
-    st.markdown(md(f"**Filled from {res['source']}:** price {res['price']:.3f}"
-                   + (f", the {res['which']}" if res.get("which") else "") + extra
-                   + f". Trade date **{day}**" + (f" ({age} days ago)." if age else " (today).")))
-    if age is not None and age > STALE_DAYS:
-        st.warning(md(f"This price is {age} days old. Bonds can move a lot in that time: check for a newer price "
-                      "before relying on the fair value."))
-    if res["filled"]:
-        note("Filled (empty, or filled here before): " + ", ".join(PRICE_FILL[k] for k in res["filled"]) + ".", small=True)
-    if res.get("note"):
-        st.warning(md(res["note"]))
-    if res["kept"]:
-        note("Kept what you typed (typed Bloomberg values always win): " +
-             ", ".join(PRICE_FILL[k] for k in res["kept"]) + ".", small=True)
-    tc = res.get("typed_clean")
-    if tc is not None and abs(tc - res["price"]) > 0.0005:
-        note(f"Your typed clean price {tc:.3f} differs from the {res['price']:.3f} used here, so the filled boxes "
-             "belong to a different price. Clear the boxes and fill again, or type every box from Bloomberg.",
-             small=True)
-    if res.get("message"):
-        note(res["message"], small=True)
-    with st.expander("How these numbers were worked out"):
-        st.markdown(md("\n".join(f"- {x}" for x in res["explain"])))
-        st.caption("The spread is the yield to worst minus the Treasury yield for the same life: close to, but not "
-                   "the same as, Bloomberg's option-adjusted spread (OAS).")
-
-
-def show_fill_from_price(terms) -> None:
-    """No Bloomberg? Fill the empty pricing boxes from one price: typed, from a price file, or from FINRA TRACE."""
-    bond = pricing_bond(terms)
-    res = ss.get("px_fill_result")
-    with st.expander("No Bloomberg? Fill the boxes from a price", expanded=res is not None):
-        if bond is None:
-            note("Our bond's coupon or maturity is missing, so its yield cannot be worked out from a price.",
-                 small=True)
-            return
-        st.markdown(md(f"Works out the accrued interest, yield to worst, duration and spread of the "
-                       f"**{bond['name']}** ({bond['coupon_pct']:g}% coupon, due {bond['maturity']:%b %d, %Y}) "
-                       "from one price. Only **empty** boxes are filled; anything typed from Bloomberg stays."))
-        a, b = st.columns([1.4, 2.6])
-        a.text_input("Bond CUSIP (optional)", key="px_cusip", placeholder="e.g. 98379KAB8",
-                     help="Keeps only this bond's rows in a price file, and is needed for the FINRA lookup.")
-        if ss.get("px_call_text") is None:              # first time for this bond: what the indenture says
-            ss["px_call_text"] = call_text_of(terms, bond["maturity"])
-        b.text_input("Call schedule used (from the indenture; edit if needed)", key="px_call_text",
-                     help="Call years and prices, e.g. '2027 101.781% 2028 100.000%'. The yield to worst is the "
-                          "lowest of the yield to maturity and the yield to each call still to come, a call "
-                          "today included when the bond is callable already.")
-        st.radio("For a price file or TRACE, use", [USE_LAST, USE_VWAP], key="px_fill_which", horizontal=True,
-                 help="The size-weighted price of the last 5 days is steadier than one trade, which may be small.")
-        st.markdown("**1. Type a clean price**")
-        c1, c2 = st.columns([1.4, 2.6], vertical_alignment="bottom")
-        c1.number_input("Clean price", value=None, min_value=1.0, max_value=300.0, format="%.3f",
-                        key="px_fill_price", placeholder="e.g. 94.00")
-        c2.button("Fill the empty boxes from this price", key="px_fill_typed", on_click=fill_price_boxes,
-                  args=("typed", bond))
-        st.markdown("**2. Upload a price file**")
-        st.file_uploader("Price file (CSV or Excel)", type=["csv", "xlsx"], key="px_price_file", help=PRICE_FILE_HOW)
-        st.caption(md(PRICE_FILE_HOW))
-        pts, name, problem = price_file_points()
-        if problem:
-            st.warning(md(f"Could not read the price file: {problem}."))
-        elif pts:
-            last, vwap = bond_math.latest(pts)
-            note(f"{name}: {len(pts)} prices. Last trade {last.price:.3f} on {last.day}" +
-                 (f"; 5-day size-weighted price {vwap:.3f}." if vwap is not None else
-                  "; no trade sizes, so no size-weighted price."), small=True)
-            st.button("Fill the empty boxes from the file", key="px_fill_file", on_click=fill_price_boxes,
-                      args=("file", bond))
-        st.markdown("**3. Latest TRACE price (FINRA)**")
-        if finra.enabled():
-            st.button("Get the latest TRACE price", key="px_fill_finra", on_click=fill_price_boxes,
-                      args=("finra", bond), disabled=not ss.get("px_cusip"),
-                      help="Asks FINRA for the bond's trades of the last 30 days (needs the CUSIP above).")
-        else:
-            note("FINRA's free key is not set up, so this is switched off. To switch it on (you make the account "
-                 "yourself; it is free):", small=True)
-            st.markdown(md("\n".join(f"{i}. {s}" for i, s in enumerate(finra.how_to_get_a_key(), 1))))
-        if res is not None:
-            st.divider()
-            show_fill_result(res)
-
-
 def show_pricing(terms) -> None:
-    section("Fair price (hold to maturity)", [], estimate=True,
-            intro="Is the bond cheap or expensive? Work out what the price would be if its spread moved to where "
-                  "you think it should be (the fair spread), and compare that with today's price. Enter the inputs "
-                  "below; where to find each one is written under its name.")
-    show_fill_from_price(terms)
+    section("Fair price (hold to maturity)", [], estimate=True)
     cols = st.columns(len(PRICE_INPUTS))
     for col, (key, label, where, fmt, ph) in zip(cols, PRICE_INPUTS):
         col.number_input(f"{label}", value=None, format=fmt, key=key, placeholder=ph, help=f"Where: {where}")
@@ -1911,5 +1384,4 @@ def show_pricing(terms) -> None:
                               (flags.RED if f.mispricing < 0 else ""))], cls="total"),
     ], first="Step", col_cls=["left", ""])
     comment(cm.pricing(f))
-    note(f"Fair clean price {f.fair_clean:.2f} vs. {f.clean_price:.2f} today: the bond looks {f.verdict}. "
-         "This ignores convexity, so it is best for small spread moves.", small=True)
+    note(f"Fair clean price {f.fair_clean:.2f} vs. {f.clean_price:.2f} today: the bond looks {f.verdict}.", small=True)

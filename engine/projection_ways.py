@@ -265,6 +265,11 @@ def _header(ws, row: int) -> str:
     return ""
 
 
+def _own_tab(ws) -> bool:
+    """Credit Wizard's Schedules tab (engine/model_schedules.py): the model's own schedules, not a build that feeds a line."""
+    return str(ws["C2"].value or "").startswith("Credit Wizard's schedules for")
+
+
 def _fed_by(f, sheet: str, row: int, col: int, depth: int = 0, seen=None) -> str:
     """Another tab the cell's projection comes from, following the formulas a few steps. Revenue rows are not
     followed (every share of revenue would look fed by the revenue build). A scenario block (OFFSET) is followed to
@@ -281,7 +286,7 @@ def _fed_by(f, sheet: str, row: int, col: int, depth: int = 0, seen=None) -> str
         return ""
     rs = refs(v, sheet)
     for sh, r, c, r2, c2 in rs:
-        if sh != sheet and sh in f.sheetnames and not REVENUE.search(label(f[sh], r)):
+        if sh != sheet and sh in f.sheetnames and not REVENUE.search(label(f[sh], r)) and not _own_tab(f[sh]):
             return sh
     cells = []
     if "OFFSET(" in v.upper():
@@ -323,6 +328,11 @@ def read_projection(f, sheet: str, row: int, col: int, depth: int = 0) -> Read:
     link = SHEET_REF.fullmatch(body.strip())
     if link and depth < 3:                   # a row that only shows another tab's cell: read that cell
         sh, r, c, _, _ = rs[0]
+        if sh in f.sheetnames and _own_tab(f[sh]):
+            head = _header(f[sh], r)
+            way = ("ppe_schedule" if re.search(r"PROPERTY|INTANGIBLE", head) else "debt_schedule" if "DEBT" in head else
+                   "re_roll")
+            return Read(way, f"From Credit Wizard's schedules ('{sh}' row {r}, {label(f[sh], r)})")
         return read_projection(f, sh, r, c, depth + 1)
     if (depth < 3 and len(rs) > 1 and all(sh != sheet for sh, *_ in rs)
             and not SHEET_REF.sub("", body).strip(" +-")):      # adds up other tabs' cells
@@ -404,6 +414,8 @@ def read_projection(f, sheet: str, row: int, col: int, depth: int = 0) -> Read:
         if fed:
             return Read("formula", f"From the '{fed}' tab", fed)
         return Read("formula", text)
+    if labs and all(re.search(r"depreciation|amortiz|\bd&a\b", x, re.I) for x in labs):      # its part of the year's total
+        return Read("ppe_schedule", "From the PP&E / D&A schedule" + f" ({where()})")
     if fed:
         return Read("formula", f"A formula fed by the '{fed}' tab", fed)
     return Read("formula", "A formula")

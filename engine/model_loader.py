@@ -41,7 +41,7 @@ IS, BS, CF = "income statement", "balance sheet", "cash flow"
 @dataclass(frozen=True)
 class Item:
     sheet: str
-    title: str                       # shown in "How your model was read"
+    title: str                       # its name in messages
     names: tuple                     # ((name, "exact" | "prefix"), ...)
     need: str = "extra"
     aliases: tuple = ()
@@ -163,7 +163,7 @@ ITEMS = {
 }
 CORE = [k for k, i in ITEMS.items() if i.need == "core"]
 
-# How a line item was found, for "How your model was read"
+# How a line item was found
 EXACT, CLOSE, CHOSEN, MISSING = "exact", "close", "chosen", "missing"
 
 
@@ -468,7 +468,7 @@ def _year_columns(ws, header_row: int, last_fy: int) -> dict:
 
 def load_team_model(source, name: Optional[str] = None, overrides: Optional[dict] = None) -> TeamModel:
     """`source` is a file path, or an uploaded file / bytes buffer (then pass `name`).
-    overrides: {line item key: row number} for rows the person picked under "How your model was read"."""
+    overrides: {line item key: row number} for rows chosen by hand."""
     if isinstance(source, (str, Path)):
         path = str(source)
         name = name or Path(path).name
@@ -552,7 +552,7 @@ def load_team_model(source, name: Optional[str] = None, overrides: Optional[dict
                     f"row in the model to '{item.names[0][0]}' and upload it again.")
             if item.need == "main":       # extra rows that are missing are only listed in the read box
                 warnings.append(f"No '{item.title}' row found in '{item.sheet}': results that use it show n.a. "
-                                "Pick the row under 'How your model was read' in the sidebar if it is there.")
+                                "If the model has it, give that row this name and upload it again.")
             lines[key] = {}
             continue
         series = {}

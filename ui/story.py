@@ -5,10 +5,6 @@ available here as they were when this was one file."""
 from __future__ import annotations
 
 # ------------------------------------------------------------------------------------------------ the credit story
-STORY_INTRO = """**The credit story**: what drives this bond, the case for **BUY**, **HOLD** and **SELL** (each with
-several lines of argument, its drawbacks and what would change it), the biggest risks and the recent events. Your own
-AI chat writes it from the Credit Wizard results and the company's documents; the app checks every bullet's page,
-quote and numbers. The slides then follow it."""
 STORY_CSS = """<style>
 .cs-driver{font-size:1.08rem;font-weight:600;color:#4A0F22;border-left:5px solid #C8A13A;padding:.35rem .8rem;
  background:#FBF6EC;margin:.2rem 0 .6rem}
@@ -230,7 +226,7 @@ def story_documents(read_docs: list) -> list:
         extra = slide_documents()
     except Exception:                         # noqa: BLE001  (the slides' boxes not filled yet)
         extra = []
-    return cstory.story_documents(list(read_docs or []) + extra)
+    return cstory.story_documents(own_docs(list(read_docs or [])) + extra)
 
 
 EXAMPLE_STORY = ROOT / "fixtures" / "credit_story"      # the XPO story, written before from the sample documents
@@ -251,17 +247,13 @@ def example_story():
 
 def show_story_tab(company: str, bond: str, terms: dict, cap: dict, read_docs: list) -> None:
     st.subheader("Credit Story")
-    st.markdown(md(STORY_INTRO))
     call = call_radio("deck_call")
-    xpo = bool(globals().get("use_samples")) or company.upper().startswith("XPO")
-    example = example_story() if xpo else None       # only for XPO: another company's slides never take it
+    example = example_story() if use_samples else None       # only with the sample models: never next to your own
     if example is not None:
-        ss.setdefault("story_example", bool(globals().get("use_samples")))
+        ss.setdefault("story_example", True)
         if st.checkbox("Show the XPO example story (BUY, HOLD and SELL)", key="story_example",
                        help="The story the app's AI steps wrote for XPO from the sample documents. Untick it to "
                             "write the story for your own company."):
-            st.caption("The XPO example, written before from the sample 10-Ks, 10-Q, earnings call and investor "
-                       "presentation. Each call has its own tab below.")
             ss["credit_story_obj"] = example
             show_credit_story(example, call)
             return
@@ -276,7 +268,6 @@ def show_story_tab(company: str, bond: str, terms: dict, cap: dict, read_docs: l
         rkey = f"story_reply_{i}"
         if not (ss.get(rkey) or "").strip() and kept.get(str(i)):   # also after the hidden box dropped it
             ss[rkey] = kept[str(i)]
-    got_any = any((ss.get(f"story_reply_{i}") or "").strip() for i in range(1, cstory.N_PARTS + 1))
     ckey = zlib.crc32(repr(sorted(allowed[0])[:50]).encode())
     done = []                                # every part in and read: the steps are hidden, the story shown
     for i in range(1, cstory.N_PARTS + 1):
@@ -307,24 +298,18 @@ def show_story_tab(company: str, bond: str, terms: dict, cap: dict, read_docs: l
         st.rerun()
     with st.expander("Write the story with your AI", expanded=True):
         if not docs:
-            st.info("Add the company's 10-K, 10-Qs and earnings call or presentation first: in the sidebar, or in "
-                    "step 3 of the Slides and downloads tab. The AI writes the story from them and from the results.")
-            sec_pull_here("story", "the 10-Ks, latest 10-Q and earnings release the story is written from.")
+            sec_pull_here("story")
         else:
-            st.markdown(md("**Step 1.** Download this file (the Credit Wizard results and the useful pages of: "
-                           + ", ".join(d.name for d in docs) + ")."))
             text = cstory.story_file(company, bond, docs, secs, facts, lessons=ss.get("default_lessons") or ())
-            st.download_button("Download the file for your AI (.txt)", data=text.encode("utf-8"),
+            st.markdown(AI_LINE)
+            st.download_button("Download the file", data=text.encode("utf-8"),
                                file_name=f"{slug(company)}_credit_story_for_your_AI.txt", mime="text/plain",
                                key="story_file")
-            st.markdown("**Step 2.** Attach it in your AI of choice (Claude preferred) with this message (the copy "
-                        "button is at its top right). Allow a few minutes for each part.")
             st.code(cstory.first_message(), language=None, wrap_lines=True)
-            st.caption("Or ask for the story and the slides together, in one AI file: Slides and downloads tab, the "
-                       "full presentation's step 5.")
+            st.caption(md("Written from: " + ", ".join(d.name for d in docs) + "."))
         for i in range(1, cstory.N_PARTS + 1):
             what = "the story, events, risks and BUY" if i == 1 else "HOLD and SELL"
-            reply = st.text_area(f"**Step {i + 2}.** Paste the AI's reply to part {i} ({what}) here, then press Ctrl + Enter",
+            reply = st.text_area(f"Paste the AI's reply to part {i} ({what}) here, then press Ctrl + Enter",
                                  key=f"story_reply_{i}", height=100, disabled=not docs)
             if not (reply or "").strip():
                 break
@@ -349,9 +334,6 @@ def show_story_tab(company: str, bond: str, terms: dict, cap: dict, read_docs: l
     story = cstory.combine(parts) if parts else None
     if not story:
         ss.pop("credit_story_obj", None)
-        if not got_any:
-            st.info("No story yet: follow the steps above. Until then the slides ask the AI for a short storyline of "
-                    "their own.")
         return
     tag = zlib.crc32(repr([p.text for _, p in story.points()]).encode())
     if st.toggle("Edit the wording", key="cs_edit", help="Change any headline or bullet. What you edit is what the "
@@ -370,18 +352,12 @@ def story_box(story, call: str) -> str:
     tag = zlib.crc32(repr((story.driver, story.cases, story.would_change, story.paragraph)).encode())
     with st.container(border=True):
         if story.paragraph and not (story.driver or story.cases):       # a part 1 written before the bullets
-            st.markdown("**The story**: what really drives this credit, in one paragraph (this reply was written "
-                        "before the bullets for Buy, Hold and Sell: paste part 1 again from a new file to get them). "
-                        "Edit it here; it goes in the speaker notes of the executive summary and the key event slides.")
+            st.markdown("**The story** (for the speaker notes)")
             if story.problems:
                 st.warning(md("Check its figures before using it: " + "; ".join(story.problems) + "."))
             return st.text_area("The story", value=story.paragraph, key=f"deck_story_{tag}", height=180,
                                 label_visibility="collapsed").strip()
-        st.markdown("**The story**: the main arguments for each position, written by your AI from the documents. "
-                    "Edit any bullet (one per line). "
-                    + (f"Only the case for {call} and what would change it go in the speaker notes"
-                       if call else "All three cases go in the speaker notes")
-                    + " of the executive summary and the key event slides.")
+        st.markdown("**The story** (for the speaker notes, one bullet per line)")
         if story.problems:
             st.warning(md("Check these before using them (their figures are not in the quotes given or the Credit "
                           "Wizard results):\n\n" + "\n".join(f"- {x}" for x in story.problems)))

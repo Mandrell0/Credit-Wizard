@@ -66,3 +66,18 @@ def test_split_heading_letters_are_found():
     text = ("ITEM 1. BUSINES S\nAcme Freight runs a network of terminals that moves less-than-truckload freight "
             "for business customers across the country.\nITEM 1A. RISK FACTORS")
     assert "network of terminals" in cp.profile_from_text(text)
+
+
+def test_thousands_of_barrels_and_an_outlook_quarter():
+    from types import SimpleNamespace as NS
+    from engine import peer_kpis as K
+    text = ("Third quarter 2026 results\nThird quarter 2026 highlights\nOutlook for first quarter 2027\n"
+            "Average net daily production totaled 433 MBoe/d, including 230 MBbl/d of oil.")
+    f = NS(what="earnings release filed 2026-11-03", pages=[text])
+    found, _ = K.auto_readings([f], "Oil and gas")
+    got = next(k for k in found if k.key == "production")
+    assert got.value == 433_000 and got.period == "Q3 2026"
+    said = "Delivered average net production of 152 thousand barrels of oil equivalent per day (MBoe/d)"
+    assert K.read_operating_kpis(said, "Oil and gas")["production"][0] == 152_000
+    # a fiscal year that runs ahead of the calendar keeps its own quarter
+    assert K._period("first quarter 2027 results. first quarter 2027", "2026-11-03")[1] == "Q1 2027"

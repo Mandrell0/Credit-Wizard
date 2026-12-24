@@ -173,7 +173,7 @@ def test_bond_sidebar_pulls_ticked_documents_and_a_saved_company_pulls_them_agai
     got = at.session_state["bd_sec"]
     assert [d.name for d in got["docs"]] == ["XPO 10-Q 2026-09-30 (SEC EDGAR)",
                                              "XPO Ex. 4.7 Indenture, dated May 24, 2023 (SEC EDGAR)"]
-    assert "2 documents to read with your AI" in " ".join(str(m.value) for m in at.markdown)
+    assert len([b for b in at.get("download_button") if (b.key or "").startswith("free_dl_")]) == 2
 
     at.text_input(key="save_as").set_value("XPO SEC test")
     next(b for b in at.button if b.key == "save_uploads").click()

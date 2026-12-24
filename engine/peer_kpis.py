@@ -241,7 +241,13 @@ def find_period(text: str) -> str:
     return _period(text)[1]
 
 
-def _period(text: str) -> tuple:
+def _not_yet(period: str, filed: str) -> bool:
+    """A calendar quarter still to end when the filing was made ("Q1 2027" in a November 2026 release)."""
+    m = re.fullmatch(r"Q([1-4]) (\d{4})", period)
+    return bool(m and filed) and f"{m.group(2)}-{int(m.group(1)) * 3:02d}-28" > filed
+
+
+def _period(text: str, filed: str = "") -> tuple:
     """(rank, period) for the latest period the text mentions: 'Q3 2026', 'three months ended September 30, 2026', 'thirteen weeks
     ended September 26, 2026', 'FY 2025' ... ((0, '') if none). rank is 3 for a quarter, 2 for a year, 1 for
     year-to-date. The latest year wins; within it a quarter comes before
@@ -266,6 +272,11 @@ def _period(text: str) -> tuple:
         hits.append((3, m.start(), f"quarter ended {m.group(1)}"))
     for m in re.finditer(r"\b(?:fiscal )?(?:full )?year ended\s+(" + _MONTH + ")", text, re.I):
         hits.append((2, m.start(), f"FY {m.group(1)[-4:]}"))
+    # an outlook for a later quarter is not the period reported, unless it is the one the text is about (a company whose
+    # fiscal year runs ahead of the calendar)
+    count = lambda p: sum(1 for h in hits if h[2] == p)
+    most = max((count(h[2]) for h in hits if h[2].startswith("Q") and not _not_yet(h[2], filed)), default=0)
+    hits = [h for h in hits if not (_not_yet(h[2], filed) and count(h[2]) < most)]
     if not hits:
         return 0, ""
     rank, _, period = max(hits, key=lambda h: (h[2][-4:], h[0], -h[1]))
@@ -371,6 +382,11 @@ def _candidates(lines: list, words: str, key: str, label: str = "") -> list:
         if not nums:
             continue
         value, unit, _ = nums[0]
+        if key == "production" and abs(value) < 10_000:         # "433 MBoe/d" is 433 thousand barrels a day
+            if re.search(r"\bMMBoe", line, re.I):
+                value *= 1e6
+            elif re.search(r"\bMBoe", line, re.I):
+                value *= 1e3
         main = CHOOSE.get(key + "_main", ("", ""))[0]
         score = (2 if m.start() < 3 else 0) + (3 if prefer and re.search(prefer, line, re.I) else 0) \
             - (3 if avoid and re.search(avoid, line, re.I) else 0) + (2 if main and re.search(main, line, re.I) else 0)
@@ -416,11 +432,12 @@ def auto_readings(filings: list, industry: Optional[str]) -> tuple:
     labels = {k: label for k, label, _ in kpis}
     got = {}
     for f in filings:
-        filing_rank, filing_period = _period("\n".join(f.pages[:5]))   # the cover can follow pages of XBRL codes
+        filed = (re.search(r"filed (\d{4}-\d\d-\d\d)", f.what or "") or ["", ""])[1]
+        filing_rank, filing_period = _period("\n".join(f.pages[:5]), filed)   # the cover can follow pages of XBRL codes
         for n, page in enumerate(f.pages, start=1):
             readings = _read(page, [k for k in kpis if k[0] not in got])
             # the filing's period, unless the page is headed by another kind (a year-to-date table in a 10-Q)
-            page_rank, page_period = _period(page) if readings else (0, "")
+            page_rank, page_period = _period(page, filed) if readings else (0, "")
             period = page_period if page_rank and page_rank != filing_rank else filing_period
             for key, (value, unit, quote) in readings.items():
                 got[key] = peers.Kpi(key, labels[key], value, unit, period, "", "", "Total",

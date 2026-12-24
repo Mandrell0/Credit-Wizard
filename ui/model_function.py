@@ -5,25 +5,6 @@ available here as they were when this was one file."""
 from __future__ import annotations
 
 # ------------------------------------------------------------------------------------------- Projection building
-PB_INTRO = """**Projection building** asks about every number the app projects, so the projections are the team's own
-calls, researched and defended, not the history carried forward. Each projected line gets at least one question for
-the **Base case** (each segment's volume and price, down to weight per shipment or working days; every cost line;
-wage inflation and productivity; capex, D&A, dividends, buybacks, working capital, cash and debt; every line of the
-model export), and the lines a downturn moves get **Downside** questions too: how deep, how long, how fast the
-recovery, and what each line does in it. Deals and plans found in the documents (sales, acquisitions, cost programs,
-new capacity, buyback plans) get their own questions.
-
-Each question offers **management's guidance** when the documents give it, **ranges** around guidance and history,
-**the history** itself, **Let Credit Wizard decide** (the app's own rule: guidance first, then history) and
-**Other**, where you write your view in your own words ("buybacks $200mm a year above guidance", "price slows to
-inflation after 2027") and Credit Wizard turns it into numbers, with a realistic alternative when the number looks
-far out. Your answers set the starting numbers in the **Revenue Build**, **Cost Build** and **Full Model Export**
-tabs (its Weak case comes from your Downside answers), and every answer and its reason goes on the export's
-Projection Explanations tab. Changes you make by hand in the build tabs still win."""
-PB_BEFORE = """**Before you start**, research the company and its industry: the questions are hard on purpose, and an
-answer you can't defend is worse than letting Credit Wizard decide. Read at least the latest 10-K's MD&A and segment
-note, the last two earnings calls, the investor presentation and the 10-Qs since the 10-K; know what the industry's
-demand data says (the Revenue build tab's Industry demand check) and what peers are guiding."""
 
 
 def pb_slug(company: str) -> str:
@@ -274,10 +255,6 @@ def pb_dialog(company: str) -> None:
     st.progress(done["answered"] / max(1, len(qs)),
                 text=f"{done['answered']} of {len(qs)} answered · part {i + 1} of {len(secs)}")
     st.markdown(f"### {'Base case' if case == quest.BASE else 'Downside case'}: {sec}")
-    if i == 0 or secs[i - 1][0] != case:
-        st.caption("Base case: what you expect." if case == quest.BASE else
-                   "Downside case: a downturn before the bond matures. The economy questions set its shape; each "
-                   "line's questions set how hard it is hit.")
     for q in these:
         pb_question(q, company)
     c1, c2, c3, c4 = st.columns(4)
@@ -298,7 +275,6 @@ def pb_dialog(company: str) -> None:
 
 def show_pb_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -> None:
     st.subheader(PB_TAB)
-    st.markdown(md(PB_INTRO))
     got = build_inputs(tenks, sample, guide_ups, gd_sample, "questionnaire")
     if got is None:
         return
@@ -306,16 +282,12 @@ def show_pb_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -> 
     ss["pb_active"] = (key, h, guides)
     qs, evs = pb_core(key, h, guides, lists)
     with st.container(border=True):
-        st.markdown(md(PB_BEFORE))
         with st.expander("The reading list"):
             st.markdown(md("\n".join(f"- {x}" for x in READ_LIST)))
         if evs:
             st.markdown("**Deals and plans found in the documents** (each gets its own questions):")
             for e in evs:
                 st.markdown(md(f"- **{esc(e.title)}**: {esc(e.source())}"))
-        elif not lists:
-            st.caption("Upload management's guidance documents (earnings call, presentation, 10-Q) on the left to add "
-                       "management's guidance to the options and questions about deals and plans they mention.")
     mq = pb_model_questions(h, guides)
     allq = qs + mq
     ss["pb_dialog_qs"] = allq
@@ -354,9 +326,7 @@ def show_pb_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -> 
             if ss.get("pb_share_msg"):
                 st.caption(ss["pb_share_msg"])
         else:
-            st.caption("Your answers are yours alone and last while this page is open. To keep them or share them "
-                       "with the team, save the company under Saved Companies on the left, then save the answers "
-                       "with it here.")
+            st.caption("Your answers last while this page is open. To keep them, save the company under Saved Companies on the left.")
     rows = quest.explanations(allq, ans)
     if rows:
         st.markdown("**Your answers** (they go on the export's Projection Explanations tab)")
@@ -374,7 +344,7 @@ def show_segment_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool
     h, guides, lists, key = got
     case, simple = build_switches("rev")
     a = segment_analysis(key, h, guides, simple, case)
-    st.markdown(md(SEG_INTRO))
+    st.caption(BLUE_INPUTS)
     if simple:
         st.caption(SIMPLE_REV)
     if case == "downside":
@@ -409,8 +379,10 @@ def show_segment_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool
     sbuild.compute(a, edits)
     ss[f"rev_edits_{case}_{int(simple)}"] = edits      # the Cost build tab works from the revenue as changed here
     if case == "base":
-        ss["export_rev_build"] = a                     # the Full model export's Segment analysis tab uses it
         ss.pop("export_cost_build", None)              # set again by the Cost build tab, from this same revenue
+        ss["export_rev_build"] = a                     # the Full model export's Segment analysis tab uses it
+        if h.whole and not edits and not guides:       # nothing the export's own, more detailed lines don't have
+            ss.pop("export_rev_build")
     st.markdown("#### All segments")
     tot = [sbuild.Row(s.name + " revenue", a.units, s.revenue, "calc") for s in a.segments]
     if any(abs(v or 0) > 1e-9 for v in a.other.values()):
@@ -431,15 +403,8 @@ def show_segment_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool
         sbuild.compute(down, ss.get(f"rev_edits_downside_{int(simple)}", {}))
     industry_demand(h.company, a, down)
     excel_download(a, None, h.company, "revenue_build", "rev_xlsx")
-    st.caption(tab_links("Costs and adjusted EBITDA are in the Cost build tab; its Excel download has both builds."),
-               unsafe_allow_html=True)
 
 
-COST_INTRO = """Each segment's costs, **line by line as the 10-K reports them**, projected as in CREDIT's XPO model:
-**salaries** from wage inflation × volume growth less a productivity gain (set from management's margin guidance);
-**other costs as a share of revenue**; lines that swing (gains on sales, pension) at their average; corporate held
-flat. The result is each segment's **adjusted EBITDA** and **operating ratio**. **Light blue rows are inputs**: change
-them under each segment. Hover over a line's name for what it is and how it is projected."""
 
 
 def ebitda_chart(c) -> None:
@@ -499,8 +464,25 @@ def wage_check(company: str, c) -> None:
     rows = [sbuild.Row(f"Industry: hourly pay, {who}", "%", {y: v for y, v in g.items() if y in c.years}, "growth")]
     rows += [sbuild.Row(f"{name}: wage inflation", "%", r.values, "growth") for name, r in wage_rows]
     build_table(c, sbuild.Segment("Wages", "", "", [], rows=rows), {})
-    st.caption(md("Company pay can grow faster or slower than the industry's (union contracts, mix of jobs, "
-                  f"location). Source: {s.source()}"))
+    st.caption(md(f"Source: {s.source()}"))
+
+
+def whole_costs(h, revenue, simple: bool, case: str) -> tuple:
+    """(revenue, costs) of the whole company, its revenue moving as the segments' total does in the Revenue build."""
+    w = sbuild.build(h)
+    grow = next(i for i in w.segments[0].inputs if i.mode == sbuild.GROWTH)
+    for y in w.projected:
+        if revenue.total.get(y) and revenue.total.get(y - 1):
+            grow.values[y] = revenue.total[y] / revenue.total[y - 1] - 1
+    grow.why = "The Revenue build's total revenue."
+    grow.reasons = {y: grow.why for y in w.projected}
+    sbuild.compute(w)
+    c = cbuild.build(h, w, None, simple=simple)
+    if case == "downside":
+        w.case = "downside"
+        c = cbuild.downside(c, w)
+        cbuild.compute(c, w)
+    return w, c
 
 
 def show_cost_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -> None:
@@ -515,11 +497,21 @@ def show_cost_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -
     rev_edits = ss.get(f"rev_edits_{case}_{int(rsimple)}", {})
     sbuild.compute(a, rev_edits)
     c = cost_analysis(key, h, guides, rsimple, csimple, case)
+    by_company = False                                 # revenue by segment, costs for the whole company
     if not c.segments:
-        st.info("The 10-Ks give no costs by segment, so there is nothing to build from: project costs as a share of "
-                "revenue (see How to project each line in the Projections tab).")
-        return
-    st.markdown(md(COST_INTRO))
+        got = whole_history(tenk_readings(tenks, sample)[2], tenk_readings(tenks, sample)[0], one_line=True)
+        if got is None or not any(x.kind == "cost" for x in got[0].lines):
+            st.info("No running costs were found in the 10-Ks, SEC's statements or your model. Pull the company from SEC to "
+                    "build them:")
+            sec_pull_here("build_costs")
+            return
+        by_company = True
+        h_segments, (h, source) = h, got
+        note(f"These 10-Ks give no costs by segment, so this is the whole company's costs, from {source}, on the Revenue "
+             "Build's total revenue.")
+        a, c = whole_costs(h, a, csimple, case)
+        guides = []
+    st.caption(BLUE_INPUTS)
     if csimple:
         st.caption(SIMPLE_COST)
     if case == "downside":
@@ -554,13 +546,10 @@ def show_cost_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -
             why_numbers(s, e, case)
     cbuild.compute(c, a, edits)
     ss[f"cost_edits_{case}_{int(rsimple)}{int(csimple)}"] = edits
-    if case == "base":                                 # the Full model export: both builds replace Segment analysis
+    if not by_company and case == "base" and (not h.whole or guides or edits or rev_edits):    # both builds replace Segment analysis
         ss["export_rev_build"], ss["export_cost_build"] = a, c
     wage_check(h.company, c)
     st.markdown("#### All segments")
-    st.caption("The cost lines for the whole company, the lines of the income statement they feed: "
-               + ("the 10-K's totals for actual years, the segments added up for projected years." if not csimple else
-                  "the segments added up."))
     items = list(dict.fromkeys(k for s in c.segments for k in s.costs))
     tot = [sbuild.Row("Total revenue", c.units, a.total, "calc", note="from the Revenue build tab")]
     tot += [sbuild.Row(item, c.units, c.total(item), "calc", source=c.source(item)) for item in items]
@@ -569,15 +558,16 @@ def show_cost_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -
     tot.append(sbuild.Row("Adjusted EBITDA margin", "%", {y: ebitda[y] / a.total[y] for y in ebitda
                                                           if a.total.get(y)}, "calc"))
     if case == "downside":
-        base_a = segment_analysis(key, h, guides, rsimple, "base")
+        base_a = segment_analysis(key, h_segments if by_company else h, guides, rsimple, "base")
         sbuild.compute(base_a, ss.get(f"rev_edits_base_{int(rsimple)}", {}))
-        base_c = cost_analysis(key, h, guides, rsimple, csimple, "base")
+        if by_company:
+            base_a, base_c = whole_costs(h, base_a, csimple, "base")
+        else:
+            base_c = cost_analysis(key, h, guides, rsimple, csimple, "base")
         cbuild.compute(base_c, base_a, ss.get(f"cost_edits_base_{int(rsimple)}{int(csimple)}", {}))
         tot.append(sbuild.Row("Base case adjusted EBITDA", c.units, base_c.total("Adjusted EBITDA"), "calc",
                               note="for comparison"))
     build_table(c, sbuild.Segment("All", "", "", [], rows=tot), {})
-    if case == "downside" and guides:
-        st.caption("The downside is not meant to meet management's guidance: the list shows how far below it falls.")
     guidance_checks(cbuild.check(c, guides))
     ebitda_chart(c)
     excel_download(a, c, h.company, "revenue_and_cost_build", "cost_xlsx")
@@ -592,9 +582,6 @@ def excel_download(a, c, company: str, what: str, key: str) -> None:
         data=build_excel.workbook(a, c, company or ""), key=key,
         file_name=f"{slug(company or 'company')}_{what}_{case}{'_simple' if simple else ''}.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-    st.caption(f"The {case} case{', simple version,' if simple else ''} with your changes. One sheet per segment "
-               "and a summary; the projected years are formulas, so changing a light-blue input in Excel "
-               "recalculates everything below it.")
 
 
 MODEL_TAB_SCRIPT = """
@@ -610,7 +597,8 @@ if (!doc.body.dataset.cwTabLinks) {
     e.preventDefault();
     e.stopPropagation();
     const want = decodeURIComponent(a.getAttribute('href').replace('#tab-', '')).replace(/-/g, ' ');
-    const tab = [...doc.querySelectorAll('.st-key-model_tabs [role="tab"]')].find(b => b.innerText.trim() === want);
+    const all = [...doc.querySelectorAll('.st-key-model_tabs [role="tab"]')];
+    const tab = want === 'first' ? all[0] : all.find(b => b.innerText.trim() === want);
     if (!tab) return;
     tab.click();
     const box = doc.querySelector('.st-key-model_tabs');
@@ -766,6 +754,10 @@ def _restore_readings(company: str, kinds: dict) -> None:
             continue
         if file.startswith("answers_"):     # answers are read per person from the store (pb_answers), never shared
             continue
+        back = ss.setdefault("readings_back", set())
+        if (company, name) in back:         # put back once: after "Read again" the old reading must not return
+            continue
+        back.add((company, name))
         try:
             data = _saved_file(company, saved_docs.READINGS, name, ss.get("saved_version", 0), saved_docs.store_key(SAVED_DIR))
         except Exception:                     # noqa: BLE001  (see saved_store)
@@ -773,24 +765,118 @@ def _restore_readings(company: str, kinds: dict) -> None:
         cache_files.write(folder / file, data)
 
 
+# the AI's replies that are only kept in their boxes (the other readings are files named after their document)
+REPLY_BOXES = re.compile(r"(mr|slide)_lb_reply_\d+|slide_wish_reply|deck_reply|report_reply|pu_reply|sum_reply_.+")
+REPLIES_FILE = "reply__boxes.json"
+
+
+def _box_replies() -> dict:
+    return {k: v for k, v in ss.items() if isinstance(k, str) and REPLY_BOXES.fullmatch(k) and isinstance(v, str) and v.strip()}
+
+
+def _restore_replies(company, kinds: dict) -> None:
+    """The picked company's pasted AI replies go back into their boxes, also after a box was off the screen. Another
+    company's are taken out."""
+    kept = ss.get("kept_replies") or {}
+    if not kept or kept["company"] != company:
+        for k, v in (kept.get("data") or {}).items():
+            if ss.get(k) == v:
+                ss[k] = ""
+        data = {}
+        if company and REPLIES_FILE in kinds.get(saved_docs.READINGS, []):
+            try:
+                raw = _saved_file(company, saved_docs.READINGS, REPLIES_FILE, ss.get("saved_version", 0),
+                                  saved_docs.store_key(SAVED_DIR))
+                got = json.loads(raw.decode("utf-8"))
+                data = {k: v for k, v in got.items() if REPLY_BOXES.fullmatch(k) and isinstance(v, str)}
+            except Exception:                 # noqa: BLE001  (see saved_store, or a file that can't be read)
+                data = {}
+        # replies already in the boxes may be another company's: only what is pasted from now on joins this one
+        kept = ss["kept_replies"] = {"company": company, "data": data, "before": _box_replies()}
+    for k, v in kept["data"].items():
+        if not (ss.get(k) or "").strip():
+            ss[k] = v
+
+
+def _new_replies(company: str) -> list:
+    """The replies file to save, when a reply was pasted or changed since this company was picked; else []."""
+    kept = ss.get("kept_replies") or {}
+    if kept.get("company") != company:
+        return []
+    now = {k: v for k, v in _box_replies().items() if kept["before"].get(k) != v and kept["data"].get(k) != v}
+    if not now:
+        return []
+    return [(saved_docs.READINGS, REPLIES_FILE, json.dumps({**kept["data"], **now}, indent=1).encode("utf-8"))]
+
+
+def _core_is(company: str) -> bool:
+    """Whether the filings pulled from SEC are this saved company's: loaded with it, or the same ticker or name."""
+    core = ss.get("sec_core") or {}
+    if not core.get("cik"):
+        return False
+    return core.get("from_saved") == company or company.strip().upper() == (core.get("ticker") or "-").upper() \
+        or ai.same_company(core.get("name") or "", company)
+
+
 def _sync_readings(company: str, kinds: dict) -> None:
-    """Readings made since the company was saved (e.g. its 10-Ks read through the AI chat) are saved with it."""
+    """What the AI has read since the company was saved is saved with it: its documents' readings (also when one is read
+    again), those of the filings pulled from SEC for it, its competitors' KPIs, and the replies kept in their boxes."""
     datas = [f.data for k in saved_docs.KINDS for f in saved(k) if k in kinds and k != saved_docs.PASTED_KIND]
     got = sec_debt_state()
     fps = tuple(d.fingerprint for d in got.get("docs", [])) if got.get("from_saved") == company else ()
     fps += tuple(d.fingerprint for d in saved_pasted())
-    core = ss.get("sec_core") or {}
-    if core.get("from_saved") == company:
+    new, pulled = [], None
+    if _core_is(company):
         fps += _core_prints()
-    have = set(kinds.get(saved_docs.READINGS, []))
-    new = [(saved_docs.READINGS, n, d) for n, d in _reading_files(datas, fps) if n not in have]
+        prints = set(_core_prints())
+        held = ss.setdefault("core_held", {})
+        if saved_docs.CORE_FILE in kinds.get(saved_docs.SEC_KIND, []) and ss["sec_core"].get("from_saved") == company:
+            held.setdefault(company, prints)
+        grown = company in held and prints > held[company]                     # e.g. the 8-Ks of the look back
+        if grown or saved_docs.CORE_FILE not in kinds.get(saved_docs.SEC_KIND, []):
+            core = core_file()
+            if core is not None:
+                new.append((saved_docs.SEC_KIND, saved_docs.CORE_FILE, core))
+                pulled = prints
+    fps += _kpi_prints(company)
+    have, seen = set(kinds.get(saved_docs.READINGS, [])), ss.setdefault("reading_crc", {})
+    for n, d in _reading_files(datas, fps):
+        crc = zlib.crc32(d)
+        if n not in have or seen.get((company, n), crc) != crc:         # new, or read again since
+            new.append((saved_docs.READINGS, n, d))
+        seen[(company, n)] = crc
+    replies = _new_replies(company)
+    new += replies
     if not new:
         return
     try:
         saved_store().save(company, new)
         ss["saved_version"] = ss.get("saved_version", 0) + 1
+        if pulled:
+            ss["core_held"][company] = pulled
+        if replies:
+            ss["kept_replies"]["data"] = json.loads(replies[0][2])
     except Exception:                     # noqa: BLE001  (see saved_store)
-        pass                                 # tried again on the next run
+        for _, n, _d in new:                 # tried again on the next run
+            seen[(company, n)] = None
+
+
+def _kpi_prints(company: str) -> tuple:
+    """The competitors' filings whose KPIs were read with this company's bond (ui/competitors.py keeps the list)."""
+    who, fps = ss.get("kpi_prints") or ("", ())
+    return tuple(fps) if who and (ai.same_company(who, company) or ss.get("saved_company") == who) else ()
+
+
+def read_through() -> list:
+    """[(document's name, read by the AI?)] of the picked company's documents that an AI reads."""
+    docs = [(f.name, docs_engine.fingerprint(f.data)) for k in ("tenks", "guidance", "bond_documents") for f in saved(k)]
+    docs += [(d.name, d.fingerprint) for d in saved_pasted()]
+    if _core_is(ss.get("saved_company") or ""):
+        docs += [(d.name, d.fingerprint) for k in ("tenks", "guides") for d in (ss.get("sec_core") or {}).get(k) or []]
+    docs += [(d.name, d.fingerprint) for d in sec_debt_state().get("docs") or []
+             if sec_debt_state().get("from_saved") == ss.get("saved_company")]
+    names = "|".join(n for n, _ in _reading_files([], tuple(fp for _, fp in docs)))
+    return list({fp: (n, fp[:16] in names or bool(saved_docs.readings_for([], [EXTRACT_CACHE], (fp,)))) for n, fp in docs}.values())
 
 
 def save_uploads() -> None:
@@ -835,7 +921,11 @@ def save_uploads() -> None:
         items.append((saved_docs.SEC_KIND, saved_docs.CORE_FILE, core))
     if sec_item is not None:
         items.append(sec_item)
-    items += [(saved_docs.READINGS, name, d) for name, d in _reading_files(datas, fps)]
+    items += [(saved_docs.READINGS, name, d) for name, d in _reading_files(datas, fps + _kpi_prints(company))]
+    replies = _box_replies()
+    if replies:
+        items.append((saved_docs.READINGS, REPLIES_FILE, json.dumps(replies, indent=1).encode("utf-8")))
+    ss["kept_replies"] = {"company": company, "data": replies, "before": {}}
     try:
         with st.spinner("Saving..."):
             saved_store().save(company, items)
@@ -859,12 +949,14 @@ def prepare_saved() -> None:
     c = ss.get("saved_company")
     if not c or c == NONE_SAVED:
         restore_core(None)
+        _restore_replies(None, {})
         return
     kinds = saved_listing().get(c)
     if kinds is None:
         return
     restore_core(c)
     _restore_readings(c, kinds)
+    _restore_replies(c, kinds)
     _sync_readings(c, kinds)
 
 
@@ -874,8 +966,6 @@ def saved_companies_box() -> None:
     st.header("Saved Companies")
     store_status()
     with st.expander("Check the GitHub connection"):
-        st.caption("Shows whether the app found SAVED_DOCS_REPO and SAVED_DOCS_TOKEN, where, and what GitHub answers. "
-                   "The token itself is never shown.")
         if st.button("Run the check", key="saved_diag"):
             with st.spinner("Asking GitHub..."):
                 ss["saved_diag_lines"] = saved_docs.diagnose()
@@ -900,23 +990,28 @@ def saved_companies_box() -> None:
                            ", ".join(kinds[k]))
         st.caption(md("  \n".join(f"**{label}:** {shown(k)}" for k, label in saved_docs.KINDS.items()
                                     if kinds.get(k))))
+        said = read_through()
+        if said:
+            done, left = ([n for n, r in said if r is x] for x in (True, False))
+            st.caption(md((f"**AI read-throughs saved:** {', '.join(done)}" if done else "**AI read-throughs saved:** none yet")
+                          + (f"  \n**Not read by your AI yet:** {', '.join(left)}" if left else "")))
         if not ss.get("save_as"):
             ss["save_as"] = c
     with st.expander("Save my uploads for next time"):
         st.text_input("Company name", key="save_as", placeholder="e.g. XPO")
         st.button("Save", on_click=save_uploads, type="primary", key="save_uploads")
-        st.caption(f"Saves every file in the upload boxes above, any text you pasted (an earnings call, for "
-                   f"example) and what you pulled from SEC, {saved_store().where}, with what the app has read "
-                   "from them. Anyone using the app can then load them from the list above.")
+        st.caption(f"Saved {saved_store().where}. Anyone using the app can load it.")
     msg = ss.pop("save_msg", None)
     if msg:
         (st.success if msg[0] == "success" else st.error)(msg[1])
 
 
-EXPORT_INTRO = """Builds CREDIT's underwriting model (the December 2026 template) for any US-listed company: five
-years of 10-K numbers, the last twelve months from the latest 10-Q, and projections until the bond matures. The reason for every
-projection is on the Projection Explanations tab, and a cell note explains any line or schedule the template
-doesn't usually have."""
+
+SCHEDULES_ON = ("**PP&E:** today's property and each year's capex wear out over their own lives. **Debt:** every bond and loan "
+                "until it is due, and what replaces it. **Intangibles:** the 10-K's own amortization to come. **Dividends:** "
+                "per share, on the shares left after buybacks.")
+SCHEDULES_OFF = ("CREDIT's usual schedules: depreciation as a share of capex, debt as shares of the balance, dividends as a "
+                 "share of net income.")
 
 EXPORT_LEFT = ("**Worth checking against the documents you've read:** the 1st and 2nd lien leverage lines "
                "(Output: they follow the debt documents' liens), finance leases the debt lines may leave out (Output, "
@@ -992,11 +1087,13 @@ def share_price(cik):
     return mv
 
 
-def build_company_model(cik, ticker: str, answers: bool = True, workbook: bool = True, to_year=None):
+def build_company_model(cik, ticker: str, answers: bool = True, workbook: bool = True, to_year=None,
+                        schedules: bool = False):
     """The company's model from its filings (and the Revenue and Cost builds, if made): (b, xlsx bytes, fitted
     model or None, why it couldn't be fitted), or a message saying why nothing could be built. answers: the
     Projection building answers for this company go in (False: the app's own numbers, for the questions).
-    to_year: the last year to project; None: until the company's last bond or loan matures (12 projected years at most)."""
+    to_year: the last year to project; None: until the company's last bond or loan matures (12 projected years at most).
+    schedules: Credit Wizard's schedules drive the model instead of the typical format's."""
     facts, msg = sec_facts.load(cik, fetch=True, keep=mbuild.KEEP_TAGS)
     if facts is None:
         return msg
@@ -1039,7 +1136,7 @@ def build_company_model(cik, ticker: str, answers: bool = True, workbook: bool =
         else:
             why_not = "the 10-K statement pages could not be read."
         b.to_year = to_year or model_stretch.last_due(stack, b.last_year)
-        data = model_fit.workbook(fit, b.to_year) if fit is not None and workbook else None
+        data = model_fit.workbook(fit, b.to_year, schedules) if fit is not None and workbook else None
     except Exception as e:                       # the fitted model failed: the template model instead
         fit, why_not = None, f"({type(e).__name__}: {e})"
     if fit is None and workbook:
@@ -1070,17 +1167,30 @@ def company_picker(key: str, hint: str = "", label: str = "Company name or ticke
     return pick
 
 
-def sec_pull_here(key: str, why: str) -> None:
+def known_company():
+    """(ticker, name, SEC number) of the company the model on screen is for, or None."""
+    if os.environ.get("CREDIT_OFFLINE_RESEARCH"):
+        return None
+    try:
+        if FUNCTION == MODEL_FUNCTION:
+            return _company_in(ss["mr_model_data"]) if ss.get("mr_model_data") else None
+        who = company_analyzed()
+        return (who[1], who[0], who[2]) if who and who[2] else None
+    except Exception:                                    # noqa: BLE001  (not known: the person types it)
+        return None
+
+
+def sec_pull_here(key: str) -> None:
     """Where the app asks for the company's 10-Ks or guidance: get them from SEC right here. The pull is the same
     one as the sidebar's and the Slides tab's, so it serves the whole app."""
     got = edgar_state("mr")
     with st.container(border=True):
-        st.markdown(md(f"**Get them from SEC here** (no download needed): {why}"))
         if got.get("cik"):
             st.caption(md(f"Already pulled for {got.get('ticker') or got.get('name')}: "
                           + ", ".join(d.name for d in got.get("tenks", []) + got.get("guides", [])) + "."))
-        pick = company_picker(f"{key}_sec", ss.get("bond_company_hint", ""), label="Ticker or company name")
-        if pick and st.button("Pull the 10-Ks, the latest 10-Q and earnings release", key=f"{key}_sec_go"):
+        pick = known_company() or company_picker(f"{key}_sec", ss.get("bond_company_hint", ""), label="Ticker or company name")
+        if pick and st.button(f"Get {nice_company(pick[1], pick[0])}'s 10-Ks and guidance from SEC", key=f"{key}_sec_go",
+                              type="primary"):
             with st.spinner("Reading the filings from SEC EDGAR: about 20 seconds the first time..."):
                 edgar_pull("mr", pick)
             st.rerun()
@@ -1089,28 +1199,17 @@ def sec_pull_here(key: str, why: str) -> None:
 
 
 READ_LIST = [
-    "**The latest 10-K:** Business (what it sells, to whom, through which segments), Risk Factors, MD&A (what "
-    "drove revenue and margins), the segment note, the debt note, and Liquidity and Capital Resources.",
-    "**The latest 10-Q:** the newest quarter and any change in the outlook.",
-    "**The latest investor presentation:** management's targets and what drives each segment.",
-    "**The latest earnings call transcript:** management's guidance, and what analysts keep asking about.",
-    "**An industry report:** the VT library's business databases (for example IBISWorld) cover market size, "
-    "growth, the main costs and the biggest players.",
+    "The latest 10-K",
+    "The latest 10-Q",
+    "The latest investor presentation",
+    "The latest earnings call transcript",
+    "An industry report (VT library, for example IBISWorld)",
 ]
 
-EXPORT_ADVICE = """**Recommended: build the model yourself.** This export is a strong starting point and a
-check on your work, but the credit call is only as good as your understanding of the company. Before you build:
-- **Learn every part of the Credit Wizard model function:** the Model Check and Consolidations, Projections, Revenue
-  Build and Cost Build tabs, and what each check means for the model.
-- **Read the five documents below**, so you can build the projections properly, defend each one and know the
-  industry the company competes in. Tick each one off as you go."""
-
-
 def reading_lists() -> None:
-    with st.container(border=True):
-        st.markdown(md(EXPORT_ADVICE))
-        done = sum(bool(ss.get(f"rd_{i}")) for i in range(len(READ_LIST)))
-        st.markdown(f"**What to read** ({done} of {len(READ_LIST)} read)")
+    st.markdown("**Recommended: build the model yourself.** Use this one as a starting point and a check.")
+    done = sum(bool(ss.get(f"rd_{i}")) for i in range(len(READ_LIST)))
+    with st.expander(f"What to read first ({done} of {len(READ_LIST)} read)"):
         for i, t in enumerate(READ_LIST):
             st.checkbox(md(t), key=f"rd_{i}")
 
@@ -1129,10 +1228,10 @@ def industry_reading(cik) -> None:
         st.caption(md(f"Industry: **{ind}**."))
 
 
-def use_built_model(cik, ticker: str) -> str:
+def use_built_model(cik, ticker: str, to_year=None, schedules: bool = False) -> str:
     """Build the company's model and make it the Base case. A message when it can't be, else ""."""
     with st.spinner(BUILD_SPINNER):
-        built = build_company_model(cik, ticker)
+        built = build_company_model(cik, ticker, to_year=to_year, schedules=schedules)
     if isinstance(built, str):
         return built
     b, data, fit, _ = built
@@ -1145,7 +1244,7 @@ def use_built_model(cik, ticker: str) -> str:
     ss["bond_unbalanced"] = model_values.unbalanced(values)
     ss["bond_built"] = (f"{b.ticker or 'Company'} Base case ({BUILT_TAG}).xlsx", values,
                         model_values.with_values(data, values), b.company)
-    ss["bond_built_from"], ss["bond_built_refi"] = (cik, ticker), refi_facts(fit)
+    ss["bond_built_from"], ss["bond_built_refi"] = (cik, ticker, to_year, schedules), refi_facts(fit)
     try:
         built_m = load_team_model(io.BytesIO(values), "check")
         ss["bond_built_check"] = " ".join(x for x in (
@@ -1157,24 +1256,33 @@ def use_built_model(cik, ticker: str) -> str:
     return ""
 
 
+def _use_built() -> None:
+    """The tick box: on, the model built in the Full Model Export tab becomes the Base case; off, it is put away."""
+    ss.pop("bond_built_problem", None)
+    if ss.get("bm_use"):
+        ss["bond_built_problem"] = use_built_model(*ss["mx_built_as"][:4])
+    else:
+        for k in ("bond_built", "bond_built_from", "bond_built_refi", "refi_tried"):
+            ss.pop(k, None)
+
+
 def bond_build_box(have_uploads: bool) -> None:
-    """Bond function, step 1: build the company's model from its filings and use it as the Base case."""
+    """Bond function, step 1: the model built in the Full Model Export tab can be the Base case."""
+    made = ss.get("mx_built_as")
     if have_uploads:
-        st.caption("Your uploaded models are used. Remove them to use a built model instead.")
         return
-    st.caption("Builds a full Base case model from the company's 10-Ks and 10-Qs (and your Revenue and Cost builds, "
-               "if you made them in the model function), the same model as the Full Model Export tab makes, and uses it "
-               "here as your model. It's recommended to build your own: see the Full Model Export tab.")
-    pick = company_picker("bm")
-    if pick is None:
+    if not made:
+        st.caption("No model? Build one in Build and Improve the Model.")
         return
-    ticker, name, cik = pick
-    if st.button(f"Build and use the model for {name}", key="bm_build", type="primary"):
-        problem = use_built_model(cik, ticker)
-        if problem:
-            st.warning(problem)
-            return
-        st.rerun()                                       # the page again, now with the built model loaded
+    if ss.get("bond_built_from") and tuple(ss["bond_built_from"]) != tuple(made[:4]):     # another model was built since
+        for k in ("bond_built", "bond_built_from", "bond_built_refi", "refi_tried"):
+            ss.pop(k, None)
+        ss["bm_use"] = False
+    ss.setdefault("bm_use", bool(ss.get("bond_built")))
+    st.checkbox(md(f"Use the model you built for {made[4]}"), key="bm_use", on_change=_use_built,
+                help="The model from the Full Model Export tab, as your Base case. It takes about a minute.")
+    if ss.get("bond_built_problem"):
+        st.warning(ss["bond_built_problem"])
     got = ss.get("bond_built")
     if got:
         st.success(md(f"Using the model built for **{got[3]}** as your Base case."))
@@ -1189,16 +1297,62 @@ def bond_build_box(have_uploads: bool) -> None:
             st.warning(md(ss["bond_built_check"]))
         st.download_button("Download it (.xlsx)", got[2], key="bm_download", file_name=got[0],
                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-        if st.button("Stop using it", key="bm_clear"):
-            for k in ("bond_built", "bond_built_from", "bond_built_refi", "refi_tried"):
-                ss.pop(k, None)
-            st.rerun()
+
+
+@st.cache_data(show_spinner="Reading the company's bonds and loans from its filings...", ttl=86400, max_entries=30)
+def _company_debt(cik) -> list:
+    """[(name, due year or None, $mm)] of the company's bonds and loans, the ones due first at the top."""
+    stack = debt_stack.read(cik)
+    got = [(i.name, i.due, i.amount / 1000.0) for i in (stack.instruments if stack is not None else [])]
+    return sorted(got, key=lambda x: (x[1] is None, x[1] or 0, x[0]))
+
+
+ANOTHER_BOND, WHOLE_DEBT = "another", "all"
+
+
+def which_bond(cik, name: str) -> tuple:
+    """Asks which bond is being analyzed: the model runs to its maturity. (last year to project or None: until the last
+    bond or loan is due; the bond's name; whether the question is answered)."""
+    try:
+        debt = {n: (due, amt) for n, due, amt in _company_debt(cik)}
+    except Exception:                                    # noqa: BLE001  (SEC unreachable, or debt it doesn't tag)
+        debt = {}
+    year = dt.date.today().year
+
+    def words(x):
+        if x == ANOTHER_BOND:
+            return "Another bond: type its maturity year"
+        if x == WHOLE_DEBT:
+            return "Not sure yet: project until its last bond or loan matures"
+        due, amt = debt[x]
+        return f"{x}" + (f", due {due}" if due and str(due) not in x else "") + (f" (${amt:,.0f}mm)" if amt else "")
+
+    pick = st.selectbox(f"Which {name} bond are you analyzing?", [*debt, ANOTHER_BOND, WHOLE_DEBT], index=None, key=f"mx_bond_{cik}",
+                        format_func=words, placeholder="Choose the bond",
+                        help="The model projects to this bond's maturity: at least five years, and twelve at most. Years after the "
+                             "fifth keep the fifth year's assumptions, and debt that comes due is refinanced. The list is from "
+                             "the company's latest filing.")
+    if pick is None:
+        return None, "", False
+    if pick == WHOLE_DEBT:
+        return None, "", True
+    due, bond = (debt[pick][0], pick) if pick in debt else (None, "")
+    if due is None:
+        due = st.number_input("The year it matures", min_value=year, max_value=year + 40, value=None, step=1,
+                              key=f"mx_due_{cik}_{zlib.crc32(pick.encode())}", placeholder="e.g. 2032")
+        if due is None:
+            return None, bond, False
+        due, bond = int(due), bond or f"bond due {int(due)}"
+    if due > year + 11:
+        st.caption(f"It matures in {due}: the model stops at its twelfth projected year.")
+    elif due < year + 4:
+        st.caption(f"It matures in {due}: the model still has five projected years, the least the template takes.")
+    return due, bond, True
 
 
 def show_export_tab(hint: str = "") -> None:
     st.subheader(EXPORT_TAB)
     reading_lists()
-    st.markdown(md(EXPORT_INTRO))
     pick = company_picker("mx", hint)
     if pick is None:
         return
@@ -1221,15 +1375,16 @@ def show_export_tab(hint: str = "") -> None:
         else:
             st.info(md(f"**LTM column:** {plan.note} The LTM is built only if the 10-Q lines add up to its own net "
                        "income and totals; if not (or after a merger), the column is left blank and the app says why."))
-    year = dt.date.today().year
-    to_ = st.selectbox("Project until", [None, *range(year + 4, year + 12)], key="mx_to",
-                       format_func=lambda y: "the company's last bond or loan matures" if y is None else f"{y}",
-                       help="Pick the year your bond matures. There are always at least five projected years, and twelve at "
-                            "most. Years after the fifth keep the fifth year's assumptions, and debt that comes due is "
-                            "refinanced.")
-    if st.button(f"Build the model for {name}", key="mx_build", type="primary"):
+    to_, bond, chosen = which_bond(cik, name)
+    own_ = st.checkbox("Use Credit Wizard's schedules instead of the typical format's", key="mx_schedules",
+                       help="Adds a Schedules tab that builds the schedules recommended on the Projections tab and feeds them "
+                            "into the model. Unticked, the model keeps CREDIT's usual schedules.")
+    st.caption(SCHEDULES_ON if own_ else SCHEDULES_OFF)
+    if not chosen:
+        st.caption("Choose the bond above to build the model.")
+    if st.button(f"Build the model for {name}", key="mx_build", type="primary", disabled=not chosen):
         with st.spinner(BUILD_SPINNER):
-            built = build_company_model(cik, ticker, to_year=to_)
+            built = build_company_model(cik, ticker, to_year=to_, schedules=own_)
             if not isinstance(built, str):
                 built = (built[0], with_numbers(built[1]), *built[2:])
                 try:
@@ -1239,37 +1394,44 @@ def show_export_tab(hint: str = "") -> None:
         if isinstance(built, str):
             st.warning(built)
             return
+        built[0].our_bond = bond
         ss.mx_result = (cik, *built)
+        ss["mx_built_as"] = (cik, ticker, to_, own_, built[0].company)     # the bond function can use it as its Base case
         st.rerun()                                       # the check and projection tabs use it from now on
     if not have:
-        st.caption("Press the button: it can take up to a minute the first time, and it can be done for as many "
-                   "companies as you like.")
         return
     _, b, data, fit, why_not = have
-    st.success(md(f"**{b.company}**: fiscal years {b.years[0][:4]}-{b.last_year} from its 10-Ks, the last twelve "
-                  f"months to {b.ltm_end} and projections for {b.last_year + 1}-{b.last_year + getattr(b, 'projected', 5)}."))
+    st.success(md(f"**{b.company}**: fiscal years {b.years[0][:4]}-{b.last_year} from its 10-Ks, "
+                  + (f"the last twelve months to {b.ltm_end} " if fit is None or fit.ltm_ok else "") + f"and projections for {b.last_year + 1}-{b.last_year + getattr(b, 'projected', 5)}"
+                  + (f", for the {b.our_bond}" if getattr(b, "our_bond", "") else "") + "."))
     if getattr(b, "off", None):
         st.warning(md("**The balance sheet doesn't balance** in " + ", ".join(
             f"{y} (off by ${abs(x) / 1000:,.0f}mm)" for y, x in b.off.items()) + ". A line of that year's 10-K was probably "
             "missed: compare the model's balance sheet with the 10-K before you rely on it."))
     if not mbuild.has_segments(b):
-        st.info(mbuild.NO_SEGMENTS + " To add it, make the Revenue Build and press the button again.")
+        st.info("This model projects revenue for the company as a whole. To use your Revenue Build instead, change its "
+                "projections or add management's guidance there, then press the button again.")
     if not b.price:
         st.warning("No share price could be found, so the market value of equity is 0. Type the price in cell F8 of the "
                    "Financial model input tab and the Output tab fills in.")
     st.caption("This model is now used in the Model Check and Consolidations and Projections tabs, unless you upload your own.")
+    made, kept = getattr(fit, "schedules", None) or ([], [])
+    if made:
+        st.info(md("**Credit Wizard's schedules** (Schedules tab) drive this model: " + ", ".join(made) + "." + (
+            " Kept in the typical format: " + " ".join(kept) if kept else "") + " Change a blue cell there and the model follows."))
+    elif own_:
+        st.caption("This model has the typical format's schedules. Press the button again to build it with Credit Wizard's."
+                   if fit is not None else "Credit Wizard's schedules need the company's own 10-K lines, so this file has the "
+                                           "typical format's.")
+    if made and not own_:
+        st.caption("Press the button again to go back to the typical format's schedules.")
     if b.cost_build is not None:
-        st.info("Segment analysis tab: your Revenue build and Cost build, with live formulas. The model's revenue "
-                "growth and costs are linked to them, so its Adj. EBITDA equals the builds' adjusted EBITDA every "
-                "projected year. Changed a build since? Press the button again.")
+        st.info("Your Revenue Build and Cost Build are in the model. Changed one since? Press the button again.")
     elif b.rev_build is not None:
-        st.info("Segment analysis tab: your Revenue build, with live formulas, linked to the model's revenue growth. "
-                "Open the Cost build tab and press the button again to bring in the costs too.")
+        st.info("Your Revenue Build is in the model. Open the Cost Build tab and press the button again to add the costs.")
     st.download_button("Download the model (.xlsx)", data, key="mx_download", type="primary",
                        file_name=f"{b.ticker or 'Company'}_CREDIT_Underwriting_Model.xlsx",
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-    st.caption("Interest on the revolver and on cash uses the balance at the start of the year, so nothing in the file is "
-               "circular (cell F7 brings back the template's averages). Inputs are blue, as in the template; change any of them and everything below follows.")
     if fit is None:
         st.warning(md("The model couldn't be fitted to this company's own 10-K lines, so this file is the template "
                       f"layout (every 10-K line added into the template's rows). Why: {why_not}"))
@@ -1314,9 +1476,6 @@ def show_export_tab(hint: str = "") -> None:
                 last = got.get(cols[-2]) or next(iter(got.values()))
                 src.append(f"- **{label}:** {last}")
         st.markdown(md("\n".join(src)))
-        st.caption("Lines the template has no row for are added into the 'other' line of their section, so every "
-                   "total ties to the 10-K. One-offs (restructuring, impairments, deal costs) stay in operating "
-                   "costs and are added back on the Adjusted EBITDA tab.")
 
 
 def _fit_lines(f) -> str:

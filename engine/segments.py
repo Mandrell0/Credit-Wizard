@@ -261,6 +261,7 @@ class Item:
     problem: str = ""            # why not, in plain English
     document: str = ""           # file name
     role: str = ""               # income statement / balance sheet lines: revenue, debt, one_off, ...
+    dropped: list = field(default_factory=list)      # years left out: their number was not found
 
 
 @dataclass
@@ -310,8 +311,31 @@ def _value(v) -> Optional[float]:
     return None
 
 
+def _printed_line(value: float, page: Optional[int], names: list, doc) -> Optional[tuple]:
+    """(page, line) of the 10-K line that prints this number under this item's own name, for a quote that isn't word
+    for word (an AI often adds the table's heading or drops a column): the filing's line is used in its place."""
+    if not value or doc is None:
+        return None
+    allowed = {w for n in names for w in re.findall(r"[a-z]+", n.lower())} | {"total"}
+    pages = [p for p in doc.pages if page is not None and abs(p.number - page) <= 1]
+    for p in sorted(pages, key=lambda p: abs(p.number - page)):
+        lines = p.text.split("\n")
+        for n, line in enumerate(lines):
+            got = _numbers(line)
+            if value not in got and abs(value) not in got:
+                continue
+            words = re.findall(r"[a-z]{2,}", line.lower())
+            if not words and n:                              # the label is printed on the line above its numbers
+                line = lines[n - 1] + " " + line
+                words = re.findall(r"[a-z]{2,}", line.lower())
+            if words and sum(w in allowed for w in words) >= 0.7 * len(words) and len(line) < 300:
+                return p.number, re.sub(r"\s+", " ", line).strip()
+    return None
+
+
 def check_reading(answer: dict, doc) -> Reading:
-    """Look every quote up on its page and every number up in its quotes. An item passes only if both hold."""
+    """Look every quote up on its page and every number up in its quotes. A year's number passes only if both hold;
+    the years that don't are left out."""
     items = []
     for raw in answer.get("items") or []:
         if not isinstance(raw, dict):
@@ -336,19 +360,33 @@ def check_reading(answer: dict, doc) -> Reading:
             sources.append({"page": page, "quote": q, "check": result})
             if result in (D.FOUND, D.OTHER_PAGE):
                 nums |= _numbers(q)
+        failed = [s for s in sources if s["check"] not in (D.FOUND, D.OTHER_PAGE)]
+        missing = [y for y, v in vals.items() if v not in nums and abs(v) not in nums]
+        for y in list(missing) if failed else []:
+            names = [str(raw.get("item") or ""), str(raw.get("segment") or "")] + [s["quote"] for s in failed]
+            cited = [s for s in failed if {vals[y], abs(vals[y])} & _numbers(s["quote"])]     # it did quote this number
+            for pg in dict.fromkeys(s["page"] for s in cited):
+                line = _printed_line(vals[y], pg, names, doc)
+                if line:
+                    sources.append({"page": line[0], "quote": line[1], "check": D.FOUND})
+                    nums |= _numbers(line[1])
+                    missing.remove(y)
+                    break
+        dropped = []
         if not sources:
             problem = "no page and quote given"
-        elif any(s["check"] not in (D.FOUND, D.OTHER_PAGE) for s in sources):
-            problem = "a quote is not on its page"
-        else:
-            missing = [y for y, v in vals.items() if v not in nums and abs(v) not in nums]
-            if missing:
-                problem = "the number for " + ", ".join(map(str, sorted(missing))) + " is not in the quotes"
+        elif missing and len(missing) == len(vals):
+            problem = ("a quote is not on its page" if failed else
+                       "the number for " + ", ".join(map(str, sorted(missing))) + " is not in the quotes")
+        elif vals:
+            dropped = sorted(missing)
+            vals = {y: v for y, v in vals.items() if y not in missing}
+            sources = [s for s in sources if s["check"] in (D.FOUND, D.OTHER_PAGE)]
         kind = str(raw.get("kind") or "other").strip().lower()
         items.append(Item(str(raw.get("segment") or "").strip() or TOTAL, str(raw.get("item") or "").strip(),
                           kind if kind in KINDS else "other", str(raw.get("unit") or "").strip(), vals, sources,
                           not problem and bool(vals), problem or ("" if vals else "no numbers given"), doc.name,
-                          str(raw.get("role") or "").strip().lower()))
+                          str(raw.get("role") or "").strip().lower(), dropped))
     years = sorted({int(re.sub(r"\D", "", str(y))[:4]) for y in answer.get("years") or []
                     if len(re.sub(r"\D", "", str(y))) >= 4}, reverse=True)
     if not years:
@@ -401,6 +439,7 @@ class History:
     checks: list = field(default_factory=list)       # the checks that passed, for the note under the table
     unverified: list = field(default_factory=list)   # items left out because their quote or number failed
     descriptions: dict = field(default_factory=dict) # {segment: what it does}, newest 10-K first
+    whole: bool = False              # the company as one segment (engine/whole_company.py), not its reported segments
 
     def line(self, segment: str, item: str) -> Optional[Line]:
         return next((x for x in self.lines if _key(x.segment) == _key(segment) and _key(x.item) == _key(item)),
@@ -419,6 +458,9 @@ def combine(readings: list) -> History:
             if not it.checked:
                 unverified.append(f"{it.segment}: {it.item} ({rd.document}): {it.problem}")
                 continue
+            if it.dropped:
+                unverified.append(f"{it.segment}: {it.item} ({rd.document}): only {', '.join(map(str, it.dropped))} "
+                                  "left out, because that number was not found")
             ln = next((x for x in lines if _key(x.segment) == _key(it.segment) and _key(x.item) == _key(it.item)),
                       None)
             if ln is None:

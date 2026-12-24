@@ -255,27 +255,14 @@ def _rates(treasury, index=None):
 def test_rate_options_in_order(cap):
     import datetime as dt
     from engine.refinancing import choose, rate_options
-    r = _rates({"2023-05-24": {"5": 0.0370, "7": 0.0370, "10": 0.0380},
-                "2026-12-11": {"5": 0.0470, "7": 0.0480, "10": 0.0490}},
-               {"BB": {"2026-12-11": 0.0610}})
+    r = _rates({}, {"BB": {"2026-12-11": 0.0610}})
     opts = rate_options(cap, r, dt.date(2026, 12, 12), rating="BB+")
-    assert [o.key for o in opts] == ["bloomberg", "rating", "bond", "loan", "spread"]
-    assert [o.check for o in opts] == [False, False, False, False, True]
-    loan = opts[3]
-    assert loan.rate == pytest.approx(0.0559) and "Term Loan B" in loan.how and "newest secured loan" in loan.how
-    market = opts[1]
+    assert [o.key for o in opts] == ["rating", "bond"]                   # only these two
+    market, bond = opts
     assert market.rate == 0.0610 and "BB" in market.how and "Conservative for secured debt" in market.how
-    spread = opts[4]
-    # the 2028 secured notes (issued May 24, 2023, 5-year term): 6.25% - 3.70% Treasury that day = 255bp, on today's
-    # 5-year Treasury 4.70%; only bonds ranking like the maturing debt (secured) are used
-    assert spread.rate == pytest.approx(0.0470 + 0.0625 - 0.0370, abs=1e-9)
-    assert "May 24, 2023" in spread.how and "ranking differently" not in spread.how and "2031" not in spread.how
-    assert choose(opts) == (market.rate, market.label)                   # today's market, not a loan + 40bp
-    assert choose([o for o in opts if o.key != "rating"])[0] == opts[2].rate    # no index yield: its newest bond
-    assert choose([o for o in opts if o.key not in ("rating", "bond")]) == (loan.rate, loan.label)
-    assert choose(opts, own=0.065) == (0.065, "Your own rate")
-    with_bbg = rate_options(cap, r, dt.date(2026, 12, 12), bloomberg_ytw=0.058, rating="BB+")
-    assert choose(with_bbg)[0] == 0.058
+    assert bond.rate == pytest.approx(0.07125)
+    assert choose(opts) == (market.rate, market.label)
+    assert choose([bond])[0] == bond.rate                                # no index yield: its newest bond
 
 
 def test_rate_options_offline_and_unrated(cap):
@@ -283,9 +270,28 @@ def test_rate_options_offline_and_unrated(cap):
     from engine.refinancing import choose, rate_options
     opts = rate_options(cap, _rates({}), dt.date(2026, 12, 12), rating="")
     by = {o.key: o for o in opts}
-    assert by["spread"].rate is None and "could not be reached" in by["spread"].how
     assert by["rating"].rate is None and "no S&P rating" in by["rating"].how
     assert choose(opts)[1] == "The company's newest bond"
+    guessed = rate_options(cap, _rates({}), dt.date(2026, 12, 12), model={"guess": (0.0882, "B", "2026-12-11")})
+    assert "guess" in {o.key for o in guessed} and "rating" not in {o.key for o in guessed}
+
+
+def test_the_newest_bond_without_issue_dates():
+    """SEC's numbers rarely say when a bond was sold: the longest one of a usual length stands in."""
+    import datetime as dt
+    from types import SimpleNamespace as NS
+    from engine.refinancing import _own_bond
+
+    def b(name, rate, due):
+        return NS(name=name, rate=rate, rate_type="fixed", maturity_date=dt.date(due, 12, 31), issue_date=None,
+                  is_revolver=False, principal=500.0)
+    cap = NS(as_of=dt.date(2026, 9, 30), instruments=[b("6% Notes 2029", .06, 2029), b("6.625% Notes 2034", .06625, 2034),
+                                                      b("7% Debentures 2097", .07, 2097)])
+    got = _own_bond(cap, None)
+    assert got["rate"] == .06625 and not got["recent"]
+
+
+def test_refinancing_at_a_given_rate(cap):
     r = refinancing_estimate(cap, rate=0.07, rate_source="Your own rate")
     assert r.used_rate == 0.07 and r.used_source == "Your own rate"
 

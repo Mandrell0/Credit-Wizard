@@ -467,7 +467,7 @@ def collect_sources(obj, out=None) -> list:
     """Every {document, page, section, quote} citation inside a terms / capital-structure bundle."""
     out = [] if out is None else out
     if isinstance(obj, dict):
-        if "quote" in obj and "document" in obj:
+        if "quote" in obj and "document" in obj and not obj.get("tagged"):      # tagged: a number SEC publishes, no page
             out.append(obj)
         for v in obj.values():
             collect_sources(v, out)

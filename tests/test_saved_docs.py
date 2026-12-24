@@ -96,6 +96,35 @@ def test_a_saved_company_fills_the_upload_boxes_in_both_functions():
     assert at.checkbox(key="use_samples").disabled
 
 
+def test_a_replys_box_is_saved_with_the_company_and_comes_back():
+    """A pasted AI reply (deck, model review, sums) was gone at the next visit: it is saved with the picked company."""
+    store = S.store(Path(os.environ["CREDIT_SAVED_DIR"]))
+    store.save("Reply Co", [("model", SAMPLE_MODEL.name, SAMPLE_MODEL.read_bytes())])
+    store.save("Other Co", [("model", SAMPLE_MODEL.name, SAMPLE_MODEL.read_bytes())])
+
+    import streamlit as st
+
+    def visit():
+        st.cache_data.clear()
+        at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=240)
+        at.run()
+        at.selectbox(key="saved_company").set_value("Reply Co").run()
+        assert not at.exception, at.exception
+        return at
+
+    at = visit()
+    at.session_state["deck_reply"] = "the deck's reply"
+    at.run()
+    assert not at.exception, at.exception
+    assert "reply__boxes.json" in store.listing()["Reply Co"][S.READINGS]
+    again = visit()
+    assert again.session_state["deck_reply"] == "the deck's reply"
+    again.selectbox(key="saved_company").set_value("Other Co").run()             # never shown under another company
+    assert not again.exception and not again.session_state["deck_reply"]
+    assert S.READINGS not in store.listing()["Other Co"] or \
+        "reply__boxes.json" not in store.listing()["Other Co"][S.READINGS]
+
+
 def test_the_store_key_follows_the_settings_without_showing_the_token(monkeypatch, tmp_path):
     monkeypatch.delenv("CREDIT_SAVED_DIR", raising=False)
     monkeypatch.setattr(S, "ENV_FILE", tmp_path / "none.env")

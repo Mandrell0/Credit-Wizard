@@ -34,7 +34,7 @@ def test_the_ais_deck_replies_come_back_on_the_next_visit(monkeypatch, tmp_path)
     box = _deck(again)
     assert not again.exception, again.exception
     assert box.value == PART1
-    assert any("1 of" in str(c.value) and "already written by your AI" in str(c.value) for c in again.caption)
+    assert any("1 of" in str(c.value) and "already written" in str(c.value) for c in again.caption)
     assert any("Part 1: 2 boxes filled" in str(s.value) for s in again.success)
 
 
@@ -75,7 +75,7 @@ def test_the_credit_story_tab_shows_the_story_and_the_slides_follow_it(monkeypat
     at = run_app()
     _deck(at)                                               # the XPO sample 10-Ks and guidance, for the story too
     labels = [t.label for t in at.tabs if not t.label.startswith(("BUY", "HOLD", "SELL"))]
-    assert labels.index("Credit Story") == labels.index("Slides and Downloads") - 1
+    assert labels.index("Credit Story") == labels.index("Slides") - 1
     # with the XPO samples the example story shows first, BUY, HOLD and SELL each in its tab
     assert at.checkbox(key="story_example").value
     assert [t.label for t in at.tabs if t.label.startswith(("BUY", "HOLD", "SELL"))] == ["BUY", "HOLD", "SELL"]
@@ -99,7 +99,6 @@ def test_the_credit_story_tab_shows_the_story_and_the_slides_follow_it(monkeypat
         "BUY (the team's call)", "HOLD", "SELL"]
     assert [m.label for m in at.metric] == ["Net leverage", "Liquidity", "LTL adjusted operating ratio"]
     assert len(list(tmp_path.glob("story_*.json"))) == 1     # kept, so it comes back with a saved company
-    assert any("slides follow the credit story" in str(m.value) for m in at.markdown)
     assert not [t for t in at.text_area if (t.key or "").startswith("deck_story_")]   # the old box is gone
     at.toggle(key="cs_edit").set_value(True).run()
     box = next(t for t in at.text_area if (t.key or "").startswith("cs_ed_Buy_"))

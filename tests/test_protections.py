@@ -6,7 +6,6 @@ from conftest import ROOT
 from extraction_helpers import saved_bundle
 
 from engine import documents as D
-from engine import export as XL
 from engine import extraction as X
 from engine import protections as P
 
@@ -56,26 +55,3 @@ def test_a_document_can_be_read_again(tmp_path):
     assert len(companies) == 1 and unread == []
     companies, unread = X.group_companies([doc], tmp_path, again={doc.fingerprint})
     assert len(companies) == 1 and unread == [doc]      # the saved reading is used until the new one is in
-
-
-@pytest.mark.parametrize("text,value,fmt", [
-    ("$1,234mm", 1234, '"$"#,##0"mm"'), ("-$5.5mm", -5.5, '"$"#,##0.0"mm"'), ("2.35x", 2.35, '0.00"x"'),
-    ("-3.20x", -3.2, '0.00"x"'), ("69.4%", 0.694, "0.0%"), ("2,365", 2365, "#,##0"),
-    ("n.a.", "n.a.", None), ("Available", "Available", None), ("+200bp", "+200bp", None)])
-def test_shown_numbers_become_real_numbers(text, value, fmt):
-    v, f = XL.number(text)
-    assert (v, f) == (value, fmt)
-
-
-def test_the_workbook_keeps_numbers_and_colours():
-    palette = {"red": ("#f5c6cb", "#721c24"), "green": ("#c3e6cb", "#155724")}
-    tables = [{"sheet": s, "title": "FCCR", "first": "", "columns": ["2025A", "LTM"],
-               "rows": [{"label": "CREDIT FCCR", "formula": "(EBITDA − capex) ÷ interest", "cls": "",
-                         "cells": [{"text": "1.10x", "color": "red", "under": ""},
-                                   {"text": "2.63x", "color": "green", "under": ""}]}]}
-              for s in ("Base case", "Downside case")]
-    out = XL.read_back(XL.workbook(tables, palette, heading="ACME", units="$ millions"))
-    assert list(out) == ["Base case", "Downside case"]
-    row = next(r for r in out["Base case"] if r[0][0] == "CREDIT FCCR")
-    assert [v for v, _ in row[2:4]] == [1.10, 2.63]
-    assert [c for _, c in row[2:4]] == ["00F5C6CB", "00C3E6CB"]

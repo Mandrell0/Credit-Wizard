@@ -370,7 +370,6 @@ def test_the_schedule_fills_in_fiscal_quarters_and_announced_dates_with_links(mo
     assert not at.exception, at.exception
     t = page(at)
     assert "Dates last refreshed" in t
-    assert "is almost always the same day, so one date covers both" in t
     assert "Fiscal Q2 2027, ends 2026-12-26" in t                 # Beta: a 52/53-week year, fiscal Q2
     assert "confirmed (typed in)" in t                            # Acme: the date typed in the sheet
     assert "confirmed by the company (SEC)" in t                  # Gamma: its 8-K announcement

@@ -7,9 +7,6 @@ from __future__ import annotations
 from engine import pitch_score as pscore
 
 SCORE_TAB = "Score Past Pitches"
-SCORE_INTRO = ("What the team projected in each pitch, against what the company went on to report. Pitches come from "
-               "your holdings file: **Save as a holding** on the bond function's Home tab now keeps the model's "
-               "yearly projections too. For an older pitch, add its model below.")
 SCORE_COLOUR = {pscore.HIGH: "red", pscore.LOW: "yellow", pscore.RIGHT: "green"}
 SCORE_HOW = ("Both sides are measured as the change since the pitch's last actual year, because the team and SEC don't "
              "define EBITDA the same way. About right: revenue within 3%, EBITDA within 7.5%, free cash flow within 2% of "
@@ -91,7 +88,6 @@ def _score_table(s) -> None:
 
 def show_pitch_scores(points: list) -> None:
     """The tab. points: the price file's points (the sidebar's)."""
-    st.markdown(md(SCORE_INTRO))
     _old_pitch_box()
     held = ss.get(HOLDINGS) or []
     if not held:

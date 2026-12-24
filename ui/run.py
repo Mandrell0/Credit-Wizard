@@ -50,21 +50,19 @@ def show_missing(slot, result) -> None:
     if not total:
         return
     with slot.expander(f"What's missing or didn't work ({total})", expanded=False, icon="⚠️"):
-        st.caption("The app ran with the information it has. Each line says what is missing and what it affects.")
         for title, items in groups:
             if items:
                 st.markdown(f"**{title}**\n" + "\n".join(f"- {esc(x)}" for x in items))
 
 
-OTHER_TABS: list = []      # the tabs after Home, once drawn
+OTHER_TABS: list = []      # the tabs after the first, once drawn
 
 
 def stop_results() -> None:
     review_box()
     for tab in OTHER_TABS:      # the results could not run: say where to look
         with tab:
-            st.info("The results appear here once the steps on the Home tab (and the yellow \"Read your "
-                    "documents first\" tab, if there is one) are done.")
+            st.info("The results appear here once the steps in the first tab are done.")
     end_wait()
     st.stop()
 
@@ -110,41 +108,39 @@ setInterval(setup, 1000);
 """
 
 
-def read_first_label(n: int) -> str:
-    return f"Read your documents first ({n})"
-
-
-def main_tabs(unread: int = 0) -> list:
-    """The six tabs (Home first), plus a yellow "Read your documents first" tab in front while documents wait to be
-    read (it opens first). The tab bar stays pinned under the top bar while scrolling (CSS below plus TAB_SCRIPT)."""
-    if unread:
-        st.markdown("<style>.st-key-main_tabs [role='tab']:first-of-type {background:#FFE08A; color:#4A3B00; "
-                    "border-radius:6px 6px 0 0; padding:0 .8rem; font-weight:700}"
-                    ".st-key-main_tabs [role='tab']:first-of-type p {font-weight:700}</style>",
-                    unsafe_allow_html=True)
+def main_tabs(unread: int = 0, waiting: bool = False) -> list:
+    """The tabs, "Read your documents first" in front: yellow while documents wait to be read. The tab bar stays pinned under
+    the top bar while scrolling (CSS below plus TAB_SCRIPT)."""
+    if unread or waiting:
+        yellow_first_tab("main_tabs")
     with st.container(key="main_tabs"):
-        tabs = st.tabs(([read_first_label(unread)] if unread else []) + TAB_NAMES)
+        tabs = st.tabs([read_first_label(unread)] + TAB_NAMES)
     with st.container(key="tab_script"):
         st.iframe(TAB_SCRIPT, height=1)
     return tabs
 
 
 st.markdown(f"### {esc(bond_title(base_terms))}")
-all_tabs = main_tabs(len(unread_docs))
-tab_home, tab_cov, tab_cash, tab_value, tab_defaults, tab_story, tab_slides, tab_report = all_tabs[-8:]
+nothing_read = not base_terms.get("documents") and not base_terms.get("covenants")
+must_read = len(split_needed(unread_docs, base_terms.get("our_bond") or {})[0]) if unread_docs else 0
+tab_first, tab_cov, tab_cash, tab_value, tab_defaults, tab_story, tab_slides, tab_report = main_tabs(must_read, nothing_read)
 OTHER_TABS[:] = [tab_cov, tab_cash, tab_value, tab_defaults, tab_story, tab_slides, tab_report]
-if unread_docs:         # the documents come first: their own yellow tab, and a reminder at the top of every other tab
-    with all_tabs[0]:
+if must_read:           # a reminder at the top of every other tab
+    for t in OTHER_TABS:
+        with t:
+            read_first_note(must_read, f"<a href='#read-first'>{read_first_label(must_read)}</a>")
+with tab_first:         # the bond, the documents, what's missing, the review and the alerts
+    b1, b2 = st.columns([3, 1])
+    with b1:
+        show_bond_picker()
+    with b2:
+        rating_box(base_terms.get("company") or "", ss.base_bundle["recovery"])
+    if unread_docs:
         with st.container(border=True):
             show_free_route(unread_docs)
-    n_unread = len(unread_docs)
-    for t in all_tabs[1:]:
-        with t:
-            st.markdown(f"<div class='todo'>{n_unread} document{'s' if n_unread != 1 else ''} still to read: "
-                        f"start with the yellow <a href='#read-first'>{read_first_label(n_unread)}</a> tab. "
-                        "Until then the results use the saved terms.</div>", unsafe_allow_html=True)
-with tab_home:      # Home: the bond, the documents, what's missing, downloads, review and alerts
-    show_bond_picker()
+    elif nothing_read:
+        with st.container(border=True):
+            show_get_documents(company_analyzed())
     mismatch = [m.company for m in models if m.company and not ai.same_company(m.company,
                                                                                base_terms.get("company", ""))]
     if mismatch:
@@ -164,9 +160,9 @@ with tab_home:      # Home: the bond, the documents, what's missing, downloads, 
             stop_results()
     if review_open:
         st.info(md(f"{len(review_open)} item{'s' if len(review_open) != 1 else ''} to review: see Review further "
-                   "down this tab. "
+                   "down. "
                    "The results below use the documents' values until you decide."))
-    EXPORT["tab"] = "Home"
+    EXPORT["tab"] = "Documents"
     if base_terms.get("company"):            # the bond's company starts the SEC boxes when nothing is picked yet
         ss["bond_company_hint"] = re.sub(r",? (inc|corp|corporation|co|ltd|plc|llc)\.?$", "",
                                          str(base_terms["company"]), flags=re.I)
@@ -178,7 +174,7 @@ with tab_home:      # Home: the bond, the documents, what's missing, downloads, 
     if not models:
         for e in model_errors:
             st.error(e)
-        st.info("Upload at least one of your models, or tick 'Use the XPO sample models' in the sidebar.")
+        st.info("Upload your model on the left.")
         stop_results()
     try:
         LOAD_PROBLEMS.clear()
@@ -187,20 +183,16 @@ with tab_home:      # Home: the bond, the documents, what's missing, downloads, 
         cap = capital_structure_from_dict(edited_cap, problems=LOAD_PROBLEMS)
     except (TermsError, KeyError, ValueError, TypeError) as e:
         st.error(md(f"The results cannot run yet: {plain_reason(e)}"))
-        st.caption("Fix the terms file, or the debt table below.")
-        debt_box(open_=True)
         stop_results()
 
     choice = ss.get("ebitda_choice", CREDIT)
     drsk = ss.get("drsk")
     our_ytw = ss.get("our_ytw")
-    ytw = ss.get("ytw")
-    own = ss.get("refi_own")
     ss.saved_issuer_rating = (edited_recovery or {}).get("published", {}).get("issuer_rating") or ""
-    ss.refi_options = refi_options(cap, (ytw / 100) if ytw else None, ss.saved_issuer_rating)
+    ss.refi_options = refi_options(cap, ss.saved_issuer_rating)
     ss.model_sofr = model_sofr(models)
-    refi_rate, refi_source = refi_engine.choose(ss.refi_options, (own / 100) if own else None)
-    one_refi_rate(base_terms.get("company") or "", ss.refi_options, own, refi_rate, refi_source)
+    refi_rate, refi_source = refi_engine.choose(ss.refi_options)
+    one_refi_rate(base_terms.get("company") or "", ss.refi_options, refi_rate)
     opts = Options(                 # SOFR comes from the model; new-debt spreads use the standard defaults
         ebitda_choice=choice, shock_bp=0.0, refi_rate=refi_rate, refi_source=refi_source,
         default_prob=(drsk / 100) if drsk is not None else None,
@@ -214,12 +206,7 @@ with tab_home:      # Home: the bond, the documents, what's missing, downloads, 
 
     SECTION_PROBLEMS.clear()
     missing_slot = st.container()
-with tab_slides:        # the downloads sit with the slides: every way to take the results out of the app
-    with st.container(border=True):
-        st.subheader("Download the results")
-        export_slot = st.container()
-
-with tab_home:
+with tab_first:
     review_box(top=True)
     alert_slot = st.empty()
     run_section("The alerts", lambda: show_alerts(alert_slot, *build_alerts(result, terms, cap)), box=False)
@@ -229,21 +216,20 @@ with tab_cov:
     EXPORT["tab"] = "EBITDA and covenants"
     EXPORT["sheet"] = "EBITDA"
     run_section("EBITDA: issuer vs. yours", show_ebitda, result)
-    run_section("Analysts' forecasts", show_consensus, models, terms)
     run_section("Covenants, by category", show_covenants, result, terms, choice)
     flush_cards()
 
 with tab_cash:
     EXPORT["tab"] = "Cash flow, debt capacity and liquidity"
-    show_scenario_tables(terms, choice, result, ["payout", "capacity", "liquidity"],
-                         after={"liquidity": debt_box})
+    show_scenario_tables(terms, choice, result, ["payout", "capacity", "liquidity"])
+    run_section("Loan-to-value", show_loan_to_value, models)
+    flush_cards()
 
 with tab_value:
     EXPORT["tab"] = "Loss, recovery and value"
     EXPORT["sheet"] = "Company-wide"
     run_section("Refinancing the next large maturity", show_refinancing, result)
     run_section("Altman Z-score", show_zscore, result, edited_recovery)
-    run_section("Equity cushion (market value)", show_equity_cushion, terms, cap, models)
     run_section("Recovery (S&P method)", show_recovery, result, edited_recovery, terms)
     run_section("The recovery assumptions", recovery_box)
     run_section("Expected loss and market-implied default", show_expected_loss, result, terms, edited_recovery)
@@ -260,29 +246,6 @@ with tab_defaults:
                 result)
     flush_cards()
 show_missing(missing_slot, result)
-def _exports():
-    ss.export_xlsx_bytes = xl.workbook(EXPORT["tables"], PALETTE, heading=terms.company,
-                                       units="Dollar amounts in $ millions, as on the screen. Colours as on the "
-                                             "screen.")
-    e1, e2 = export_slot.columns(2)
-    page = share.html_report(EXPORT["tables"], EXPORT["notes"], EXPORT["charts"], PALETTE, terms.company,
-                             bond_title(base_terms).split(": ", 1)[-1], dt.date.today().strftime("%B %d, %Y"),
-                             "Dollar amounts in $ millions. Colours as in the app. Made with Credit Wizard."
-                             "")
-    e2.download_button(
-        "Share: download a web page (.html)", key="export_html", data=page.encode("utf-8"),
-        file_name=f"{slug(terms.company)}_covenant_results.html", mime="text/html",
-        help="One file with every table, its colours, the commentary and any graphs switched on. Send it by email "
-             "or Teams: anyone can open it in a browser (no app needed) and print it to PDF.")
-    e1.download_button(
-        "Download the results (Excel)", key="export_xlsx", data=ss.export_xlsx_bytes,
-        file_name=f"{slug(terms.company)}_covenant_results.xlsx",
-        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        help="Every table on every tab, one sheet per scenario, plus company-wide results, covenant terms and the "
-             "terms with their sources.")
-
-run_section("The download buttons", _exports, box=False)
-
 if os.environ.get("CREDIT_DUMP_EXPORT"):        # tests only: the recorded results, for the slide tests
     Path(os.environ["CREDIT_DUMP_EXPORT"]).write_text(json.dumps(
         {k: EXPORT[k] for k in ("tables", "notes", "charts")}, default=str, indent=1), encoding="utf-8")

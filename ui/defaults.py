@@ -59,12 +59,15 @@ def show_default_history(terms, sp, result=None) -> None:
             intro="History, not a forecast: how often US companies at each S&P rating have defaulted, and why US "
                   f"companies in this industry defaulted since {dh.START_YEAR}." + scope)
     options = dh.INDUSTRIES
-    start = options.index(sic_industry) if sic_industry in options else options.index("Transportation")
+    start = options.index(sic_industry) if sic_industry in options else None      # never another company's industry
     industry = st.selectbox(
         "Industry", options, index=start, key="default_industry",
         help=(f"From the company's SIC code on SEC EDGAR: {found['sic']} ({found['sic_name']}). Change it if the "
               "company fits another group better.") if found else
              "The company's SIC code could not be found on SEC EDGAR, so pick its industry.")
+    if industry is None:
+        st.info("Pick the company's industry to see its defaults.")
+        return
     rating = (sp.get("published") or {}).get("issuer_rating")
     business = dh.business_of_sic(found["sic"]) if found else None
     our_sic = found["sic"] if found else None
@@ -122,9 +125,7 @@ def show_default_history(terms, sp, result=None) -> None:
             rows.append(R("Total", [C("100%"), C(str(total))], cls="total"))
             table(["% of defaults", "Defaults"], rows, first="Main reason", slide=False)
             small = f" Only {total} defaults, so treat the percentages as rough." if total < dh.SMALL_SAMPLE else ""
-            st.caption(md(f"Each default counts once, under its main reason. Based on the {total} of {len(mine)} "
-                          f"defaults in this industry whose reason has been found so far (it is looked up for the "
-                          f"closest defaults to each bond analyzed).{small}"))
+            st.caption(md(f"Based on the {total} of {len(mine)} defaults whose reason has been found so far.{small}"))
         _look_up_industry(mine, industry)
     _industry_chart(defaults, industry)
     n_all = len(mine)
@@ -147,9 +148,6 @@ def show_default_history(terms, sp, result=None) -> None:
             C(d.economy)], hover=_why_hover(d)))
     table(["Date", "Type", "Rating at issue", "Recovery", "Leverage", "Coverage", "FCCR", "Economy"], rows,
           first="Company", col_cls=["", "left wrap", "left wrap", "", "", "", "", "left wrap"], slide=False)
-    st.caption(md("Recovery is what the bonds got back (hover to see the source); n.a. means not known. " +
-                  _ratio_note(stage, years_left) + " Why a company defaulted is looked up when it is one of the "
-                  "closest defaults to a bond you analyze."))
     show_similar_defaults(picks, defaults, industry, business, our_sic, rating, k, lev, fccr, cov, stage,
                           years_left)
     show_default_lessons(defaults, industry, picks, lev, fccr, result)
@@ -192,9 +190,7 @@ def show_default_lessons(defaults, industry, picks, lev, fccr, result) -> None:
     ss["default_history_medians"] = default_lessons.medians(ls, fccr)
     if not ls.lessons:
         return
-    section(default_lessons.TITLE, [], intro="The default history above, turned into arguments for and against our "
-            "bond: each line is a Risk, a Mitigant or Context. Counts of past defaults, not default rates. These "
-            "go into the slides, the AI files and the credit story.")
+    section(default_lessons.TITLE, [], intro="Counts of past defaults, not default rates.")
     if ls.lookalikes:
         rows = [R(c, [C(y), C(why), C(_times_text(lv)), C(_times_text(fc)), C(_pct_text(rc))])
                 for c, y, why, lv, fc, rc in ls.lookalikes]
@@ -236,9 +232,7 @@ def _industry_chart(defaults: list, industry: str) -> None:
     st.caption(md(
         f"Defaults by industry in the Bloomberg list since {dh.START_YEAR} ({total} in all; US companies only). "
         + (f"{industry} is highlighted: {mine} defaults, number {rank} of {len(order)}. " if rank else "") +
-        "Hover a bar for the split by period (2015-19 was the oil and gas crash). These are counts, not default "
-        "rates: the Bloomberg list only holds bonds that defaulted, not every bond outstanding, so a big industry "
-        "can top this chart while its default rate is low."))
+        "Counts, not default rates."))
 
 
 def _look_up_industry(mine: list, industry: str) -> None:
@@ -362,9 +356,8 @@ def show_similar_defaults(picks, defaults, industry, business, our_sic, rating, 
           first="Company", col_cls=["left wrap", "", "", "", "", "", "left wrap"], slide=False)
     same = [d for d in defaults if d.industry == industry and dh.same_business(d, business, our_sic)]
     st.caption(md(
-        f"Your bond ({k + ' ' if k else ''}{', '.join(ours)}; reported EBITDA, as for the defaults). Points out of "
-        "100: same business 40, same S&P grade 25 (one grade apart 12), leverage within 1x 20 (2.5x: 10), FCCR "
-        "within 1x 15 (2x: 7). Our rating is today's; theirs is at issue. " +
+        f"Your bond ({k + ' ' if k else ''}{', '.join(ours)}; reported EBITDA, as for the defaults). Our "
+        "rating is today's; theirs is at issue. " +
         (f"Their ratios are from about {years_left:.1f} years before they defaulted, the stage our bond is at "
          "today." if stage else "Their ratios are from the last annual report before they defaulted.") +
         ("" if same or not (business or our_sic) else
@@ -407,9 +400,7 @@ def show_similar_defaults(picks, defaults, industry, business, our_sic, rating, 
                 st.caption("No sentence in the filings read explains the default.")
             for q in r["quotes"]:
                 st.markdown(md(f"> “{q['quote']}”  \n> [{q['document']}, page {q['page']}]({q['url']})"))
-        st.caption("Sentences are copied word for word from SEC filings found by the app: the bankruptcy or default "
-                   "8-K and its press release, and the last 10-K and 10-Q before the default. The main reason is "
-                   "picked by matching key words in them (no AI). Page numbers count the filing's own page breaks.")
+        st.caption("Copied word for word from the SEC filings.")
     show_summary_route(picks)
 
 
@@ -421,10 +412,6 @@ def show_summary_route(picks: list) -> None:
     if not can:
         return
     with st.expander("Get a written summary of a default from your AI chat (free)", expanded=False):
-        st.caption("The sentences above are picked by key words. For a written paragraph instead: pick a default, "
-                   "(1) prepare and download its file, (2) attach it in a NEW conversation with your AI of choice "
-                   "(Claude preferred) and send the message below, (3) paste the AI's response here. The app checks every quote against the filing "
-                   "before keeping the summary, and saves only the summary (never the filings).")
         names = {f"{d.company} ({d.date})": d for d in can}
         label = st.selectbox("Default", list(names), key="sum_pick")
         d = names[label]
@@ -434,7 +421,7 @@ def show_summary_route(picks: list) -> None:
             st.success(f"Already summarized on {done['written_on']}: it is shown above. You can write it again "
                        "below.")
         docs_all = ss.setdefault("sum_docs", {})
-        if st.button("(1) Prepare the file (reads the filings again, about 10 seconds)", key="sum_prep"):
+        if st.button("Prepare the file (about 10 seconds)", key="sum_prep"):
             with st.spinner("Reading the SEC filings..."):
                 try:
                     docs_all[key] = dres.find_documents(d)
@@ -443,12 +430,12 @@ def show_summary_route(picks: list) -> None:
         docs = docs_all.get(key)
         if not docs:
             return
-        st.download_button("Download the file for your AI", dres.summary_file(d, docs),
+        st.markdown(AI_LINE)
+        st.download_button("Download the file", dres.summary_file(d, docs),
                            file_name=f"{slug(d.company)}_default_for_ai.txt", mime="text/plain", key="sum_dl")
-        st.markdown("**(2) The message to send with the file**")
         st.code(dres.SUMMARY_MESSAGE, language=None, wrap_lines=True)
         sum_ai = ai_picker("sum_ai")
-        reply = st.text_area("(3) Paste the AI's response here, then press Ctrl + Enter", key=f"sum_reply_{key}", height=120,
+        reply = st.text_area("Paste the AI's reply here, then press Ctrl + Enter", key=f"sum_reply_{key}", height=120,
                              placeholder='The response starts with {"summary": ...')
         if st.button("Check and save the summary", key="sum_check", type="primary"):
             result, problems = dres.check_summary(reply, docs, sum_ai) if reply.strip() else (

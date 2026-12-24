@@ -101,39 +101,6 @@ def _one_reply(blocks: dict) -> str:
     return "\n\n".join(f"{one.start(k)}\n```json\n{v}\n```" for k, v in blocks.items())
 
 
-def test_a_pasted_combined_reply_fills_the_documents_boxes(monkeypatch, tmp_path):
-    from test_app import ai_app, free_rows
-    answers = _answers()
-    at = ai_app(monkeypatch, tmp_path, samples=True)
-    assert not at.exception, at.exception
-    first = at.tabs[0]
-    assert any("One AI file for everything still to read" in str(m.value) for m in first.markdown)
-    assert any(b.label.startswith("(1) Download the AI file") for b in at.get("download_button"))
-    rows = free_rows(at)
-    assert len(rows) == 4
-    labels = {kind: "doc_" + box.split("free_paste_", 1)[1] for kind, box in rows}
-    # one block left out: it is flagged, the rest fill their boxes
-    left_out = rows[3][0]
-    reply = _one_reply({labels[k]: json.dumps(answers[k]) for k, _ in rows[:3]})
-    at.text_area(key="one_reply_docs").set_value(reply)
-    at.button(key="one_fill_docs").click().run()
-    assert not at.exception, at.exception
-    for kind, box in rows[:3]:
-        assert json.loads(at.session_state[box].strip("`json\n")) == answers[kind]     # the box's own key
-    assert [k for k, _ in free_rows(at)] == [left_out]            # the three were read; one still to read
-    text = " ".join(str(m.value) for m in at.markdown)
-    assert "What the reply filled" in text and "✅" in text
-    assert "⚠️" in text and "missing from the reply" in text
-    # the missing one, pasted afterwards in the same box
-    at.text_area(key="one_reply_docs").set_value(_one_reply({labels[left_out]: json.dumps(answers[left_out])}))
-    at.button(key="one_fill_docs").click().run()
-    assert not at.exception, at.exception
-    assert not free_rows(at)
-    assert not any(t.label.startswith("Read your documents first") for t in at.tabs)
-    text = " ".join(str(m.value) for m in at.markdown)
-    assert "missing from the reply" not in text and text.count("✅") >= 4
-
-
 def test_one_reply_fills_the_story_and_the_slides(monkeypatch, tmp_path):
     monkeypatch.setenv("CREDIT_SEGMENT_CACHE", str(tmp_path))
     from test_app import run_app

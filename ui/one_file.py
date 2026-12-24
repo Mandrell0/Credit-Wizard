@@ -4,12 +4,12 @@ Run by app.py in its own namespace, in order (see ui/__init__.py): names from th
 available here as they were when this was one file.
 
 How it knows what is still waiting: the boxes that each make a file for the AI (10-K segments, guidance,
-competitor KPIs, the five-year look back, slide wishes, default summaries) are left exactly as they are. This file
+the five-year look back, slide wishes, default summaries) are left exactly as they are. This file
 wraps each of them so that, when the box is drawn with something still to read, it notes what (the "seen" list).
 The documents still to read (the yellow tab) come straight from the sidebar's list.
 
 How the reply reaches the boxes: the pasted reply is split by its block labels and each answer is WRITTEN INTO THE
-BOX'S OWN PASTE KEY (seg_paste_..., gd_paste_..., free_paste_..., kpi_paste_..., story_reply_..., deck_reply_...),
+BOX'S OWN PASTE KEY (seg_paste_..., gd_paste_..., free_paste_..., story_reply_..., deck_reply_...),
 then the box's own "Check the reply" step runs, as if the person had pasted it there. The per-box routes stay, for
 redoing one piece."""
 from __future__ import annotations
@@ -20,12 +20,6 @@ ONE_FILE_RUN = {"drawn": False}                 # this run (the file is run agai
 ss["one_file_run"] = ss.get("one_file_run", 0) + 1
 ONE_SEEN = ss.setdefault("one_file_seen", {})   # block id -> what a box was still waiting for, and on which run
 ONE_KEEP_RUNS = 3                               # a box not drawn for this many runs is no longer waiting
-
-ONE_HELP = ("Instead of a file and a reply for every box, one file asks your AI for everything still waiting, each "
-            "request in its own labelled block with its usual rules (a page and a quote for every fact). Paste the "
-            "AI's answers back in the one box below: the app puts each answer in its own box and checks it there. "
-            "The boxes further down stay, to redo one piece.")
-
 
 # ------------------------------------------------------------------------------------- noting what is waiting
 
@@ -70,21 +64,6 @@ def _seen_guides(pending, *_a, **_k) -> None:
         _one_seen(f"gd_{d.fingerprint[:12]}", "guide", doc=d, title=f"Management's guidance: {d.name}")
 
 
-def _seen_kpis(companies, heads, industry, *_a, **_k) -> None:
-    if not ss.get("peer_kpi_on"):
-        return
-    for (_t, _name, cik), label in zip(companies, heads):
-        try:
-            got = competitor_filings(int(cik), label, industry or "")
-        except Exception:                       # noqa: BLE001  (SEC unreachable for this one: the others still count)
-            continue
-        doc, _found, kpis = got or (None, None, None)     # kpis: only those not found automatically
-        if doc is None or peers_engine.load_reading(SEG_CACHE, doc.fingerprint) is not None:
-            continue
-        _one_seen(f"kpi_{doc.fingerprint[:12]}", "kpi", doc=doc, label=label, kpis=kpis,
-                  title=f"Competitor operating KPIs: {label}")
-
-
 def _seen_lookback(prefix, got, *_a, **_k) -> None:
     if got.get("cik") and not (ss.get(f"{prefix}_lb_reply_{got['cik']}") or "").strip():
         eight = got.get("eight_list") or []
@@ -112,7 +91,6 @@ def _seen_summaries(picks, *_a, **_k) -> None:
 
 _one_wrap("show_tenk_paste", _seen_tenks)
 _one_wrap("show_guide_paste", _seen_guides)
-_one_wrap("competitor_kpis", _seen_kpis)
 _one_wrap("lookback_box", _seen_lookback)
 _one_wrap("slide_wishes_box", _seen_wishes)
 _one_wrap("show_summary_route", _seen_summaries)
@@ -129,8 +107,6 @@ def _one_body(e: dict) -> str:
         return guide_engine.reading_file(e["doc"])
     if kind == "free":
         return free_file(e["doc"])
-    if kind == "kpi":
-        return peers_engine.reading_file(e["label"], e["doc"], e["kpis"])
     if kind == "summary":
         return dres.summary_file(e["d"], (ss.get("sum_docs") or {}).get(e["key"]) or []) + "\n\n" + \
             dres.SUMMARY_MESSAGE
@@ -146,8 +122,6 @@ def _one_done(e: dict) -> bool:
     if kind == "guide":
         saved = guide_engine.load_reading(SEG_CACHE, d.fingerprint)
         return bool(saved and saved.get("prompt_version") == guide_engine.PROMPT_VERSION)
-    if kind == "kpi":
-        return peers_engine.load_reading(SEG_CACHE, d.fingerprint) is not None
     if kind == "free":
         return d.fingerprint not in {x.fingerprint for x in globals().get("unread_docs") or []}
     if kind == "lookback":
@@ -168,7 +142,7 @@ def _one_trouble(e: dict) -> str:
     """Why the box could not use the answer it was given ('' if none)."""
     d = e.get("doc")
     tag = d.fingerprint[:12] if d is not None else ""
-    err = {"tenk": f"seg_err_{tag}", "guide": f"gd_err_{tag}", "kpi": f"kpi_err_{tag}",
+    err = {"tenk": f"seg_err_{tag}", "guide": f"gd_err_{tag}",
            "free": f"free_err_{tag}"}.get(e["kind"])
     return "the box below says what to fix" if err and ss.get(err) else ""
 
@@ -183,9 +157,6 @@ def _one_put(e: dict, label: str, text: str) -> None:
     elif kind == "guide":
         ss[f"gd_paste_{tag}"] = text
         check_guide_reply(d)
-    elif kind == "kpi":
-        ss[f"kpi_paste_{tag}"] = text
-        check_kpi_reply(d, e["label"], tag)
     elif kind == "free":
         ss[f"free_paste_{tag}"] = text          # checked by the free route's Run step (started below)
     elif kind == "lookback":
@@ -205,7 +176,7 @@ def _one_put(e: dict, label: str, text: str) -> None:
 
 def one_blocks(entries: dict) -> list:
     """[Block] for the entries still waiting, in a steady order (the reading steps first)."""
-    order = {"free": 0, "tenk": 1, "guide": 2, "lookback": 3, "kpi": 4, "summary": 5, "wishes": 6, "story": 7,
+    order = {"free": 0, "tenk": 1, "guide": 2, "lookback": 3, "summary": 5, "wishes": 6, "story": 7,
              "deck": 8}
     out = []
     for bid, e in sorted(entries.items(), key=lambda x: (order.get(x[1]["kind"], 9), x[0])):
@@ -289,48 +260,24 @@ def one_box(box: str, entries: dict, heading: str, help_: str, file_stem: str, i
     with st.container(border=True):
         st.markdown(md(f"**{heading}** ({len(blocks)} request{'s' if len(blocks) != 1 else ''}"
                        + (f", in {n} parts" if n > 1 else ", one file") + ")"))
-        st.caption(md(help_))
-        st.markdown(md("Asks for: " + "; ".join(b.title for b in blocks) + "."))
         if n > 1:
-            st.info(md(f"Too long for one AI chat, so it is split into {n} parts (as few as possible). Use a new "
-                       "chat for each part; paste every reply in the same box below."))
+            st.info(f"Too long for one AI chat: {n} parts. Use a new chat for each, and paste every reply below.")
+        st.markdown(AI_LINE)
         cols = st.columns(min(n, 4))
         for i, t in enumerate(texts, 1):
             cols[(i - 1) % len(cols)].download_button(
-                "(1) Download the AI file" + (f", part {i} of {n}" if n > 1 else ""), t.encode("utf-8"),
+                "Download the file" + (f", part {i} of {n}" if n > 1 else ""), t.encode("utf-8"),
                 file_name=f"{file_stem}" + (f"_part{i}" if n > 1 else "") + ".txt", mime="text/plain",
                 key=f"one_dl_{box}_{i}")
-            cols[(i - 1) % len(cols)].caption(f"About {one_engine.tokens(t):,} tokens.")
-        st.markdown("**(2) Attach it in a new conversation with your AI (Claude preferred) and send this:**")
         st.code(one_engine.first_message(n), language=None, wrap_lines=True)
         st.caption(f"Then, while answers are left, just type: {one_engine.NEXT_MESSAGE}")
-        st.text_area("(3) Paste the AI's reply here, then press Ctrl + Enter (one message or several, one after the other)",
+        st.text_area("Paste the AI's reply here, then press Ctrl + Enter",
                      key=f"one_reply_{box}", height=110,
                      placeholder=f"The reply starts with {one_engine.start(blocks[0].labels()[0])}")
         st.button("Fill the boxes", key=f"one_fill_{box}", type="primary", on_click=one_fill, args=(box, entries),
                   help="Puts each answer in its own box and checks it there. Paste the next message and press again "
                        "as often as needed.")
         one_checklist(box)
-
-
-def one_file_box() -> None:
-    """At the top of the documents step: one file for every reading still waiting. Drawn once per run, where it
-    first comes up (the yellow 'Read your documents first' tab, or the Home tab when that tab is not there)."""
-    if ONE_FILE_RUN["drawn"]:
-        return
-    ONE_FILE_RUN["drawn"] = True
-    now = ss["one_file_run"]
-    for d in globals().get("unread_docs") or []:
-        _one_seen(f"doc_{d.fingerprint[:12]}", "free", doc=d, title=f"{d.type_label}: {d.name}")
-    for bid, e in list(ONE_SEEN.items()):       # forget what is done, or no longer shown
-        if (e["kind"] == "free" and e["run"] != now) or now - e["run"] >= ONE_KEEP_RUNS or _one_done(e):
-            ONE_SEEN.pop(bid, None)
-    entries = dict(ONE_SEEN)
-    if not entries and not ss.get("one_status_docs"):
-        return
-    company = (globals().get("base_terms") or {}).get("company") or "company"
-    one_box("docs", entries, "One AI file for everything still to read", ONE_HELP,
-            f"{slug(company)}_everything_for_your_AI")
 
 
 DECK_STORY_INTRO = ("THE CREDIT STORY AND THE SLIDES TOGETHER: answer the story blocks first. The slides (block "
@@ -358,7 +305,6 @@ def one_file_deck_story(company: str, bond: str, secs: list, facts: dict, deck_t
     if len(entries) < 2 and not ss.get("one_status_deck"):
         return                                  # only one of them left: its own steps are enough
     one_box("deck", entries, "Or: the slides and the credit story in one AI file",
-            "One file asks your AI for the credit story and the slides together; the replies fill the Credit story "
-            "tab and the boxes below. The steps below stay, to redo one part.",
+            "",
             f"{slug(company)}_story_and_slides_for_your_AI",
             intro=DECK_STORY_INTRO if len(entries) == 2 else "")

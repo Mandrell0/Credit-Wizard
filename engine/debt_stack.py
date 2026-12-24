@@ -87,6 +87,7 @@ class Stack:
     revolver_why: str = ""
     revolver_size: Optional[float] = None            # $000s: the most its (largest) revolver lets the company borrow
     revolvers: dict = field(default_factory=dict)    # {revolver: (date, size)}
+    revolver_usable: Optional[float] = None          # $000s: drawn + letters of credit + what it says is still available
     leases_in_debt: bool = False                     # the filing says its finance leases are inside its debt lines (XPO)
     term_spread: Optional[float] = None
     notes: list = field(default_factory=list)
@@ -253,6 +254,18 @@ def _facts(x: str) -> tuple:
             continue                                         # a facility in another currency (Wynn's in Macau)
         out.append((m.group(2), end, mem, m.group(4).strip()))
     return out
+
+
+def _revolver_usable(facts: list, fiscal_end: str) -> Optional[float]:
+    """What the banks have committed: still available + letters of credit + drawn, at the filing's date. The size tagged can
+    be a ceiling the banks haven't agreed to: SM Energy tags $5.0bn, with $2.5bn committed."""
+    def of(tag):
+        return max(((_num(v) or 0.0) / 1000.0 for t, end, mem, v in facts if t == tag and end == fiscal_end and mem and
+                    all(re.search(r"revolv|abl ?facility|line ?of ?credit", m, re.I) for m in mem)), default=None)
+    left = of("LineOfCreditFacilityRemainingBorrowingCapacity")
+    if not left:
+        return None
+    return left + (of("LettersOfCreditOutstandingAmount") or 0.0) + max(of("LineOfCredit") or 0.0, of("LongTermLineOfCredit") or 0.0)
 
 
 PLAIN_REVOLVER = re.compile(r"(RevolvingCreditFacility|LineOfCredit|SecuredDebt|UnsecuredDebt)Member$")
@@ -710,6 +723,7 @@ def parse(x: str, fiscal_end: str, acc: str = "", labels: str = "") -> Stack:
     st = Stack(fiscal_end, acc)
     st.revolvers = _revolver_sizes(facts, fiscal_end)
     st.revolver_size = max((v for _, v in st.revolvers.values()), default=None)
+    st.revolver_usable = _revolver_usable(facts, fiscal_end)
     st.leases_in_debt = any(re.match(r"(FinanceLeaseLiability|CapitalLeaseObligations)\w*StatementOfFinancialPosition", tag) and
                             re.search(r"#\w*(Debt|Borrowings)", val) for tag, _, _, val in facts)
     amounts, coupons, spreads, dues, rev_spreads, loan_spreads = {}, {}, {}, {}, [], []

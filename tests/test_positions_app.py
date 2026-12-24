@@ -1,4 +1,4 @@
-"""The "Monitor a Position" function and the Home tab's "Save as a holding" box (Milestone 19 part B).
+"""The "Monitor a Position" function and the first tab's "Save as a holding" box (Milestone 19 part B).
 No network: SEC's numbers come from the saved XPO test file and the filings list is written here."""
 import json
 from pathlib import Path
@@ -97,7 +97,7 @@ def test_a_price_file_gives_the_latest_price(monkeypatch, tmp_path):
     assert "Price down 6.0 points" in " ".join(str(e.value) for e in at.error)
 
 
-def test_home_tab_saves_a_holding_that_loads_back(monkeypatch):
+def test_the_first_tab_saves_a_holding_that_loads_back(monkeypatch):
     raw = json.loads((DATA / "sec_xpo_facts.json").read_text())["raw"]
     monkeypatch.setattr(sf, "companies", lambda fetch=True, **k: [("XPO", "XPO, Inc.", 1166003)])
     monkeypatch.setattr(sf, "load", lambda cik, fetch=True, keep=None, **k: (sf.Facts(raw), ""))

@@ -1,4 +1,4 @@
-"""Credit Wizard screens: "Monitor a Position" (Milestone 19 part B), and the "Save as a holding" box on Home.
+"""Credit Wizard screens: "Monitor a Position" (Milestone 19 part B), and the "Save as a holding" box in the first tab.
 
 Run by app.py in its own namespace, in order (see ui/__init__.py): names from the earlier parts are available here,
 and the table helpers (table, R, C, colour_css) from display.py exist by the time these functions are called. This
@@ -16,12 +16,6 @@ POSITION_CAPTION = "Track the portfolio's returns, spreads and news."
 HOLDINGS = "holdings"                 # session: the holdings on screen (a list of positions.Holding)
 HOLDING_CHECKS = "holding_checks"     # session: file name -> (Check, problems, price line)
 
-POSITION_INTRO = (
-    "Keep an eye on a bond after the fund buys it. Upload your holdings file (made with **Save as a holding** on "
-    "the bond function's Home tab), then check each one: the new 10-Q, 10-K and 8-K filings on SEC EDGAR since the "
-    "last check, the latest quarter's numbers against the pitch, red alerts, and whether each reason for the call "
-    "still holds. Download the updated file at the end: it remembers the date of the check, so next time only newer "
-    "filings are shown.")
 
 # what each verdict looks like in the tables
 VERDICT_COLOUR = {"better": "green", "worse": "red", "same": "", "not checked": "n.a."}
@@ -47,7 +41,7 @@ def _add_holdings(new: list) -> int:
 def _holdings_upload() -> None:
     up = st.file_uploader("Upload your holdings file (.json)", type=["json"], key="holdings_upload",
                           help="The file from \"Save as a holding\" or from \"Download updated holdings\". It can "
-                               "hold several bonds. No file yet? Save one from the bond function's Home tab.")
+                               "hold several bonds. No file yet? Save one from the bond function's first tab.")
     if up is None:
         return
     seen = (up.name, docs_engine.fingerprint(up.getvalue()))      # its contents: an edited file can keep its size
@@ -193,12 +187,11 @@ def _holding_box(i: int, h, points: list, check_all: bool) -> None:
 
 def show_positions() -> None:
     """The "Monitor a Position" function."""
-    st.markdown(md(POSITION_INTRO))
     _holdings_upload()
     points = _price_file()
     holdings = ss.get(HOLDINGS) or []
     if not holdings:
-        st.info("No holdings yet. Upload a holdings file above, or save one from the bond function: Home tab, "
+        st.info("No holdings yet. Upload a holdings file above, or save one from the bond function: first tab, "
                 "\"Save as a holding\".")
         return
     top_l, top_r = st.columns([3, 1], vertical_alignment="center")
@@ -302,13 +295,9 @@ def make_holding(result, base_terms: dict, edited_cap: dict) -> positions.Holdin
 
 
 def holding_box(result, base_terms: dict, edited_cap: dict) -> None:
-    """Home tab: save this bond as a holding, as a file to download (and upload in "Monitor a Position")."""
+    """First tab: save this bond as a holding, as a file to download (and upload in "Monitor a Position")."""
     with st.expander("Save as a holding (to monitor the bond after the fund buys it)"):
-        st.caption("Keeps the call, its top reasons, the price paid and this run's figures (covenant headroom, FCCR, "
-                   "leverage, debt room, liquidity, recovery, secured debt, rating) and the model's yearly projections, so "
-                   "the pitch can be scored later. Upload the file in \"Monitor a "
-                   "position\" to see what changed. Add it to a holdings file you already have by uploading both "
-                   "there and downloading the updated file.")
+        st.caption("Upload the file in Monitor a Position.")
         company = base_terms.get("company") or ""
         if ss.get("hold_new_for") != company or "hold_new_ticker" not in ss:
             # another company now: its own ticker and SEC number

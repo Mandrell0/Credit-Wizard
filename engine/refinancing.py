@@ -46,23 +46,16 @@ class RefinancingEstimate:
     explanation: Explanation
 
 
-DEFAULT_TERM = 7                       # years, for a new bond when the maturing debt's original term is unknown
-
-
 @dataclass
 class RateOption:
     """One way to set the new rate (Addendum 3 j), in the order the app prefers them."""
-    key: str                  # bloomberg / spread / rating / loan
+    key: str                  # rating / bond / guess
     label: str
     rate: Optional[float]     # None: not available (why says so)
     how: str
     source: str
     short: str = ""           # one line for the table (how is the full working)
     check: bool = False       # shown for comparison only, never used on its own
-
-
-def _years(a: dt.date, b: dt.date) -> float:
-    return (b - a).days / 365.25
 
 
 RECENT_DAYS = 730                      # a bond sold in the last two years: its coupon is still about today's cost
@@ -82,97 +75,34 @@ def rate_rule(own: Optional[float], recent: bool, rated: Optional[float], bbb: O
 
 
 def _own_bond(cap: CapitalStructure, target: Optional[Instrument]) -> Optional[dict]:
-    """The company's newest fixed-rate bond in the debt table, when issue dates are known."""
-    bonds = [i for i in cap.instruments if i is not target and i.rate_type == "fixed" and i.rate and i.issue_date and
-             i.maturity_date and not i.is_revolver and not re.search(
-                 r"convert|exchang|lease|municipal|tax.?exempt|\beuros?\b|sterling", i.name, re.I) and
-             (i.maturity_date - i.issue_date).days > 3 * 365]
-    if not bonds:
+    """The company's newest fixed-rate bond in the debt table; without issue dates, the longest one of a usual length."""
+    bonds = [i for i in cap.instruments if i is not target and i.rate_type == "fixed" and i.rate and i.maturity_date and
+             not i.is_revolver and not re.search(
+                 r"convert|exchang|lease|loan|municipal|tax.?exempt|\beuros?\b|sterling", i.name, re.I)]
+    dated = [i for i in bonds if i.issue_date and (i.maturity_date - i.issue_date).days > 3 * 365]
+    if dated:
+        b = max(dated, key=lambda i: (i.issue_date, i.maturity_date))
+    else:
+        b = max([i for i in bonds if i.maturity_date.year <= cap.as_of.year + 10] or bonds,
+                key=lambda i: (i.maturity_date, i.principal), default=None)
+    if b is None:
         return None
-    b = max(bonds, key=lambda i: (i.issue_date, i.maturity_date))
-    return dict(name=b.name, rate=b.rate, sold=b.issue_date, recent=(cap.as_of - b.issue_date).days <= RECENT_DAYS,
-                source=f"Debt table ({b.name})")
+    return dict(name=b.name, rate=b.rate, sold=b.issue_date,
+                recent=bool(b.issue_date) and (cap.as_of - b.issue_date).days <= RECENT_DAYS, source=f"Debt table ({b.name})")
 
 
-def rate_options(cap: CapitalStructure, rates, today: dt.date, target: Optional[Instrument] = None,
-                 bloomberg_ytw: Optional[float] = None, rating: str = "",
-                 premium: float = FIXED_OVER_FLOATING_PREMIUM, model: Optional[dict] = None) -> list:
-    """Every way to set the refinancing rate. Used, best first:
-    1. Bloomberg yield to worst, if typed in;
-    2. the coupon of the company's own newest bond, if it was sold in the last two years;
-    3. the market yield for the company's rating today (ICE BofA index): what a new bond would cost in today's market
-       (conservative for secured debt, which usually prices a little lower);
-    4. an older bond's coupon, unless it is below what BBB companies pay today;
-    5. the market yield for a rating guessed from leverage (only when the app built the model);
-    6. the company's newest secured loan rate plus a fixed-rate premium (a term loan's rate plus 40bp can make
-       refinancing look cheaper than the bond market would be).
-    model: what the model the app built knows from the filings: {"bond": {name, rate, sold, recent}, "guess": (rate,
-    band, date)}; its bond is used instead of the debt table's, so both give one rate.
-    Shown as a check only:
-    7. the company's spread at issue on today's rates: each fixed-rate bond's coupon less the Treasury yield for its
-       term on the day it was issued, averaged by amount (bonds ranking like the maturing debt first), added to today's
-       Treasury yield for the new bond's term. Spreads at issue can be years old, so this is a check, not the rate."""
+def rate_options(cap: CapitalStructure, rates, today: dt.date, target: Optional[Instrument] = None, rating: str = "",
+                 model: Optional[dict] = None) -> list:
+    """The two ways to set the refinancing rate, the one used first (rate_rule):
+    - the coupon of the company's own newest bond, first if it was sold in the last two years, and never if it is below what
+      BBB companies pay today;
+    - the market yield for the company's rating today (ICE BofA index): what a new bond would cost in today's market. With no
+      S&P rating entered, the rating is guessed from leverage.
+    model: {"bond": {name, rate, sold, recent}, "guess": (rate, band, date)}: what the model the app built knows from the
+    filings; its bond is used instead of the debt table's, so both give one rate."""
     from .rates import INDEX_NAME, grade_of
     target = target or next_large_maturity(cap)
-    out = [RateOption("bloomberg", "Bloomberg yield to worst", bloomberg_ytw,
-                      "Typed in from Bloomberg YAS." if bloomberg_ytw else "Not typed in (the box below).",
-                      "Bloomberg (you)", "Typed in" if bloomberg_ytw else "Not typed in")]
-    est = _loan_estimate(cap, target, premium)
-    if est:
-        low, latest = est
-        rate = low + premium if target.rate_type == "fixed" and latest else low
-        name = latest.name if latest else "The maturing debt"
-        if latest and latest.rate_type == "fixed":               # a newer secured bond: its own coupon
-            low, premium, rate = latest.rate, 0.0, latest.rate
-        why = "its newest secured loan" if latest else "no newer loan, so the maturing debt's own rate"
-        if latest and target.rate_type == "fixed":
-            label, how = ("Newest loan rate + a fixed-rate premium", f" + {premium * 10000:.0f}bp for a fixed-rate bond.") \
-                if premium else ("Newest secured bond's coupon", ".")
-            why = why if premium else "its newest secured borrowing"
-            short = f"{name} {pct(low, 2)} + {premium * 10000:.0f}bp"
-        elif latest:
-            label, how, short = "Newest loan rate", ".", f"{name} {pct(low, 2)}"
-        else:
-            label, short = "Today's coupon (no newer loan)", f"{name} {pct(low, 2)}"
-            how = ". Treat it as the low end: type the bond's yield to worst or your own rate for a better one."
-        out.append(RateOption("loan", label, rate, f"{name} {pct(low, 2)} ({why}){how}", f"Debt table ({name})", short))
-    term = DEFAULT_TERM
-    if target is not None and target.issue_date and target.maturity_date:
-        term = max(1, round(_years(target.issue_date, target.maturity_date)))
-    bonds = [i for i in cap.instruments if i.rate_type == "fixed" and i.rate and i.issue_date and i.maturity_date
-             and not i.is_revolver and i.issue_date < i.maturity_date]
-    if target is not None and target.secured is not None:
-        same = [i for i in bonds if i.secured == target.secured]
-        mixed = bool(bonds) and not same
-        bonds = same or bonds
-    else:
-        mixed = False
-    spreads, used = [], []
-    for i in bonds:
-        t = rates.treasury_yield(i.issue_date, _years(i.issue_date, i.maturity_date)) if rates else None
-        if t:
-            spreads.append((i.principal or 1.0, i.rate - t[0]))
-            used.append(f"{i.name}: {pct(i.rate, 3)} − {pct(t[0], 2)} Treasury on {i.issue_date:%b %d, %Y} = "
-                        f"{(i.rate - t[0]) * 10000:.0f}bp")
-    now = rates.treasury_yield(today, term) if rates else None
-    if spreads and now:
-        spread = sum(w * x for w, x in spreads) / sum(w for w, _ in spreads)
-        how = (f"Today's {term}-year Treasury {pct(now[0], 2)} + the company's spread at issue "
-               f"{spread * 10000:.0f}bp ({'; '.join(used)}{'; averaged by amount' if len(used) > 1 else ''}).")
-        if mixed:
-            how += (f" No {'secured' if target.secured else 'unsecured'} bond has an issue date, so the spread comes "
-                    "from bonds ranking differently from the maturing debt.")
-        how += " A check only: the spread is as old as the bond."
-        out.append(RateOption("spread", "Check: spread at issue on today's Treasury", now[0] + spread, how,
-                              f"US Treasury yield curve, {now[1]}",
-                              f"{term}-year Treasury {pct(now[0], 2)} + spread at issue {spread * 10000:.0f}bp",
-                              check=True))
-    else:
-        why = ("no fixed-rate bond in the debt table has an issue date (type it in the Issued column)" if not bonds
-               else "the Treasury yields could not be reached and none are saved")
-        out.append(RateOption("spread", "Check: spread at issue on today's Treasury", None,
-                              f"Not available: {why}.", "US Treasury yield curve",
-                              "No bond with an issue date" if not bonds else "Rates not reachable", check=True))
+    out = []
     grade = grade_of(rating)
     got = rates.index_yield(grade, today) if rates and grade else None
     if got:
@@ -181,7 +111,7 @@ def rate_options(cap: CapitalStructure, rates, today: dt.date, target: Optional[
                               "what a new bond would cost today. Conservative for secured debt, which usually prices "
                               "a little lower.",
                               f"ICE BofA via FRED, {got[1]}", f"{grade} index yield (S&P rating {rating})"))
-    else:
+    elif not (model or {}).get("guess"):
         why = ("no S&P rating entered" if not grade else
                f"the {grade} index yield could not be reached and none is saved")
         out.append(RateOption("rating", "Market yield for the company's rating", None,
@@ -208,14 +138,12 @@ def rate_options(cap: CapitalStructure, rates, today: dt.date, target: Optional[
                               f"The rating is guessed from the company's leverage; {guess[1]} yield on {guess[2]}. Enter "
                               "its S&P rating for a better one.", f"ICE BofA via FRED, {guess[2]}",
                               "Rating guessed from leverage"))
-    order = ["bloomberg"] + (["bond", "rating"] if use == "bond" else ["rating", "bond"]) + ["guess", "loan", "spread"]
+    order = ["bond", "rating", "guess"] if use == "bond" else ["rating", "guess", "bond"]
     return sorted(out, key=lambda o: order.index(o.key))
 
 
-def choose(options: list, own: Optional[float] = None) -> tuple:
-    """(rate, label) used: your own rate if typed, else the first available option."""
-    if own:
-        return own, "Your own rate"
+def choose(options: list) -> tuple:
+    """(rate, label) used: the first option there is."""
     for o in options:
         if o.rate is not None and not o.check:
             return o.rate, o.label
@@ -259,17 +187,6 @@ def _newest_unsecured(cap: CapitalStructure, target: Optional[Instrument]) -> Op
     last = max((i for i in bonds if (i.maturity_date - target.maturity_date).days <= 3653),
                key=lambda i: i.maturity_date, default=None)
     return last if last and target.rate and last.rate > target.rate else None
-
-
-def _loan_estimate(cap: CapitalStructure, target: Optional[Instrument], premium: float):
-    if target is None or target.rate is None:
-        return None
-    latest = next((i for i in cap.instruments if i.is_latest_secured_borrowing and i.rate is not None), None)
-    if latest is None:
-        latest = _newest_secured(cap, target) or _newest_unsecured(cap, target)
-    if latest is not None and latest.rate_type == "fixed":       # a bond's coupon is a fixed rate already
-        return latest.rate - premium, latest
-    return (latest.rate if latest else target.rate), latest
 
 
 def refinancing_estimate(cap: CapitalStructure, target: Optional[Instrument] = None,

@@ -30,13 +30,6 @@ PF_SERIES = {
 }
 PF_DASHED = ("Average of our bonds",)      # lines drawn dashed, so they never depend on colour alone
 
-PORTFOLIO_INTRO = (
-    "The whole portfolio in one place. Everything goes in the column on the left: the **holdings sheet** (one row per "
-    "bond: company, ticker, CUSIP, coupon, maturity, par held, purchase price and date, and optionally today's price, "
-    "rating, industry, analyst, call schedule, the company's announced earnings date, and each bond's expected "
-    "loss, FCCR and leverage), a **price file** with dates "
-    "(Bloomberg, TRACE through WRDS, or a broker sheet) to see returns over time, and for the quarterly report your "
-    "**pitch deck and report** and the **new quarter's documents**.")
 
 PF_QUARTER_HELP = ("The earnings call transcript, the investor presentation and the 10-Q (or the 10-K when the quarter "
                    "ends the fiscal year). Used by the Quarterly Review tab's report: the transcript "
@@ -258,8 +251,6 @@ def pf_pitch_uploads() -> list:
         if d.empty_pages and len(d.empty_pages) == d.page_count:
             st.warning("No text could be read from it (a scanned file or slides saved as pictures): the AI will not "
                        "see it.")
-    st.caption("For the quarterly report. Save them under the company's name (Saved Companies, below) to load them "
-               "next quarter.")
     return out
 
 
@@ -471,9 +462,6 @@ def _annual_cell(b) -> dict:
 
 def pf_calls(valued: list) -> None:
     """Calls: for each bond, callable now (since when, at what price) or its first call date and price."""
-    st.caption("When the company can buy each bond back early, from the *Call schedule* column of the holdings "
-               "sheet (the indenture's optional redemption table). A bond trading above its call price is likely "
-               "to be called, which caps what it can earn.")
     today = dt.date.today()
     rows, missing = [], 0
     for v in valued:
@@ -559,9 +547,7 @@ def pf_bond_table(valued: list, perfs: list) -> None:
     if any(v.price_source == pf_ex.MADE_UP for v in valued):
         st.caption(md(MADE_UP_NOTE))
     if more:
-        st.caption(md("**Expected loss, FCCR and leverage** as the team gives them: the holdings sheet first, then each "
-                      "company's model or pitch deck (left column). Nothing is calculated; hover a figure for where it "
-                      f"came from. FCCR is shaded under {pf_flags.FCCR_BANDS['base'][1]:.2f}x and red under CREDIT's "
+        st.caption(md(f"FCCR is shaded under {pf_flags.FCCR_BANDS['base'][1]:.2f}x and red under CREDIT's "
                       f"{pf_flags.FCCR_BANDS['base'][0]:.2f}x floor."))
         if any(f.made_up for v in valued for f in v.p.credit.values()):
             st.caption(md(f"{MADE_UP_MARK} Example figure, made up for the example portfolio: not the company's real "
@@ -624,8 +610,6 @@ def pf_performance(valued: list, perfs: list, positions: list, points: list) -> 
                    if yearly is not None else "**Annualized growth:** needs purchase dates and prices."))
     if growth:
         st.markdown("#### Growth, Annualized")
-        st.caption("The portfolio's time-weighted growth over each period (new purchases don't count as growth), "
-                   "then the yearly rate if it kept going at that pace.")
         table(["Period", "Days", "Growth over the period", "Annualized (if the trend continues)"],
               [R(g.name, [C(f"{g.start} to {g.end}"), C(str(g.days)),
                           C(_pct(g.ret), "green" if g.ret > 0 else "red" if g.ret < 0 else ""),
@@ -838,8 +822,6 @@ RATE_METHOD = (
 def pf_rates(valued: list) -> None:
     """The rate scenario test: pick a move in rates (and spreads), see each bond's and the portfolio's change, with
     the market's odds of the next Fed move one click away."""
-    st.caption("Pick a move in interest rates, and if you like in high yield spreads, to see what each bond and the "
-               "whole portfolio would gain or lose today.")
     c1, c2 = st.columns([3, 2])
     with c1:
         options = [f"{p:+d} bp" for p in pf_rs.PRESETS] + ["Custom"]
@@ -855,11 +837,8 @@ def pf_rates(valued: list) -> None:
                                  help="Leave at 0 to move rates only. Positive = spreads widen (bond prices fall).")
     with c2:
         st.markdown("**Will the Fed move at its next meeting?**")
-        st.caption("The market's odds of each outcome at the next FOMC meeting, worked out from fed funds futures.")
         st.link_button("CME FedWatch: odds of a rate change (outside site)", pf_rs.FEDWATCH_URL)
-        st.caption(md(f"Opens CME Group's free FedWatch page, an outside site, in a new tab. Meeting dates are on the "
-                      f"[Federal Reserve's FOMC calendar]({pf_rs.FOMC_CALENDAR_URL}). Bloomberg's version (WIRP) "
-                      "needs a terminal."))
+        st.caption(f"[Meeting dates]({pf_rs.FOMC_CALENDAR_URL}) (Federal Reserve)")
     sc = pf_rs.run(valued, rate, spread)
     if not sc.moves:
         st.info("No bond has a price, coupon, maturity and par held, so nothing can be repriced yet.")
@@ -880,10 +859,6 @@ def pf_rates(valued: list) -> None:
                                                      f"{mv.worst_after}" + (f". {mv.note}" if mv.note else ""))]))
     table(["Price now", "Price after", "Change (%)", "Change ($)", "Duration", "Convexity", "Priced to"], rows,
           first="Bond", col_cls=["", "", "", "", "", "", "left"], slide=False)
-    gap = sc.estimate - sc.change
-    st.caption(md(f"Duration and convexity alone estimate {_money(sc.estimate)}, {_money(abs(gap))} "
-                  f"{'more' if gap > 0 else 'less'} than the exact repricing above"
-                  + (" (mostly the call dates)." if abs(gap) > 0.05 * abs(sc.change) + 1 else ".")))
     lad = pf_rs.ladder(valued, spread_bp=spread)
     table([f"{k:+d} bp" for k in lad], [R("Portfolio change", [
         C(_money(v), "green" if v > 0.5 else "red" if v < -0.5 else "") for v in lad.values()])],
@@ -892,14 +867,12 @@ def pf_rates(valued: list) -> None:
         st.caption(md(f"Left out: {x}."))
     if any(mv.note for mv in sc.moves):
         st.caption("Bonds with no price now are repriced from their purchase price.")
-    st.markdown("**How this is worked out, and its limits**")
-    st.markdown(md(RATE_METHOD))
+    with st.expander("How this is worked out, and its limits"):
+        st.markdown(md(RATE_METHOD))
 
 
 def pf_what_if(positions: list, prices: dict) -> None:
     with st.expander("Try a trade on paper: what would it do to the whole portfolio?"):
-        st.caption("Sell some of a holding and/or buy a new bond, and see the portfolio before and after. Nothing is "
-                   "saved: it's a practice run for the next pitch.")
         labels = {i: p.label for i, p in enumerate(positions)}
         c1, c2 = st.columns(2)
         sell_i = c1.selectbox("Sell from", [None] + list(labels), format_func=lambda i: "Nothing" if i is None else
@@ -970,8 +943,6 @@ def pf_manage(positions: list, points: list) -> None:
         pf_rates(valued)
     pf_market(positions, points)
     pf_what_if(positions, prices)
-    st.caption(md(f"To check each holding against its pitch, or write a bond's quarterly report, open the "
-                  f"**{QUARTERLY_TAB}** tab."))
 
 
 # ----------------------------------------------------------------------------------------------- Where Can We Improve
@@ -982,9 +953,6 @@ def pf_gone_wrong(valued: list, perfs: list, tranche: dict, returns: dict) -> li
     """Bonds That Went Wrong: the losers and the bonds earning less than they were bought to earn, most pressing
     first, each with why and what to do next time."""
     st.markdown("#### Bonds That Went Wrong")
-    st.caption("Losing money since purchase (price, accrued interest and coupons all counted), or earning clearly "
-               "less than expected: **expected** is what the bond's yield to worst at the purchase price would have "
-               "earned over the same time, the return the pitch bought. Losers first, the biggest dollar loss first.")
     wrong = perf.gone_wrong(valued, perfs, tranche, returns)
     if not wrong:
         st.success("No bond is losing money or earning clearly less than its purchase yield promised.")
@@ -1010,9 +978,6 @@ def pf_gone_wrong(valued: list, perfs: list, tranche: dict, returns: dict) -> li
 
 
 def pf_improve(positions: list, points: list) -> None:
-    st.markdown("Where the portfolio is falling short, the most pressing first: the bonds losing money or earning "
-                "less than we bought them to earn, then the rest of the book. Each says why. Suggestions only: the "
-                "team decides.")
     prices = pf_latest(points)
     valued = pf.value(positions, prices, sources=ss.get("pf_sources"))
     perfs = perf.performance(valued)
@@ -1022,8 +987,6 @@ def pf_improve(positions: list, points: list) -> None:
     returns = {k: yields.get(sid) for k, sid in perf.TRANCHE_RETURN.items() if yields.get(sid)}
     if not tranche:
         pf_key_note("FRED_API_KEY")
-        st.caption("Without it, the app can't tell the market's part of a loss from the company's, and bonds "
-                   "can't be compared with bonds of the same rating.")
     if not any(b.total_return is not None for b in perfs):
         st.info("No bond has a price now, so the app can't tell which are losing money. Add a price file or FINRA's "
                 "trades in the left column (2. Bond Prices).")
@@ -1048,23 +1011,6 @@ def pf_improve(positions: list, points: list) -> None:
 
 
 # ----------------------------------------------------------------------------------------------- the schedule
-SCHEDULE_HELP = (
-    "When each holding's next earnings release and 10-Q or 10-K are due, so the team can prepare. **Earnings "
-    "release** is the day the company publishes its results (often before the market opens or the evening before); "
-    "the **earnings call** is almost always the same day, so one date covers both. Each company's own fiscal "
-    "calendar is used, so a company whose year ends in September shows its December quarter as fiscal Q1, and "
-    "companies on 52/53-week years end their quarters on a Saturday or Friday rather than a month end.\n\n"
-    "Where each date comes from, surest first:\n"
-    "- **Filed**: SEC already has the results.\n"
-    "- **Confirmed**: the date the company announced, typed in the sheet's *Confirmed earnings date* column.\n"
-    "- **Confirmed by the company (SEC)**: the app found the company's own announcement of the date in an 8-K on "
-    "SEC EDGAR, linked below. The app looks for these by itself each day. Many companies announce the date only in a "
-    "press release on their investor relations site, which the app can't read: then type it in the *Confirmed "
-    "earnings date* column.\n"
-    "- **Alpha Vantage's expected date**: from Alpha Vantage's earnings calendar (free key). Usually right, but not "
-    "confirmed by the company.\n"
-    "- **Estimated**: 52 weeks after the same quarter last year (same weekday); companies often move by a few days.\n"
-    "\n**SEC deadline**: the latest the 10-Q or 10-K can legally be filed.")
 SCHEDULE_COLOUR = {"filed": "green", "confirmed": "green", "announced": "Available", "expected": "grey",
                    "estimated": "yellow", "unknown": "n.a."}
 SCHEDULE_WORDS = {"filed": "filed", "confirmed": "confirmed (typed in)", "announced": "confirmed by the company (SEC)",
@@ -1148,7 +1094,6 @@ def pf_schedule_fetch(companies: dict) -> None:
 
 
 def pf_schedule(positions: list) -> None:
-    st.markdown(md(SCHEDULE_HELP))
     if not positions:
         return
     companies = {}
@@ -1218,17 +1163,11 @@ def pf_schedule(positions: list) -> None:
 
 
 # ----------------------------------------------------------------------------------------------- Quarterly Review
-QUARTERLY_INTRO = (
-    "Each quarter, two questions in one place. **Part 1** answers *is every holding still on track?*: a quick check "
-    "of all the bonds at once. **Part 2** answers *what changed for this bond, and does its pitch still hold?*: the "
-    "written report for one bond after it reports. Run Part 1 across the book, then write Part 2 for the bonds it "
-    "flags (and any the team owes a report on).")
 
 
 def pf_quarterly(positions: list, pitch: list, quarter: dict) -> None:
     """The Quarterly Review tab: the check of every holding (ui/positions.py), then one bond's report
     (ui/pitch_update.py)."""
-    st.markdown(md(QUARTERLY_INTRO))
     st.markdown("### Part 1. Check Every Holding Against Its Pitch")
     show_positions()
     st.divider()
@@ -1239,14 +1178,12 @@ def pf_quarterly(positions: list, pitch: list, quarter: dict) -> None:
 # ----------------------------------------------------------------------------------------------- the function
 def show_portfolio_function() -> None:
     positions, points, pitch, quarter = pf_sidebar()
-    st.markdown(md(PORTFOLIO_INTRO))
     tabs = st.tabs(PORTFOLIO_TABS)
     with tabs[0]:
         if positions:
             pf_manage(positions, points)
         else:
-            st.info("Upload the holdings sheet on the left to see the portfolio (download the template there for "
-                    "the columns), or tick the example high yield portfolio to try it.")
+            st.info("Upload the holdings sheet on the left, or tick the example portfolio.")
     with tabs[1]:
         if positions:
             pf_improve(positions, points)

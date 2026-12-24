@@ -110,6 +110,8 @@ T = {
                    "DebtInstrumentCarryingAmount", "SeniorNotes", "LongTermNotesPayable", "SeniorLongTermNotes"],
     "pension": ["PensionAndOtherPostretirementDefinedBenefitPlansLiabilitiesNoncurrent",
                 "PensionAndOtherPostretirementAndPostemploymentBenefitPlansLiabilitiesNoncurrent"],
+    "ppe_gross": ["PropertyPlantAndEquipmentGross",
+                  "PropertyPlantAndEquipmentAndFinanceLeaseRightOfUseAssetBeforeAccumulatedDepreciationAndAmortization"],
     "pension_only": ["DefinedBenefitPensionPlanLiabilitiesNoncurrent"],
     "retiree_health": ["OtherPostretirementDefinedBenefitPlanLiabilitiesNoncurrent"],
     "pension_current": ["PensionAndOtherPostretirementDefinedBenefitPlansCurrentLiabilities"],
@@ -432,6 +434,7 @@ def _period(facts, fy_end: str, bs_day: str, fy_start: str = "", quarter=None, u
     v["equity"] = eq
     v["debt_total_note"] = bal("debt_total")
     # owed to retirees and on finance (capital) leases: from the notes, None when the filing doesn't give them
+    v["ppe_gross"] = bal("ppe_gross")
     pen = bal("pension")
     if pen is None:
         parts = [bal("pension_only"), bal("retiree_health")]
@@ -1262,8 +1265,8 @@ def workbook(b: Build, to_year: Optional[int] = None) -> bytes:
     return out.getvalue()
 
 
-NO_SEGMENTS = ("No segment analysis available: nothing was built in the Revenue Build tab before this model was made, so "
-               "revenue is projected for the company as a whole.")
+NO_SEGMENTS = ("No segment analysis available: no segment revenue build was used for this model, so revenue is projected for "
+               "the company as a whole.")
 
 
 def has_segments(b: Build) -> bool:

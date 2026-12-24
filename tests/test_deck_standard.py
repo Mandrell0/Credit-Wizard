@@ -55,7 +55,7 @@ def test_the_standard_tick_makes_the_teams_slides_in_order(monkeypatch, tmp_path
     assert any("Do not check any additional boxes" in str(t.value) for t in at.toast)      # the pop-up
     listed = " ".join(str(m.value) for m in at.markdown)
     assert "**EBITDA: issuer vs. yours**" in listed and "**Covenant tests and headroom**" in listed
-    assert "Segment Analysis: not yet (the company&#x27;s 10-Ks in step 3)" in listed
+    assert "Segment Analysis: not yet (the company&#x27;s 10-Ks)" in listed
     next(b for b in at.button if b.key == "make_slides").click().run()
     assert not at.exception, at.exception
     slides = _texts(Presentation(io.BytesIO(at.session_state["slides_bytes"])))
@@ -83,7 +83,7 @@ def test_the_standard_tick_makes_the_teams_slides_in_order(monkeypatch, tmp_path
     assert cap[1][1][0] == "Total new debt capacity: Base" and "24.3%" in cap[0] and "S&P published" in cap[0]
     assert any("bottoms at $7,353mm (2028P)" in t for t in cap[0])
     alt = at_("Altman Z-Score and Loan to Value")
-    assert "12%" in alt[0] and "$194.10" in alt[0] and alt[1][1][0] == "Base case"
+    assert "13%" in alt[0] and "$179.92" in alt[0] and alt[1][1][0] == "Base case"
 
 
 def test_the_full_presentation_follows_the_xpo_order_with_the_fair_value():

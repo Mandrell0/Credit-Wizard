@@ -4,10 +4,9 @@ Run by app.py in its own namespace, in order (see ui/__init__.py): names from th
 available here as they were when this was one file."""
 from __future__ import annotations
 
-from engine import call_check
 
 # ------------------------------------------------------------------- step 4: the slide list, by heading
-SLIDE_HEADING_ORDER = ("Standard credit approach", "Home", "EBITDA and covenants", "Cash flow, debt capacity and liquidity",
+SLIDE_HEADING_ORDER = ("Standard credit approach", "Documents", "EBITDA and covenants", "Cash flow, debt capacity and liquidity",
                        "Loss, recovery and value", "Defaults", "Revenue and cost builds",
                        "Financial statements and peers", "Other results")
 SLIDE_PICK_CSS = """<style>
@@ -21,7 +20,7 @@ SLIDE_PICK_CSS = """<style>
 
 
 def _slide_place(sec) -> tuple:
-    """(heading, subheading) for a slide section in the step 4 list."""
+    """(heading, subheading) for a slide section in the slide list."""
     sheet = sec.key.split(" | ", 1)[0]
     if sheet == deck_standard.SHEET:
         return "Standard credit approach", ""
@@ -40,7 +39,7 @@ def _slide_place(sec) -> tuple:
             return "EBITDA and covenants", "What the bond lets the company do"
         return "EBITDA and covenants", "Covenants"
     if tab == "Loss, recovery and value":
-        if title.startswith(("Altman", "Equity cushion", "Expected loss", "Credit default")):
+        if title.startswith(("Altman", "Loan-to-value", "Expected loss", "Credit default")):
             return tab, "Default risk"
         if title.startswith(("Recovery", "Fair price", "Closest competitors")):
             return tab, "Recovery and value"
@@ -48,12 +47,12 @@ def _slide_place(sec) -> tuple:
     if tab:
         return tab, ""
     if sheet == "Terms and sources":
-        return "Home", ""
+        return "Documents", ""
     return "Other results", ""
 
 
 def slide_rows(secs: list) -> list:
-    """The step 4 list: [(heading, [(subheading, [(main section, [downside versions])])])]. A Downside version
+    """The slide list: [(heading, [(subheading, [(main section, [downside versions])])])]. A Downside version
     of a slide (another scenario's sheet, or a build's downside) rides on its Base row as a tick."""
     skip = deck.FIXED_SHEETS + ("All scenarios", deck_premake.SHEET, "Default history", deck_standard.SHEET)
     scen = [x.key.split(" | ", 1)[0] for x in secs]
@@ -96,7 +95,7 @@ STANDARD_WARNING = "Do not check any additional boxes if you only want the stand
 STANDARD_LIST = [
     (None, "Title slide", "the company, the bond and your call", ""),
     ("Standard | fair price and bond terms", "Fair price and bond terms",
-     "the bond's terms and fair value, in the Executive Summary", "the bond's terms on the Home tab"),
+     "the bond's terms and fair value, in the Executive Summary", "the bond's terms in the first tab"),
     ("EBITDA | EBITDA: issuer vs. yours", "EBITDA: issuer vs. yours",
      "management's EBITDA against ours, and what the add-backs do to leverage", "the EBITDA tab"),
     (deck_standard.DEFAULTS, "Default history: what it says about our bond",
@@ -104,7 +103,7 @@ STANDARD_LIST = [
      "the Defaults tab"),
     ("Revenue build | analysis", "Segment Analysis",
      "one segment each side: its lines to 2030, how they are built, and where they go and why",
-     "the company's 10-Ks in step 3"),
+     "the company's 10-Ks"),
     ("Standard | free cash flow", "Free Cash Flow: Base and Downside",
      "cash left after payouts and leverage in both cases", "the Cash flow tab"),
     ("Covenant terms | Covenants: key findings", "Covenants: key findings",
@@ -112,15 +111,15 @@ STANDARD_LIST = [
     ("Covenant terms | Covenant tests and headroom", "Covenant tests and headroom",
      "every test's headroom in the Base and Downside, and the risk in the room", "the covenant terms"),
     ("Standard | debt maturities and liquidity", "Debt Maturities and Liquidity",
-     "the maturity walls, liquidity against them and the refinancing rate", "the debt table on the Home tab"),
+     "the maturity walls, liquidity against them and the refinancing rate", "the company's debt"),
     ("Standard | debt capacity and recovery", "Debt Capacity and Recovery",
      "how much debt could be added ahead of us and our recovery", "the Debt capacity and Recovery tabs"),
     ("Standard | altman z-score and loan to value", "Altman Z-Score and Loan to Value",
      "default risk and loan to value, on the Expected Loss + Altman Z slide", "the Default risk tab"),
     ("Revenue build | all", "Revenue build (appendix)", "every segment's revenue to the bond's maturity",
-     "the company's 10-Ks in step 3"),
+     "the company's 10-Ks"),
     ("Cost build | all", "Cost build (appendix)", "costs, EBITDA and margin by segment",
-     "the company's 10-Ks in step 3"),
+     "the company's 10-Ks"),
 ]
 
 
@@ -150,7 +149,7 @@ def _slide_row(n: int, level: int, name: str, key: str, default: bool, down: lis
 
 
 def slide_picker(secs: list, company: str) -> list:
-    """Step 4: every Credit Wizard slide under its tab's heading, subsections indented; a Downside tick on each
+    """Every Credit Wizard slide under its tab's heading, subsections indented; a Downside tick on each
     slide that has a Downside version. Returns the slide requests in list order."""
     st.markdown(SLIDE_PICK_CSS, unsafe_allow_html=True)
     std = st.checkbox("**Standard credit approach**", key="slide_standard", help=STANDARD_HELP,
@@ -163,8 +162,7 @@ def slide_picker(secs: list, company: str) -> list:
     if std:
         st.warning(STANDARD_WARNING)
         have = {x.key: x for x in combined + secs}
-        st.markdown("**The standard credit approach adds these slides from Credit Wizard, each with takeaways "
-                    "on what it means for the credit:**")
+        st.markdown("**The standard credit approach adds:**")
         lines = []
         for key, name, what, needs in STANDARD_LIST:
             if key is None or key in have:
@@ -208,7 +206,6 @@ def slide_picker(secs: list, company: str) -> list:
                 if dn:
                     requests += [deck.SlideRequest(d, det or deck.FULL, com) for d in down]
                     ranks += [deck_standard.rank(sec.key)] * len(down)
-    st.caption(md("\"Downside too\" adds the same slide for the Downside case right after it. " + DETAIL_HELP))
     if std:                                     # the standard slides join, with commentary, in their own order
         for x in standard:
             requests.append(deck.SlideRequest(x, deck.FULL, True))
@@ -218,42 +215,15 @@ def slide_picker(secs: list, company: str) -> list:
     return requests
 
 
-def deck_call_check(requests: list, facts: dict):
-    """Milestone 19 part C: do the takeaways of the slides going into the deck agree with the team's call? Only the
-    bullets that will be on the slides count (a slide made without its notes adds none). Never changes anything."""
-    secs = [r.section for r in requests if r.section is not None and r.commentary]
-    ytw = ss.get("our_ytw")
-    return call_check.check(secs, deck_call(), fair_clean=facts.get("fair_clean"),
-                            clean_price=facts.get("clean_price"), ytw=ytw)
 
 
-def call_check_box(r) -> None:
-    """The score, warnings naming the slides that pull the other way, and each slide's for / against."""
-    with st.container(border=True, key="call_check_box"):
-        st.markdown("**Does the deck agree with the call?**")
-        st.markdown(md(f"**{r.score}**"))
-        if r.warnings:
-            st.warning(md("\n\n".join(r.warnings)))
-        elif r.call in ("BUY", "SELL"):
-            st.caption("The takeaways fit the call.")
-        st.caption("This only reads the takeaways: it never changes your call or the slides.")
-        if r.slides:
-            with st.expander("Each slide's takeaways for and against the bond", expanded=False):
-                st.dataframe(pd.DataFrame([(s.title, s.for_, s.against, s.net) for s in r.slides],
-                                          columns=["Slide", "For", "Against", "Net"]),
-                             hide_index=True, width="stretch")
 
 
 def show_slides_tab(tables: list, notes: dict, charts: dict, company: str, bond: str,
                     terms: dict | None = None, cap: dict | None = None) -> None:
     st.subheader("Make slides from the results")
-    st.markdown(md(SLIDE_STEPS))
-    what = st.radio("1. What to make", SLIDE_CHOICES, key="slide_what", horizontal=True,
-                    captions=["The results as slides, in the format you choose.",
-                              "Every slide of the format's deck in its order, emptied of the old company and "
-                              "ready for this one, with the Credit Wizard slides you tick put in their place."])
+    what = st.radio("What to make", SLIDE_CHOICES, key="slide_what", horizontal=True)
     full = what == SLIDE_CHOICES[1]
-    st.markdown("**2. The format**")
     fmt, _, label = slide_format(full)
     premade, premade_texts = [], {}
     if full:
@@ -261,28 +231,25 @@ def show_slides_tab(tables: list, notes: dict, charts: dict, company: str, bond:
 
     secs = interpret.apply(deck.sections(tables, notes, charts) + slide_build_sections() + premade)
     secs = deck_standard.sections(secs, deck_facts(terms or {}, cap or {}, ss.get("our_ytw"))) + secs
-    st.markdown("**4. The Credit Wizard slides**" + (" to put in the presentation" if full else ""))
+    st.markdown("**The Credit Wizard slides**")
     requests = slide_picker(secs, company)
     plan = slide_wishes_box(secs, company, bond)
     if plan is not None:
         requests = plan.requests
         st.caption(f"{len(requests)} slide{'s' if len(requests) != 1 else ''} from your instructions "
-                   "(long sections may add a continuation slide). Clear the instructions to use the ticks again.")
+                   ". Clear the instructions to use the ticks again.")
     else:
-        st.caption(f"{len(requests)} slide{'s' if len(requests) != 1 else ''} ticked "
-                   "(long sections may add a continuation slide).")
+        st.caption(f"{len(requests)} slide{'s' if len(requests) != 1 else ''} ticked.")
     call_and_storyline_box()
     facts_ = deck_facts(terms or {}, cap or {}, ss.get("our_ytw"))
-    agree = deck_call_check(requests, facts_)
-    findings_box(secs, facts_, company, bond, agree=agree)
+    findings_box(secs, facts_, company, bond)
     texts, extra, story, sources = {}, {}, "", {}
     if full:
         cw_reqs = [r for r in requests if r.section is not None]          # the title slide is the format's own
-        st.caption(f"The presentation keeps every slide of the format and adds these {len(cw_reqs)}.")
         texts, extra, story, sources = deck_writing_box(fmt, cw_reqs, company, bond, secs,
                                         deck_facts(terms or {}, cap or {}, ss.get("our_ytw")))
         texts = {**texts, **premade_texts}
-    label_ = "6. Make the full presentation" if full else "6. Make the slides"
+    label_ = "Make the full presentation" if full else "Make the slides"
     if st.button(label_, type="primary", disabled=not (requests or full), key="make_slides"):
         when = dt.date.today().strftime("%B %Y")
         palette = {k: (v[0], v[1]) for k, v in PALETTE.items()}
@@ -313,8 +280,6 @@ def show_slides_tab(tables: list, notes: dict, charts: dict, company: str, bond:
                 ss.pop(k, None)
             st.error(md(f"The slides could not be made ({type(e).__name__}: {e})."))
         bar.empty()
-    if requests:
-        call_check_box(agree)
     if ss.get("slides_bytes"):
         st.download_button("Download the slides (.pptx)", data=ss.slides_bytes, key="slides_download",
                            file_name=ss.get("slides_name", "slides.pptx"),

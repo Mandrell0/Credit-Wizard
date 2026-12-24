@@ -26,20 +26,17 @@ RAW = {"estimates": [
 def test_every_figure_comes_from_the_one_reply():
     e = an.parse(RAW)
     y = an.years(e)
-    assert [x.year for x in y] == [2026, 2027] and y[0].revenue == 9000 and y[0].eps_analysts == 22
-    assert round(y[0].spread("revenue"), 3) == 0.044 and round(y[1].spread("eps"), 3) == 0.333
-    assert round(y[0].change(90), 4) == round(5.0 / 4.7 - 1, 4) and y[1].change(90) is None
-    assert y[0].up == {7: 3, 30: 12} and y[0].down == {7: 0, 30: 1}
+    assert [x.year for x in y] == [2026, 2027] and y[0].revenue == 9000 and y[0].revenue_analysts == 20
+    assert round(y[0].spread, 3) == 0.044 and round(y[1].spread, 3) == 0.182
+    assert not [k for k in vars(y[0]) if "eps" in k]                         # revenue only
     assert round(an.growth(e)[2027], 3) == 0.1
     q = an.quarters(e, "2026-12-01")
     assert [x.label for x in q] == ["Q ending Dec 2026", "Q ending Mar 2027"] and q[0].revenue == 2300
-    assert an.implied_net_income(y[0], 120.0) == 600.0
 
 
 def test_the_readings_say_what_it_means():
     e = an.parse(RAW)
-    assert "growing more confident" in an.trend_reading(e) and "12 analysts raised and 1 cut" in an.trend_reading(e)
-    assert "disagree most on 2027 EPS (range 33%" in an.spread_reading(e)
+    assert "disagree most on 2027 (range 18%" in an.spread_reading(e)
     g = an.growth(e)
     assert "more hopeful" in an.growth_reading(g, {2027: 0.16})
     assert "in line with the Street" in an.growth_reading(g, {2027: 0.105})

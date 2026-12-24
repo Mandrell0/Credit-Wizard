@@ -16,25 +16,6 @@ DETAIL_HELP = ("**Full detail** puts the slide's whole table on it, every row an
 SLIDE_FORMATS = {"Format 1: the XPO deck": "1", "Format 2: the SM Energy deck": "2"}
 SLIDE_CHOICES = ["Only the Credit Wizard slides", "The full presentation"]
 
-SLIDE_STEPS = """**How to make the slides**
-
-1. **Choose what to make**: only the Credit Wizard slides, or the full presentation (every slide of the format's
-   deck, in its order, with the Credit Wizard slides put where they belong).
-2. **Choose the format**: Format 1 is CREDIT's XPO deck, Format 2 its SM Energy deck. The slides are copies of that
-   deck's own slides, so the fonts, colours, tables, boxes and spacing are the same. The full presentation is made
-   in Format 1 or 2 only.
-3. **Add the company's documents**: its 10-Ks and management's guidance (earnings call, investor presentation,
-   10-Q).
-4. **Tick the Credit Wizard slides you want**: choose how much detail each one shows and whether it gets
-   commentary.
-5. **Full presentation only: have your AI write the slides.** Download the file the app makes, attach it in your
-   AI chat with the message shown, and paste the reply back here. Then send your AI the next message the app shows
-   for each part, and paste each reply back the same way. The app checks every quote against its page and every
-   number against the quotes and the Credit Wizard results; anything that does not check out is left empty and
-   listed in "To verify". You can skip this step: the boxes then stay [to write].
-   **Pre-make the whole deck** (a tick box under the format) also fills the slides the presentation would
-   otherwise leave empty.
-6. **Press "Make the slides"**, then download them."""
 
 
 def slide_format(full: bool = False) -> tuple:
@@ -45,22 +26,16 @@ def slide_format(full: bool = False) -> tuple:
     choice = st.radio("Slide format", options, key="slide_fmt", horizontal=True)
     fmt = SLIDE_FORMATS[choice]
     if fmt:
-        deck_name = deck_fmt.FORMATS[fmt].name.split("(")[-1].rstrip(")")        # "the XPO deck"
-        st.caption(f"Made from copies of {deck_name}'s own slides"
-                   + (", spread to the full width of the slide." if deck_fmt.FORMATS[fmt].widen else "."))
         return fmt, None, choice
     return "1", None, choice
 
 
-SLIDE_BUILD_HELP = ("The Revenue build and Cost build slides come from the 10-Ks (five years of segment numbers) and, "
-                    "when read, management's guidance, the same way as the build tabs of the \"Build and Improve "
-                    "the model\" function. Changes made in those tabs during this visit are used.")
 
 
 PREMAKE_HELP = ("Fills, from what the app can get by itself (no AI, nothing to pay): the income statement, balance "
                 "sheet and financial snapshot (five years from the 10-Ks and the last twelve months from the latest "
                 "10-Q, as tagged on SEC EDGAR), a peer comparison and the industry charts (FRED). They are added to "
-                "the slide list in step 4 and to the file for your AI in step 5, so the writing can quote them.")
+                "the slide list and to the file for your AI, so the writing can quote them.")
 
 
 @st.cache_data(ttl=86400, show_spinner=False, max_entries=8)
@@ -93,8 +68,6 @@ def premake_box(company: str, fmt: str) -> tuple:
     on = st.checkbox("Pre-make the whole deck for me", key="slide_premake", help=PREMAKE_HELP,
                      disabled=fmt is None)
     if not on:
-        st.caption("Tick to fill the income statement, balance sheet, financial snapshot, peer and industry slides "
-                   "from SEC EDGAR and FRED.")
         return [], {}
     rows = sec_company_list()
     if not rows:
@@ -147,18 +120,21 @@ def premake_box(company: str, fmt: str) -> tuple:
 
 def slide_build_sections() -> list:
     """The Revenue build and Cost build as slide sections, from the 10-Ks and guidance read so far ([] if none)."""
-    sample_ok = bool(ss.get("use_samples"))
-    with st.expander("3. Add the company's documents (10-Ks and guidance)",
+    sample_ok = use_samples
+    with st.expander("Add the company's documents (10-Ks and guidance)",
                      expanded=False):
-        st.caption(SLIDE_BUILD_HELP)
+        got = edgar_box("slide", st)
+        pulled = company_core()
+        if got.get("cik") and not pulled:
+            st.warning(md(f"These filings are {got.get('name') or got.get('ticker')}'s, so they are not used here. Get "
+                          f"{company_analyzed()[0]}'s instead."))
         c1, c2 = st.columns(2)
-        tenks = c1.file_uploader("The company's 10-Ks (.pdf)", type=["pdf"], accept_multiple_files=True,
+        tenks = c1.file_uploader("Or upload the company's 10-Ks (.pdf)", type=["pdf"], accept_multiple_files=True,
                                  key="slide_seg_upload", help="The latest 10-K and the one from two years earlier "
                                                               "give five years.")
-        guides = c2.file_uploader("Management's guidance (.pdf, optional): earnings call, investor presentation, 10-Q",
+        guides = c2.file_uploader("Or upload management's guidance (.pdf, optional): earnings call, investor presentation, 10-Q",
                                   type=["pdf"], accept_multiple_files=True, key="slide_gd_upload")
         guides = (guides or []) + paste_box("slide_gd", c2)
-        pulled = edgar_box("slide", st)
         tenks = tenks or pulled.get("tenks") or []
         guides = guides + (pulled.get("guides") or [])
         sample = gd_sample = False
@@ -182,8 +158,7 @@ def slide_build_sections() -> list:
             st.info("The 10-Ks give no segment numbers, so there are no build slides.")
             return []
         if not sbuild.buildable(h):
-            st.warning("No segment revenue in these 10-Ks could be checked, so there are no build slides. Read the "
-                       "10-Ks again in Build and Improve the Model, Model Check and Consolidations tab.")
+            st.warning("No segment revenue in these 10-Ks could be checked, so there are no build slides.")
             return []
         g = [x for x in guide_engine.combine([items for _, items in lists]) if x.checked]
         key = tuple(sorted((rd.document, len(rd.items)) for rd in readings)) + tuple(
@@ -203,8 +178,6 @@ def slide_build_sections() -> list:
                 if sa:
                     out.append(sa)
             out += deck_cw.segment_sections(a, c if c.segments else None, r_ed, c_ed, case)
-        st.caption(f"{len(out)} build slides added to the list below ({sum(s.default for s in out)} ticked: the "
-                   "downside versions and the cost of each segment are there to tick).")
         return out
 
 
@@ -228,14 +201,11 @@ def slide_wishes_box(secs: list, company: str, bond: str):
                             placeholder="e.g. Only covenants, liquidity and recovery. Put recovery first. "
                                         "Focus the commentary on refinancing risk.")
         if not (wish or "").strip():
-            st.caption(WISH_HELP)
             return None
-        st.markdown("**Step 1.** Copy this (the copy button is at its top right) and paste it into your AI of "
-                    "choice (Claude preferred).")
+        st.markdown("Paste the message below to AI (Claude preferred).")
         st.code(wishes.build_prompt(wish, secs, company, bond), language=None, wrap_lines=True, height=160)
-        reply = st.text_area("**Step 2.** Paste the AI's response here, then press Ctrl + Enter", key="slide_wish_reply", height=120)
+        reply = st.text_area("Paste the AI's reply here, then press Ctrl + Enter", key="slide_wish_reply", height=120)
         if not (reply or "").strip():
-            st.info("Until a reply is pasted, the ticks above are used.")
             return None
         plan = wishes.read_reply(reply, secs)
         if plan is None:
@@ -243,7 +213,7 @@ def slide_wishes_box(secs: list, company: str, bond: str):
                      "with { and ending with }).")
             return None
         if not wishes.same_request(wish, plan.request_echo):
-            st.warning("This reply was for a different request. Copy the prompt again (step 1), paste it into "
+            st.warning("This reply was for a different request. Copy the message again, paste it into "
                        "your AI and paste the new reply.")
             return None
         st.markdown("**What the app will make, in this order:**")
@@ -254,28 +224,19 @@ def slide_wishes_box(secs: list, company: str, bond: str):
         return plan if plan.requests else None
 
 
-def findings_box(secs: list, facts: dict, company: str, bond: str, agree=None) -> None:
-    """Every finding in one file for the user's AI chat, with a first message: to work on the deck or the story
-    with Claude (both kinds of slides; the full presentation's step 5 also writes the boxes)."""
+def findings_box(secs: list, facts: dict, company: str, bond: str) -> None:
+    """Every finding in one file for the user's AI chat, with a first message."""
     with st.container(border=True):
         st.markdown("**Send the findings to Claude**")
-        st.markdown("Every table and note in Credit Wizard, your call and your credit story, in one small text "
-                    "file. **Download the file below and attach it in Claude (or your AI of choice), then send the "
-                    "message under it.** Use it to brainstorm the deck, to test the call (have the AI argue the "
-                    "other side of your Buy, Hold or Sell and see whether your case holds up), or to draft talking "
-                    "points (what to say about each slide when you present).")
-        lb = edgar_state("slide").get("lookback")
+        st.markdown(AI_LINE)
+        lb = company_core().get("lookback")
         text = findings_file.findings_file(company, bond, secs, facts, call=deck_call(),
                                            story=story_for_deck(),
                                            events=lookback.for_the_writer(lb) if lb else "",
-                                           lessons=ss.get("default_lessons") or (),
-                                           agree=findings_file.agree_block(agree) if agree else "")
+                                           lessons=ss.get("default_lessons") or ())
         ss["findings_text"] = text
-        c1, c2 = st.columns([1, 2])
-        c1.download_button("Download the findings (.txt)", data=text.encode("utf-8"), key="findings_dl",
+        st.download_button("Download the file", data=text.encode("utf-8"), key="findings_dl",
                            file_name=f"{slug(company)}_credit_wizard_findings.txt", mime="text/plain")
-        c2.caption(f"{len(text.splitlines()):,} lines, about {len(text) // 4:,} tokens: fits easily in one chat.")
-        st.markdown("Then paste this as your first message (the copy button is at its top right):")
         st.code(findings_file.first_message(company, bond), language=None, wrap_lines=True)
 
 
@@ -339,25 +300,20 @@ def call_and_storyline_box() -> None:
             ss["deck_lead"] = "" if lead == ALL_LINES else lead
         else:
             ss["deck_lead"] = ""
-            st.caption("Pick a call to choose its storyline." if told else
-                       "Write the credit story in the Credit story tab to choose a storyline: its BUY, HOLD and SELL "
-                       "cases give the storylines. Until then the slides follow the results.")
-        if call:
-            st.caption(md(f"The recommendation box reads **{call.upper()}**, and the speaker notes argue its case."))
 
 
 def slide_documents() -> list:
-    """The company's documents added in step 3 (uploads, or the XPO samples), as read by the app."""
+    """The company's documents added for the slides (uploads, or the XPO samples), as read by the app."""
     docs = []
-    pulled = edgar_state("slide")
+    pulled = company_core()
     for key, sample_key, samples in (("slide_seg_upload", "slide_seg_sample", sample_tenks),
                                      ("slide_gd_upload", "slide_gd_sample", sample_guidance)):
         sec = pulled.get("tenks" if key == "slide_seg_upload" else "guides") or []
-        ups = (ss.get(key) or sec or saved("tenks" if key == "slide_seg_upload" else "guidance")) + (
+        ups = (ss.get(key) or sec or own_saved("tenks" if key == "slide_seg_upload" else "guidance")) + (
             pasted_docs("slide_gd") + (sec if ss.get(key) else []) if key == "slide_gd_upload" else [])
         if ups:
             docs += [read_any(u) for u in ups]
-        elif ss.get(sample_key) and ss.get("use_samples"):
+        elif ss.get(sample_key) and use_samples:
             docs += [d for d, _ in samples()]
     return docs + list(pulled.get("eightks") or [])
 
@@ -377,10 +333,6 @@ def check_deck_reply(reply: str, key: tuple, _slots: list, _docs: list, _allowed
         return e
 
 
-WRITE_HELP = ("Your AI writes every [to write] box of the presentation as a credit analyst, from the company's "
-              "documents (the useful pages of the 10-K and of the guidance, with the liquidity section and the debt "
-              "note) and the Credit Wizard results, with a page and a quote for each fact and every sum shown. The file is long and the AI answers in parts so each reply fits: allow a few minutes a "
-              "part. Use one chat for all the parts.")
 
 
 def deck_reply_file(fmt: str, sig: tuple, docs: list) -> Path:
@@ -410,59 +362,47 @@ def keep_deck_reply(path: Path, part: int, reply: str) -> None:
 
 
 def deck_writing_box(fmt: str, reqs: list, company: str, bond: str, secs: list, facts: dict) -> tuple:
-    """Step 5 of the full presentation: the file for the AI and the replies, part by part. Returns (texts, extra)
+    """The full presentation: the file for the AI and the replies, part by part. Returns (texts, extra)
     for deck_full.build from the replies checked so far."""
-    st.markdown("**5. Have your AI write the slides** (optional)")
+    st.markdown("**Have your AI write the slides** (optional)")
     docs = slide_documents()
     if not docs:
-        st.info("Add the company's 10-K (and guidance, if you have it) in step 3 first: the AI writes the slides from "
-                "them. Without it the boxes stay [to write].")
-        sec_pull_here("deckw", "the 10-Ks, latest 10-Q and earnings release the AI writes the slides from.")
+        sec_pull_here("deckw")
         return {}, {}, "", {}
-    coverage_box(docs)
-    st.caption(WRITE_HELP)
+    lost = [what for what, ok, _ in deck_writer.coverage(docs, lookback_done=bool(company_core().get("lookback"))) if not ok]
+    if lost:
+        st.warning(md("Not in the documents: " + ", ".join(lost) + ". Those boxes stay [to write]."))
     call = deck_call()
     told = ss.get("credit_story_obj")
     lead = deck_lead()
-    st.markdown(md(f"**The team's call:** {call or 'not made yet'}. "
-                   + ((f"The slides lead with the storyline '{lead}'." if lead else
-                       "The slides follow the credit story from the Credit story tab.") if told else
-                      "Write the credit story in the Credit story tab first: the slides then follow it.")
-                   + " Change the call and storyline above step 5."), unsafe_allow_html=True)
     sig_story = (call, lead)
     sig = (fmt, tuple(r.section.title for r in reqs), sig_story)
     with st.spinner("Listing the boxes to write: about 5 seconds..."):
         slots = deck_slots(fmt, sig[:2], reqs, bool(ss.get("slide_standard")), bool(facts.get("fair_value")))
     ps = deck_writer.parts(slots)
-    lb = edgar_state("slide").get("lookback")
+    lb = company_core().get("lookback")
     file_text = deck_writer.writing_file(fmt, slots, company, bond, docs, secs, facts, call=call,
                                          headlines=tuple(r.section.title for r in reqs),
                                          events=lookback.for_the_writer(lb) if lb else "",
                                          story=story_for_deck(), lessons=ss.get("default_lessons") or ())
     allowed = deck_writer.allowed_numbers(secs, facts)
-    n_boxes = len(deck_writer.ai_slots(slots))
-    used = ", ".join(d.name for d in deck_writer.pick_documents(docs))
-    st.markdown(md(f"**Step 1.** Download this file ({n_boxes} boxes on {sum(len(x) for x in ps)} slides, in "
-                   f"{len(ps)} parts; pages from {used})."))
-    st.download_button("Download the file for your AI (.txt)", data=file_text.encode("utf-8"),
+    st.markdown(AI_LINE)
+    st.download_button("Download the file", data=file_text.encode("utf-8"),
                        file_name=f"{slug(company)}_slides_for_your_AI_format{fmt}.txt", mime="text/plain",
                        key="deck_write_file")
-    st.markdown("**Step 2.** Attach it in your AI of choice (Claude preferred) with this message (the copy button "
-                "is at its top right):")
     st.code(deck_writer.first_message(len(ps)), language=None, wrap_lines=True)
     kept_at = deck_reply_file(fmt, sig[:2], docs)
     kept = deck_replies(kept_at)
     rkeys = [f"deck_reply_{fmt}_{zlib.crc32(repr((sig[:2], company)).encode())}_{i}" for i in range(1, len(ps) + 1)]
     one_file_deck_story(company, bond, secs, facts, file_text, rkeys, kept)    # the story and slides in one file
     if kept:
-        st.caption(md(f"✓ {len(kept)} of {len(ps)} parts already written by your AI for these documents are filled "
-                      "in below: only the rest need the AI."))
+        st.caption(f"✓ {len(kept)} of {len(ps)} parts already written.")
     out, filled, left = [], 0, 0
     for i in range(1, len(ps) + 1):
         rkey = rkeys[i - 1]
         if rkey not in ss and kept.get(str(i)):
             ss[rkey] = kept[str(i)]
-        reply = st.text_area(f"**Step {i + 2}.** Paste the AI's reply to part {i} of {len(ps)} here, then press Ctrl + Enter",
+        reply = st.text_area(f"Paste the AI's reply to part {i} of {len(ps)} here, then press Ctrl + Enter",
                              key=rkey, height=100)
         if not (reply or "").strip():
             break
@@ -493,8 +433,7 @@ def deck_writing_box(fmt: str, reqs: list, company: str, bond: str, secs: list, 
             st.markdown(f"Send this for part {i + 1}:")
             st.code(deck_writer.next_message(i + 1, len(ps)), language=None, wrap_lines=True)
     if out:
-        st.caption(f"So far: {filled} boxes written and checked, {left} left empty, from {len(out)} of {len(ps)} "
-                   "parts. Press the button below whenever you like; parts not pasted stay [to write].")
+        st.caption(f"So far: {filled} boxes written and checked, {left} left empty, from {len(out)} of {len(ps)} parts.")
     texts, extra = deck_writer.combine(out)
     if told:                                 # the Credit story tab's story (with the team's edits) goes in the notes
         ds = cstory.deck_story(told)
@@ -504,17 +443,6 @@ def deck_writing_box(fmt: str, reqs: list, company: str, bond: str, secs: list, 
     return texts, extra, notes, deck_writer.sources_of(out)
 
 
-def coverage_box(docs: list) -> None:
-    """What the documents cover, before anything is built: each part a credit pitch needs, found or missing."""
-    rows = deck_writer.coverage(docs, lookback_done=bool(edgar_state("slide").get("lookback")))
-    missing = [r for r in rows if not r[1]]
-    with st.container(border=True):
-        st.markdown(f"**What the documents cover** ({len(rows) - len(missing)} of {len(rows)} found)")
-        st.markdown("\n".join(f"- {'✓' if ok else '✗'} **{what}:** {md(where)}" for what, ok, where in rows))
-        if missing:
-            st.warning(md("Missing: " + ", ".join(r[0] for r in missing) + ". The AI cannot write boxes that need "
-                          "them from a source, so those stay [to write]. Add the documents in step 3 (or pull them "
-                          "from SEC EDGAR) before building."))
 
 
 def story_lines(text: str) -> list:

@@ -6,14 +6,9 @@ from __future__ import annotations
 
 # =================================================================== results
 
-def debt_box(open_: bool = False) -> None:
-    with st.expander("Change the debt table (from the 10-Q)", expanded=False):
-        debt_inputs(ss.base_bundle, "debt")
-
-
 def recovery_box() -> None:
     with st.expander("Change the recovery assumptions (S&P method)"):
-        debt_inputs(ss.base_bundle, "recovery")
+        debt_inputs(ss.base_bundle, draw=True)
 
 
 def show_bond_picker() -> None:
@@ -32,17 +27,15 @@ def show_bond_picker() -> None:
                           "loss, refinancing, the slides and the downloads. The bond covenants come from the "
                           "bond's own indenture, when it has been uploaded.")
         if not saved:
-            c1, c2 = st.columns([4, 1])
-            c1.info(md(f"The 10-Q lists {len(opts)} bonds. The app picked {opt.label.split(' · ')[0]} because "
-                       f"{'its indenture was uploaded' if opt.indenture_bond else 'it was the first one'}. Pick "
-                       "the bond you're pitching; your choice is remembered."))
+            c1, c2 = st.columns([3, 1])
+            c1.info(md(f"{company} has {len(opts)} bonds. Pick the one you're pitching; your choice is remembered."))
             if c2.button("Confirm", key="bond_ok", help="This is the right bond: keep it and stop asking."):
                 save_bond_choice(company, opt.key)
                 st.rerun()
     else:
         st.caption(md(f"Bond we're analyzing: {opt.label}"))
     for w in bond_choice.warnings:
-        st.warning(md(w))
+        st.caption(md(w)) if "maturity year" in w else st.warning(md(w))
 
 
 def _pct_text(v, digits=1) -> str:

@@ -80,6 +80,7 @@ header[data-testid="stHeader"] button, header[data-testid="stHeader"] svg, heade
     {{color:{DK_MUTED} !important; fill:currentColor}}
 section[data-testid="stSidebar"], section[data-testid="stSidebar"] > div {{background-color:{DK_PANEL} !important}}
 section[data-testid="stSidebar"] h2 {{color:{DK_ACCENT}}}
+[data-testid="stSidebarHeader"] {{background:{DK_PANEL} !important; box-shadow:-24px 0 0 {DK_PANEL}, 24px 0 0 {DK_PANEL} !important}}
 [data-testid="stSidebarResizeHandle"] {{background:{DK_BORDER}}}
 /* ---- text ---- */
 .stApp, .stApp p, .stApp li, .stApp label, .stApp h1, .stApp h2, .stApp h4, .stApp h5, .stApp h6,
@@ -107,6 +108,7 @@ section[data-testid="stSidebar"] h2 {{color:{DK_ACCENT}}}
     {{color:{DK_TEXT}; font-weight:600}}
 [data-baseweb="tab-border"] {{background:{DK_BORDER} !important}}
 .st-key-main_tabs [role="tablist"], .st-key-model_tabs [role="tablist"] {{background-color:{DK_BG} !important}}
+.st-key-model_tabs [role="tab"]::before {{color:{DK_GOLD} !important}}
 /* ---- inputs, drop-downs, uploads, buttons ---- */
 [data-baseweb="input"], [data-baseweb="input"] > div, [data-baseweb="base-input"], [data-baseweb="textarea"],
 [data-baseweb="select"] > div, [data-testid="stNumberInputContainer"], [data-testid="stDateInputField"],
@@ -127,6 +129,7 @@ section[data-testid="stSidebar"] h2 {{color:{DK_ACCENT}}}
 [data-baseweb="popover"] [aria-selected="true"] {{background:{DK_RAISED} !important}}
 [data-baseweb="tag"] {{background:{DK_RAISED} !important; color:{DK_TEXT} !important}}
 [data-testid="stFileUploaderDropzone"] {{background:{DK_SURFACE} !important; border:1px dashed #5A5060 !important}}
+[data-testid="stFileChip"] {{background:{DK_BG} !important}}
 [data-testid="stFileUploaderDropzoneInstructions"] *, [data-testid="stFileChip"] *,
 [data-testid="stFileUploaderFile"] * {{color:{DK_MUTED} !important}}
 [data-testid="stBaseButton-secondary"], [data-testid="stBaseButton-tertiary"]
@@ -262,9 +265,13 @@ THEME_CSS = """
 .st-key-cw_theme {align-items:flex-end; margin-bottom:-1.1rem}
 .st-key-cw_theme [data-testid="stWidgetLabel"] p {font-size:.85rem; white-space:nowrap}
 .st-key-cw_theme [data-testid="stElementContainer"] {width:auto !important}
-/* the left column's width button: at its top right, beside Streamlit's own arrow (which hides the column) */
-[data-testid="stLayoutWrapper"]:has(> .st-key-cw_widen), .st-key-cw_widen {position:absolute; top:-3.6rem; right:1.9rem;
-    width:auto !important; min-width:0; height:auto; z-index:5}
+/* the left column's two buttons (twice as wide, and Streamlit's own arrow, which hides it) stay at its top right however far
+   down it is scrolled: the column itself is what "fixed" is measured from */
+section[data-testid="stSidebar"]:not([data-collapsed="true"]) {contain:layout}
+[data-testid="stSidebarHeader"] {position:sticky; top:0; z-index:6; box-shadow:-24px 0 0 #F7F3EE, 24px 0 0 #F7F3EE;
+    background:#F7F3EE}
+[data-testid="stLayoutWrapper"]:has(> .st-key-cw_widen), .st-key-cw_widen {position:fixed; top:.8rem; right:3.1rem;
+    width:auto !important; min-width:0; height:auto; z-index:7}
 [data-testid="stLayoutWrapper"]:has(> .st-key-cw_widen) .st-key-cw_widen {position:static}
 .st-key-cw_widen button {border:none !important; background:transparent !important; padding:.2rem .35rem;
     min-height:0; color:#861F41}

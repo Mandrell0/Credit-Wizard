@@ -81,9 +81,10 @@ def test_the_rate_scenario_test_and_the_fedwatch_link(monkeypatch):
     at = open_portfolio(monkeypatch)
     assert not at.exception, at.exception
     text = page(at)
-    for bit in ("Will the Fed move at its next meeting?", "Price after", "How this is worked out, and its limits",
-                "Convexity", "Duration and convexity alone estimate"):
+    for bit in ("Will the Fed move at its next meeting?", "Price after",
+                "Convexity"):
         assert bit in text, bit
+    assert any(e.label == "How this is worked out, and its limits" for e in at.expander)
     assert "Change if rates +50 bp" in [m.label for m in at.metric]
     rates = next(e for e in at.expander if e.label.startswith("Rate Scenario Test"))     # a dropdown, closed
     assert rates.proto.expanded is False

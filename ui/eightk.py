@@ -8,20 +8,6 @@ from __future__ import annotations
 from engine import eightk
 
 EIGHTK_TAB = "New 8-Ks"
-EIGHTK_HELP = """**New 8-Ks: what the companies we hold told SEC lately, and how much it matters to our bonds**
-
-1. **Press "Check SEC for new 8-Ks".** The app lists every 8-K each company in the portfolio filed in the period
-   you pick, straight from SEC EDGAR, with the filing's text and the agreements attached to it (new indentures,
-   credit agreements, merger agreements). Long agreements go in as their key passages: size, rate, maturity,
-   security, covenants, calls and defaults.
-2. **Have your AI grade them.** Download the AI file, attach it in your AI chat with the message shown, and paste
-   the reply back. Your AI reads each filing and grades it 1 to 10 for our bond, with what changed, what it
-   means for the bond, the key numbers, and what to watch, each point quoted from the filing.
-3. **Read the red ones first.** Red means a big effect on our bond, good or bad: the headline says which. The app
-   checks every quote against its page; a point whose quote is not there is
-   left out and listed under "Not checked", and a grade with no checked quote is not shown.
-4. **Grades are kept.** They are saved with the team's saved companies, so next time everyone sees them and the AI
-   file holds only the 8-Ks nobody has graded yet."""
 EIGHTK_COLOURS = {eightk.RED: "#b42318", eightk.GOLD: "#a86b00", eightk.GREY: "#6f6f6f"}
 EIGHTK_ON_DARK = {eightk.RED: "#F28B82", eightk.GOLD: "#F2C230", eightk.GREY: "#B9AEBC"}      # the word beside the badge
 EIGHTK_WORDS = {eightk.RED: "read it now", eightk.GOLD: "worth reading", eightk.GREY: "routine"}
@@ -206,29 +192,25 @@ def eightk_ai_box(entries: list, grades: dict) -> None:
     with st.container(border=True):
         st.markdown(md(f"**Have your AI grade these {len(readable)} 8-K{'s' if len(readable) != 1 else ''}**"
                        + (f" ({n} parts)" if n > 1 else "")))
-        st.caption("Your AI reads each filing, with its attached agreements, and grades it for our bonds. Claude is preferred: it reads long "
-                   "filings well.")
         if n > 1:
-            st.info(md(f"Too long for one AI chat, so it is split into {n} parts. Send each part in the same chat "
-                       "(or a new one); paste every reply in the box below."))
+            st.info(f"Too long for one AI chat: {n} parts. Paste every reply in the box below.")
+        st.markdown(AI_LINE)
         cols = st.columns(min(n, 4))
         for i, t in enumerate(texts, 1):
             cols[(i - 1) % len(cols)].download_button(
-                "(1) Download the AI file" + (f", part {i} of {n}" if n > 1 else ""), t.encode("utf-8"),
+                "Download the file" + (f", part {i} of {n}" if n > 1 else ""), t.encode("utf-8"),
                 file_name="new_8ks" + (f"_part{i}" if n > 1 else "") + ".txt", mime="text/plain",
                 key=f"pf_8k_dl_{i}")
-        st.markdown("**(2) Attach it in your AI chat and send this:**")
         st.code(eightk.FIRST_MESSAGE, language=None, wrap_lines=True)
         if n > 1:
             st.caption(f"With each next part: {eightk.NEXT_MESSAGE}")
-        st.text_area("(3) Paste the AI's reply here, then press Ctrl + Enter (several replies one after the other are fine)",
+        st.text_area("Paste the AI's reply here, then press Ctrl + Enter",
                      key="pf_8k_reply", height=110, placeholder="The reply starts with ```json")
         st.button("Grade the 8-Ks", key="pf_8k_grade", type="primary", on_click=eightk_grade, args=(every,),
                   help="Reads the reply, checks every quote against its page in the filing, and shows the grades.")
 
 
 def pf_8ks(positions: list) -> None:
-    st.markdown(md(EIGHTK_HELP))
     if not positions:
         st.info("Upload the holdings sheet on the left first, or tick the example portfolio.")
         return

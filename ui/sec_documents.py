@@ -8,132 +8,14 @@ from __future__ import annotations
 BOND_FUNCTION, MODEL_FUNCTION = "Interpret the Results", "Build and Improve the Model"
 SAMPLE_MODEL = ROOT / "XPO_CREDIT_Underwriting_Model Base.xlsx"
 
-MODEL_PURPOSE = """**Function's Purpose:**
-
-A credit call is only as good as the model behind it. This function puts your team's model next to the
-company's own filings and management's guidance, and lists what to fix, what to combine and how to project each
-line, so every actual year matches what the company reported and every projection can be defended. Each
-suggestion names the tab and cells, what looks wrong and a suggested fix.
-It never changes your model. **No model yet?** The Full Model Export tab builds a full one from the
-company's filings, and the bond function can use it in place of yours.
-
-**What it checks, tab by tab**
-
-*Model Check and Consolidations*
-- **Suggestions for your model:** Excel errors, projections that stop part-way or fall to zero, totals that do
-  not link to the tabs they add up, ratios averaged over different years, and adjustments that need a label.
-- **Against the 10-Ks:** five years of segment, income statement and balance sheet numbers, read from the 10-Ks
-  through your AI chat with a page and quote for each, compared with your model's actual years: numbers that
-  differ, rows that add up several reported lines, and reported lines the model leaves out.
-- **Income statement and balance sheet, keep separate or combine:** which lines to keep on their own and which
-  to fold together, following CREDIT's standard.
-
-*Projections*
-- **How to project each line:** the recommended way to project every income statement and balance sheet line
-  (for example as a share of revenue, by days receivable, or from the debt schedule), and whether your model
-  already does it that way.
-- **Checks against management's guidance:** every projection compared with what management said on the
-  earnings call, in the investor presentation and in the 10-Q: more optimistic, more cautious, no guidance,
-  could not check, or in line. Hover for management's page and quote; projections with no guidance are compared
-  with the company's own past years.
-
-*Revenue Build*
-- Each segment's revenue built from **volume × price** where the 10-Ks give both (otherwise from the growth of
-  each piece they report), started from history and management's guidance, with a sentence on what each segment
-  does. Change any input, switch to the downside case or a simpler version, and hover over a line for what it
-  is and how it is projected.
-
-*Cost Build*
-- Each segment's costs line by line as the 10-K reports them (salaries from wage inflation and volume, other
-  costs as a share of revenue), adding up to each segment's adjusted EBITDA, margin and operating ratio.
-- Download the revenue and cost builds as an Excel file to bring into your model, or let the Full Model Export
-  build them into a full model.
-
-*Full Model Export*
-- A full model in CREDIT's underwriting template, fitted to any US-listed company: its own 10-K lines, five years
-  from its 10-Ks, the last twelve months from its latest 10-Q, a cash flow statement built from them, and projections until
-  the bond matures, with the reason for each (SOFR from the Fed's projections, the debt's own rates from the 10-K).
-  Needs nothing uploaded: type the company's name or ticker. The bond function can use it in place of your model.
-  It's still recommended to build the model yourself: the tab lists what to read first."""
 
 
-DOCS_BOND = """**Interpret the Results**
-
-Needed:
-- **Your model** (.xlsx), one file per scenario, e.g. Base and Downside. No model yet? Choose **Build the model
-  from the company's filings** on the left: the app builds a full Base case model for you.
-- **The bond's indenture**: our bond's covenants, baskets and definitions.
-- **The revolving credit agreement**: the banks' covenants and the revolver's size.
-- **The term loan credit agreement**, if the company has a term loan.
-- **The latest 10-Q**: today's debt, cash and latest quarter.
-
-Only for the full slide presentation (optional):
-- **The 10-Ks**: the latest and the one from two years before.
-- **Management's guidance**: the latest earnings call transcript, investor presentation and 10-Q."""
-
-DOCS_MODEL = """**Build and Improve the Model**
-
-Needed:
-- **Your model** (.xlsx), for the Model Check and Projections tabs. No model yet? The Revenue Build, Cost Build and
-  Full Model Export tabs work without one: the export builds the full model from the company's filings.
-
-To compare the model with the company's numbers (optional, but most of the checks need them):
-- **The 10-Ks**: the latest and the one from two years before, for five years of numbers.
-- **The latest earnings call transcript**: management's guidance.
-- **The latest investor presentation**: management's targets.
-- **The latest 10-Q**: the newest quarter and any updated outlook."""
-
-DOCS_POSITION = """**Monitor a Position**
-
-Needed:
-- **The holdings sheet** (.csv or .xlsx): one row per bond (download the template on the left). The example
-  portfolio works without one.
-
-Optional:
-- **A price file** with dates (Bloomberg, TRACE through WRDS or a broker sheet), for returns over time.
-- **Your pitch deck and pitch report**, and **the new quarter's** earnings call transcript, investor presentation
-  and 10-Q or 10-K, for a bond's quarterly report.
-- **Your holdings file** (.json, saved from the Home tab of Interpret the Results), to check each bond against
-  its pitch."""
 
 
-MODEL_STEPS = """**Follow the steps on the left-hand side:**
-
-Saved this company before? Go straight to step 5.
-
-1. **Your model:** upload your model file (.xlsx). No model yet? Skip it: the Revenue Build, Cost Build and
-   Full Model Export tabs work from the documents alone, and the export builds the full model.
-2. **The company's 10-Ks:** upload the latest 10-K and the one from two years before (.pdf), for five years of
-   numbers.
-3. **Management's guidance:** upload the latest earnings call transcript, investor presentation and 10-Q (.pdf).
-   If one is only on a website, tick **Or paste the text instead** and paste its text.
-4. **Read them with your AI chat (free):** the steps appear in the tab that needs them (the 10-Ks in **Model Check
-   and Consolidations**, the guidance in **Projections**). Download each document's file, attach all of them in
-   one new conversation with your AI of choice (Claude preferred) and send the message shown. The AI answers one
-   file at a time, each with a copy button: paste each answer into its document's box and press **Check the
-   reply**, then type "next" in the chat. Each document is read once and saved.
-5. **Saved companies** (at the bottom of the left side):
-   - **To load a company saved before:** pick it under **Load a company's saved documents**. Every upload box
-     above fills itself with its documents, already read, in all three functions, so you can skip steps 1 to 4.
-     A file you upload yourself is used instead of the saved one.
-   - **To save a new company:** once its documents are uploaded, open **Save my uploads for next time**, type
-     the company's name and press **Save**. What your AI chat reads later is added to it on its own. Everyone
-     using the app can then load it from the list.
-
-To try the app first, tick **Use the XPO sample model**, **Use the XPO sample 10-Ks** and **Use the XPO sample
-(Q3 2026 call, presentation and 10-Q)**."""
 
 
-def documents_needed() -> None:
-    """The three functions' documents, side by side, on the start page."""
-    st.markdown("**The documents each function needs**")
-    left, mid, right = st.columns(3)
-    with left.container(border=True):
-        st.markdown(DOCS_MODEL)
-    with mid.container(border=True):
-        st.markdown(DOCS_BOND)
-    with right.container(border=True):
-        st.markdown(DOCS_POSITION)
+
+
 
 
 @st.cache_data(show_spinner=False)
@@ -160,8 +42,6 @@ def show_findings(res) -> None:
 
     total = len(res.findings)
     st.subheader(f"Suggestions for {res.name}")
-    st.caption("The model is only read, never changed. Hover over the ▸ next to a row's name for what the check "
-               "means and how that tab was read.")
     for p in res.problems:
         st.error(md(p))
     if res.problems:
@@ -201,15 +81,6 @@ def findings_table(fs: list, hover, first: str = "Row in your model", wrong: str
 SEG_CACHE = Path(os.environ.get("CREDIT_SEGMENT_CACHE") or ROOT / "segment_cache")
 TENK_CACHE = ROOT / "document_cache"
 SAMPLE_SEGMENTS = ROOT / "fixtures" / "segments"
-TENK_STEPS = """Each 10-K is read once through your AI chat (free), then saved. **All the files go in one chat:**
-
-1. **Download each 10-K's file** below (only its segment and statement pages, with instructions for the AI).
-2. **Start one new conversation** with your AI (Claude preferred), **attach all the files**, and send the message below.
-3. The AI answers **one file at a time**, each in a box with its own **copy button**. Copy the answer into that 10-K's
-   box below and press **Check the reply**. Then type **next** in the chat for the next file.
-
-Every number is looked up in its quote and every quote on its page, so nothing is used that the 10-K does not say.
-If you paste a reply that holds several answers, the app picks the one for that 10-K."""
 
 
 @st.cache_data(show_spinner=False)
@@ -249,33 +120,48 @@ def forget_tenk_reading(fp: str) -> None:
     (SEG_CACHE / f"{fp}.json").unlink(missing_ok=True)
 
 
-def show_tenk_paste(pending: list) -> None:
-    st.markdown(md(TENK_STEPS))
-    st.markdown("**The message to send once, with all the files attached**")
-    st.code(segs.PASTE_MESSAGE, language=None, wrap_lines=True)
-    st.caption("Then, for each next file, just type: next")
+def nice_company(name: str, ticker: str = "") -> str:
+    """'NRG ENERGY, INC.' as SEC lists it -> 'NRG Energy, Inc.'"""
+    if not name.isupper():
+        return name
+    return " ".join(w if w.strip(",.") == ticker else w.title() for w in name.split())
+
+
+def ai_message(message: str, files: int = 1) -> None:
+    """The one line of directions, and the message to copy."""
+    st.markdown(AI_LINE)
+    st.code(message, language=None, wrap_lines=True)
+    if files > 1:
+        st.caption("Attach all the files in one chat, then type \"next\" after each answer.")
+
+
+def _reading_paste(d, title: str, text: str, stem: str, dl: str, paste: str, check: str, err: str, on_check) -> None:
+    """One document: its file for the AI, and the box for the reply."""
+    with st.container(border=True):
+        st.markdown(title)
+        if docs_engine.picture_only(d):
+            st.warning(docs_engine.picture_only(d))
+            if len(d.empty_pages) == d.page_count:
+                return
+        c1, c2 = st.columns([1, 2])
+        c1.download_button("Download the file", text, key=dl, mime="text/plain", file_name=f"{Path(d.name).stem}_{stem}.txt")
+        c2.text_area("Paste the AI's reply here, then press Ctrl + Enter", key=paste, height=110,
+                     placeholder='The reply starts with {"company": ...')
+        c2.button("Check the reply", key=check, on_click=on_check, args=(d,))
+        if ss.get(err):
+            problems, fix = ss[err]
+            c2.error(md("The reply could not be used yet:\n\n" + "\n".join(f"- {x}" for x in problems)))
+            c2.caption("Send this in the same chat, then paste the new answer:")
+            c2.code(fix, language=None, wrap_lines=True)
+
+
+def show_tenk_paste(pending: list, message: bool = True) -> None:
+    if message:
+        ai_message(segs.PASTE_MESSAGE, len(pending))
     for d in pending:
         tag = d.fingerprint[:12]
-        with st.container(border=True):
-            st.markdown(f"**{esc(d.name)}**")
-            if docs_engine.picture_only(d):
-                st.warning(docs_engine.picture_only(d))
-                if len(d.empty_pages) == d.page_count:
-                    continue
-            c1, c2 = st.columns([1, 2])
-            text = segs.reading_file(d)
-            c1.download_button("(1) Download this 10-K's file", text, key=f"seg_dl_{tag}", mime="text/plain",
-                               file_name=f"{Path(d.name).stem}_segments_for_ai.txt")
-            c1.caption(f"{len(segs.relevant_pages(d))} pages, about {len(text) // 4:,} tokens. (2) Attach it, with "
-                       "the other files, in one new conversation.")
-            c2.text_area("(3) Paste the AI's answer for this 10-K here, then press Ctrl + Enter", key=f"seg_paste_{tag}", height=110,
-                         placeholder='The reply starts with {"company": ...')
-            c2.button("Check the reply", key=f"seg_check_{tag}", on_click=check_tenk_reply, args=(d,))
-            if ss.get(f"seg_err_{tag}"):
-                problems, fix = ss[f"seg_err_{tag}"]
-                c2.error(md("The reply could not be used yet:\n\n" + "\n".join(f"- {x}" for x in problems)))
-                c2.caption("Send this in the same chat, then paste the new answer:")
-                c2.code(fix, language=None, wrap_lines=True)
+        _reading_paste(d, f"**{esc(d.name)}**", segs.reading_file(d), "segments_for_ai", f"seg_dl_{tag}", f"seg_paste_{tag}",
+                       f"seg_check_{tag}", f"seg_err_{tag}", check_tenk_reply)
 
 
 def history_table(h) -> None:
@@ -378,9 +264,6 @@ def paste_box(prefix: str, where) -> list:
     if not shown and not have:
         return every
     with where.container(border=True):
-        st.caption("For an earnings call transcript or investor presentation you can only read online: select all "
-                   "its text on the web page (Ctrl+A), copy it and paste it here. It is split into numbered parts "
-                   "that work like pages, and every quote is checked against its part.")
         st.selectbox("What is it?", list(PASTE_TYPES), format_func=PASTE_TYPES.get, key=f"{prefix}_ptype")
         st.text_input("Name (optional)", key=f"{prefix}_pname", placeholder="e.g. XPO Q3 2026 earnings call")
         st.text_area("Paste the text here, then press Ctrl + Enter", key=f"{prefix}_ptext", height=140)
@@ -391,16 +274,10 @@ def paste_box(prefix: str, where) -> list:
             c1, c2 = st.columns([3, 1], vertical_alignment="center")
             c1.markdown(md(f"✓ **{d.name}** ({PASTE_TYPES.get(d.doc_type, d.doc_type)}, {d.page_count} parts)"))
             c2.button("Remove", key=f"{prefix}_prm_{d.fingerprint[:10]}", on_click=remove_pasted, args=(prefix, i))
-        if have:
-            st.caption("To keep it for next time: Saved Companies, Save my uploads (at the end of the left column).")
     return every
 
 
 # ----------------------------------------------------------------------------------------------- SEC EDGAR
-EDGAR_HELP = ("Public filers only (every CREDIT bond is a 144A of an SEC filer). The app takes the latest 10-K, the "
-              "10-K from two years earlier (together five years of numbers), the latest 10-Q, and the latest "
-              "earnings release and investor presentation (when the company files it) straight from SEC EDGAR, "
-              "with their page numbers, so nothing has to be downloaded.")
 
 
 EDGAR_PREFIXES = ("mr", "slide")     # the SEC boxes for the core filings: they all share one pull
@@ -517,8 +394,7 @@ def edgar_box(prefix: str, where) -> dict:
     "eightks", "lookback"}."""
     got = edgar_state(prefix)
     with where.container(border=True):
-        st.markdown("**Or pull them from SEC EDGAR** (no download needed)")
-        st.caption(EDGAR_HELP)
+        st.markdown("**Pull them from SEC EDGAR** (no download needed)")
         sec_hint(f"{prefix}_edgar_q")
         q = st.text_input("Ticker or company name", key=f"{prefix}_edgar_q", placeholder="e.g. XPO")
         if q.strip():
@@ -538,7 +414,6 @@ def edgar_box(prefix: str, where) -> dict:
         if got.get("cik"):
             st.caption(md((f"Loaded with the saved company {got['from_saved']}" if got.get("from_saved") else
                            f"Pulled for {got.get('ticker') or got.get('name')}")
-                          + ": used everywhere in the app that reads the company's filings."
                           + (" To get newer filings, pull them again and press Save." if got.get("from_saved") else "")))
         for d in got.get("tenks", []) + got.get("guides", []) + got.get("eightks", []):
             st.markdown(md(f"✓ **{d.name}** ({d.page_count} pages)"))
@@ -554,14 +429,10 @@ def lookback_box(prefix: str, got: dict) -> None:
     picks the 8-Ks that hold the evidence; the app pulls them from SEC EDGAR."""
     eight = got.get("eight_list") or []
     with st.expander("Five-year look back: deals, refinancings, rating changes and plans", expanded=False):
-        st.caption("A fast pass in your AI chat with web search on: it lists what happened since "
-                   f"{got['since']}, each with a source, and picks the 8-Ks that prove it. The app then pulls those "
-                   "8-Ks from SEC and gives them to the slide writer like any other filing. The AI's list is a lead, "
-                   "not a fact: the slides quote the filings.")
-        st.markdown("**Step 1.** Copy this into your AI of choice with web search on (Claude preferred):")
+        st.markdown("Paste the message below to AI (Claude preferred), with web search on.")
         st.code(lookback.build_prompt(got["name"], got["ticker"], got["since"], eight), language=None,
                 wrap_lines=True, height=160)
-        reply = st.text_area("**Step 2.** Paste the AI's reply here, then press Ctrl + Enter", key=f"{prefix}_lb_reply_{got['cik']}",
+        reply = st.text_area("Paste the AI's reply here, then press Ctrl + Enter", key=f"{prefix}_lb_reply_{got['cik']}",
                              height=100)
         lb = None
         if (reply or "").strip():
@@ -580,8 +451,7 @@ def lookback_box(prefix: str, got: dict) -> None:
         by_acc = {f.accession: f for f in eight}
         default = [a for a, _ in lb.picks] if lb and lb.picks else \
             [f.accession for f in sec_filings.credit_8ks(eight)[:6]]
-        chosen = st.multiselect("**Step 3.** The 8-Ks to pull (the AI's picks, or the deal and new-debt 8-Ks "
-                                "until it answers)", list(by_acc), default=[a for a in default if a in by_acc],
+        chosen = st.multiselect("The 8-Ks to pull", list(by_acc), default=[a for a in default if a in by_acc],
                                 format_func=lambda a: by_acc[a].label(), max_selections=lookback.MAX_PICKS,
                                 key=f"{prefix}_lb_pick_{zlib.crc32((reply or '').encode())}")
         if chosen and st.button(f"Pull the {len(chosen)} 8-K{'s' if len(chosen) != 1 else ''}",
@@ -598,10 +468,7 @@ def lookback_box(prefix: str, got: dict) -> None:
 
 
 # ---------------------------------------------------------------- the bond function's documents from SEC
-SEC_DEBT_HELP = ("The app reads the exhibit index of the company's latest 10-K (Item 15: every agreement still in "
-                 "force, linked to where it was filed), and of the 10-Qs filed since, and lists each indenture and "
-                 "credit agreement with its amendments. Tick the ones to read; they go through the same AI-chat "
-                 "reading as uploaded files, with their printed page numbers.")
+SEC_DEBT_HELP = "Every indenture and credit agreement still in force, from the latest 10-K and the 10-Qs since."
 
 
 def sec_debt_state() -> dict:
@@ -664,8 +531,7 @@ def sec_debt_box() -> None:
     """Bond function, sidebar 2: the indentures, credit agreements and latest 10-Q straight from SEC EDGAR."""
     got = restore_saved_sec(sec_debt_state())
     with st.container(border=True):
-        st.markdown("**Or get them from SEC** (no download needed)")
-        st.caption(SEC_DEBT_HELP)
+        st.markdown("**Get them from SEC** (no download needed)")
         sec_hint("bd_sec_q", ss.get("bond_company_hint", ""))
         q = st.text_input("Ticker or company name", key="bd_sec_q", placeholder="e.g. XPO")
         if q.strip():
@@ -683,8 +549,6 @@ def sec_debt_box() -> None:
             st.error(got["error"])
         found = got.get("list")
         if found:
-            st.caption(md(f"From the exhibit index of the {found.tenk.label()}. Indentures, credit agreements and "
-                          "their amendments are ticked."))
             refs = []
             if found.tenq is not None and st.checkbox(f"Latest 10-Q: {found.tenq.label()}", value=True,
                                                       key=f"bd_sec_tick_q_{found.tenq.acc}"):
@@ -782,14 +646,11 @@ def show_tenk_section(data: bytes, name: str, ups: list, sample: bool):
     if not ups and not sample:
         got = sec_numbers(data)
         if got is None:
-            st.info("Upload the company's 10-Ks on the left (the latest and the one from two years earlier give five "
-                    "years) to compare your model's actual years with them. With the company's ticker at the top of the model "
-                    "(as in the template), the app uses the numbers SEC publishes instead.")
-            sec_pull_here("tenk_cmp", "the latest 10-K and the one from two years earlier, for the comparison.")
+            st.info("This compares your model with the company's 10-Ks.")
+            sec_pull_here("tenk_cmp")
             return None
         who, st_ = got
-        st.caption(md(f"Compared with **{who}**'s income statement and balance sheet as SEC publishes them with each 10-K. "
-                      "Upload the 10-Ks on the left to check the segment numbers too."))
+        st.caption(md(f"Compared with **{who}**'s statements as SEC publishes them."))
         return _tenk_results(data, name, ("SEC", who, tuple(st_.years), len(st_.lines)), sec_history.history(st_, who), st_)
     for rd in readings:
         bad = rd.unverified
@@ -810,12 +671,25 @@ def show_tenk_section(data: bytes, name: str, ups: list, sample: bool):
             fp = next(d.fingerprint for d in docs if d.name == rd.document)
             c2.button("Read again", key=f"seg_again_{fp[:12]}", on_click=forget_tenk_reading, args=(fp,),
                       help="Forget the saved reading of this 10-K and read it again through your AI chat.")
-    if pending:
-        show_tenk_paste(pending)
-        if not readings:
+    if pending and readings:
+        note("This uses only the 10-Ks read so far.", small=True)
+    h = segs.combine(readings) if readings else None
+    if h is None or not _has_statements(readings):       # not read yet, or nothing usable: SEC's own numbers meanwhile
+        got = published_statements(docs, readings)
+        if got is None and not (h is not None and h.lines):
+            st.info("The comparison appears here once a 10-K is read in the first tab.")
+            sec_pull_here("tenk_cmp")
             return None
-        note("The comparison below uses only the 10-Ks read so far.", small=True)
-    h = segs.combine(readings)
+        if got is not None:
+            who, st_ = got
+            note(("Until the 10-Ks are read, this" if h is None else
+                  "No income statement or balance sheet line could be used from the AI's reply, so this")
+                 + f" compares your model with {who[1]}'s income statement and balance sheet as SEC publishes them.")
+            if h is not None and h.unverified:
+                with st.expander(f"Left out: {len(h.unverified)} lines whose quote or number was not found"):
+                    st.markdown(md("\n".join(f"- {x}" for x in h.unverified)))
+            return _tenk_results(data, name, ("SEC", who[1], tuple(st_.years), len(st_.lines)),
+                                 sec_history.history(st_, who[1]), st_)
     if h.unverified:
         with st.expander(f"Left out: {len(h.unverified)} lines whose quote or number was not found"):
             st.markdown(md("\n".join(f"- {x}" for x in h.unverified)))
@@ -842,6 +716,84 @@ def sec_numbers(data: bytes):
     except Exception:                                    # noqa: BLE001  (SEC can't be reached, or an odd file)
         return None
     return (who[1], got) if got is not None else None
+
+
+_REGISTRANT = re.compile(r"([^\n]{2,90})\n?\s*\(exact name of (?:the )?registrant", re.I)
+
+
+def filings_company(docs: list, readings: list = ()):
+    """(ticker, name, cik) of the company these filings are from, or None: the one pulled from SEC, else the name on the
+    10-K's cover or in the AI's reply, when SEC's list has exactly one such company."""
+    core = ss.get("sec_core") or {}
+    if core.get("cik") and (not docs or {d.fingerprint for d in docs} & {d.fingerprint for d in core.get("tenks") or []}):
+        return core.get("ticker", ""), core.get("name", ""), core["cik"]
+    names = []
+    for d in docs:
+        m = _REGISTRANT.search("\n".join(p.text for p in d.pages[:3]))
+        names += [m.group(1).strip(" _|")] if m else []
+    names += [r.company for r in readings if r.company]
+    for n in dict.fromkeys(names):
+        hit = sec_facts.match("", n, sec_company_list())
+        if hit:
+            return hit
+    return None
+
+
+def published_statements(docs: list = (), readings: list = ()):
+    """((ticker, name, cik), the income statement and balance sheet SEC publishes) for the company the 10-Ks are from,
+    else the one the model is for, or None."""
+    if os.environ.get("CREDIT_OFFLINE_RESEARCH"):        # the tests: nothing from SEC
+        return None
+    try:
+        who = filings_company(list(docs), readings)
+        if who is None and ss.get("mr_model_data") is not None:
+            who = _company_in(ss["mr_model_data"])
+        got = _sec_statements(who[2]) if who else None
+    except Exception:                                    # noqa: BLE001  (SEC can't be reached, or an odd file)
+        return None
+    return (who, got) if got is not None else None
+
+
+def _has_statements(readings) -> bool:
+    return isinstance(readings, stmts.Statements) or any(
+        it.kind in segs.STATEMENT_KINDS and it.checked for rd in readings for it in rd.items)
+
+
+@st.cache_data(show_spinner=False, ttl=86400, max_entries=20)
+def _hidden_depreciation(cik, _statements):
+    try:
+        return whole_company.embedded_depreciation(cik, _statements)
+    except Exception:                                    # noqa: BLE001  (no data: the costs keep their D&A)
+        return {}
+
+
+@st.cache_data(show_spinner=False, max_entries=10)
+def _model_statements(data: bytes):
+    try:
+        return whole_company.from_model(data)
+    except Exception:                                    # noqa: BLE001  (a file the reader can't take)
+        return None
+
+
+def whole_history(docs: list, readings: list, one_line: bool = False):
+    """(history of the company as one segment, where its numbers are from), or None. The 10-Ks' own statement lines
+    first, then the statements SEC publishes, then the model's past years."""
+    said = next((r.company for r in readings if r.company), "")
+    if _has_statements(readings):
+        h = whole_company.history(stmts.collect(readings), said, one_line=one_line)
+        if h is not None and any(x.kind == "cost" for x in h.lines):
+            return h, "the income statement lines read from your 10-Ks"
+    got = published_statements(docs, readings)
+    if got is not None:
+        who, st_ = got
+        h = whole_company.history(st_, who[1], _hidden_depreciation(who[2], st_), one_line)
+        if h is not None:
+            return h, f"{who[1]}'s income statement as SEC publishes it"
+    if ss.get("mr_model_data") is not None:
+        h = whole_company.history(_model_statements(ss["mr_model_data"]), said or "Company", one_line=one_line)
+        if h is not None:
+            return h, "your model's own past years"
+    return None
 
 
 def _tenk_results(data: bytes, name: str, key: tuple, h, readings):
@@ -887,20 +839,14 @@ def _tenk_results(data: bytes, name: str, key: tuple, h, readings):
         if name.endswith("(built by the app)"):
             st.caption("In a model the app built, two rows can differ from the 10-K on purpose: EBIT has every one-off in it "
                        "(gains on sales the 10-K shows lower down), and total equity includes the other owners' share.")
-        return (h, res, readings) if not res.problems else None
+        return h, res, readings
     with st.expander(f"The 10-K numbers by segment ({h.years[0]}-{h.years[-1]}, {h.units})" if h.years else
                      "The 10-K numbers by segment"):
         st.caption("Where two 10-Ks give the same year, the newer one is used.")
         history_table(h)
-    return (h, res, readings) if not res.problems else None
+    return h, res, readings
 
 
-STATEMENT_NOTE = """**How the calls are made.** Keep a line separate if it is big (about 5% of revenue, or of total
-assets, or more), if its share of revenue moves from year to year, or if a lender needs it on its own: revenue, D&A,
-interest, tax, cash, every kind of debt, leases, and the working-capital lines (receivables, payables, inventory).
-Add the rest into a related line: small costs that follow revenue, the one-offs (restructuring, transaction costs,
-impairments, legal matters) into one special-items line, goodwill with intangibles, and the equity lines. A lean
-model is easier to check and to explain."""
 
 LEGEND = ("<span class='chip keep'>Keep as its own line</span><span class='chip into'>+ Add into the line above"
           "</span><span class='chip gone'>Leave out of the projections</span>")
@@ -980,7 +926,26 @@ def _way_cell(way: str, recommended: bool, why: str) -> str:
 BUILD_TABS = ("Revenue Build", "Cost Build")
 PB_TAB = "Projection Building"
 EXPORT_TAB = "Full Model Export"
-MODEL_TABS = ("Home", "Model Check and Consolidations", "Projections", *BUILD_TABS, PB_TAB, EXPORT_TAB)
+FIRST_TAB = "Read your documents first"
+MODEL_TABS = (FIRST_TAB, "Model Check and Consolidations", "Projections", *BUILD_TABS, PB_TAB, EXPORT_TAB)
+
+
+def yellow_first_tab(key: str) -> None:
+    """The first tab in yellow while documents wait to be read."""
+    st.markdown(f"<style>.st-key-{key} [role='tab']:first-of-type {{background:#FFE08A !important; color:#000 !important; "
+                "border-radius:6px 6px 0 0; padding:0 .8rem; font-weight:700}"
+                f".stApp .st-key-{key} [role='tab']:first-of-type p {{font-weight:700; color:#000 !important}}</style>",
+                unsafe_allow_html=True)
+
+
+def read_first_label(n: int) -> str:
+    return FIRST_TAB + (f" ({n})" if n else "")
+
+
+def read_first_note(n: int, link: str) -> None:
+    """The reminder at the top of the other tabs."""
+    st.markdown(f"<div class='todo'>{n} document{'s' if n != 1 else ''} still to read in the yellow {link} tab. Until then, "
+                "what they say is left out.</div>", unsafe_allow_html=True)
 
 
 def tab_links(html_: str) -> str:
@@ -995,7 +960,8 @@ def _your_model(g) -> str:
     if g.kind == stmts.LEAVE:
         return "<td class='mdl'>–</td>"
     if g.read is None or not g.read.text:
-        return "<td class='mdl'><span class='small'>No projected years found for this row</span></td>"
+        return ("<td class='mdl'><span class='small'>"
+                + ("This row has no projected years" if g.row else "Not a row of its own in your model") + "</span></td>")
     m = re.match(r"(.*?) \(('[^']*' row \d+.*)\)$", g.read.text)
     text = (f"{esc(m.group(1))}<span class='small'>{esc(m.group(2))}</span>" if m else esc(g.read.text))
     mark = ("<span class='ok'> ✓</span>" if g.fit == "best" else
@@ -1028,6 +994,11 @@ def show_statement_section(data: bytes, name: str, got, part: str = "layout") ->
     howto = part == "howto"
     st.subheader("How to project each line" if howto else
                  "Income statement and balance sheet: keep separate or combine")
+    if got is None or not _has_statements(got[2]):       # read without statement lines: the ones SEC publishes
+        pub = published_statements((), got[2] if got else ())
+        got = (None, None, pub[1]) if pub else None
+        if pub:
+            st.caption(md(f"From {pub[0][1]}'s income statement and balance sheet as SEC publishes them."))
     if got is None:
         st.info(("This needs the 10-K numbers in the Model Check and Consolidations tab first" if howto else
                  "This needs the 10-K numbers above first") + ": the income statement and balance sheet come from the "
@@ -1035,17 +1006,15 @@ def show_statement_section(data: bytes, name: str, got, part: str = "layout") ->
         return
     readings = got[2]
     sec = isinstance(readings, stmts.Statements)
-    if not sec and not any(it.kind in segs.STATEMENT_KINDS and it.checked for rd in readings for it in rd.items):
-        st.info("The 10-K readings have no income statement or balance sheet lines. Press **Read again** next to a "
-                "10-K above and read it with the new file: it now includes those pages.")
-        return
     key = ("SEC", name, tuple(readings.years), len(readings.lines)) if sec else \
         tuple(sorted((rd.document, len(rd.items)) for rd in readings))
     with st.spinner("Comparing the statements with the model..."):
         st_, groups = statement_layout(data, name, key, readings)
     if howto:
-        st.caption("The ways CREDIT's models use (XPO, SM Energy and the 2026 template). Hover over RECOMMENDED for "
-                   "why. Your model now: what its formula does in its first projected year.")
+        named = [g for g in groups if g.named]
+        if named:
+            note(f"{len(named)} lines were matched to your model by name: their past years are not the 10-K's numbers "
+                 "(usual for a combined or pro forma company). The Model Check and Consolidations tab lists both.")
         for title, statement in (("Income statement", stmts.IS), ("Balance sheet", stmts.BS)):
             gs = [g for g in groups if g.statement == statement]
             if gs:
@@ -1062,11 +1031,8 @@ def show_statement_section(data: bytes, name: str, got, part: str = "layout") ->
     note(f"{len(groups) - len(todo)} of {len(groups)} lines already set up the suggested way"
          + (f"; {len(todo)} to look at: " + ", ".join(g.name for g in todo) + "." if todo else ".")
          + " " + " ".join(st_.checks))
-    with st.expander("How the calls are made"):
-        st.markdown(md(STATEMENT_NOTE))
     st.markdown(LEGEND, unsafe_allow_html=True)
-    st.caption(f"Numbers in {st_.units}. Hover over a line's name for what it is, and over a ▸ or a number for "
-               "the 10-K's page and quote. A line is in your model when a row has its numbers, alone or added up.")
+    st.caption(f"Numbers in {st_.units}.")
     for title, statement in (("Income statement", stmts.IS), ("Balance sheet", stmts.BS)):
         gs = [g for g in groups if g.statement == statement]
         if not gs:
@@ -1081,16 +1047,6 @@ def show_statement_section(data: bytes, name: str, got, part: str = "layout") ->
 
 
 SAMPLE_GUIDANCE = ROOT / "fixtures" / "guidance"
-GUIDE_STEPS = """Each document is read once through your AI chat (free), then saved. **All the files go in one chat:**
-
-1. **Download each document's file** below (only the pages where management talks about the future, with
-   instructions for the AI).
-2. **Start one new conversation** with your AI (Claude preferred), **attach all the files**, and send the message below.
-3. The AI answers **one file at a time**, each in a box with its own **copy button**. Copy the answer into that
-   document's box below and press **Check the reply**. Then type **next** in the chat for the next file.
-
-Every number is looked up in its quote and every quote on its page. If you paste a reply that holds several
-answers, the app picks the one for that document."""
 
 
 def sample_guidance() -> list:
@@ -1114,33 +1070,35 @@ def check_guide_reply(d) -> None:
     guide_engine.save_reading(SEG_CACHE, d.fingerprint, answer, ss.get("seg_ai", ""))
 
 
-def show_guide_paste(pending: list) -> None:
-    st.markdown(md(GUIDE_STEPS))
-    st.markdown("**The message to send once, with all the files attached**")
-    st.code(guide_engine.PASTE_MESSAGE, language=None, wrap_lines=True)
-    st.caption("Then, for each next file, just type: next")
+def show_guide_paste(pending: list, message: bool = True) -> None:
+    if message:
+        ai_message(guide_engine.PASTE_MESSAGE, len(pending))
     for d in pending:
         tag = d.fingerprint[:12]
-        with st.container(border=True):
-            st.markdown(f"**{esc(d.name)}** ({esc(d.type_label)})")
-            if docs_engine.picture_only(d):
-                st.warning(docs_engine.picture_only(d))
-                if len(d.empty_pages) == d.page_count:
-                    continue
-            c1, c2 = st.columns([1, 2])
-            text = guide_engine.reading_file(d)
-            c1.download_button("(1) Download this document's file", text, key=f"gd_dl_{tag}", mime="text/plain",
-                               file_name=f"{Path(d.name).stem}_guidance_for_ai.txt")
-            c1.caption(f"{len(guide_engine.relevant_pages(d))} pages, about {len(text) // 4:,} tokens. (2) Attach it, "
-                       "with the other files, in one new conversation.")
-            c2.text_area("(3) Paste the AI's answer for this document here, then press Ctrl + Enter", key=f"gd_paste_{tag}", height=110,
-                         placeholder='The reply starts with {"company": ...')
-            c2.button("Check the reply", key=f"gd_check_{tag}", on_click=check_guide_reply, args=(d,))
-            if ss.get(f"gd_err_{tag}"):
-                problems, fix = ss[f"gd_err_{tag}"]
-                c2.error(md("The reply could not be used yet:\n\n" + "\n".join(f"- {x}" for x in problems)))
-                c2.caption("Send this in the same chat, then paste the new answer:")
-                c2.code(fix, language=None, wrap_lines=True)
+        _reading_paste(d, f"**{esc(d.name)}** ({esc(d.type_label)})", guide_engine.reading_file(d), "guidance_for_ai",
+                       f"gd_dl_{tag}", f"gd_paste_{tag}", f"gd_check_{tag}", f"gd_err_{tag}", check_guide_reply)
+
+
+def model_reading(tenks: list, guides: list, sampled: bool = False) -> None:
+    """The yellow first tab of Build and Improve the Model: the documents the whole function uses. Recommended: the
+    10-Ks. For a deeper analysis: management's guidance."""
+    pending = tenk_readings(tenks, False)[1] if tenks else []
+    more = guidance_readings(guides, False)[1] if guides else []
+    if not tenks and not sampled:
+        st.markdown("**Recommended:** the latest 10-K and the one from two years before.")
+        sec_pull_here("first")
+        if not more:
+            return
+    if not pending and not more:
+        st.success("Your documents are read. The other tabs use them.")
+        return
+    ai_message(segs.PASTE_MESSAGE, len(pending) + len(more))
+    if pending:
+        st.markdown("#### Recommended")
+        show_tenk_paste(pending, message=False)
+    if more:
+        with st.expander(f"For a deeper analysis: management's guidance ({len(more)})", expanded=not pending):
+            show_guide_paste(more, message=False)
 
 
 @st.cache_data(show_spinner=False)
@@ -1167,21 +1125,14 @@ def verdict_table(vs: list) -> None:
 
 def show_guidance_section(data: bytes, name: str, got, review_res, ups: list, sample: bool) -> None:
     st.header("Checks Against Management's Guidance")
-    st.caption("Every projection gets one verdict: in line with what management has said, more optimistic or more "
-               "cautious than management, or no guidance (then it is compared with the company's own past years).")
     if got is None:
-        st.info("This needs the 10-K comparison in the Model Check and Consolidations tab first: it tells the app "
-                "which row of your model is which "
-                "line (revenue, costs, segment profit), so each projection is checked against the right guidance.")
+        st.info("This needs the 10-K comparison in the Model Check and Consolidations tab first.")
         return
     h, comp = got[:2]
     lists, pending, docs = guidance_readings(ups, sample)
     if not ups and not sample:
-        st.info("Upload the latest earnings call transcript, investor presentation and 10-Q on the left to check "
-                "your projections against management's guidance. Until then, the projections are only compared "
-                "with the company's past years:")
-        sec_pull_here("guide_cmp", "the latest 10-Q and earnings release (the call transcript isn't filed with SEC, "
-                                   "so upload or paste it).")
+        st.info("No guidance yet: the projections are only compared with the company's past years.")
+        sec_pull_here("guide_cmp")
     for d, items in lists:
         bad = [g for g in items if not g.checked]
         if not bad and not ups:
@@ -1197,10 +1148,8 @@ def show_guidance_section(data: bytes, name: str, got, review_res, ups: list, sa
             c2.button("Read again", key=f"gd_again_{d.fingerprint[:12]}", on_click=guide_engine.forget_reading,
                       args=(SEG_CACHE, d.fingerprint),
                       help="Forget the saved reading of this document and read it again through your AI chat.")
-    if pending:
-        show_guide_paste(pending)
-        if lists:
-            note("The verdicts below use only the documents read so far.", small=True)
+    if pending and lists:
+        note("The verdicts below use only the documents read so far.", small=True)
     guides = guide_engine.combine([items for _, items in lists])
     left_out = [g for g in guides if not g.checked]
     if left_out:
@@ -1213,9 +1162,6 @@ def show_guidance_section(data: bytes, name: str, got, review_res, ups: list, sa
     if not vs:
         st.success("Nothing to check yet.")
         return
-    st.caption("Hover over the ▸ next to a projection for management's page and quote. Where the model has no row "
-               "for a number (e.g. a segment's operating ratio), the app works it out from the rows the 10-K "
-               "comparison matched, and says how.")
     for g, desc in assume.GROUPS:
         group = [v for v in vs if v.group == g]
         if not group:
@@ -1225,14 +1171,10 @@ def show_guidance_section(data: bytes, name: str, got, review_res, ups: list, sa
             verdict_table(group)
 
 
-SEG_INTRO = """Each segment's revenue is **volume × price** where the 10-Ks give both (the app finds the pair that
-matches reported revenue every year), otherwise the growth of each piece the 10-Ks report (e.g. by country).
-**Light blue rows are inputs**, started from history and management's guidance: change them under each segment.
-Hover over a line's name for what it is and how it is projected."""
 
 
-NO_GUIDANCE = ("No guidance read yet, so the starting projections follow history only. Add management's "
-               "documents under 3. on the left to aim them at its guidance.")
+BLUE_INPUTS = "Light blue rows are inputs: change them under each segment."
+NO_GUIDANCE = "No guidance read yet, so the starting projections follow history only."
 SIMPLE_REV = ("Simple version: still volume × price, with fewer inputs: one volume per segment (e.g. pounds per day "
               "instead of shipments per day × weight per shipment); a segment built from pieces with no volumes (e.g. "
               "countries) grows at one rate.")
@@ -1416,32 +1358,29 @@ def revenue_chart(a) -> None:
 
 def build_inputs(tenks: list, sample: bool, guide_ups: list, gd_sample: bool, what: str):
     """(history, guides, guidance documents, key) for the revenue and cost builds, or None (with a message)."""
-    readings, pending, _ = tenk_readings(tenks, sample)
-    if not readings:
-        st.info(f"Upload the company's 10-Ks on the left (or tick the XPO sample) and read them in the first tab: the "
-                f"{what} is built from them." if not pending else
-                f"Read the 10-Ks through your AI chat in the first tab first: the {what} is built from them.")
-        if not pending:
-            sec_pull_here(f"build_{re.sub(r'[^a-z]', '', what.lower())}", f"the 10-Ks the {what} is built from.")
-        return None
-    h = segs.combine(readings)
-    if not [x for x in h.segments if segs._key(x) not in ("total", "corporate")]:
-        st.info("The 10-Ks give no segment numbers to build from.")
-        return None
-    if not sbuild.buildable(h):
-        st.warning(f"The {what} needs each segment's revenue, and none could be used from these 10-Ks"
-                   + (f": {len(h.unverified)} numbers were left out because they or their quote were not found in the "
-                      "10-K. In the Model Check and Consolidations tab, press Read again next to each 10-K and paste a "
-                      "new reply from your AI chat." if h.unverified else
-                      ": the AI's reply has segment names but no revenue for them. In the Model Check and "
-                      "Consolidations tab, press Read again next to each 10-K and paste a new reply."))
-        if h.unverified:
-            with st.expander(f"Left out: {len(h.unverified)} lines"):
-                st.markdown(md("\n".join(f"- {x}" for x in h.unverified)))
-        return None
+    readings, pending, docs = tenk_readings(tenks, sample)
+    h = segs.combine(readings) if readings else None
+    whole = ()
+    if h is None or not sbuild.buildable(h):             # no segment revenue: the company as one segment instead
+        left = h.unverified if h is not None else []
+        got = whole_history(docs, readings)
+        if got is None:
+            st.info(f"The {what} needs the company's 10-Ks.")
+            sec_pull_here(f"build_{re.sub(r'[^a-z]', '', what.lower())}")
+            return None
+        h, source = got
+        better = ("Read the 10-Ks in the first tab to build it segment by segment." if pending or not readings else
+                  "To build it segment by segment, press Read again next to each 10-K in the Model Check and Consolidations "
+                  "tab and paste a new reply." if left else
+                  "The 10-Ks give no revenue by segment.")
+        note(f"A simpler {what}: the whole company as one segment, from {source}. {better}")
+        if left:
+            with st.expander(f"Left out of the AI's reply: {len(left)} lines"):
+                st.markdown(md("\n".join(f"- {x}" for x in left)))
+        whole = ("whole", source, h.company, tuple(h.years), len(h.lines), round(sum(h.lines[0].values.values())))
     lists, _, _ = guidance_readings(guide_ups, gd_sample)
     guides = [g for g in guide_engine.combine([items for _, items in lists]) if g.checked]
-    key = tuple(sorted((rd.document, len(rd.items)) for rd in readings)) + tuple(
+    key = whole + tuple(sorted((rd.document, len(rd.items)) for rd in readings)) + tuple(
         sorted((d.name, len(items)) for d, items in lists))
     return h, guides, lists, key
 
@@ -1535,8 +1474,7 @@ def industry_demand(company: str, a, down) -> None:
         avg = ps.annual()
         yr = max(avg) if avg else None
         st.caption(md(f"**{name}**: {v:,.2f} on {day}" + (f"; {yr} average {avg[yr]:,.2f}" if yr else "")
-                      + ". Revenue follows prices more than volumes here, so check the model's price "
-                      "assumptions against these. " + ", ".join(
+                      + ". Check the model's price assumptions against these. " + ", ".join(
                           f"{y}: {g * 100:+.0f}%" for y, g in fred.downturn_falls(ps, industry).items())
                       + " in past downturns (yearly average)."))
     if industry == "Oil and gas":
@@ -1561,5 +1499,5 @@ def industry_demand(company: str, a, down) -> None:
                     (f", a milder drop than {deepest[1]}." if worst[1] > deepest[0] else
                      f", at least as deep as {deepest[1]}.")))
     st.markdown(md(text))
-    st.caption(md("Revenue can fall more or less than its industry (pricing, market share, mix). Source: "
+    st.caption(md("Source: "
                   + "; ".join(x.source() for x in [s] + [ps for ps, _ in prices])))

@@ -184,7 +184,7 @@ def test_the_quarterly_review_holds_the_holdings_check_and_the_report(monkeypatc
     assert at.tabs[3].label == "Quarterly Review: Check Holdings and Build the Report"
     text = page(at)
     assert text.index("Part 1. Check Every Holding") < text.index("Part 2. Build One Bond")
-    assert "No holdings yet" in text and "Quarterly Portfolio Management Report" in text
+    assert "No holdings yet" in text
     assert not [e for e in at.expander if "Check each holding" in e.label]    # no second copy in Manage
 
 

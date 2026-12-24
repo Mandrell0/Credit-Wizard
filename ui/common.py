@@ -65,7 +65,7 @@ from engine import calculations as calc
 from engine import documents as docs_engine
 from engine import extraction as ai
 from engine import flags
-from engine import export as xl
+from engine import filing_terms
 from engine import pricing
 from engine import categories as K
 from engine import review as rv
@@ -95,6 +95,7 @@ from engine import filing_items
 from engine import model_values
 from engine import model_stretch
 from engine import sec_history
+from engine import whole_company
 from engine import keys
 from engine import sec_filings
 from engine import lookback
@@ -118,7 +119,6 @@ from engine import deck_cw
 from engine import deck_full
 from engine import deck_writer
 from engine import deck_formats as deck_fmt
-from engine import share
 from engine import bonds
 from engine import commentary as cm
 from engine import model_checks
@@ -342,6 +342,14 @@ a.more {font-size:.85rem; white-space:nowrap}
 .st-key-main_tabs, .st-key-model_tabs {scroll-margin-top:2.25rem}
 .st-key-main_tabs [role="tablist"], .st-key-model_tabs [role="tablist"] {position:sticky; top:2.25rem;
         z-index:990; background-color:white; padding-top:4px}
+/* the model function's tabs in two groups: guidance for your own model on the left, the ones that build it on the right */
+.st-key-model_tabs [role="tablist"]:has(> [role="tab"]:nth-child(7)) {padding-top:1.6rem}
+.st-key-model_tabs [role="tab"]:nth-child(2):nth-last-child(n+6), .st-key-model_tabs [role="tab"]:nth-child(4):nth-last-child(n+4) {position:relative; overflow:visible}
+.st-key-model_tabs [role="tab"]:nth-child(2):nth-last-child(n+6)::before {content:"GUIDANCE FOR YOUR MODEL"}
+.st-key-model_tabs [role="tab"]:nth-child(4):nth-last-child(n+4)::before {content:"BUILD THE MODEL FOR YOU"}
+.st-key-model_tabs [role="tab"]:nth-child(2):nth-last-child(n+6)::before, .st-key-model_tabs [role="tab"]:nth-child(4):nth-last-child(n+4)::before
+        {position:absolute; top:-1.35rem; left:0; font-size:.68rem; font-weight:700; letter-spacing:.06em; color:#861F41; white-space:nowrap}
+.st-key-model_tabs [role="tab"]:nth-child(4):nth-last-child(n+4) {margin-left:auto}
 .st-key-main_tabs [role="tabpanel"] [role="tablist"], .st-key-model_tabs [role="tabpanel"] [role="tablist"]
         {position:static; z-index:auto; padding-top:0}   /* tabs inside a tab (BUY/HOLD/SELL) scroll with the page */
 .ct {width:100%; border-collapse:collapse; font-size:0.86rem; margin:2px 0 6px 0}
@@ -564,6 +572,9 @@ def gloss(text_html: str) -> str:
     return "".join(parts)
 
 
+AI_LINE = "Download the file and paste the message below to AI (Claude preferred)."
+
+
 def note(text: str, small: bool = False, bold: bool = False) -> None:
     """A paragraph of plain text with the glossary applied."""
     body = gloss(esc(text))
@@ -619,9 +630,9 @@ REQUIRED_DOCS = [
      "The banks' maintenance covenants and the revolver's size."),
     ("term_loan", "Term loan credit agreement (only if the company has one)", ("term loan", "tla", "tlb"),
      "Bank covenants and the term loan's terms. Skip it if the company has no term loan."),
-    ("10q", "Most recent 10-Q", ("10-q", "10q"), "Today's debt, cash and latest quarter."),
+    ("10q", "Most recent 10-Q (optional: its debt and cash come from SEC)", ("10-q", "10q"), "Today's debt, cash and latest quarter."),
 ]
-IF_ANY = {"term_loan"}            # not counted as missing
+IF_ANY = {"term_loan", "10q"}            # not counted as missing
 
 
 def documents_on_file(bundle: dict) -> set:
@@ -652,6 +663,8 @@ def documents_checklist(bundle: dict, uploaded: set = frozenset()) -> None:
             f"<span class='mk'>{'✓' if t in have else '○'}</span>{html.escape(name)}</li>" for t, name, _, why in lst)
     st.markdown("<div class='docs'><div class='dh'>Needed</div><ul>" + items(REQUIRED_DOCS) + "</ul></div>",
                 unsafe_allow_html=True)
+    if "term_loan" in have:              # one credit agreement often holds both the revolver and the term loan
+        have = set(have) | {"revolver"}
     missing = [n for t, n, _, _ in REQUIRED_DOCS if t not in have and t not in IF_ANY]
     if missing:
         st.caption("Missing required: " + ", ".join(missing) + ". Results that need them may be incomplete.")
@@ -676,10 +689,6 @@ def model_numbers(data: bytes) -> bytes:
         return data
 
 
-# Rows picked by hand under "How your model was read", saved per model file name
-CHOICES_FILE = Path(os.environ.get("CREDIT_MODEL_CHOICES") or ROOT / "model_row_choices.json")
-
-
 # The bond picked at the top of Results, saved per company
 BOND_CHOICES_FILE = Path(os.environ.get("CREDIT_BOND_CHOICES") or ROOT / "bond_choices.json")
 
@@ -696,25 +705,5 @@ def save_bond_choice(company: str, key: str) -> None:
     choices[ai.company_key(company) or company] = key
     try:
         cache_files.write(BOND_CHOICES_FILE, json.dumps(choices, indent=2))
-    except OSError:
-        pass
-
-
-def load_row_choices() -> dict:
-    try:
-        return json.loads(CHOICES_FILE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-
-
-def save_row_choice(model_name: str, key: str, row) -> None:
-    choices = load_row_choices()
-    mine = choices.setdefault(model_name, {})
-    if row is None:
-        mine.pop(key, None)
-    else:
-        mine[key] = int(row)
-    try:
-        cache_files.write(CHOICES_FILE, json.dumps(choices, indent=2))
     except OSError:
         pass

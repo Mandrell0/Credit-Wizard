@@ -347,7 +347,7 @@ def altman_ltv(secs: list) -> Optional[old.Section]:
         return None
     zt = _year_table(z)
     tables = [zt] if zt else []
-    eq = _cards(next(iter(_find(secs, "Equity cushion")), None))
+    eq = _cards(next(iter(_find(secs, "Loan-to-value")), None))
     tiles = [r for r in (_get(eq, "Loan-to-value"), _get(eq, "Share price")) if r]
     tiles = [_row("Loan to value" if r["label"].startswith("Loan") else r["label"], [c["text"] for c in r["cells"]])
              for r in tiles]

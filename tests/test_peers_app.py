@@ -69,38 +69,6 @@ def test_competitors_are_compared_over_the_last_12_months(monkeypatch, tmp_path)
     assert row_cells(find_table(at, "Net debt / Adj. EBITDA"), "Ratings")[0] == "Ba1/BB+"
 
 
-def test_kpis_not_found_automatically_are_read_by_the_ai_and_shown_only_when_checked(monkeypatch, tmp_path):
-    _offline(monkeypatch, tmp_path)
-    at = run_app()
-    at.checkbox(key="peer_on").check().run()
-    at.checkbox(key="peer_kpi_on").check().run()
-    assert not at.exception, at.exception
-    boxes = [a for a in at.text_area if str(a.key).startswith("kpi_paste_")]
-    assert len(boxes) == 2                                          # the company and its competitor
-    seen = [e for e in at.session_state["one_file_seen"].values() if e["kind"] == "kpi"]
-    assert len(seen) == 2 and all(e["kpis"] for e in seen)          # the one AI file asks for them too
-    assert "shipments_per_day" not in {k[0] for k in seen[0]["kpis"]}   # but not for what the app found itself
-    t = find_table(at, "Shipments per day")
-    assert row_cells(t, "Adjusted operating ratio")[0] == "n/d"     # not found automatically, not read yet
-    reply = "```json\n" + json.dumps({"file": "XPO_Inc_XPO_KPIs.txt", "company": "XPO", "items": [
-        {"kpi": "adj_operating_ratio", "value": 80.1, "unit": "%", "period": "Q3 2026",
-         "sources": [{"page": 1, "quote": "We believe our operating ratio, 80.1% this quarter, leads the industry."}]},
-        {"kpi": "weight_per_shipment", "value": 1300, "unit": "lbs", "period": "Q3 2026",
-         "sources": [{"page": 1, "quote": "The average shipment was 1,293 pounds."}]},
-        {"kpi": "shipments_per_day", "value": 1, "unit": "shipments", "period": "Q3 2026",
-         "sources": [{"page": 1, "quote": "Shipments per day 52,988"}]},
-    ]}) + "\n```"
-    boxes[0].set_value(reply).run()
-    next(b for b in at.button if str(b.key).startswith("kpi_check_")).click().run()
-    assert not at.exception, at.exception
-    t = find_table(at, "Shipments per day")
-    assert row_cells(t, "Adjusted operating ratio")[:2] == ["80.1% (Q3 2026)", "n/d"]
-    assert "read by your AI and checked" in _row_html(t, "Adjusted operating ratio")
-    assert row_cells(t, "Weight per shipment")[0] == "n/d"          # 1,300 is not in its quote
-    assert row_cells(t, "Shipments per day")[0] == "52,988 (Q3 2026)"   # only the KPIs left go to the AI
-    assert "the value is not in the quote" in " ".join(str(c.value) for c in at.caption)
-
-
 def test_competitor_table_has_one_line_each_indented_sub_lines_and_hovers(monkeypatch, tmp_path):
     _offline(monkeypatch, tmp_path)
     at = run_app()
@@ -149,7 +117,6 @@ def test_operating_kpis_are_read_automatically_with_their_quote(monkeypatch, tmp
     _offline(monkeypatch, tmp_path)
     at = run_app()
     at.checkbox(key="peer_on").check().run()
-    at.checkbox(key="peer_kpi_on").check().run()
     assert not at.exception, at.exception
     t = find_table(at, "Shipments per day")
     assert row_cells(t, "Shipments per day") == ["52,988 (Q3 2026)", "52,988 (Q3 2026)"]
@@ -158,9 +125,9 @@ def test_operating_kpis_are_read_automatically_with_their_quote(monkeypatch, tmp
     row = _row_html(t, "Shipments per day")
     assert "Shipments per day | 52,988" in row and "found automatically" in row   # the quote, on hover
     text = all_text(at)
-    assert "Not found automatically: read the rest with your AI" in text
-    downloads = [d for d in at.get("download_button") if str(d.key).startswith("kpi_dl_")]
-    assert len(downloads) == 2
+    assert "Not found automatically" not in text and "KPIs looked for" not in text
+    assert not [a for a in at.text_area if str(a.key).startswith("kpi_paste_")]
+    assert any(c.label == "Get the closest competitors with specific KPIs for your industry" for c in at.checkbox)
 
 
 def test_when_sec_does_not_answer_the_competitors_say_so(monkeypatch):

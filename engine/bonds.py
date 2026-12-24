@@ -129,11 +129,12 @@ def apply(terms: dict, cap: Optional[dict], key: Optional[str]) -> BondChoice:
         terms["our_bond"] = bond
     else:
         terms["our_bond"] = _from_10q(opt.instrument)
-        names = ", ".join(sorted({(ind[k] or {}).get("file") or k for k in ind})) or "none uploaded"
-        warn.append(f"No indenture for {terms['our_bond']['short_name']} has been uploaded. Its coupon, maturity "
-                    f"and amount come from the 10-Q, so pricing, expected loss and refinancing are for this bond, "
-                    f"but the bond covenants shown come from another indenture ({names}). Upload this bond's "
-                    "indenture to see its own covenants.")
+        names = ", ".join(sorted({(ind[k] or {}).get("file") or k for k in ind}))
+        if names:                        # none read at all: the first tab says what to read
+            warn.append(f"No indenture for {terms['our_bond']['short_name']} has been uploaded. Its coupon, maturity "
+                        f"and amount come from the 10-Q, so pricing, expected loss and refinancing are for this bond, "
+                        f"but the bond covenants shown come from another indenture ({names}). Upload this bond's "
+                        "indenture to see its own covenants.")
     if terms["our_bond"].get("maturity_year_only"):
         warn.append(f"The 10-Q gives only the maturity year for {terms['our_bond']['short_name']}, so year-end "
                     f"{_year(terms['our_bond'].get('maturity_date'))} is used. The exact date is on the bond's "

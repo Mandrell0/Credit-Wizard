@@ -115,11 +115,18 @@ def lookup_sic(company: str, online: bool = True) -> dict | None:
         return None
     if key in cache:
         return cache[key]
+    first = re.split(r"\s*\+\s*", company.strip())[0]           # "SM ENERGY CO + CIVITAS RESOURCES": the buyer's industry
+    if first and first != company.strip():
+        return lookup_sic(first, online)
     if not online:
         return None
     try:
         tickers = _get_json("https://www.sec.gov/files/company_tickers.json")
         hit = next((t for t in tickers.values() if _norm(t["title"]) == key), None)
+        if not hit:                 # "SM Energy + Civitas", "Cleveland-Cliffs Steel": the one company it can only be
+            from . import sec_facts
+            got = sec_facts.match("", company, [(t["ticker"], t["title"], int(t["cik_str"])) for t in tickers.values()])
+            hit = next((t for t in tickers.values() if got and int(t["cik_str"]) == got[2]), None)
         if not hit:
             return None
         cik = str(hit["cik_str"]).zfill(10)

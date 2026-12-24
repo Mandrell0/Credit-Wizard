@@ -18,6 +18,8 @@ from typing import Optional
 import openpyxl
 from openpyxl.utils import get_column_letter, range_boundaries
 
+from .model_schedules import ours
+
 ERRORS = ("Errors", "Cells that show an Excel error instead of a number.")
 STOPS = ("Projections that stop or fall to zero",
          "Rows with actual years that stop being projected part-way, and totals that drop to zero or by more than "
@@ -188,6 +190,8 @@ def _pct(v: float) -> str:
 
 
 # -------------------------------------------------------------------------------------------------- checks
+DUE_SOON = re.compile(r"(current portion|total current liabilities)", re.I)
+
 
 def _errors(f, v, out: list) -> None:
     for ws in f.worksheets:
@@ -234,6 +238,7 @@ def _layout(header: list, first_year: Optional[int], marked: bool) -> tuple:
 def _sheet_checks(ws, wv, sheet: Sheet, year_rows: dict, first_year: Optional[int], marked: bool, out: list,
                   averages: dict, projecting: set) -> None:
     layouts = {r: _layout(h, first_year, marked) for r, h in year_rows.items()}
+    by_maturity = any(ours(s) for s in ws.parent.worksheets)
     main = _layout([(c, _year_from(lab)) for c, lab in sheet.years], first_year, marked)
     stops = defaultdict(list)                     # last projected year filled -> [(row, name)]
     annualized = []
@@ -293,6 +298,8 @@ def _sheet_checks(ws, wv, sheet: Sheet, year_rows: dict, first_year: Optional[in
             last = max(filled)
             if all(c not in filled for c in projected if c > last):
                 stops[label[last]].append((r, name))
+        if by_maturity and DUE_SOON.match(name):     # it moves with the bonds' due years, not with its own past
+            continue
         # 2. a total that drops to zero or by more than half
         if TOTALISH.search(name) and not re.search(r"%|change|growth|margin|ratio|per\b", name, re.I):
             seq = [(c, vals[c]) for c in cols if vals[c] is not None]
@@ -373,6 +380,8 @@ def review(source, name: str = "") -> Review:
     averages = defaultdict(list)
     plans = []
     for ws in f.worksheets:                      # first: where each tab's years and projections are
+        if ours(ws):                             # Credit Wizard's schedules: built, not projected by hand
+            continue
         header = _header(v[ws.title])
         if not header:
             continue

@@ -30,6 +30,7 @@ GROWTH, LEVEL = "growth", "level"           # an input is a yearly growth rate, 
 MAX_SPREAD = 0.03                           # a factor that moves less than this (spread / average) counts as steady
 RECESSION = (0.75, 1.25, 0.4)               # downside years 2-4: shares of the worst year in the 10-Ks (trough harsher)
 PRICE_RECESSION = (0.5, 0.25, 0.5)          # downside price growth: shares of its slowest year in the 10-Ks
+LONG_RUN = 0.03                              # about long-run nominal GDP growth, as in engine/model_build.py
 MIN_FALL = -0.01                            # a volume that never fell in the 10-Ks still falls 1% in a recession
 PRICE_WORDS = re.compile(r"\$|price|revenue per|yield|per hundredweight|per cwt|per unit|per barrel|per boe|"
                          r"per mcf|realized", re.I)
@@ -673,6 +674,20 @@ def _with_revenue(h) -> list:
     return [x for x in h.lines if x.kind == "revenue" and x.segment in names and x.values]
 
 
+def _ease(i, projected: list) -> None:
+    """The whole company on one line: its last three years' growth (a year of purchases can't go on: held between -5%
+    and 12%), easing in even steps to the long-run rate, as the exported model does."""
+    ys = sorted(y for y, v in i.history.items() if v)[-4:]
+    if len(ys) < 2 or i.history[ys[0]] <= 0 or i.history[ys[-1]] <= 0:
+        return
+    seen = (i.history[ys[-1]] / i.history[ys[0]]) ** (1 / (ys[-1] - ys[0])) - 1
+    start, n = min(max(seen, -0.05), 0.12), max(1, len(projected) - 1)
+    i.values = {y: start + (LONG_RUN - start) * k / n for k, y in enumerate(projected)}
+    i.why = (f"Starts at the {ys[0]}-{ys[-1]} growth of {seen * 100:.1f}% a year"
+             + (f", held at {start * 100:.0f}%" if abs(start - seen) > 1e-9 else "")
+             + f", and eases to {LONG_RUN * 100:.0f}% (the economy's long-run pace) by {projected[-1]}.")
+
+
 def buildable(h) -> bool:
     """Whether the 10-Ks gave any segment revenue that could be checked: without it there is nothing to project."""
     return bool(_with_revenue(h))
@@ -692,6 +707,8 @@ def build(h, guides: list = None, n_years: int = 5, simple: bool = False) -> Ana
         for i in s.inputs:
             if not i.values:                      # a growth input: its average growth in every projected year
                 i.values = {y: _cagr(i.history) or 0.0 for y in projected}
+            if getattr(h, "whole", False) and i.mode == GROWTH:
+                _ease(i, projected)
         _set_reasons(s.inputs, projected)
     total = next((x for x in h.lines if x.segment == "Total" and x.kind == "revenue"), None)
     if max(h.years) > last:

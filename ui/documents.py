@@ -75,7 +75,7 @@ def load_documents() -> tuple:
         found, folder_problem = folder_files(ss.doc_folder)
         names = {n for n, _ in files}
         files += [(n, d) for n, d in found if n not in names]
-    if not files and ss.get("use_sample_docs", False) and not sec_debt_documents():
+    if not files and ss.get("use_sample_docs", False) and not sec_debt_documents() and not (uploads or built_model):
         files = [f for pre in fixture_prefixes() for f in sample_documents(load_fixture_bundle(pre)["terms"])]
         seed_sample_readings()
     docs, problems = [], [folder_problem] if folder_problem else []
@@ -138,7 +138,8 @@ def fixture_for(company: str):
 
 def sidebar_documents() -> list:
     st.header("2. Company Documents")
-    st.file_uploader("Upload the indenture, credit agreements and latest 10-Q (.pdf)", type=["pdf"],
+    sec_debt_box()
+    st.file_uploader("Or upload the indenture, credit agreements and latest 10-Q (.pdf)", type=["pdf"],
                      accept_multiple_files=True, key="doc_uploads",
                      help="Any number of files, for one or more companies. You can select every file in a folder "
                           "at once. Each document is read once and saved.")
@@ -148,7 +149,6 @@ def sidebar_documents() -> list:
         st.text_input("Or read every PDF in a folder on this computer", key="doc_folder",
                       placeholder="Paste the folder's path from File Explorer",
                       help="Every .pdf file in that folder is read. Leave empty to skip.")
-    sec_debt_box()
     st.checkbox("Read the sample documents behind the saved terms", key="use_sample_docs", value=False,
                 disabled=bool(ss.get("doc_uploads") or ss.get("doc_folder") or saved("bond_documents")
                               or sec_debt_documents()),
@@ -159,26 +159,138 @@ def sidebar_documents() -> list:
     return docs
 
 
-# ---------------------------------------------------------------- sidebar 3: reading them with an AI chat
+# ---------------------------------------------------------------- which documents are read, and for which company
 
-def sidebar_reading(docs: list) -> tuple:
+def company_analyzed():
+    """(name, ticker, SEC number or None) of the company being analyzed: the one the model is for, else the one picked in
+    the SEC box; None when nothing says. Every result follows it."""
+    online = not os.environ.get("CREDIT_OFFLINE_RESEARCH")              # the tests: nothing from SEC
+    if models:
+        hit = None
+        if built_model and ss.get("bond_built_from"):
+            hit = (ss["bond_built_from"][1] or "", built_model[3], ss["bond_built_from"][0])
+        elif online:
+            try:
+                hit = _company_in(model_files[0][1]) or sec_facts.match("", models[0].company or "", sec_company_list())
+            except Exception:                            # noqa: BLE001  (SEC can't be reached: the model's own name)
+                hit = None
+        if hit:
+            return nice_company(hit[1], hit[0]), hit[0], int(hit[2])
+        if models[0].company:
+            return nice_company(models[0].company), "", None
+    got = sec_debt_state()
+    if got.get("cik"):
+        return nice_company(got.get("name") or "", got.get("ticker") or ""), got.get("ticker") or "", int(got["cik"])
+    return ("Your company", "", None) if models else None
+
+
+@st.cache_data(show_spinner="Reading the company's bonds, loans and cash from SEC...", ttl=86400, max_entries=20)
+def _filings_debt(company: str, cik: int, sofr) -> dict:
+    got = filing_terms.read(company, cik, sofr)
+    if got is None:
+        raise LookupError(company)                       # not kept, so the next run asks SEC again
+    return got
+
+
+def _is_ours(name: str, who) -> bool:
+    """Is this the company being analyzed (or one half of a combined one)?"""
+    whole = models[0].company or "" if models else ""
+    return any(part.strip() and ai.same_company(part, name) for part in [who[0], *whole.split("+")])
+
+
+def company_core() -> dict:
+    """The filings pulled from SEC, only when they are the analyzed company's: another one's never reach its story or slides."""
+    got, who = edgar_state("slide"), company_analyzed()
+    if not got.get("cik") or not who or int(got["cik"]) == who[2] or _is_ours(got.get("name") or "", who):
+        return got
+    return {}
+
+
+def own_saved(kind: str) -> list:
+    """The saved company's documents, only when it is the analyzed company."""
+    c, who = ss.get("saved_company") or "", company_analyzed()
+    first = (re.findall(r"[a-z0-9]+", c.lower()) or [""])[0]
+    names = (who[0] + " " + (models[0].company or "" if models else "")).lower() if who else ""
+    if who and first and first not in re.findall(r"[a-z0-9]+", names) and first != who[1].lower():
+        return []
+    return saved(kind)
+
+
+def own_docs(docs: list) -> list:
+    """Without the documents read as another company's."""
+    mine = base_terms.get("company") or ""
+    other = {d.fingerprint for c in companies_read if mine and not ai.same_company(c.name, mine) for d in c.docs}
+    return [d for d in docs if d.fingerprint not in other]
+
+
+def filings_debt(company: str):
+    """The company's debt table from the numbers SEC publishes with its latest 10-Q (free, no AI), or None."""
+    if os.environ.get("CREDIT_OFFLINE_RESEARCH"):
+        return None
+    try:
+        who = company_analyzed()
+        cik = who[2] if who and who[2] and ai.same_company(who[0], company) else None
+        if cik is None:
+            hit = sec_facts.match("", company, sec_company_list())
+            cik = hit[2] if hit else None
+        if cik is None:
+            return None
+        s = fred_series((fred.SOFR,), dt.date.today().isoformat()).get(fred.SOFR)
+        rate = s.latest()[1] / 100 if s and s.latest() else None
+        return copy.deepcopy(_filings_debt(company, int(cik), rate))
+    except Exception:                                    # noqa: BLE001  (SEC can't be reached, or it tags no debt)
+        return None
+
+
+NO_DEBT = ("{}'s debt could not be read from SEC, so results that need it (liquidity, recovery, refinancing, debt capacity) "
+           "are skipped. Upload its latest 10-Q.")
+
+
+def debt_or_blank(company: str) -> dict:
+    """The debt table when no 10-Q has been read: SEC's own numbers, else an empty one (and the gap is listed)."""
+    got = filings_debt(company)
+    if got is not None:
+        return got
+    ss.company_gaps = [NO_DEBT.format(company)]
+    return {"company": company, "units": "$ thousands", "as_of": dt.date.today().isoformat(), "cash": 0, "instruments": [],
+            "buybacks": {}}
+
+
+def filings_bundle(who: tuple) -> tuple:
+    """(bundle, problems) for a company none of whose documents have been read: its own debt, no covenants yet."""
+    name = who[0]
+    bundle = {"terms": filing_terms.terms(name), "capital_structure": debt_or_blank(name), "recovery": blank_recovery(name)}
+    if bonds.options(bundle["terms"], bundle["capital_structure"]):
+        return bundle, []
+    return bundle, [f"{name}'s bonds could not be read from SEC. Get its indenture on the left (from SEC, or upload "
+                    "it) and read it below."]
+
+
+def documents_read(docs: list) -> tuple:
     """(companies read so far, documents not read yet)."""
-    st.header("3. Read Them with Your AI Chat (Free)")
     companies, unread = ai.group_companies(docs, EXTRACT_CACHE, frozenset(ss.get("reread", ())))
-    if unread:
-        note(f"{len(unread)} document{'s' if len(unread) != 1 else ''} to read with your AI of choice "
-             "(Claude preferred; free or paid plan): the steps are in the yellow \"Read your documents first\" tab. "
-             "Each document is read once and saved.", small=True)
-    elif docs:
-        note(f"All {sum(len(c.docs) for c in companies)} documents read.", small=True)
+    got = sec_debt_state()
+    pulled = {d.fingerprint for d in got.get("docs") or []}
+    who = company_analyzed()
+    if who and who[2] and got.get("cik") and int(got["cik"]) == who[2]:
+        # documents pulled for this company are its own, whatever name is on them: SM Energy owes Civitas's old notes
+        mine = [c for c in companies if ai.same_company(c.name, who[0]) or all(d.fingerprint in pulled for d in c.docs)]
+        if mine:
+            home = mine[0]
+            home.name = who[0]
+            for c in mine[1:]:
+                home.docs += c.docs
+                home.runs += c.runs
+            companies = [home] + [c for c in companies if c not in mine]
     skipped = ai.skipped_documents(docs)
     if skipped:
-        note("Not read (only indentures, credit agreements, 10-Qs and 10-Ks are): " +
-             ", ".join(d.name for d in skipped), small=True)
+        with docs_box:
+            note("Not read (only indentures, credit agreements, 10-Qs and 10-Ks are): " +
+                 ", ".join(d.name for d in skipped), small=True)
     return companies, unread
 
 
-# ---------------------------------------------------------------- sidebar 4: which company
+# ---------------------------------------------------------------- sidebar 3: which company
 
 def company_bundle(company, docs: list) -> tuple:
     """(bundle for the Results tab, its quote counts, problems, review items, review decisions) for a company
@@ -190,25 +302,18 @@ def company_bundle(company, docs: list) -> tuple:
     b = rv.apply(result["bundle"], decisions)
     counts = ai.check_quotes(b, docs)
     recovery = copy.deepcopy(saved["recovery"]) if saved else blank_recovery(company.name)
-    problems = ai.loadable(b)
-    cap = b.get("capital_structure")
-    if not cap:
-        ss.company_gaps = ["No 10-Q (debt table) has been read for this company yet, so results that need the "
-                           "debt table (liquidity, recovery, refinancing, debt capacity) are skipped. Upload its "
-                           "latest 10-Q."]
-        cap = {"company": company.name, "units": "$ thousands", "as_of": dt.date.today().isoformat(), "cash": 0,
-               "instruments": [], "buybacks": {}}
+    cap = b.get("capital_structure") or debt_or_blank(company.name)
+    problems = ai.loadable({**b, "terms": bonds.apply(b["terms"], cap, None).terms})
     bundle = {"terms": b["terms"], "capital_structure": cap, "recovery": recovery, "review": decisions}
     return bundle, {"bundle": b, "counts": counts}, problems, items, decisions
 
 
-def default_company(options: dict) -> str:
-    """The first choice: the company the uploaded models are for, else a company read from the documents,
-    else the first saved terms."""
-    names = [m.company for m in models if m.company]
+def default_company(options: dict, who) -> str:
+    """The first choice: the company being analyzed, else one read from the documents, else the first."""
     for label, (kind, item) in options.items():
-        company = item.name if kind == "docs" else (item.upper() if kind == "saved" else "")
-        if names and company and any(ai.same_company(company, n) for n in names):
+        company = (item.name if kind == "docs" else item.upper() if kind == "saved" else item[0] if kind == "filings" else
+                   item[1]["terms"].get("company", ""))
+        if who and company and ai.same_company(company, who[0]):
             return label
     return next((label for label, (kind, _) in options.items() if kind == "docs"), next(iter(options)))
 
@@ -216,7 +321,10 @@ def default_company(options: dict) -> str:
 def sidebar_company(companies: list, docs: list):
     picker = st.container()         # shown only when there is more than one company to choose from
     files = st.expander("Save or load terms (.json)")
-    options = {f"{pre.upper()} (saved terms)": ("saved", pre) for pre in fixture_prefixes()}
+    who = company_analyzed()
+    # the sample company's saved terms only for its own model, never for another company's
+    options = {f"{pre.upper()} (saved terms)": ("saved", pre) for pre in fixture_prefixes()
+               if (ai.same_company(load_fixture_bundle(pre)["terms"].get("company", pre), who[0]) if who else not companies)}
     for c in companies:
         options[f"{c.name} (from your documents)"] = ("docs", c)
     loaded = files.file_uploader("Load terms you downloaded earlier", type=["json"], key="terms_file",
@@ -231,7 +339,13 @@ def sidebar_company(companies: list, docs: list):
                                                                                                bundle))
         except (ValueError, UnicodeDecodeError) as e:
             files.error(f"Could not read that terms file: {e}")
+    if who and not any(ai.same_company(who[0], item.name if kind == "docs" else item.upper() if kind == "saved" else
+                                       item[1]["terms"].get("company", "")) for kind, item in options.values()):
+        options[f"{who[0]} (from its SEC filings)"] = ("filings", who)
     labels = list(options)
+    if ss.get("company_choice_for") != (who[0] if who else ""):      # another model: its own company, not the last one's
+        ss.company_choice_for = who[0] if who else ""
+        ss.pop("company_choice", None)
 
     just = ss.pop("ai_just_read", None)            # a document was just read: show its company
     if just:
@@ -239,10 +353,10 @@ def sidebar_company(companies: list, docs: list):
             if kind == "docs" and any(d.fingerprint == just for d in item.docs):
                 ss.company_choice = label
     if ss.get("company_choice") not in labels:
-        ss.company_choice = default_company(options)
+        ss.company_choice = default_company(options, who)
     if len(labels) > 1:
         with picker:
-            st.header("4. Company")
+            st.header("3. Company")
             choice = st.selectbox("Show the results for", labels, key="company_choice")
     else:
         choice = labels[0]
@@ -252,6 +366,8 @@ def sidebar_company(companies: list, docs: list):
         sig = ("saved", item)
     elif kind == "file":
         sig = ("file", item[0])
+    elif kind == "filings":
+        sig = ("filings", item)
     else:
         sig = ("docs", tuple(r.run_id for r in item.runs), ss.get("review_version", 0))
     view_sig = sig + tuple(sorted(d.fingerprint for d in docs))
@@ -266,6 +382,10 @@ def sidebar_company(companies: list, docs: list):
             set_base_bundle(item[1])
             ss.company_problems = []
             ss.company_gaps = []
+        elif kind == "filings":
+            ss.company_gaps = []
+            bundle, ss.company_problems = filings_bundle(item)
+            set_base_bundle(bundle)
         else:
             ss.company_gaps = []
             bundle, view, problems, items, decisions = company_bundle(item, docs)
@@ -285,6 +405,9 @@ def sidebar_company(companies: list, docs: list):
             ss.terms_view = {"bundle": view["bundle"], "counts": view["counts"], "company": item, "saved": saved}
         else:
             bundle = copy.deepcopy(ss.base_bundle)
+            if kind == "filings":                        # nothing read yet: no quotes to check
+                ss.terms_view = None
+                return files.empty()
             counts = ai.check_quotes(bundle, docs, saved_documents())
             ss.terms_view = {"bundle": bundle, "counts": counts, "company": None, "saved": None}
     if kind == "docs" and len(labels) > 1:
@@ -344,68 +467,126 @@ def run_free_replies(pending: list) -> None:
             ss.ai_just_read = d.fingerprint
 
 
+def rate_words(coupon) -> str:
+    """A regular expression for a coupon however it is written: 7%, 7.0%, 7.000%."""
+    whole, _, rest = f"{coupon * 100:.3f}".partition(".")
+    rest = rest.rstrip("0")
+    return rf"(?<![\d.]){whole}" + (rf"\.{rest}0*" if rest else r"(?:\.0+)?") + r"\s?%"
+
+
+def own_indenture(docs: list, bond: dict):
+    """The chosen bond's own indenture among these: the one that names its coupon next to its maturity year most often (a
+    bond's own indenture does so ten times or more; another bond's only lists it once or twice). None: not among them."""
+    if not bond.get("coupon"):
+        return None
+    rx = re.compile(rate_words(bond["coupon"]) + ".{0,80}?" + str(bond.get("maturity_date") or "")[:4], re.S)
+    best, most = None, 2
+    for d in docs:
+        if d.doc_type == "indenture" and d.page_count >= 30:
+            n = len(rx.findall("\n".join(p.text for p in d.pages)))
+            if n > most:
+                best, most = d, n
+    return best
+
+
+def split_needed(docs: list, bond: dict) -> tuple:
+    """(needed, the rest) of the documents to read: the chosen bond's own indenture and the newest full credit agreement.
+    Short supplements and amendments change little, and the debt and cash come from SEC's own numbers."""
+    ind = [d for d in docs if d.doc_type == "indenture"]
+    bank = [d for d in docs if d.doc_type in ai.BANK_TYPES]
+    need = ind if len(ind) == 1 or not bond.get("coupon") else [d for d in [own_indenture(ind, bond)] if d is not None]
+    if bank:
+        most = max(d.page_count for d in bank)
+        need = need + [max((d for d in bank if d.page_count >= 0.6 * most), key=lambda d: (d.date or "", d.page_count))]
+    if not need:
+        return docs, []
+    keep = {d.fingerprint for d in need}
+    return need, [d for d in docs if d.fingerprint not in keep]
+
+
+def get_documents(who: tuple) -> None:
+    """The button's work: the company's indentures and credit agreements from SEC EDGAR, all of them."""
+    sec_debt_find((who[1], who[0], who[2]))
+    got = sec_debt_state()
+    if got.get("list"):
+        sec_debt_pull([sec_filings.ref_exhibit(e) for e in got["list"].exhibits if e.debt and e.linked], got)
+
+
+def show_get_documents(who) -> None:
+    """Nothing read yet: one button gets the company's documents."""
+    name = who[0] if who else "the company"
+    st.markdown(md(f"**Recommended:** {name}'s indenture and newest credit agreement, for the covenants."))
+    if who and who[2]:
+        st.button("Get them from SEC", key="get_debt_docs", type="primary", on_click=get_documents, args=(who,),
+                  help="Every indenture and credit agreement listed in the latest 10-K and 10-Qs. The app then picks the two "
+                       "worth reading for your bond. It can take a minute.")
+        if sec_debt_state().get("error"):
+            st.error(sec_debt_state()["error"])
+    else:
+        st.caption("Upload them on the left.")
+
+
 def show_free_route(unread: list) -> None:
     pending = unread
     if not pending:
         return
-    one_file_box()          # one AI file for every reading still waiting (ui/one_file.py)
-    st.subheader("Read your documents with your AI chat (free)")
-    n = len(pending)
-    st.markdown(md(
-        f"{n} document{'s' if n != 1 else ''} still to read.\n\n"
-        "1. **Download each of the files the wizard made for you** (one per document, below).\n"
-        "2. **Copy the message below and paste it into your AI of choice (Claude preferred)**, with that "
-        "document's file attached. Use a new conversation for each document.\n"
-        "3. **Paste the response the AI gave you for each document under its own box.** The response starts "
-        "with {.\n"
-        "4. **Press Run** at the bottom. Wait up to 2 minutes for it to run, depending on size."))
+    need, rest = split_needed(pending, base_terms.get("our_bond") or {})
+    # once the bond's own documents are read, the ones left are extra
+    have = {d.get("type") for d in (base_terms.get("documents") or {}).values()}
+    if have & {"indenture"} and have & set(ai.BANK_TYPES) and own_indenture(pending, base_terms.get("our_bond") or {}) is None:
+        need, rest = [], pending
+    n = len(need)
+    if need and "indenture" not in have and not any(d.doc_type == "indenture" for d in need):
+        st.warning(md(f"**{base_terms['our_bond'].get('name') or 'This bond'}'s own indenture is not in the company's filing "
+                      "list** (often because a company it bought sold the bond). Upload it on the left."))
+    ai_message(ai.PASTE_MESSAGE)
+    if n + len(rest) > 1:
+        st.caption("Use a new chat for each document.")
     ai_picker("ai_used")
-    st.markdown("**The message to send with every document**")
-    st.code(ai.PASTE_MESSAGE, language=None, wrap_lines=True)
-    for i, d in enumerate(pending, 1):
-        tag = d.fingerprint[:12]
-        with st.container(border=True):
-            st.markdown(f"**{i}. {esc(d.type_label)}:** {esc(d.name)}")
-            c1, c2 = st.columns([1, 2])
-            c1.download_button("(1) Download this document's file", free_file(d),
-                               file_name=f"{slug(d.name.rsplit('.', 1)[0])}_for_ai.txt", mime="text/plain",
-                               key=f"free_dl_{tag}")
-            c1.caption(f"About {ai.document_tokens(d):,} tokens. (2) Attach it in a new conversation with "
-                       "your AI and send the message above.")
-            with c1.expander("Attaching doesn't work? Copy the text instead"):
-                st.caption("Press the copy icon at the top right of the box, paste it into your AI's chat box "
-                           "(most AI chats turn long text into an attachment), then send the message above.")
-                st.code(free_file(d), language=None, height=120)
-            if d.fingerprint in ss.get("reread", ()):
-                c1.button("Keep the saved reading instead", key=f"keep_{tag}",
-                          on_click=lambda f=d.fingerprint: ss.reread.discard(f))
-            c2.text_area("(3) Paste the AI's response for this document here, then press Ctrl + Enter", key=f"free_paste_{tag}",
-                         height=110, placeholder="The response starts with {\"company\": ...")
-            c2.file_uploader("...or upload the AI's response, if it gave it as a file", key=f"free_up_{tag}",
-                             type=["json", "txt", "md"],
-                             help="Only the AI's answer goes here, not the file from step (1).")
-            if ss.get(f"free_err_{tag}"):
-                problems, fix = ss[f"free_err_{tag}"]
-                c2.error(md("The reply could not be used yet:\n\n" + "\n".join(f"- {p}" for p in problems[:8]) +
-                            ("\n- ..." if len(problems) > 8 else "")))
-                c2.caption("If the AI needs to fix it, send this in the same conversation, then paste "
-                           "its new reply and press Run again:")
-                c2.code(fix, language=None, wrap_lines=True)
-    filled = sum(bool(reply_text(d.fingerprint[:12]).strip()) for d in pending)
-    ready = filled == len(pending)
-    st.button("Run", key="free_run", type="primary", disabled=not ready, on_click=start_free_run,
-              args=(pending,), width="stretch",
-              help="Checks every reply, then the other tabs show the company's terms and results. It can "
+    if need:
+        st.markdown("#### Recommended")
+        for d in need:
+            reading_box(d)
+    if rest:
+        with st.expander(f"For a deeper analysis ({len(rest)})", expanded=not need and any(
+                d.fingerprint in ss.get("reread", ()) for d in rest)):
+            for d in rest:
+                reading_box(d)
+    filled = [d for d in pending if reply_text(d.fingerprint[:12]).strip()]
+    st.button("Run", key="free_run", type="primary", disabled=not filled, on_click=start_free_run,
+              args=(filled,), width="stretch",
+              help="Checks the replies pasted so far, then the other tabs show the company's terms and results. It can "
                    "take up to 2 minutes, depending on size.")
-    if not ready:
-        st.caption(f"{filled} of {len(pending)} replies pasted. Run turns on when every document has a reply "
-                   "(click outside the last box after pasting).")
+
+
+def reading_box(d) -> None:
+    """One document: its file to download, and the box for the AI's reply."""
+    tag = d.fingerprint[:12]
+    with st.container(border=True):
+        st.markdown(f"**{esc(d.type_label)}:** {esc(d.name)}")
+        c1, c2 = st.columns([1, 2])
+        c1.download_button("Download the file", free_file(d),
+                           file_name=f"{slug(d.name.rsplit('.', 1)[0])}_for_ai.txt", mime="text/plain",
+                           key=f"free_dl_{tag}")
+        if d.fingerprint in ss.get("reread", ()):
+            c1.button("Keep the saved reading instead", key=f"keep_{tag}",
+                      on_click=lambda f=d.fingerprint: ss.reread.discard(f))
+        c2.text_area("Paste the AI's reply here, then press Ctrl + Enter", key=f"free_paste_{tag}",
+                     height=110, placeholder="The response starts with {\"company\": ...")
+        c2.file_uploader("...or upload the AI's response, if it gave it as a file", key=f"free_up_{tag}",
+                         type=["json", "txt", "md"], help="Only the AI's answer goes here.")
+        if ss.get(f"free_err_{tag}"):
+            problems, fix = ss[f"free_err_{tag}"]
+            c2.error(md("The reply could not be used yet:\n\n" + "\n".join(f"- {p}" for p in problems[:8]) +
+                        ("\n- ..." if len(problems) > 8 else "")))
+            c2.caption("If the AI needs to fix it, send this in the same conversation, then paste "
+                       "its new reply and press Run again:")
+            c2.code(fix, language=None, wrap_lines=True)
 
 
 def show_terms_and_sources() -> None:
-    one_file_box()          # here when there is no yellow "Read your documents first" tab (ui/one_file.py)
     view = ss.get("terms_view")
-    if not view:
+    if not view or not sum(view["counts"].values()):
         return
     EXPORT["sheet"], EXPORT["title"] = "Terms and sources", "Every term, with its page and quote"
     bundle, counts = view["bundle"], view["counts"]
@@ -608,14 +789,12 @@ def end_wait() -> None:
     WAIT_BOX.empty()
 
 
-show_how_models_were_read()
 with docs_box:
     read_docs = sidebar_documents()
     checklist_slot = st.container()
 if RUNNING:
     run_free_replies([d for d in read_docs if d.fingerprint in RUNNING])
-with read_box:
-    companies_read, unread_docs = sidebar_reading(read_docs)
+companies_read, unread_docs = documents_read(read_docs)
 with company_box:
     download_slot = sidebar_company(companies_read, read_docs)
 # nothing loaded yet (no models, no documents, no terms file): show the steps instead of any company
@@ -626,103 +805,11 @@ with checklist_slot:
 
 
 review_open = rv.open_items(ss.review["items"], ss.review["decisions"]) if ss.get("review") else []
-TAB_NAMES = ["Home", "EBITDA and Covenants", "Cash Flow, Debt Capacity and Liquidity", "Loss, Recovery and Value",
-             "Defaults", "Credit Story", "Slides and Downloads", "Pitch Report"]
-
-START_PURPOSE = """**Function's Purpose:**
-
-Buying a bond means lending money to a company, so two questions decide the call: can the company keep paying
-us, and what protects us if it cannot? This function answers both. Give it your model (one file per scenario,
-such as Base and Downside) and the company's legal documents: the bond's indenture, its bank loan agreements and
-its latest 10-Q. It reads the promises the company made to its lenders (its covenants and baskets, each with a
-page and quote), then runs your numbers through them year by year in every scenario: how close the company is
-to its limits, how much more debt could be added ahead of us, whether its cash and revolver cover what comes
-due, and how much we would get back in a default. The results come as tables, charts and slides ready for the
-pitch.
-
-**What it finds, tab by tab**
-
-*Home*
-- **Terms and sources:** every term read from the documents, each with its page and a quote, and whether the
-  quote was found on that page.
-- **Review:** only the terms where you need to decide something, such as a value that is missing or that the
-  documents and the saved terms disagree on.
-- **Alerts:** errors in your model and anything that changes how far the results can be trusted.
-
-*EBITDA and covenants*
-- **EBITDA:** your adjusted EBITDA next to the company's own figure, and which add-backs you accept.
-- **Covenants, by category:** a scorecard, then every covenant sorted into the categories of the Simpson Thacher
-  covenant handbook and compared with the typical terms, each with its page and quote. Inside the categories:
-  - **FCCR (fixed charge coverage):** how many times earnings cover the interest bill (yours after capital
-    spending), and the bond's ratio test for new debt.
-  - **What the bond lets the company do:** whether it is allowed to add secured debt or pay cash out to
-    shareholders.
-  - **Covenant tests:** the banks' limits (such as maximum debt to earnings), whether the company passes each
-    year, and how far earnings could fall before it fails.
-
-*Cash flow, debt capacity and liquidity*
-- **Free cash flow:** the cash left each year after capital spending and interest, and how much goes to
-  shareholders and how much pays down debt.
-- **New debt capacity** (estimate): how much more the company could borrow under the bond's rules, with each
-  line's formula worked through.
-- **Liquidity vs. maturities:** whether cash and the revolver cover the debt coming due each year, and a chart of
-  when each loan and bond comes due (with the revolver).
-- **Debt instruments:** every loan and bond, with its size, rate, issue date and maturity.
-
-*Loss, recovery and value*
-- **Refinancing** (estimate): what replacing the next large maturity would cost: your own rate or
-  Bloomberg yield if you type one in, otherwise the company's newest bond if it was sold in the last two years, otherwise
-  today's market yield for its rating. A model built by Credit Wizard uses the same rate.
-- **Altman Z-score:** a standard early warning of financial distress, with the S&P rating whose median score is
-  closest.
-- **Recovery** (S&P method, estimate): how much bondholders would get back if the company defaulted.
-- **Expected loss and market-implied default** (estimate): the loss to expect, and the chance of default the
-  bond's spread is paying for.
-- **Fair price** (estimate): what the bond is worth at the spread you think is fair, against today's price.
-
-*Defaults*
-- **Why companies defaulted:** how often US companies at each S&P rating have defaulted, and why companies in
-  this industry did.
-
-*Slides and downloads*
-- The results as an Excel file or a web page to share, and slides in CREDIT's format with commentary.
-
-*Pitch report*
-- The whole pitch on two pages (PDF) in CREDIT's standard format: thesis, terms, covenants, FCCR against the
-  buy floors (1.50x base, 1.25x downside), risks, maturities, recovery, peers, management, outlook and the scorecard.
-
-Each result has a "how" box with the inputs, the math and the source."""
-
-START_STEPS = """**Follow the steps on the left-hand side:**
-
-Saved this company before? Go straight to step 5.
-
-1. **Your models:** upload your model files (.xlsx), one per scenario (for example Base and Downside).
-2. **Company documents:** upload the bond's indenture, the credit agreements (revolver, term loan) and the
-   latest 10-Q (.pdf). You can select all of them at once, or paste the path of a folder that holds them.
-3. **Read them with your AI chat (free):** the steps then appear in a yellow tab, "Read your documents first". Download each file the
-   wizard made, attach it in a new conversation with your AI of choice (Claude preferred) with the message
-   shown, paste the AI's response back into that document's box, and press Run. Each document is read once and
-   saved.
-4. **Company:** if the documents are for more than one company, pick which one to show.
-5. **Saved companies** (at the bottom of the left side):
-   - **To load a company saved before:** pick it under **Load a company's saved documents**. Every upload box
-     above fills itself with its documents, already read, in all three functions, so you can skip steps 1 to 4.
-     A file you upload yourself is used instead of the saved one.
-   - **To save a new company:** once its documents are uploaded, open **Save my uploads for next time**, type
-     the company's name and press **Save**. What your AI chat reads later is added to it on its own. Everyone
-     using the app can then load it from the list.
-
-The results, slides and downloads appear here once your models and documents are in.
-
-To try the app first, tick **Use the XPO sample models** and **Read the sample documents behind the saved
-terms**."""
+TAB_NAMES = ["EBITDA and Covenants", "Cash Flow, Debt Capacity and Liquidity", "Loss, Recovery and Value",
+             "Defaults", "Credit Story", "Slides", "Pitch Report"]
 
 if NOTHING_LOADED:
-    st.markdown(START_PURPOSE)
-    documents_needed()
-    st.divider()
-    st.markdown(START_STEPS)
+    st.info("Upload your model on the left. No model? Build one in Build and Improve the Model.")
     with st.expander("Already made your pitch deck? Build the two-page pitch report from it",
                      expanded=ss.get("deck_file") is not None):
         show_deck_report()
@@ -737,17 +824,19 @@ BOND_BY_LABEL = {o.label: o.key for o in bond_opts}
 if ss.get(BOND_KEY) not in BOND_BY_LABEL:
     ss.pop(BOND_KEY, None)
 saved_bond = load_bond_choices().get(ai.company_key(ss.base_bundle["terms"].get("company") or "") or "")
+if not saved_bond and company_analyzed() and company_analyzed()[2]:       # the bond the model was built for
+    built_for = str(ss.get(f"mx_bond_{company_analyzed()[2]}") or "")
+    saved_bond = next((o.key for o in bond_opts if o.instrument and o.instrument.get("name") == built_for), None)
 bond_choice = bonds.apply(ss.base_bundle["terms"], edited_cap, BOND_BY_LABEL.get(ss.get(BOND_KEY)) or saved_bond)
 base_terms, edited_cap = bond_choice.terms, bond_choice.capital_structure
 
 # What is typed about one bond (its price, yield, CUSIP) or one company (default chance, the call, the story) stays
 # with it. Without this, picking another company kept the last one's numbers in the boxes and used them.
-BOND_BOXES = {**{k: None for k in ("px_clean", "px_accrued", "px_duration", "px_oas", "px_fair", "px_fill_price",
-                                   "px_notch_oas", "px_fill_result", "px_autofilled", "our_ytw", "px_call_text",
+BOND_BOXES = {**{k: None for k in ("px_clean", "px_accrued", "px_duration", "px_oas", "px_fair", "our_ytw",
                                    "hold_new_price", "hold_new_date")},
-              "px_cusip": "", "hold_new_cusip": "", "hold_new_for": None,
+              "hold_new_cusip": "", "hold_new_for": None,
               **{f"hold_new_reason_{n}": "" for n in range(3)}, **{f"hold_new_fig_{n}": "" for n in range(3)}}
-COMPANY_BOXES = {**{k: None for k in ("drsk", "drsk_other", "drsk_other_years", "ytw", "refi_own")},
+COMPANY_BOXES = {**{k: None for k in ("drsk", "drsk_other", "drsk_other_years")},
                  "team_call": "Not made yet", "credit_story_obj": None, "deck_lead": "",
                  "report_industry": "", "report_scorecard": "", "report_scorecard_note": "", "report_reply": "",
                  "story_reply_1": "", "story_reply_2": "", "story_redo": False,

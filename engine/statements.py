@@ -10,6 +10,7 @@ never changed.
 """
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 from itertools import combinations
@@ -483,6 +484,7 @@ class Group:
     new_name: bool = False           # a name the 10-K does not use (e.g. "Special items")
     row: Optional[tuple] = None      # (tab, row) of the model's row for this line
     ways: Optional[W.Ways] = None    # the simple and the more accurate way, and which is recommended
+    named: bool = False              # the model's row was found by its name: its past numbers are not the 10-K's
     read: Optional[W.Read] = None    # what the model does in its first projected year
     fit: str = ""                    # "best": the model does the recommended thing; "other": the other way
 
@@ -614,7 +616,141 @@ def layout(st: Statements, source) -> list:
                 _model_status(g, state, labels, matched["__rows__"])
             _ways(g, st, current(first), f, by_row)
         groups += out
+    if source is not None:
+        _by_name(groups, st, f, rows, labels)
     return groups
+
+
+# ------------------------------------------------------------------------------------------------ rows by name
+# A model of a combined company, a restated year or a typing slip has other past numbers than the 10-K, so its rows
+# can't be told by their numbers. Their names still say what they are.
+_STOP = {"and", "of", "the", "net", "total", "other", "enter", "as", "from", "on", "in", "for", "a", "an", "loss", "gain",
+         "expense", "expenses", "cost", "costs", "current", "non", "long", "term", "excluding", "portion", "income"}
+# kinds with one row each in a model: the kind alone is enough. The others also need a word in common.
+_ONE_ROW = {"revenue", "d_and_a", "interest", "tax", "cash", "receivables", "inventory", "ppe", "goodwill", "intangibles",
+            "payables", "deferred_tax", "retained_earnings", "lease_asset", "lease_liability", "pension", "equity"}
+_CURRENT = re.compile(r"\bcurrent\b|short[- ]term", re.I)
+_LONG = re.compile(r"non[- ]?current|long[- ]term|excluding current|less current|net of current", re.I)
+_REVOLVER = re.compile(r"revolv|commercial paper|credit facilit", re.I)
+
+
+def _plain(label: str) -> str:
+    return re.sub(r"\(\s*(enter|excluding|current and)[^)]*\)", " ", label, flags=re.I).strip()
+
+
+def _words(name: str) -> set:
+    out = set()
+    for w in re.findall(r"[a-z&]+", name.lower().replace("&", " ")):
+        if w not in _STOP and len(w) > 2:
+            out.add(re.sub(r"(ies|es|s|y|ive|ion|ing)$", "", w)[:9])
+    return out
+
+
+def _name_role(name: str, given: str, statement: str) -> str:
+    """The line's kind for matching names: a producer's wells and its accumulated depletion are its PP&E."""
+    if statement == BS and re.search(r"accumulated (depletion|depreciation)|propert(y|ies)|wells in progress|"
+                                     r"\bPP&E\b|construction in progress", name, re.I):
+        return "ppe"
+    if statement == BS and (_REVOLVER.search(name) or re.search(r"\bdebt\b|\bnotes?\b(?!.*receivable)", name, re.I)):
+        return "debt"
+    if statement == IS and re.match(r"(provision for )?(income )?tax(es)?\b", name, re.I):
+        return "tax"
+    return role_of(name, given, statement)
+
+
+def _main_rows(rows: list) -> dict:
+    """{statement: [rows]} of the tab that holds the model's income statement and balance sheet, in its order; else of
+    the tabs that hold one each."""
+    best, alone = {IS: [], BS: []}, {IS: [], BS: []}
+    for sheet in dict.fromkeys(r.sheet for r in rows):
+        mine = [r for r in rows if r.sheet == sheet]
+
+        def first(pat, after=0):
+            return next((r.row for r in mine if r.row > after and re.match(pat, _plain(r.label), re.I)), None)
+
+        a = first(r"(total |net )?(operating )?(revenues?|sales)\b(?!.*(growth|%))")
+        b = first(r"net (income|loss|earnings)", a) if a else None
+        c = first(r"(total )?cash\b", b or 0)
+        d = first(r"total (stockholders|shareholders|liabilities and|equity|liabilities &)", c) if c else None
+        one = {IS: [r for r in mine if a <= r.row < b] if b else [], BS: [r for r in mine if c <= r.row < d] if d else []}
+        alone = {k: max(alone[k], one[k], key=len) for k in alone}
+        if b and d:
+            got = {IS: [r for r in mine if a <= r.row < b], BS: [r for r in mine if c <= r.row < d]}
+            if len(got[IS]) + len(got[BS]) > len(best[IS]) + len(best[BS]):
+                best = got
+    return best if best[IS] else alone
+
+
+def _name_score(g: Group, r) -> float:
+    """How well the row's name says it is this line; 0: it doesn't."""
+    label, first = _plain(r.label), g.members[0][0].item
+    if re.match(r"total\b|gross profit|operating (profit|income)|ebit|pre-?tax", label, re.I) and g.role != "revenue":
+        return 0.0
+    names = [g.name] + ([m.item for m, _ in g.members] if g.new_name else [first])
+    role, mine = _name_role(label, "", g.statement), _name_role(first if not g.new_name else g.name, g.role, g.statement)
+    shared = max(len(_words(n) & _words(label)) / max(1, min(len(_words(n)), len(_words(label)))) for n in names)
+    income = [bool(re.search(r"interest", n, re.I)) and bool(re.search(r"income", n, re.I)) for n in (g.name, label)]
+    if income[0] != income[1]:
+        return 0.0
+    if income[0]:
+        return 3.0
+    if mine == "debt" or role == "debt":
+        if role != mine:
+            return 0.0
+        rev = [bool(_REVOLVER.search(n)) for n in (g.name, label)]
+        cur = [bool(_CURRENT.search(n)) and not _LONG.search(n) for n in (g.name, r.label)]
+        return 0.0 if rev[0] != rev[1] or (not rev[0] and cur[0] != cur[1]) else 2.0 + shared
+    others = [bool(re.match(r"other\b", n, re.I)) for n in (g.name, label)]
+    if all(others):
+        cur = [bool(_CURRENT.search(n)) and not _LONG.search(n) for n in (g.name, label)]
+        side = ["liabilit" in n.lower() for n in (g.name, label)]
+        below = [bool(re.search(r"non[- ]?operating", n, re.I)) for n in (g.name, label)]
+        return 4.0 if cur[0] == cur[1] and side[0] == side[1] and below[0] == below[1] else 0.0
+    if mine == "revenue" and not re.search(r"revenue|sales", first, re.I):       # "Other operating income"
+        return 0.0
+    if role == mine and mine in _ONE_ROW:
+        return 2.0 + shared
+    if g.statement == IS and mine == "operating_cost":
+        cogs = [bool(re.search(r"cost of (goods|sales|revenue|service|product)", n, re.I)) for n in (g.name, label)]
+        if all(cogs):
+            return 3.0
+        return 1.0 + shared if shared >= 0.5 and role in ("operating_cost", "one_off") else 0.0
+    return 1.0 + shared if shared >= 0.6 and (role == mine or g.statement == BS) else 0.0
+
+
+def _by_name(groups: list, st: Statements, f, rows: list, labels: dict) -> None:
+    """Lines whose past numbers match no row: the row that has their name, so its projection can be read."""
+    todo = [g for g in groups if g.kind != LEAVE and g.ways and (g.row is None or g.read is None or not g.read.text)]
+    main = _main_rows(rows) if todo else {IS: [], BS: []}
+    if not main[IS]:
+        return
+    taken = {g.row for g in groups if g.row and g not in todo}
+    rev = next((g for g in groups if g.role == "revenue"), None)
+    scale = _scale(rev, main[IS][0]) if rev else 1.0
+    for g in todo:
+        ranked = [(s, r) for r in main[g.statement] if (r.sheet, r.row) not in taken for s in [_name_score(g, r)] if s > 0]
+        later = [y for y in (ranked and max(ranked, key=lambda x: x[0])[1].cols or {}) if y > max(st.years)]
+        if not later:
+            continue
+        r = max(ranked, key=lambda x: x[0])[1]
+        g.row, g.named, g.agrees = (r.sheet, r.row), True, True
+        g.read = W.read_projection(f, r.sheet, r.row, r.cols[min(later)])
+        g.fit = W.matches(g.read, g.ways)
+        g.notes = {}
+        g.model = f"Found by its name ('{r.sheet}' row {r.row}, {labels.get(g.row, r.label)})"
+        own, y = g.values(), max((y for y in r.values if y in st.years), default=None)
+        if y and own.get(y) is not None:
+            g.model += f": its {y} is {abs(r.values[y]) * scale:,.0f}, the 10-K's is {abs(own[y]):,.0f}"
+
+
+def _scale(rev: Group, row) -> float:
+    """What turns the model's units into the 10-K's (thousands against millions), judged on revenue."""
+    own = rev.values()
+    y = max((y for y in row.values if own.get(y) and row.values[y]), default=None)
+    if y is None:
+        return 1.0
+    ratio = abs(own[y] / row.values[y])
+    return min((1e-6, 1e-3, 1.0, 1e3, 1e6), key=lambda k: abs(math.log10(ratio / k)))
 
 
 def _ways(g: Group, st: Statements, current: bool, f, by_row: dict) -> None:

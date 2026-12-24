@@ -12,22 +12,6 @@ from engine import pitch_update_pdf as pupdf
 from engine import report_docx
 
 
-PITCH_UPDATE_PURPOSE = """**Quarterly Portfolio Management Report**
-
-After the company reports a new quarter, see how your pitch's argument has changed. Upload your pitch deck and
-pitch report on the left (3. Your Pitch), and the app gets the new quarter's 10-Q (or the 10-K when the quarter ends
-the fiscal year), its earnings release and the 8-Ks filed since the pitch from SEC EDGAR. Add the earnings call
-transcript on the left (4. The New Quarter: it is not filed with SEC), with the investor presentation or the 10-Q
-itself if you have them.
-
-- **Price, yield and call likelihood** since the pitch, worked out by the app from the prices you give it.
-- **One file for your AI chat** (free): it compares the pitch with the new quarter and says which reasons got
-  stronger or weaker, which risks grew or were mitigated, what new events mean for the bond, whether the thesis
-  still holds and what changes your confidence. Every claim comes with a page and a quote, and the app looks each
-  quote up.
-
-The update downloads as a 2-page PDF in the pitch report's format (Virginia Tech colours, two columns, page
-numbers), as the same report in Word (.docx) to edit, and as a plain-text memo. A suggestion only: the team decides."""
 
 PU_SINCE_DAYS = 400               # how far before the pitch the SEC list reaches (to find the pitch's own filing)
 PU_STATUS_COLOR = {"stronger": "green", "holds": "green", "weaker": "yellow", "broken": "red",
@@ -303,9 +287,7 @@ def pu_transcript(quarter: dict):
     if t is not None:
         st.markdown(md(f"✓ **{t.name}** ({t.page_count} {'parts' if t.reader == docs_engine.PASTED else 'pages'})"))
     else:
-        st.caption("Earnings calls are not filed with SEC. Upload the transcript as a PDF or paste its text on the "
-                   "left, under 4. The New Quarter. Without one, the AI file asks your AI to find it on the web (turn "
-                   "web search on).")
+        st.caption("Add it on the left, or turn web search on in your AI.")
     if extra:
         st.caption(md("Also read with them: " + ", ".join(d.name for d in extra) + "."))
     return t, extra
@@ -328,8 +310,8 @@ def pu_ai(pitch_docs: list, b: dict, mk, got: dict, transcript, quarter: dict = 
     st.markdown("**Step 5. Ask your AI what changed**")
     filing, filing_label = pu_filing(got, quarter or {})
     if filing is not None and got.get("filing") is None:
-        st.caption(md(f"Using the {filing.name} uploaded on the left as the new quarter's filing (pull it from SEC "
-                      "EDGAR in Step 3 to use SEC's copy and the 8-Ks since the pitch)."))
+        st.caption(md(f"Using the {filing.name} uploaded on the left as the new quarter's filing (Step 3 gets SEC's "
+                      "copy and the 8-Ks since the pitch)."))
     missing = [w for w, ok in (("your pitch deck or report (on the left)", pitch_docs),
                                ("the price at the pitch and the bond's terms (Step 2)", mk),
                                ("the new quarter's filing (Step 3, or a 10-Q or 10-K on the left)", filing))
@@ -343,10 +325,11 @@ def pu_ai(pitch_docs: list, b: dict, mk, got: dict, transcript, quarter: dict = 
     text = pupdate.reading_file(pitch_docs, filing, got.get("release"), transcript, got.get("events") or [],
                                 got.get("event_docs") or [], numbers, extra=list(extra))
     who = re.sub(r"[^A-Za-z0-9]+", "_", b["ticker"] or b["name"] or "company").strip("_")
-    st.download_button("Download the file for your AI (.txt)", text, file_name=f"{who}_pitch_update.txt",
+    st.markdown(AI_LINE)
+    st.download_button("Download the file", text, file_name=f"{who}_pitch_update.txt",
                        mime="text/plain", key="pu_file_dl", type="primary")
-    st.caption(f"About {len(text) // 4000:,}k tokens. Attach it in your AI chat (Claude preferred; web search on if "
-               "there is no transcript) and send this message:")
+    if transcript is None:
+        st.caption("No transcript: turn web search on.")
     st.code(pupdate.PASTE_MESSAGE, language=None, wrap_lines=True)
     reply = st.text_area("Paste the AI's reply here, then press Ctrl + Enter", key="pu_reply", height=120)
     if not (reply or "").strip():
@@ -479,7 +462,6 @@ def show_pitch_update(holdings: list = (), pitch_docs: list = (), quarter: dict 
     """The tab. pitch_docs and quarter come from the left column (ui/portfolio.py: 3. Your Pitch, 4. The New
     Quarter)."""
     quarter = quarter or {}
-    st.markdown(PITCH_UPDATE_PURPOSE)
     pitch_docs = pu_pitch_documents(list(holdings), list(pitch_docs or []))
     b = pu_bond_inputs(pupdate.pitch_date_guess(pitch_docs))
     mk = pu_market(b)
