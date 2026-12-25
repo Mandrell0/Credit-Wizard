@@ -169,7 +169,8 @@ def test_monitor_a_position_has_the_yellow_first_tab():
     assert not at.exception, at.exception
     assert at.tabs[0].label == "Read your documents first (1)"                     # the holdings sheet
     assert "#FFE08A" in " ".join(str(m.value) for m in at.markdown)
-    assert any(e.label.startswith("For a deeper analysis: one bond's quarterly report") for e in at.tabs[0].expander)
+    at.checkbox(key="pf_example").check().run()                                    # the holdings are in: every upload is in its own tab
+    assert not at.exception and at.tabs[0].label == "Manage the Portfolio"
 
 
 def test_the_ltm_dropdown_asks_for_the_10q_and_adds_the_column(tmp_path, monkeypatch):

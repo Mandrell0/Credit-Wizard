@@ -54,10 +54,12 @@ def test_the_left_column_has_the_numbered_upload_sections(monkeypatch):
     at = _open(monkeypatch)
     assert not at.exception, at.exception
     heads = [str(h.value) for h in at.sidebar.get("header")]
-    assert heads[:4] == ["1. Your Holdings", "2. Bond Prices", "3. Your Pitch", "4. The New Quarter"], heads
+    assert heads[:3] == ["1. Your Holdings", "2. Your Pitch", "3. The New Quarter"], heads
     assert "Saved Companies" in heads
     keys = {u.key for u in at.sidebar.get("file_uploader")}
-    assert {"pf_sheet", "pf_prices", "pu_deck", "pu_report", "pf_guides"} <= keys, keys
+    assert {"pf_sheet", "pu_deck", "pu_report", "pf_guides"} <= keys, keys
+    assert not {u.key for u in at.get("file_uploader")} & {"pf_prices", "holdings_prices", "pu_price_file"}      # prices: in the sheet
+    assert any("Price now" in str(m.value) and "one column per date" in str(m.value) for m in at.sidebar.markdown)
     assert at.sidebar.checkbox(key="pf_pshow")                   # paste the text instead, as in the other functions
     # the holdings still feed every tab: the main table is drawn from the sheet uploaded on the left
     assert "00000AAA1" in "\n".join(str(m.value) for m in at.markdown)

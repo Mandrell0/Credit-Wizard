@@ -56,35 +56,20 @@ def _holdings_upload() -> None:
     st.toast(f"{n} holding{'s' if n != 1 else ''} loaded from {up.name}")
 
 
-def _price_file() -> list:
-    """The price points in the uploaded price file (every bond in it), or [] (a problem is shown)."""
-    up = st.file_uploader("Optional: a bond price file (.csv or .xlsx: CUSIP, date, price)",
-                          type=["csv", "xlsx"], key="holdings_prices",
-                          help="From Bloomberg, TRACE through WRDS, or a broker sheet. The latest price for each "
-                               "bond's CUSIP is compared with the price paid. A price typed below wins.")
-    if up is None:
-        return []
-    try:
-        return bond_math.read_price_file(up.getvalue(), up.name)
-    except bond_math.PriceFileProblem as e:
-        st.warning(md(f"Could not read the price file: {e}"))
-        return []
-
-
 def _price_for(h, typed, points: list) -> tuple:
     """(today's price or None, a line saying where it came from)."""
     if typed is not None:
         return float(typed), f"Price {typed:.2f}, typed in."
-    in_file = {p.cusip.upper() for p in points if p.cusip}
-    if h.cusip and in_file:
-        mine = [p for p in points if (p.cusip or "").upper() == h.cusip.upper()]
-    else:                                  # no CUSIP to match on: only a file about one bond can be this one's
-        mine = list(points) if len(in_file) <= 1 else []
+    cusip = (h.cusip or "").upper()[:8]
+    now = (ss.get("pf_now_prices") or {}).get(cusip) if cusip else None
+    if now and now[1] == "sheet":
+        return now[0], f"Price {now[0]:.2f}, from the holdings sheet."
+    mine = [p for p in points if cusip and (p.cusip or "").upper()[:8] == cusip]
     if not mine:
         return None, ""
     last, vwap = bond_math.latest(mine)
     extra = f" (5-day size-weighted {vwap:.2f})" if vwap is not None else ""
-    return last.price, f"Price {last.price:.2f} on {last.day}, from the price file{extra}."
+    return last.price, f"Price {last.price:.2f} on {last.day}, from {'the ' + pf.SHEET if last.source in ('', pf.SHEET) else last.source}{extra}."
 
 
 def check_holding(h, price) -> tuple:
@@ -170,7 +155,7 @@ def _holding_box(i: int, h, points: list, check_all: bool) -> None:
         c1, c2, c3 = st.columns([2, 2, 1.4], vertical_alignment="bottom")
         typed = c1.number_input("Today's price (clean, optional)", min_value=0.0, max_value=300.0, value=None,
                                 step=0.25, format="%.2f", key=f"hold_px_{h.file_name}",
-                                help="Typed prices win over the price file.")
+                                help="A typed price wins over the holdings sheet's.")
         c2.text_input("Today's S&P rating (optional)", key=f"hold_rating_{h.file_name}",
                       placeholder=h.pitch.rating or "e.g. BB+",
                       help="Compared with the rating at the pitch: a cut raises an alert.")
@@ -185,10 +170,9 @@ def _holding_box(i: int, h, points: list, check_all: bool) -> None:
             show_check(*got, h.pitch.notes)
 
 
-def show_positions() -> None:
-    """The "Monitor a Position" function."""
+def show_positions(points: list = ()) -> None:
+    """The check of every holding. points: the holdings sheet's and FINRA's prices with dates."""
     _holdings_upload()
-    points = _price_file()
     holdings = ss.get(HOLDINGS) or []
     if not holdings:
         st.info("No holdings yet. Upload a holdings file above, or save one from the bond function: first tab, "
@@ -332,7 +316,7 @@ def holding_box(result, base_terms: dict, edited_cap: dict) -> None:
                          key=f"hold_new_fig_{n}", label_visibility="collapsed")
         h = make_holding(result, base_terms, edited_cap)
         if not h.cusip:
-            st.caption("Add the CUSIP so a price file can find the bond.")
+            st.caption("Add the CUSIP so the holdings sheet's price is found.")
         ss["hold_new_bytes"] = data = positions.to_bytes(h)
         st.download_button("Save as a holding (download)", data=data, file_name=h.file_name,
                            mime="application/json", key="hold_new_download",

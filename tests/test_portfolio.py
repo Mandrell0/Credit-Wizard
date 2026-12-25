@@ -125,7 +125,7 @@ def test_each_bond_is_valued_with_its_yield_duration_and_weight():
     assert a.ytw == pytest.approx(a.ytm, abs=0.01) and a.ytm > 7.125            # below par: yields above coupon
     assert a.market_value == pytest.approx(400000 * (98 + a.accrued) / 100)
     assert a.gain == pytest.approx(400000 * (98 - 101) / 100)
-    assert b.price_source == "price file" and b.price == 97
+    assert b.price_source == P.DATED and b.price == 97
     assert g.market_value is None and g.weight is None
     assert a.weight + b.weight == pytest.approx(1.0)
     assert a.dv01 == pytest.approx(a.market_value * a.duration / 10000)
@@ -194,3 +194,38 @@ def test_a_sheet_from_a_european_excel_and_a_plain_price_column():
     assert p.price == 105.25 and p.par == 100000.0             # "Price" alone is today's price
     p = PF.read_sheet(b"Company,Coupon,Par,Market value\nXPO,7.125,100000,105250\n", "h.csv")[0][0]
     assert p.price is None                                      # a market value is never read as a price
+
+
+def _dated(rows, name="holdings.csv"):
+    return P.sheet_prices("\n".join(rows).encode(), name)
+
+
+def test_the_sheet_carries_prices_by_date():
+    rows = ["Company,CUSIP,Purchase price,Purchase date,Price now,2026-10-30,Price 11/30/2026",
+            "Acme,00000AAA1,101,2026-10-15,98,99.5,97.25", "Beta,,95,2026-10-01,,96,", "Gamma,22222CCC3,90,2026-10-01,,abc,n/a"]
+    pts, problems = _dated(rows)
+    assert [(p.cusip, p.day, p.price) for p in pts] == [("00000AAA1", "2026-10-30", 99.5), ("00000AAA1", "2026-11-30", 97.25)]
+    assert len(problems) == 2 and "no CUSIP" in problems[0] and "abc" in problems[1]
+    held, _ = P.read_sheet("\n".join(rows).encode())
+    assert held[0].price == 98 and held[0].purchase_price == 101 and held[1].price is None      # never read as Price now
+
+
+def test_an_excel_sheet_carries_prices_by_date_and_a_prices_sheet():
+    import openpyxl
+    wb = openpyxl.Workbook()
+    wb.active.append(["Company", "CUSIP", dt.datetime(2026, 11, 30)])
+    wb.active.append(["Acme", "00000AAA1", 97.25])
+    ws = wb.create_sheet("Prices")
+    for r in (["CUSIP", "Date", "Price"], ["00000AAA1", dt.datetime(2026, 12, 18), 96.5]):
+        ws.append(r)
+    buf = io.BytesIO()
+    wb.save(buf)
+    pts, problems = P.sheet_prices(buf.getvalue(), "h.xlsx")
+    assert [(p.day, p.price) for p in pts] == [("2026-11-30", 97.25), ("2026-12-18", 96.5)] and not problems
+
+
+def test_the_template_shows_a_column_per_date_and_reads_back():
+    raw = P.template_csv(dt.date(2026, 12, 24))
+    assert b"2026-09-30,2026-10-31,2026-11-30" in raw
+    mine = raw.replace(b"Example Co.", b"Mine Co.")
+    assert P.read_sheet(mine)[1] == [] and [p.price for p in P.sheet_prices(mine)[0]] == [98.75, 99.5, 100.25]

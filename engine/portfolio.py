@@ -55,6 +55,7 @@ HEADS = {"company": ("company", "issuer", "name"), "ticker": ("ticker", "symbol"
          "expected_loss": ("expected loss", "exp. loss", "exp loss"),
          "fccr": ("fccr", "fixed charge", "fixed-charge"),
          "leverage": ("leverage", "debt / ebitda", "debt/ebitda", "debt to ebitda")}
+DATED = "latest dated price"         # where a price now comes from when the sheet has no Price now
 SHEET = "holdings sheet"            # where a credit figure typed into the sheet comes from
 
 # The fund invests in bonds rated B to BBB (each with its + and -): anything outside is flagged, never changed
@@ -76,7 +77,7 @@ class Position:
     par: Optional[float] = None             # $ face value held
     purchase_price: Optional[float] = None
     purchase_date: Optional[dt.date] = None
-    price: Optional[float] = None           # clean price now, from the sheet (a price file can fill it)
+    price: Optional[float] = None           # clean price now, from the sheet (else its latest dated price)
     rating: str = ""
     industry: str = ""
     analyst: str = ""
@@ -222,6 +223,63 @@ def _call_text(v) -> str:
     return re.sub(r"((?:19|20)\d\d\D{0,3})\bat par\b", r"\1at 100%", t, flags=re.I)
 
 
+def _price_day(head) -> Optional[dt.date]:
+    """The day of a column that holds prices on one date: "2026-11-30", "11/30/2026" or "Price 11/30/2026"."""
+    if isinstance(head, (dt.date, dt.datetime)):
+        return _date(head)
+    t = re.sub(r"^(?:(?:clean|market|closing|bid|mid)\s+)?(?:price|px|close)\s*(?:on|at|as of)?[\s:(]*", "", str(head or "").strip(), flags=re.I)
+    return _date(t.strip(" ()"))
+
+
+def _header_at(rows: list) -> int:
+    return next((i for i, r in enumerate(rows[:10]) if any("company" in str(c).lower() or "issuer" in str(c).lower() for c in r)), 0)
+
+
+def sheet_prices(raw: bytes, name: str = "holdings.csv") -> tuple:
+    """([PricePoint], [problems]): the holdings sheet's prices with dates. Either a column per date next to the bonds, or in an
+    Excel file a second sheet called Prices with CUSIP, Date and Price columns."""
+    points, problems = [], []
+    try:
+        numbered = [(i, r) for i, r in enumerate(_rows(raw, name), start=1) if any(str(c if c is not None else "").strip() for c in r)]
+    except Exception:                         # noqa: BLE001  (read_sheet says so)
+        return [], []
+    if not numbered:
+        return [], []
+    at = _header_at([r for _, r in numbered])
+    heads = numbered[at][1]
+    days = {i: d for i, d in ((i, _price_day(h)) for i, h in enumerate(heads)) if d}
+    cols = _map(["" if i in days else h for i, h in enumerate(heads)])
+    for n, r in numbered[at + 1:] if days and "company" in cols else []:
+        get = lambda f: str(r[cols[f]] if f in cols and cols[f] < len(r) else "").strip()      # noqa: E731, B023
+        given = {d: r[i] for i, d in days.items() if i < len(r) and str(r[i] if r[i] is not None else "").strip()
+                 not in ("", "-", "n/a", "N/A", "#N/A")}
+        if not given or not get("company") or get("company") == EXAMPLE[0]:
+            continue
+        if not get("cusip"):
+            problems.append(f"Row {n} ({get('company')}): no CUSIP, so its prices by date can't be used.")
+            continue
+        for d, v in given.items():
+            px = _num(v)
+            if px is None or not 1 <= px <= 300:
+                problems.append(f"Row {n} ({get('company')}): couldn't read the {d} price \"{v}\", so it is left out.")
+            else:
+                points.append(bm.PricePoint(d.isoformat(), px, get("cusip").upper(), None, SHEET))
+    if name.lower().endswith((".xlsx", ".xlsm")):
+        import openpyxl
+        wb = openpyxl.load_workbook(io.BytesIO(raw), data_only=True, read_only=True)
+        for ws in wb.worksheets[1:]:
+            if "price" not in ws.title.lower():
+                continue
+            buf = io.StringIO()
+            csv.writer(buf).writerows([[c.date().isoformat() if isinstance(c, dt.datetime) else "" if c is None else c for c in r]
+                                       for r in ws.iter_rows(values_only=True)])
+            try:
+                points += bm.read_price_file(buf.getvalue().encode("utf-8"), SHEET)
+            except bm.PriceFileProblem as e:
+                problems.append(f"The {ws.title} sheet's prices could not be read: {e}.")
+    return sorted(points, key=lambda p: p.day), problems
+
+
 def read_sheet(raw: bytes, name: str = "holdings.csv") -> tuple:
     """([Position], [problems]) from the holdings sheet: a header row, then one row per bond. Only the company
     is required; a missing figure stays empty and is shown as missing, never guessed."""
@@ -234,9 +292,8 @@ def read_sheet(raw: bytes, name: str = "holdings.csv") -> tuple:
                     "upload it again."]
     if len(rows) < 2:
         return [], ["The sheet has no holdings under its header row."]
-    head_at = next((i for i, r in enumerate(rows[:10]) if any("company" in str(c).lower() or "issuer" in
-                                                                 str(c).lower() for c in r)), 0)
-    cols = _map(rows[head_at])
+    head_at = _header_at(rows)
+    cols = _map(["" if _price_day(h) else h for h in rows[head_at]])            # a column per date: sheet_prices
     if "company" not in cols:
         return [], ["The sheet needs a Company column (download the template to see the columns)."]
     out, problems = [], []
@@ -313,11 +370,18 @@ def example_sheet() -> bytes:
     return EXAMPLE_SHEET.read_bytes()
 
 
-def template_csv() -> bytes:
+def template_csv(today: Optional[dt.date] = None) -> bytes:
+    """The sheet's columns with an example row, and a price column for each of the last three month ends."""
+    first = (today or dt.date.today()).replace(day=1)
+    days = []
+    for _ in range(3):
+        first = (first - dt.timedelta(days=1))
+        days.insert(0, first)
+        first = first.replace(day=1)
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(COLUMNS)
-    w.writerow(EXAMPLE)
+    w.writerow(COLUMNS + [d.isoformat() for d in days])
+    w.writerow(EXAMPLE + ["98.75", "99.50", "100.25"])
     return buf.getvalue().encode("utf-8")
 
 
@@ -739,7 +803,7 @@ def _ics(t: str) -> str:
 class Valued:
     p: Position
     price: Optional[float] = None
-    price_source: str = ""          # "sheet", "price file", "purchase price (no price now)", ""
+    price_source: str = ""          # "sheet", DATED, "purchase price (no price now)", ""
     ytm: Optional[float] = None     # %
     ytw: Optional[float] = None     # %
     worst: str = ""
@@ -759,9 +823,9 @@ class Valued:
 
 def value(positions: list, prices: Optional[dict] = None, today: Optional[dt.date] = None,
           sources: Optional[dict] = None) -> list:
-    """Each bond's price now (the sheet's, else the price file's by CUSIP, else the purchase price, flagged), its
+    """Each bond's price now (the sheet's, else the latest dated one by CUSIP, else the purchase price, flagged), its
     yields to maturity and to worst, duration, market value, gain since purchase and weight. sources: {first 8 of the
-    CUSIP: where that price came from}, when it isn't a price file (the example's FINRA or made-up prices)."""
+    CUSIP: where that price came from}, when it isn't DATED (the example's FINRA or made-up prices)."""
     today = today or dt.date.today()
     prices = prices or {}
     sources = sources or {}
@@ -771,7 +835,7 @@ def value(positions: list, prices: Optional[dict] = None, today: Optional[dt.dat
         if p.price is not None:
             v.price, v.price_source = p.price, "sheet"
         elif p.cusip and p.cusip[:8] in prices:
-            v.price, v.price_source = prices[p.cusip[:8]], sources.get(p.cusip[:8], "price file")
+            v.price, v.price_source = prices[p.cusip[:8]], sources.get(p.cusip[:8], DATED)
         elif p.purchase_price is not None:
             v.price, v.price_source = p.purchase_price, "purchase price (no price now)"
         if v.price is not None and p.coupon is not None and p.maturity is not None:

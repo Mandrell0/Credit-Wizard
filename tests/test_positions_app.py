@@ -82,17 +82,17 @@ def test_a_check_shows_alerts_new_filings_and_the_thesis(monkeypatch, tmp_path):
     assert at.download_button(key="holdings_download").label == "Download updated holdings"
 
 
-def test_a_price_file_gives_the_latest_price(monkeypatch, tmp_path):
+def test_the_holdings_sheet_gives_the_latest_price(monkeypatch, tmp_path):
     monkeypatch.setattr(P, "load_facts", lambda cik, fetch=True, **k: (None, "SEC is not reachable."))
     write_submissions(tmp_path, 1234567)
     monkeypatch.setattr(P, "new_filings", lambda cik, since, **k: [])
     at = upload(open_positions(), P.to_bytes(holding()))
-    csv = b"CUSIP,Date,Price\n00000AB12,2026-12-01,99.0\n00000AB12,2026-12-18,95.5\nOTHER0000,2026-12-18,50\n"
-    at.file_uploader(key="holdings_prices").set_value(("prices.csv", csv, "text/csv")).run()
+    csv = b"Company,CUSIP,2026-12-01,2026-12-18\nAcme,00000AB12,99.0,95.5\nOther,OTHER0000,,50\n"
+    at.file_uploader(key="pf_sheet").set_value(("holdings.csv", csv, "text/csv")).run()
     at.button(key="hold_check_all").click().run()
     assert not at.exception, at.exception
     page = text(at)
-    assert "Price 95.50 on 2026-12-18, from the price file" in page
+    assert "Price 95.50 on 2026-12-18, from the holdings sheet" in page
     assert "SEC is not reachable." in page
     assert "Price down 6.0 points" in " ".join(str(e.value) for e in at.error)
 

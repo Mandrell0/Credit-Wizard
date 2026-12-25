@@ -210,22 +210,13 @@ def eightk_ai_box(entries: list, grades: dict) -> None:
                   help="Reads the reply, checks every quote against its page in the filing, and shows the grades.")
 
 
-def eightk_left() -> int:
-    """8-Ks pulled from SEC that your AI has not graded yet."""
-    grades = ss.get("pf_8k_grades") or {}
-    return sum(1 for e in (ss.get("pf_8k") or {}).get("entries") or [] if e.pages and (
-        grades.get(e.key) is None or grades[e.key].grade is None or eightk.outdated(e, grades[e.key])))
-
-
 def pf_8ks_read(positions: list) -> None:
-    """The yellow first tab: get the holdings' new 8-Ks and have your AI grade them."""
-    st.markdown("**The holdings' new 8-Ks**")
+    """Top of the New 8-Ks tab: get the holdings' new 8-Ks and have your AI grade them."""
     c1, c2 = st.columns([1, 2])
     days = c1.selectbox("Filed in the last", list(eightk.DAYS), index=1, key="pf_8k_days",
                         format_func=lambda d: f"{d} days")
     if c2.button("Check SEC for new 8-Ks", key="pf_8k_go", type="primary"):
         eightk_fetch(positions, days)
-        st.rerun()                                       # the count on the tab
     got = ss.get("pf_8k")
     if not got:
         return
@@ -248,13 +239,13 @@ def pf_8ks_read(positions: list) -> None:
 
 
 def pf_8ks(positions: list) -> None:
-    """The New 8-Ks tab: every 8-K with its grade."""
+    """The New 8-Ks tab: every 8-K with its grade, the most recently filed first."""
     if not positions:
         st.info("Upload the holdings sheet on the left first, or tick the example portfolio.")
         return
+    pf_8ks_read(positions)
     got = ss.get("pf_8k")
     if not got:
-        st.info("Check SEC for new 8-Ks in the yellow first tab.")
         return
     entries, grades = got["entries"], ss.get("pf_8k_grades") or {}
     labels = {k: i for i, k in eightk.ids([e for e in entries if e.pages]).items()}
@@ -263,18 +254,16 @@ def pf_8ks(positions: list) -> None:
         g = grades.get(e.key)
         return g.grade if g is not None and g.grade is not None else 0
 
-    by_company = {}
-    for e in entries:
-        by_company.setdefault(e.company, []).append(e)
-    order = sorted(by_company, key=lambda c: (-max(top(e) for e in by_company[c]), c))
-    for company in order:
-        es = sorted(by_company[company], key=lambda e: (top(e), e.filing.filed), reverse=True)
-        bonds = "; ".join(sorted({p.bond for p in es[0].bonds if p.bond}))
-        st.markdown(md(f"#### {company}" + (f" ({es[0].ticker})" if es[0].ticker else "")))
-        if bonds:
-            st.caption(md(f"Our bonds: {bonds}"))
-        for e in es:
-            eightk_show(e, grades.get(e.key), labels.get(e.key, ""))
+    before = None
+    # the same day: the higher grade first, a company's own 8-Ks together
+    for e in sorted(sorted(entries, key=lambda e: (-top(e), e.company)), key=lambda e: e.filing.filed, reverse=True):
+        if e.company != before:
+            bonds = "; ".join(sorted({p.bond for p in e.bonds if p.bond}))
+            st.markdown(md(f"#### {e.company}" + (f" ({e.ticker})" if e.ticker else "")))
+            if bonds:
+                st.caption(md(f"Our bonds: {bonds}"))
+        before = e.company
+        eightk_show(e, grades.get(e.key), labels.get(e.key, ""))
     if got["none"]:
         st.markdown(md("#### No new 8-Ks"))
         st.markdown(md("\n".join(f"- {c}" for c in sorted(got["none"]))))

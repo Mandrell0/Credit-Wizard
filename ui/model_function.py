@@ -773,11 +773,11 @@ def _restore_readings(company: str, kinds: dict) -> None:
         back = ss.setdefault("readings_back", set())
         if (company, name) in back:         # put back once: after "Read again" the old reading must not return
             continue
-        back.add((company, name))
         try:
             data = _saved_file(company, saved_docs.READINGS, name, ss.get("saved_version", 0), saved_docs.store_key(SAVED_DIR))
-        except Exception:                     # noqa: BLE001  (see saved_store)
+        except Exception:                     # noqa: BLE001  (see saved_store): tried again on the next run
             return
+        back.add((company, name))
         cache_files.write(folder / file, data)
 
 
@@ -839,9 +839,13 @@ def _sync_readings(company: str, kinds: dict) -> None:
     again), those of the filings pulled from SEC for it, its competitors' KPIs, and the replies kept in their boxes."""
     datas = [f.data for k in saved_docs.KINDS for f in saved(k) if k in kinds and k != saved_docs.PASTED_KIND]
     got = sec_debt_state()
-    fps = tuple(d.fingerprint for d in got.get("docs", [])) if got.get("from_saved") == company else ()
+    mine = got.get("from_saved") == company or got.get("followed") == company
+    fps = tuple(d.fingerprint for d in got.get("docs", [])) if mine else ()
     fps += tuple(d.fingerprint for d in saved_pasted())
     new, pulled = [], None
+    if mine and got.get("docs") and saved_docs.SEC_FILE not in kinds.get(saved_docs.SEC_KIND, []):
+        item, _ = _sec_pull_item()
+        new += [item] if item else []
     if _core_is(company):
         fps += _core_prints()
         prints = set(_core_prints())
@@ -969,9 +973,63 @@ def save_uploads() -> None:
                                  f"{saved_store().where}.")
 
 
+def _saved_cik(company: str, kinds: dict) -> int:
+    """The SEC number of the filings saved with this company, or 0."""
+    names = kinds.get(saved_docs.SEC_KIND, [])
+    for name, read in ((saved_docs.SEC_FILE, sec_filings.read_record), (saved_docs.CORE_FILE, read_core_file)):
+        if name in names:
+            try:
+                got = read(_saved_file(company, saved_docs.SEC_KIND, name, ss.get("saved_version", 0),
+                                       saved_docs.store_key(SAVED_DIR))) or {}
+                if got.get("cik"):
+                    return int(got["cik"])
+            except Exception:                 # noqa: BLE001  (see saved_store)
+                continue
+    return 0
+
+
+def _saved_match(got: dict, listing: dict) -> str:
+    """The saved company these filings pulled from SEC belong to, or "": the ticker or name must fit, and the SEC number too
+    when filings were saved with it."""
+    ticker, name = (got.get("ticker") or "").upper(), got.get("name") or ""
+    near = [c for c in listing if c.strip().upper() == ticker or ai.same_company(name, c)]
+    ciks = {c: _saved_cik(c, listing[c]) for c in near}
+    sure = [c for c in near if ciks[c] == int(got["cik"])]
+    maybe = [c for c in near if not ciks[c]]
+    return sure[0] if sure else maybe[0] if len(maybe) == 1 else ""
+
+
+def follow_pulled() -> None:
+    """Filings just pulled from SEC for a company that is saved already: the company is picked, so what the AI read before comes
+    back. One that is not saved yet is saved by itself at its first AI reading (only the filings and their readings, never an
+    uploaded model). Once per pull: another pick made afterwards stays."""
+    for got, keys in ((ss.get("sec_core") or {}, ("tenks", "guides", "eightks")), (sec_debt_state(), ("docs",))):
+        docs = [d for k in keys for d in got.get(k) or []]
+        if not got.get("cik") or not docs or got.get("from_saved") or got.get("followed"):
+            continue
+        company = _saved_match(got, saved_listing())
+        if not company:
+            readings = _reading_files([], tuple(d.fingerprint for d in docs))
+            if not readings or got.get("save_tried") == len(readings):
+                continue
+            got["save_tried"] = len(readings)
+            company = saved_docs.folder_name(nice_company(got.get("name") or got.get("ticker") or "", got.get("ticker") or ""))
+            if not company or company in saved_listing():                 # the name is taken by another company
+                company = saved_docs.folder_name(f"{company} ({got.get('ticker') or got['cik']})".strip())
+            core = core_file() if got is ss.get("sec_core") else None
+            item = (saved_docs.SEC_KIND, saved_docs.CORE_FILE, core) if core else _sec_pull_item()[0]
+            try:
+                saved_store().save(company, [x for x in [item] if x] + [(saved_docs.READINGS, n, d) for n, d in readings])
+            except Exception:                 # noqa: BLE001  (see saved_store): the box says why; tried again at the next reading
+                continue
+            ss["saved_version"] = ss.get("saved_version", 0) + 1
+        got["followed"] = ss["saved_company"] = company
+
+
 def prepare_saved() -> None:
     """Start of every run (before the upload boxes read them): the picked company's saved readings are put back,
     and readings made since it was saved are added to it."""
+    follow_pulled()
     c = ss.get("saved_company")
     if not c or c == NONE_SAVED:
         restore_core(None)

@@ -94,10 +94,9 @@ def test_the_tab_checks_sec_and_shows_the_grades(monkeypatch):
     monkeypatch.setattr(eightk, "recent", lambda cik, days, today=None, **k: [entry().filing])
     monkeypatch.setattr(eightk, "read_pages", lambda e, **k: (setattr(e, "pages", [(1, ACME_8K)]), e)[1])
     at = open_portfolio(monkeypatch)
-    assert at.tabs[0].label == "Read your documents first"
-    at.tabs[0].button(key="pf_8k_go").click().run()
+    assert at.tabs[0].label == "Manage the Portfolio"                      # nothing to read first once the holdings are in
+    next(t for t in at.tabs if t.label == "New 8-Ks").button(key="pf_8k_go").click().run()
     assert not at.exception, at.exception
-    assert at.tabs[0].label == "Read your documents first (1)"             # one 8-K to grade
     text = page(at)
     assert "1 8-K in the last 30 days" in text and "Not graded" in text
     assert "Not found on SEC EDGAR, so no 8-Ks" in text                   # the other holdings: no SEC match, one line
@@ -105,7 +104,6 @@ def test_the_tab_checks_sec_and_shows_the_grades(monkeypatch):
     at.button(key="pf_8k_grade").click().run()
     assert not at.exception, at.exception
     text = page(at)
-    assert at.tabs[0].label == "Read your documents first"
     assert "9/10" in text and "read it now" in text and "What it means for our bond" in text
     assert any(x.label.startswith("Not checked (1)") for x in at.expander) and "Secured leverage at the next 10-Q" in text
     # the grade was kept: a new visit sees it without pasting, and nothing is left to grade
@@ -145,3 +143,20 @@ def test_the_button_never_passes_off_an_old_list_as_todays(tmp_path):
         raise SecError("Could not reach SEC.")
     with pytest.raises(SecError):
         eightk.recent(1234, 30, cache=tmp_path, download=down)
+
+
+def test_the_8ks_are_listed_newest_first_whatever_the_company_or_grade(monkeypatch):
+    import datetime as dt
+    from dataclasses import replace
+    from test_portfolio_app import open_portfolio
+    at = open_portfolio(monkeypatch)
+    es = []
+    for company, filed in (("Acme Freight", "2026-12-01"), ("Beta Retail", "2026-12-20"), ("Acme Freight", "2026-12-22"), ("Beta Retail", "2026-12-05")):
+        e = entry()
+        es.append(replace(e, company=company, filing=replace(e.filing, filed=filed, acc=filed.replace("-", ""))))
+    at.session_state["pf_8k"] = {"entries": es, "at": dt.datetime.now(dt.timezone.utc), "days": 30, "problems": [], "none": []}
+    at.run()
+    assert not at.exception, at.exception
+    tab = next(t for t in at.tabs if t.label == "New 8-Ks")
+    shown = [d for m in tab.markdown for d in ("2026-12-01", "2026-12-05", "2026-12-20", "2026-12-22") if f"**{d}:" in str(m.value)]
+    assert shown == ["2026-12-22", "2026-12-20", "2026-12-05", "2026-12-01"]

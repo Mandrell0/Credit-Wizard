@@ -57,20 +57,20 @@ def pu_fill_from_holding(p) -> None:
     ss["pu_pitch_price"] = p.purchase_price
     now = p.price
     known = (ss.get("pf_now_prices") or {}).get((p.cusip or "")[:8]) if now is None else None
-    if known:                                        # the price the portfolio tabs use (price file, FINRA, example)
+    if known:                                        # the price the portfolio tabs use (sheet, FINRA, example)
         now = known[0]
     ss["pu_price_now"] = now
     ss["pu_price_from"] = (now, known[1]) if known else None
 
 
 def pu_pitch_documents(holdings: list, pitch_docs: list) -> list:
-    """Step 1: the team's own pitch deck and report, uploaded in the left column (3. Your Pitch)."""
+    """Step 1: the team's own pitch deck and report, uploaded in the left column (2. Your Pitch)."""
     st.markdown("**Step 1. Your pitch**")
     if pitch_docs:
         st.markdown("\n".join(md(f"- ✓ **{d.name}** ({d.page_count} "
                                   f"{'slides' if d.doc_type == 'pitch_deck' else 'pages'})") for d in pitch_docs))
     else:
-        st.info("Upload your pitch deck (.pptx) and pitch report (.pdf) on the left, under 3. Your Pitch.")
+        st.info("Upload your pitch deck (.pptx) and pitch report (.pdf) on the left, under 2. Your Pitch.")
     if holdings:
         labels = {i: h.label for i, h in enumerate(holdings)}
         pick = st.selectbox("Fill in from the holdings sheet (optional)", [None] + list(labels), key="pu_holding",
@@ -116,28 +116,22 @@ def pu_bond_inputs(guess: str | None) -> dict:
                                            "The app looks for filings made after this day.")
     out["pitch_price"] = c2.number_input("Clean price at the pitch", min_value=0.0, max_value=250.0, value=None,
                                          step=0.125, format="%.3f", key="pu_pitch_price")
-    out["price_now"], out["price_note"] = pu_price_now(ss.get("pu_cusip") or "")
+    out["price_now"], out["price_note"] = pu_price_now()
     return out
 
 
-def pu_price_now(cusip: str) -> tuple:
-    """Today's price: typed in, from a price file, or from FINRA (TRACE) when its keys are set."""
-    c1, c2 = st.columns(2)
+def pu_price_now() -> tuple:
+    """Today's price: typed in, filled in from the holdings sheet, or from FINRA (TRACE) when its keys are set."""
+    c1, _ = st.columns(2)
     typed = c1.number_input("Clean price now", min_value=0.0, max_value=250.0, value=None, step=0.125,
-                            format="%.3f", key="pu_price_now", help="Typed in, or from a price file or FINRA below.")
+                            format="%.3f", key="pu_price_now", help="Typed in, or filled in from the holdings sheet.")
     if typed is not None:
         came = ss.get("pu_price_from")
         if came and came[0] == typed:
             c1.caption(md(f"From the holdings' prices ({came[1]}), as on Manage the Portfolio."))
             return typed, came[1]
         return typed, "typed in"
-    up = c2.file_uploader("Or a price file (.csv or .xlsx with a date and a price column)", type=["csv", "xlsx"], key="pu_price_file")
     pts = []
-    if up is not None:
-        try:
-            pts = bond_math.read_price_file(up.getvalue(), up.name, cusip)
-        except bond_math.PriceFileProblem as e:
-            st.warning(md(f"The price file could not be read: {e}."))
     if finra.enabled():
         cus = st.text_input("CUSIP (for FINRA)", key="pu_cusip")
         if st.button("Get recent trades from FINRA (TRACE)", key="pu_finra", disabled=not cus.strip()):
@@ -150,7 +144,7 @@ def pu_price_now(cusip: str) -> tuple:
         return None, ""
     last, vwap = bond_math.latest(pts)
     price = vwap or last.price
-    st.caption(md(f"Last trade {last.price:.2f} on {last.day} ({last.source or 'price file'})"
+    st.caption(md(f"Last trade {last.price:.2f} on {last.day} ({last.source or 'FINRA'})"
                   + (f"; size-weighted price of its last 5 days {vwap:.2f}" if vwap else "") + f": using {price:.2f}."))
     return price, f"last trade {last.day}"
 
@@ -261,7 +255,7 @@ def pu_sec(b: dict) -> dict:
                     got["release"] = pupdate.release_document(b["cik"], release, who)
                     if got["release"] is None:
                         got["problems"].append(f"The results 8-K filed {release.filed} has no earnings release "
-                                               "attached: add it on the left, under 4. The New Quarter.")
+                                               "attached: add it on the left, under 3. The New Quarter.")
                 except (sec_filings.SecError, docs_engine.DocumentError) as e:
                     got["problems"].append(f"The earnings release could not be read ({e}).")
             got["events"] = events
@@ -305,9 +299,8 @@ def pu_filing(got: dict, quarter: dict):
     return None, ""
 
 
-def pu_ai(pitch_docs: list, b: dict, mk, got: dict, transcript, quarter: dict = None, extra: list = (),
-          slot=None) -> None:
-    """Step 5: the update. The AI file and the reply box go in the yellow first tab (slot)."""
+def pu_ai(pitch_docs: list, b: dict, mk, got: dict, transcript, quarter: dict = None, extra: list = ()) -> None:
+    """Step 5: the update, with the file for the AI and the reply box."""
     st.markdown("**Step 5. What changed**")
     filing, filing_label = pu_filing(got, quarter or {})
     if filing is not None and got.get("filing") is None:
@@ -319,9 +312,6 @@ def pu_ai(pitch_docs: list, b: dict, mk, got: dict, transcript, quarter: dict = 
                if not ok]
     if missing:
         st.caption(md("Still needed: " + "; ".join(missing) + "."))
-        if slot is not None:
-            with slot.expander("For a deeper analysis: one bond's quarterly report"):
-                st.markdown("Fill in Steps 1 to 4 in the Quarterly Review tab first.")
         return
     m, before, after = mk
     bond = b["bond"] or f"{b['coupon']:.3f}% notes due {b['maturity'].year}"
@@ -329,7 +319,7 @@ def pu_ai(pitch_docs: list, b: dict, mk, got: dict, transcript, quarter: dict = 
     text = pupdate.reading_file(pitch_docs, filing, got.get("release"), transcript, got.get("events") or [],
                                 got.get("event_docs") or [], numbers, extra=list(extra))
     who = re.sub(r"[^A-Za-z0-9]+", "_", b["ticker"] or b["name"] or "company").strip("_")
-    with (slot or st).expander("For a deeper analysis: one bond's quarterly report (1)", expanded=True):
+    with st.container(border=True):
         st.markdown(AI_LINE)
         st.download_button("Download the file", text, file_name=f"{who}_pitch_update.txt",
                            mime="text/plain", key="pu_file_dl", type="primary")
@@ -338,8 +328,6 @@ def pu_ai(pitch_docs: list, b: dict, mk, got: dict, transcript, quarter: dict = 
         st.code(pupdate.PASTE_MESSAGE, language=None, wrap_lines=True)
         reply = st.text_area("Paste the AI's reply here, then press Ctrl + Enter", key="pu_reply", height=120)
     if not (reply or "").strip():
-        st.markdown("<div class='todo'>The file for your AI is ready in the yellow <a href='#read-first'>" + FIRST_TAB
-                    + "</a> tab.</div>", unsafe_allow_html=True)
         return
     docs_given = pitch_docs + [d for d in [filing, got.get("release"), transcript] if d is not None] \
         + list(got.get("event_docs") or []) + list(extra)
@@ -465,8 +453,8 @@ def pu_word(header, made):
     return data
 
 
-def show_pitch_update(holdings: list = (), pitch_docs: list = (), quarter: dict = None, slot=None) -> None:
-    """The tab. pitch_docs and quarter come from the left column (ui/portfolio.py: 3. Your Pitch, 4. The New
+def show_pitch_update(holdings: list = (), pitch_docs: list = (), quarter: dict = None) -> None:
+    """The tab. pitch_docs and quarter come from the left column (ui/portfolio.py: 2. Your Pitch, 3. The New
     Quarter)."""
     quarter = quarter or {}
     pitch_docs = pu_pitch_documents(list(holdings), list(pitch_docs or []))
@@ -474,4 +462,4 @@ def show_pitch_update(holdings: list = (), pitch_docs: list = (), quarter: dict 
     mk = pu_market(b)
     got = pu_sec(b)
     transcript, extra = pu_transcript(quarter)
-    pu_ai(pitch_docs, b, mk, got, transcript, quarter, extra, slot)
+    pu_ai(pitch_docs, b, mk, got, transcript, quarter, extra)

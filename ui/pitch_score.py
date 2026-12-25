@@ -87,7 +87,7 @@ def _score_table(s) -> None:
 
 
 def show_pitch_scores(points: list) -> None:
-    """The tab. points: the price file's points (the sidebar's)."""
+    """The tab. points: the holdings sheet's and FINRA's prices."""
     _old_pitch_box()
     held = ss.get(HOLDINGS) or []
     if not held:
@@ -95,7 +95,7 @@ def show_pitch_scores(points: list) -> None:
         return
     index = pf_fred([perf.BENCHMARKS["US High Yield (ICE BofA)"]])
     hy = next(iter(index.values()), None)
-    latest, scores = pf_latest(points), []
+    latest, scores = {**pf_latest(points), **{c: x[0] for c, x in (ss.get("pf_now_prices") or {}).items()}}, []
     today = dt.date.today()
     with st.spinner("Reading what each company has reported since its pitch..."):
         for h in held:
@@ -113,7 +113,7 @@ def show_pitch_scores(points: list) -> None:
              hover="Below zero: the company did worse than the pitch said.") for x in habits], first="First year after the pitch")
     right, n = pscore.calls(scores)
     st.caption(md((f"Calls that beat the high-yield index test: {right} of {n}. " if n else
-                   "No call can be scored yet: it takes a price at the pitch and one from today (the price file, or typed "
+                   "No call can be scored yet: it takes a price at the pitch and one from today (the holdings sheet, or typed "
                    f"on the {QUARTERLY_TAB} tab). ") + SCORE_HOW))
     st.markdown("#### Each Pitch")
     for h, s in zip(held, scores):

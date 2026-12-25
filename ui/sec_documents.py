@@ -564,6 +564,8 @@ def edgar_box(prefix: str, where) -> dict:
                 if st.button("Pull the 10-Ks, the latest 10-Q and earnings release", key=f"{prefix}_edgar_go"):
                     with st.spinner("Reading the filings from SEC EDGAR: about 20 seconds the first time..."):
                         edgar_pull(prefix, pick)
+                    if edgar_state(prefix).get("cik"):
+                        st.rerun()                    # the company's saved AI replies are put back at the start of a run
                     got = edgar_state(prefix)
         if got.get("error"):
             st.error(got["error"])
@@ -727,6 +729,8 @@ def sec_debt_box() -> None:
                                 "the first time)..."):
                     sec_debt_pull(refs, got)
                 got.pop("from_saved", None)
+                got.pop("followed", None)
+                st.rerun()                            # the company's saved AI replies are put back at the start of a run
         for d in got.get("docs", []):
             unit = "parts" if sec_filings.PARTS_NOTE in d.name else "pages"
             st.markdown(md(f"✓ **{d.name}** ({d.type_label}, {d.page_count} {unit})"))

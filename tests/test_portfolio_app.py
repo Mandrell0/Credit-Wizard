@@ -9,17 +9,15 @@ from engine.sec_filings import Filing
 from test_app import APP, all_text
 from test_portfolio import SHEET
 
-PRICES = ("CUSIP,Date,Price\n00000AAA1,2026-10-20,100.5\n00000AAA1,2026-11-20,99.0\n00000AAA1,2026-12-18,98.0\n"
-          "11111BBB2,2026-11-01,95.5\n11111BBB2,2026-12-18,97.0\n")
+PRICED = "".join(line + "," + more + "\n" for line, more in zip(SHEET.splitlines(), (
+    "2026-10-20,2026-11-01,2026-11-20,Price 12/18/2026", ",,,", "100.5,,99.0,98.0", ",95.5,,97.0", ",,,")))
 
 
 def open_portfolio(monkeypatch, prices: bool = True):
     monkeypatch.setenv("CREDIT_OFFLINE_RATES", "1")
     at = AppTest.from_file(APP, default_timeout=120)
     at.session_state["function"] = "Monitor a Position"
-    at.session_state["pf_sheet_given"] = (SHEET.encode(), "holdings.csv")
-    if prices:
-        at.session_state["pf_prices_given"] = (PRICES.encode(), "prices.csv")
+    at.session_state["pf_sheet_given"] = ((PRICED if prices else SHEET).encode(), "holdings.csv")
     at.run()
     return at
 
@@ -65,6 +63,20 @@ def test_the_schedule_reads_sec_and_marks_estimates(monkeypatch):
     text = page(at)
     assert "2027-02-04 (estimated)" in text and "Fiscal Q4 2026, ends 2026-12-31" in text
     assert "2027-02-05 (confirmed (typed in))" in text            # Acme's announced date from the sheet
+    assert "The release is a summary; the 10-Q (each quarter) or 10-K (each year)" in text     # hover on the header
+    assert "How the date was found" not in text and "52 weeks after" not in text
+
+
+def test_a_late_filing_is_warned_about_above_the_schedule(monkeypatch):
+    from engine import portfolio as pf, sec_facts as sf, sec_filings
+    monkeypatch.setattr(sf, "companies", lambda fetch=True: [("ACME", "Acme Freight", 1)])
+    monkeypatch.setattr(sec_filings, "filings", lambda cik, forms=(), since=None, **k: [
+        Filing("10-Q", "a", "2026-03-31", "2026-04-30", "q.htm"), Filing("10-K", "c", "2025-12-31", "2026-02-10", "k.htm")])
+    monkeypatch.setattr(pf, "company_info", lambda cik, **k: pf.Company(cik, "Large accelerated filer", "1231"))
+    at = open_portfolio(monkeypatch, prices=False)
+    at.button(key="pf_schedule_go").click().run()
+    assert not at.exception, at.exception
+    assert any("Acme Freight" in str(w.value) and "Past SEC's 10-Q deadline" in str(w.value) for w in at.warning)
     assert at.get("download_button")
 
 
