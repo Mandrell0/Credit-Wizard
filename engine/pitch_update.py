@@ -32,7 +32,7 @@ from . import documents as D
 from . import sec_filings as S
 from . import segments as seg
 
-PROMPT_VERSION = 2
+PROMPT_VERSION = 3
 PERIODIC = ("10-Q", "10-K", "10-KT")
 RELEASE_BEFORE, RELEASE_AFTER = 60, 10        # days: the results 8-K is filed up to ~2 months before the 10-Q
 MAX_FILING_PAGES = 40
@@ -266,7 +266,7 @@ class Market:
             else:
                 out.append(f"The price fell {abs(d):.2f} points ({self.pitch.clean:.2f} to {self.now.clean:.2f}): "
                            f"a loss on paper, and the yield to worst " + (f"rose {abs(bp):.0f} bp. Either the market sees "
-                           "more risk than at the pitch, or rates rose; the thesis check below says which." if bp > 0 else
+                           "more risk than at the pitch, or rates rose; how the thesis held up says which." if bp > 0 else
                            f"fell {abs(bp):.0f} bp even so: the price is drifting toward its call price or par."))
             if self.pitch.worst.split()[0] != self.now.worst.split()[0]:
                 out.append(f"The worst case moved from {self.pitch.worst} to {self.now.worst}: the market now "
@@ -412,6 +412,7 @@ Reply with ONE JSON object, in one ```json code block, and nothing else:
   "pitch_call": "Buy | Hold | Sell, as the pitch made it",
   "thesis_summary": "our thesis in one or two sentences, as the pitch argued it",
   "headline": "one sentence: has the argument changed, and the single biggest reason",
+  "thesis_now": "two or three sentences: how the same thesis reads after this quarter, what in it changed and why",
   "thesis_changed": "no | partly | yes",
   "thesis_points": [
     {"point": "one reason of the pitch, in a few words",
@@ -424,11 +425,25 @@ Reply with ONE JSON object, in one ```json code block, and nothing else:
      "at_pitch": "the figure the pitch used", "now": "the new figure", "reading": "better | worse | same for us, and why",
      "sources": [{"file": "...", "page": 3, "quote": "..."}]}
   ],
+  "quarter_results": [
+    {"name": "Revenue, Adjusted EBITDA, free cash flow, interest expense... (three to five)",
+     "year_ago": "the same quarter a year earlier", "now": "this quarter, in the same unit",
+     "sources": [{"file": "...", "page": 3, "quote": "..."}]}
+  ],
+  "deep_dive": [
+    {"topic": "one thing this quarter changed, in a few words",
+     "finding": "two or three sentences: what moved, with the numbers; what caused it; and what it does to the cash,
+                 debt or coverage behind our bond",
+     "sources": [{"file": "...", "page": 3, "quote": "..."}]}
+  ],
   "risks": [
     {"risk": "a risk the pitch named, or a new one",
      "status": "new | worse | unchanged | mitigated | resolved",
      "what_changed": "what the new filings show",
      "credit_impact": "what it means for repayment of our bond",
+     "mitigant": "what the pitch said protects us from this risk (for a new risk: what protects us now, or none)",
+     "mitigant_status": "stronger | holds | weaker | gone | new | none",
+     "mitigant_now": "how that protection looks after this quarter, with the numbers",
      "sources": [{"file": "...", "page": 3, "quote": "..."}]}
   ],
   "events": [
@@ -440,7 +455,10 @@ Reply with ONE JSON object, in one ```json code block, and nothing else:
                    allocation that bears on our bond being called", "effect": "raises | lowers | no change to the
                    app's call likelihood, and why", "sources": [{"file": "...", "page": 3, "quote": "..."}]},
   "confidence": {"direction": "higher | unchanged | lower", "why": ["each thing that changes our confidence"]},
-  "call_check": {"still_fits": true, "suggested": "Buy | Hold | Sell", "why": "one or two sentences"},
+  "decision": {"supports": ["each fact from this quarter that supports the pitch's call"],
+               "against": ["each fact from this quarter that cuts against the pitch's call"]},
+  "recommendation": {"action": "Sell | Hold | Add", "why": "one or two sentences: the reason, for a fund that already
+                     owns the bond (Add = buy more)"},
   "watch_next": ["what to check at the next quarter"],
   "not_found": ["what you looked for and could not find"]
 }
@@ -453,6 +471,10 @@ Rules:
 - Compare like with like: if the pitch used last-twelve-months figures, use last-twelve-months figures now.
 - Interpret, don't describe: each "evidence", "reading", "credit_impact" and "why" says whether it is good or bad
   for us and why.
+- "deep_dive" holds three to five topics, the biggest first: the changes that matter most to our bond, not a list of
+  results. Do not repeat the same sentence in two places.
+- Your opinion on whether to sell, hold or add goes ONLY in "recommendation". Everywhere else give the facts and what
+  they mean for repayment, with no advice on what to do with the bond.
 - Do not invent numbers. If a figure is not in the documents, leave it out and list it in "not_found".
 """
 
@@ -638,8 +660,9 @@ def read_reply(text: str, docs: list) -> Update:
     if bad:
         problems.append(f"{len(bad)} of {len(sources)} quotes could not be found where the AI says: treat those "
                         "claims as unchecked.")
-    loose = [str(m.get("name") or "a figure") for m in raw.get("metrics") or [] if isinstance(m, dict) and
-             _not_quoted(m)]
+    figures = [m for k in ("metrics", "quarter_results") if isinstance(raw.get(k), list) for m in raw[k]]
+    loose = list(dict.fromkeys(str(m.get("name") or "a figure") for m in figures if isinstance(m, dict) and
+                               _not_quoted(m)))
     if loose:
         problems.append("The new figure is not in the quote given for it, so check it yourself (the AI may have worked "
                         f"it out, or misread it): {', '.join(loose)}.")
@@ -658,6 +681,37 @@ def _not_quoted(metric: dict) -> bool:
     want, places = float(text), len(text.partition(".")[2])
     said = [float(x.replace(",", "").rstrip(".")) for x in re.findall(r"\d[\d,]*\.?\d*", quotes)]
     return not any(abs(round(x * k, places) - want) < 1e-9 for x in said for k in (1, 1e-3, 1e3, 1e-6, 1e6))
+
+
+# ------------------------------------------------------------------------------------------- the opinion
+
+ACTIONS = {"sell": "Sell", "hold": "Hold", "add": "Add more", "buy": "Add more"}
+_WHO = r"(?:we|i|you|credit|(?:the|our) (?:team|fund))"
+_ADVICE = re.compile(rf"\b{_WHO}(?: \w+)? (?:should|would|could|must|can)(?: \w+)? (?:sell|hold|add|buy|keep|trim|reduce|exit|"
+                     r"increase|stay|recommend|suggest|advise)\b"
+                     rf"|\b{_WHO}(?: \w+)? (?:recommend|suggest|advise)\b"
+                     r"|\b(?:recommend(?:ation|ed)?|suggest(?:ed|ion)?)(?: is)?:? (?:to |a |an )?(?:sell|hold|add|buy)\b"
+                     r"|\bour (?:recommendation|advice|suggestion)\b"
+                     r"|^(?:sell|hold|add|buy)(?: more)?\b(?=[:.,]| (?:the|this|our|it)\b)", re.I)
+
+
+def _sentences(text) -> list:
+    return [s for s in re.split(r"(?<=[.!?])\s+(?=[A-Z\"$(])", str(text or "").strip()) if s]
+
+
+def opinion(u: Update) -> tuple:
+    """("Sell" / "Hold" / "Add more" or "", why in at most two sentences): shown on screen only, never in the report.
+    Replies saved before the recommendation was asked for hold it under call_check."""
+    r = u.get("recommendation") if isinstance(u.get("recommendation"), dict) else {}
+    old = u.get("call_check") if isinstance(u.get("call_check"), dict) else {}
+    said = str(r.get("action") or old.get("suggested") or "").strip().lower()
+    word = re.match(r"[a-z]*", said).group(0)
+    return ACTIONS.get(word, ""), " ".join(_sentences(r.get("why") or old.get("why"))[:2])
+
+
+def no_advice(text) -> str:
+    """The text without any sentence that says what to do with the bond (the report holds no opinion)."""
+    return " ".join(s for s in _sentences(text) if not _ADVICE.search(s))
 
 
 # ------------------------------------------------------------------------------------------- the memo
@@ -693,15 +747,10 @@ def memo(u: Update, market: Market, before: CallOdds, after: CallOdds, company: 
     conf = g("confidence") or {}
     if isinstance(conf, dict) and conf.get("why"):
         lines += ["", "WHAT CHANGES OUR CONFIDENCE"] + [f"- {w}" for w in conf["why"]]
-    chk = g("call_check") or {}
-    if isinstance(chk, dict) and chk:
-        lines += ["", f"DOES THE CALL STILL FIT? {'Yes' if chk.get('still_fits') else 'No'}: suggested "
-                      f"{chk.get('suggested', '?')}. {chk.get('why', '')}"]
     if g("watch_next"):
         lines += ["", "WATCH NEXT QUARTER"] + [f"- {w}" for w in g("watch_next")]
     found, total = u.checked
-    lines += ["", f"Sources: {found} of {total} quotes found on their pages by the app. A suggestion only: the team "
-                  "decides."]
+    lines += ["", f"Sources: {found} of {total} quotes found on their pages by the app."]
     return "\n".join(lines)
 
 

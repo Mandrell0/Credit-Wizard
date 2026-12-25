@@ -628,6 +628,8 @@ def test_slides_tab_makes_a_deck():
         assert "XPO" in first and "7.125%" in first and "[fill in]" in first
         notes = [sh.text_frame.text for s in prs.slides for sh in s.shapes if sh.name == "Commentary"]
         assert len(notes) >= 5                                              # pitch-guide commentary
+        old = [w for w in at.warning if "since the slides were made" in str(w.value)]
+        assert not old                                                      # nothing changed since they were made
         titles = [sh.text_frame.text for s in prs.slides for sh in s.shapes if sh.name == "Title"]
         cov = [x for x in titles if x.startswith("Covenant")]
         assert cov == ["Covenants: key findings", "Covenant tests and headroom"]   # two compact covenant slides
@@ -635,6 +637,8 @@ def test_slides_tab_makes_a_deck():
         report = " ".join(at.session_state["slides_report"])
         assert "Nothing runs off the slide" in report
     assert any(b.label == "Download the slides (.pptx)" for b in at.get("download_button"))
+    at.radio(key="slide_fmt").set_value("Format 1: the XPO deck").run()
+    assert any("since the slides were made" in str(w.value) for w in at.warning) and len(at.toast) == 1
 
 
 def test_slide_list_has_headings_and_a_downside_tick_per_slide():
@@ -1476,11 +1480,14 @@ def test_full_model_export_builds_the_template_for_any_company(tmp_path, monkeyp
     import io
     import openpyxl
     assert "Schedules" not in openpyxl.load_workbook(io.BytesIO(built)).sheetnames      # the box is off to start
+    assert not [w for w in at.warning if "since the model was made" in str(w.value)]
     at.checkbox(key="mx_schedules").check().run()
+    assert any("since the model was made" in str(w.value) for w in at.warning) and len(at.toast) == 1
     assert any("Press the button again to build it with Credit Wizard's" in str(c.value) for c in at.caption)
     at.button(key="mx_build").click().run()
     assert not at.exception, at.exception
     assert any("(Schedules tab) drive this model" in str(i.value) for i in at.info)
+    assert not [w for w in at.warning if "since the model was made" in str(w.value)]          # built again: up to date
     assert "Schedules" in openpyxl.load_workbook(io.BytesIO(at.session_state["mx_result"][2])).sheetnames
     # the statement pages can't be read: the template layout instead, and the app says so
     pages["ok"] = False

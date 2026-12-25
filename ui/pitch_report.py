@@ -110,9 +110,10 @@ def show_pitch_report_tab(company: str, bond: str, terms: dict, cap: dict, read_
                 text = preport.report_file(company, bond, docs, secs, facts, call=deck_call(), maturity=maturity,
                                            story=story)
                 st.markdown(AI_LINE)
-                st.download_button("Download the file", data=text.encode("utf-8"),
-                                   file_name=f"{slug(company)}_pitch_report_for_your_AI.txt", mime="text/plain",
-                                   key="report_file")
+                download("Download the file", text.encode("utf-8"),
+                         file_name=f"{slug(company)}_pitch_report_for_your_AI.txt", mime="text/plain",
+                         key="report_file",
+                         what="pitch report file for your AI", ai=True)
                 st.code(preport.first_message(), language=None, wrap_lines=True)
                 reply = st.text_area("Paste the AI's reply here, then press Ctrl + Enter", key="report_reply", height=100)
                 if (reply or "").strip():
@@ -150,15 +151,17 @@ def show_pitch_report_tab(company: str, bond: str, terms: dict, cap: dict, read_
             st.warning(f"The report runs to {made.pages} pages even at the smallest text size: shorten the AI's "
                        "paragraphs or the scorecard note.")
         c1, c2 = st.columns(2)
-        c1.download_button(f"Download the pitch report (PDF, {made.pages} pages)", data=made.pdf,
-                           file_name=f"{slug(company)}_pitch_report.pdf", mime="application/pdf",
-                           key="report_pdf", type="primary", width="stretch")
+        download(f"Download the pitch report (PDF, {made.pages} pages)", made.pdf,
+                 file_name=f"{slug(company)}_pitch_report.pdf", mime="application/pdf",
+                 key="report_pdf", type="primary", width="stretch",
+                 what="pitch report", where=c1, content=(preport.header(team, dict(facts or {})), parts))
         word = report_word(preport.header(team, dict(facts or {})), parts)
         if word is not None:
-            c2.download_button("Download as Word (.docx)", data=word, file_name=f"{slug(company)}_pitch_report.docx",
-                               mime=report_docx.MIME, key="report_docx", width="stretch",
-                               help="The same report as an editable Word document. Word does not squeeze it to "
-                                    "two pages, so it may run a little longer than the PDF.")
+            download("Download as Word (.docx)", word, file_name=f"{slug(company)}_pitch_report.docx",
+                     mime=report_docx.MIME, key="report_docx", width="stretch",
+                     help="The same report as an editable Word document. Word does not squeeze it to "
+                          "two pages, so it may run a little longer than the PDF.",
+                     what="pitch report", where=c2, content=(preport.header(team, dict(facts or {})), parts))
         gaps = preport.gaps(parts)
         if gaps:
             with st.expander(f"Missing info to fill ({len(gaps)})"):

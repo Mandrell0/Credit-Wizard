@@ -118,10 +118,11 @@ def show_deck_report(company: str = "", bond: str = "", app_export: dict | None 
     reply = ""
     with st.expander("For a deeper analysis: let your AI read the deck", expanded=False):
         st.markdown(AI_LINE)
-        st.download_button("Download the file",
-                           data=dreport.deck_file(deck_, company, bond).encode("utf-8"),
-                           file_name=f"{slug(up.name.rsplit('.', 1)[0])}_deck_for_your_AI.txt", mime="text/plain",
-                           key="deck_ai_file")
+        download("Download the file",
+                 dreport.deck_file(deck_, company, bond).encode("utf-8"),
+                 file_name=f"{slug(up.name.rsplit('.', 1)[0])}_deck_for_your_AI.txt", mime="text/plain",
+                 key="deck_ai_file",
+                 what="pitch report file for your AI", ai=True)
         st.code(dreport.first_message(), language=None, wrap_lines=True)
         reply = st.text_area("Paste the AI's reply here, then press Ctrl + Enter", key="deck_reply", height=100)
         if (reply or "").strip():
@@ -252,15 +253,17 @@ def show_deck_report(company: str = "", bond: str = "", app_export: dict | None 
                        "paragraphs or the thesis.")
         name = slug(values.get("company") or company or "company")
         c1, c2 = st.columns(2)
-        c1.download_button(f"Download the pitch report (PDF, {made.pages} pages)", data=made.pdf,
-                           file_name=f"{name}_pitch_report.pdf", mime="application/pdf", key="deck_report_pdf",
-                           type="primary", width="stretch")
+        download(f"Download the pitch report (PDF, {made.pages} pages)", made.pdf,
+                 file_name=f"{name}_pitch_report.pdf", mime="application/pdf", key="deck_report_pdf",
+                 type="primary", width="stretch",
+                 what="pitch report", same=up.name, where=c1, content=(preport.header(team, facts), parts))
         word = deck_word(preport.header(team, facts), parts)
         if word is not None:
-            c2.download_button("Download as Word (.docx)", data=word, file_name=f"{name}_pitch_report.docx",
-                               mime=report_docx.MIME, key="deck_report_docx", width="stretch",
-                               help="The same report as an editable Word document. Word does not squeeze it to "
-                                    "two pages, so it may run a little longer than the PDF.")
+            download("Download as Word (.docx)", word, file_name=f"{name}_pitch_report.docx",
+                     mime=report_docx.MIME, key="deck_report_docx", width="stretch",
+                     help="The same report as an editable Word document. Word does not squeeze it to "
+                          "two pages, so it may run a little longer than the PDF.",
+                     what="pitch report", same=up.name, where=c2, content=(preport.header(team, facts), parts))
         gaps = preport.gaps(parts)
         if gaps:
             with st.expander(f"Missing info to fill ({len(gaps)})"):

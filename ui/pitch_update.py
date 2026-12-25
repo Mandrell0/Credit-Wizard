@@ -413,8 +413,9 @@ def pu_ai(pitch_docs: list, b: dict, mk, got: dict, transcript, quarter: dict = 
     who = re.sub(r"[^A-Za-z0-9]+", "_", b["ticker"] or b["name"] or "company").strip("_")
     with st.container(border=True):
         st.markdown(AI_LINE)
-        st.download_button("Download the file", text, file_name=f"{who}_pitch_update.txt",
-                           mime="text/plain", key="pu_file_dl", type="primary")
+        download("Download the file", text, file_name=f"{who}_pitch_update.txt",
+                 mime="text/plain", key="pu_file_dl", type="primary",
+                 what="pitch and filings file for your AI", ai=True)
         if transcript is None:
             st.caption("No transcript: turn web search on.")
         st.code(pupdate.PASTE_MESSAGE, language=None, wrap_lines=True)
@@ -458,11 +459,11 @@ def pu_show_update(u, m, before, after, b: dict, bond: str, filing_label: str) -
     conf = g("confidence") if isinstance(g("confidence"), dict) else {}
     box = {"no": st.success, "partly": st.warning, "yes": st.error}.get(changed, st.info)
     box(md(f"**Thesis changed: {changed}.** Confidence: {conf.get('direction', '?')}. {g('headline') or ''}"))
-    chk = g("call_check") if isinstance(g("call_check"), dict) else {}
-    if chk:
-        st.markdown(md(f"**Does the {g('pitch_call') or 'pitch'} call still fit?** "
-                       f"{'Yes' if chk.get('still_fits') else 'No'}: suggested {chk.get('suggested', '?')}. "
-                       f"{chk.get('why', '')}"))
+    action, why = pupdate.opinion(u)
+    if action:                                       # on screen only: the review itself holds no opinion
+        st.info(md(f"**Credit Wizard's opinion: {action}.** {why}"))
+    pu_review(u, m, before, after, b, bond, filing_label)
+    st.markdown("#### What the Review Is Built From")
     if u.items("thesis_points"):
         table(["Now", "What the new quarter shows", "Sources"],
               [R(t.get("point", ""), [_pu_cell(t.get("status")), C(t.get("evidence", "")), C(_pu_src(t, u))])
@@ -474,10 +475,20 @@ def pu_show_update(u, m, before, after, b: dict, bond: str, filing_label: str) -
                                      C(_pu_src(x, u))]) for x in u.items("metrics")],
               first="Key number", col_cls=["", "", "left wrap", "left wrap"], slide=False)
     if u.items("risks"):
-        table(["Status", "What changed", "What it means for repayment", "Sources"],
+        table(["Status", "What changed", "What it means for repayment", "Mitigant", "Mitigant now", "Sources"],
               [R(r.get("risk", ""), [_pu_cell(r.get("status")), C(r.get("what_changed", "")),
-                                     C(r.get("credit_impact", "")), C(_pu_src(r, u))]) for r in u.items("risks")],
-              first="Risk", col_cls=["", "left wrap", "left wrap", "left wrap"], slide=False)
+                                     C(r.get("credit_impact", "")), C(r.get("mitigant", "")),
+                                     C(": ".join(str(x) for x in (r.get("mitigant_status"), r.get("mitigant_now")) if x)),
+                                     C(_pu_src(r, u))]) for r in pupdf.risks_of(u)],
+              first="Risk", col_cls=["", "left wrap", "left wrap", "left wrap", "left wrap", "left wrap"], slide=False)
+    if u.items("quarter_results"):
+        table(["A year ago", "This quarter", "Sources"],
+              [R(x.get("name", ""), [C(x.get("year_ago", "")), C(x.get("now", "")), C(_pu_src(x, u))])
+               for x in u.items("quarter_results")], first="Result", col_cls=["", "", "left wrap"], slide=False)
+    if u.items("deep_dive"):
+        table(["What the quarter shows", "Sources"],
+              [R(d.get("topic", ""), [C(d.get("finding", "")), C(_pu_src(d, u))]) for d in u.items("deep_dive")],
+              first="What changed", col_cls=["left wrap", "left wrap"], slide=False)
     if u.items("events"):
         table(["Date", "For us", "Why", "Sources"],
               [R(e.get("event", ""), [C(e.get("date", "")), _pu_cell(e.get("impact")), C(e.get("why", "")),
@@ -497,38 +508,40 @@ def pu_show_update(u, m, before, after, b: dict, bond: str, filing_label: str) -
         st.caption(md("The AI could not find: " + "; ".join(map(str, g("not_found"))) + "."))
     found, total = u.checked
     st.caption(f"{found} of {total} quotes found on their pages by the app (web sources are not checked).")
-    st.markdown("#### The 2-Page Report")
+
+
+def pu_review(u, m, before, after, b: dict, bond: str, filing_label: str) -> None:
+    """The Quarterly Review to download: Word (1-2 pages), the same as a PDF, and a plain-text memo."""
+    st.markdown("#### The Quarterly Review")
     logo = st.file_uploader("Company logo for the report (.png or .jpg, optional)", type=["png", "jpg", "jpeg"],
                             key="pu_logo", help="Without one, the report shows an empty box marked Missing info.")
-    header, sections = pupdf.report(u, m, before, after, b["name"] or b["ticker"], bond, ss.get("pu_cusip") or "",
-                                    filing_label, b["calls"], company_logo=logo.getvalue() if logo else None)
-    made = pu_pdf(header, sections)
+    header, made = pu_pdf(u, m, before, after, b["name"] or b["ticker"], bond, ss.get("pu_cusip") or "",
+                          filing_label, b["calls"], company_logo=logo.getvalue() if logo else None)
     who = re.sub(r"[^A-Za-z0-9]+", "_", b["ticker"] or b["name"] or "company").strip("_")
     c1, c2, c3 = st.columns(3)
-    c1.download_button("Download the 2-page report (.pdf)", made.pdf, file_name=f"{who}_quarterly_update.pdf",
-                       mime="application/pdf", key="pu_pdf_dl", type="primary", width="stretch")
+    said = (header, made.sections)
     word = pu_word(header, made)
     if word is not None:
-        c2.download_button("Download as Word (.docx)", word, file_name=f"{who}_quarterly_update.docx",
-                           mime=report_docx.MIME, key="pu_docx_dl", width="stretch",
-                           help="The same report as an editable Word document. Word does not squeeze it to two "
-                                "pages, so it may run a little longer than the PDF.")
+        download("Download Word (.docx)", word, file_name=f"{who}_quarterly_review.docx",
+                 mime=report_docx.MIME, key="pu_docx_dl", type="primary", width="stretch", what="Quarterly Review",
+                 content=said, where=c1)
+    download("Download PDF", made.pdf, file_name=f"{who}_quarterly_review.pdf", mime="application/pdf",
+             key="pu_pdf_dl", width="stretch", what="Quarterly Review", content=said, where=c2)
     memo = pupdate.memo(u, m, before, after, b["name"] or b["ticker"], bond, filing_label)
-    c3.download_button("Download the memo (.txt)", memo, file_name=f"{who}_quarterly_update.txt",
-                       mime="text/plain", key="pu_memo_dl", width="stretch")
+    download("Download memo", memo, file_name=f"{who}_quarterly_review.txt", mime="text/plain",
+             key="pu_memo_dl", width="stretch", what="Quarterly Review memo", where=c3)
     if not made.fits:
-        st.caption(f"The report needed {made.pages} pages even at the smallest type; the last sections were cut.")
+        st.caption(f"The review needed {made.pages} pages even at its shortest.")
 
 
-def pu_pdf(header, sections):
-    """The PDF, made once per content (a rerun that changes nothing reuses it)."""
-    key = repr((header, [(s.title, s.paragraphs) for s in sections]))
+def pu_pdf(*args, **kw) -> tuple:
+    """(Header, the PDF), made once per content (a rerun that changes nothing reuses it)."""
+    key = redownload.signature((dt.date.today(), args, kw))
     got = ss.get("pu_pdf_made")
-    if got and got[0] == key:
-        return got[1]
-    made = pupdf.render(header, sections)
-    ss["pu_pdf_made"] = (key, made)
-    return made
+    if not got or got[0] != key:
+        with st.spinner("Writing the Quarterly Review: about 5 seconds..."):
+            got = ss["pu_pdf_made"] = (key, *pupdf.make(*args, **kw))
+    return got[1], got[2]
 
 
 def pu_word(header, made):

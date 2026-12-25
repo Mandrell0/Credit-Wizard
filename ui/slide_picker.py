@@ -249,6 +249,10 @@ def show_slides_tab(tables: list, notes: dict, charts: dict, company: str, bond:
         texts, extra, story, sources = deck_writing_box(fmt, cw_reqs, company, bond, secs,
                                         deck_facts(terms or {}, cap or {}, ss.get("our_ytw")))
         texts = {**texts, **premade_texts}
+    # what the slides are made from: the call and the Standard tick only shape the full presentation
+    made_from = (company, bond, fmt, full, requests, (texts, extra, story, sources, deck_call(), facts_,
+                                                      bool(ss.get("slide_standard"))) if full else ())
+    chosen = redownload.signature(made_from) if ss.get("slides_bytes") else ""
     label_ = "Make the full presentation" if full else "Make the slides"
     if st.button(label_, type="primary", disabled=not (requests or full), key="make_slides"):
         when = dt.date.today().strftime("%B %Y")
@@ -275,12 +279,15 @@ def show_slides_tab(tables: list, notes: dict, charts: dict, company: str, bond:
                               + (f"_format{fmt}" if fmt else "") + ".pptx")
             ss.slides_report = report
             ss.slides_verify = verify
+            chosen = ss["slides_inputs"] = redownload.signature(made_from)
         except Exception as e:
             for k in ("slides_bytes", "slides_report", "slides_verify"):
                 ss.pop(k, None)
             st.error(md(f"The slides could not be made ({type(e).__name__}: {e})."))
         bar.empty()
     if ss.get("slides_bytes"):
+        if ss.get("slides_inputs") != chosen:
+            download_again("slides", chosen, first=f"Press \"{label_}\" again")
         st.download_button("Download the slides (.pptx)", data=ss.slides_bytes, key="slides_download",
                            file_name=ss.get("slides_name", "slides.pptx"),
                            mime="application/vnd.openxmlformats-officedocument.presentationml.presentation")

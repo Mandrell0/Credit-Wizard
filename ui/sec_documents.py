@@ -360,7 +360,7 @@ def tenk_readings(ups: list, sample: bool) -> tuple:
 
 def read_any(u):
     """An uploaded PDF, read (and saved); a pasted text is already a document."""
-    return u if isinstance(u, docs_engine.Document) else read_tenk(u.getvalue(), u.name)
+    return read_tenk(u.getvalue(), u.name) if hasattr(u, "getvalue") else u
 
 
 PASTE_TYPES = {"earnings": "Earnings call transcript", "presentation": "Investor presentation", "10q": "10-Q",
@@ -545,12 +545,12 @@ def edgar_pull(prefix: str, pick: tuple) -> None:
                              "eight_list": [f for f in fs if f.form.startswith("8-K")]})
 
 
-def edgar_box(prefix: str, where, look_back: bool = True) -> dict:
+def edgar_box(prefix: str, where, look_back: bool = True, title: str = "Pull them from SEC EDGAR") -> dict:
     """Pull from SEC EDGAR, and the five-year look back (look_back). Returns what was pulled: {"tenks", "guides" (the
     10-Q), "eightks", "lookback"}."""
     got = edgar_state(prefix)
     with where.container(border=True):
-        st.markdown("**Pull them from SEC EDGAR** (no download needed)")
+        st.markdown(f"**{title}** (no download needed)")
         sec_hint(f"{prefix}_edgar_q")
         q = st.text_input("Ticker or company name", key=f"{prefix}_edgar_q", placeholder="e.g. XPO")
         if q.strip():

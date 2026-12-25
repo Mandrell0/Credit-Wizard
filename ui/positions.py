@@ -166,6 +166,7 @@ def holding_box(result, base_terms: dict, edited_cap: dict) -> None:
         if not h.cusip:
             st.caption("Add the CUSIP so the holdings sheet's price is found.")
         ss["hold_new_bytes"] = data = positions.to_bytes(h)
-        st.download_button("Save as a holding (download)", data=data, file_name=h.file_name,
-                           mime="application/json", key="hold_new_download",
-                           help="The holding file: keep it, and upload it in \"Monitor a Position\".")
+        download("Save as a holding (download)", data, file_name=h.file_name,
+                 mime="application/json", key="hold_new_download",
+                 help="The holding file: keep it, and upload it in \"Monitor a Position\".",
+                 what="holding", same=h.company)

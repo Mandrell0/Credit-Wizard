@@ -12,14 +12,16 @@ thing, in the same order:
 Charts are drawn by report_pdf's own chart code and placed as pictures, so they look exactly like the PDF's. Tables
 and tiles are real Word tables, so the team can change any number. "Missing info" is grey italics, as in the PDF.
 
-Word has no page limit here: the text is not shrunk to two pages, so the document may run a little longer than the
-PDF. The colours and fonts come from report_pdf.LOOK, so a change to the look changes both files.
+Word has no page limit here, so the document may run a little longer than the PDF, unless it is given a look from
+fitted(): that takes the text and chart sizes the PDF needed for its page limit, so Word keeps to it too (used by the
+Quarterly Review, engine/pitch_update_pdf.py). The colours and fonts come from report_pdf.LOOK, so a change to the look changes both files.
 """
 
 from __future__ import annotations
 
 import io
 import re
+from dataclasses import replace
 from typing import Optional
 
 from docx import Document
@@ -37,15 +39,21 @@ MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 PAGE_W = 8.5                      # inches (US Letter, as the PDF)
 PAGE_H = 11.0
 MARGIN = 0.6
-BODY = 9.5                        # points: Word is not squeezed to two pages, so the text can be easier to read
-SMALL = 8.0
-CELL = 7.8
+BODY = LOOK.word_body             # points; captions and table cells are a little smaller (_small, _cell)
 
 # reportlab's built-in fonts, as the fonts every copy of Word has
 FONTS = {"Helvetica": "Arial", "Helvetica-Bold": "Arial", "Helvetica-Oblique": "Arial",
          "Times-Bold": "Times New Roman", "Times-Roman": "Times New Roman"}
 
 _MARK = re.compile(r"(\*\*.+?\*\*|Missing info(?: \([^)]*\))?)")
+
+
+def _small(look: Look) -> float:
+    return look.word_body - 1.5
+
+
+def _cell(look: Look) -> float:
+    return look.word_body - 1.7
 
 
 def _font(name: str) -> str:
@@ -235,7 +243,7 @@ def _para(container, text="", size: float = BODY, colour: Optional[str] = None, 
     fmt = par.paragraph_format
     fmt.space_after = Pt(after)
     fmt.space_before = Pt(before)
-    fmt.line_spacing = 1.12
+    fmt.line_spacing = 1.0 if look.word_fitted else 1.12
     if align is not None:
         par.alignment = align
     if text != "":
@@ -250,7 +258,7 @@ def chart_png(c: Chart, width_in: float, look: Look = LOOK, dpi: int = 220) -> O
     try:
         from reportlab.graphics import renderPDF
         import pypdfium2 as pdfium
-        d = RP.chart_drawing(c, width_in * 72, look)
+        d = RP.chart_drawing(c, width_in * 72, look, look.word_chart)
         pdf = renderPDF.drawToString(d)
         doc = pdfium.PdfDocument(pdf)
         try:
@@ -272,12 +280,12 @@ def _chart_as_table(c: Chart) -> SmallTable:
 
 def _figure(container, f, width_in: float, look: Look) -> None:
     if getattr(f, "title", ""):
-        p = _para(container, "", SMALL, after=2, look=look, first=True)
-        write(p, f.title, SMALL, look.maroon, bold=True, look=look)
+        p = _para(container, "", _small(look), after=2, look=look, first=True)
+        write(p, f.title, _small(look), look.maroon, bold=True, look=look)
         _keep_with_next(p)
     if isinstance(f, Chart):
         if not f.has_data():
-            _para(container, MISSING, SMALL, after=2, look=look, first=True)
+            _para(container, MISSING, _small(look), after=2, look=look, first=True)
         else:
             png = chart_png(f, width_in, look)
             if png:
@@ -290,16 +298,16 @@ def _figure(container, f, width_in: float, look: Look) -> None:
     elif isinstance(f, Tiles):
         _tiles(container, f, width_in, look)
     if getattr(f, "note", ""):
-        p = _para(container, "", SMALL - 0.5, after=4, look=look, first=True)
+        p = _para(container, "", _small(look) - 0.5, after=4, look=look, first=True)
         for words, kind in pieces(f.note):
             r = p.add_run(words)
-            _style_run(r, SMALL - 0.5, look.grey, _font(look.body_font), bold=kind == "bold", italic=True)
+            _style_run(r, _small(look) - 0.5, look.grey, _font(look.body_font), bold=kind == "bold", italic=True)
 
 
 def _small_table(container, t: SmallTable, width_in: float, look: Look) -> None:
     ncol = max([len(t.header)] + [len(r) for r in t.rows]) if (t.header or t.rows) else 1
     if not (t.header or t.rows):
-        _para(container, MISSING, CELL, look=look, first=True)
+        _para(container, MISSING, _cell(look), look=look, first=True)
         return
     shares = t.widths or ([0.4] + [0.6 / max(ncol - 1, 1)] * (ncol - 1) if ncol > 1 else [1.0])
     widths = [width_in * s for s in shares][:ncol] + [width_in / ncol] * max(0, ncol - len(shares))
@@ -317,7 +325,7 @@ def _small_table(container, t: SmallTable, width_in: float, look: Look) -> None:
             cell = row.cells[ci]
             _shade(cell, look.light)
             _cell_borders(cell, bottom=(6, look.maroon))
-            _para(cell, t.header[ci] if ci < len(t.header) else "", CELL, bold=True, after=0, look=look, first=True)
+            _para(cell, t.header[ci] if ci < len(t.header) else "", _cell(look), bold=True, after=0, look=look, first=True)
         r0 = 1
     for ri, r in enumerate(t.rows):
         row = tab.rows[ri + r0]
@@ -327,7 +335,7 @@ def _small_table(container, t: SmallTable, width_in: float, look: Look) -> None:
             _cell_borders(cell, bottom=(3, look.rule))
             tone = t.colours.get((ri, ci))
             colour = getattr(look, tone, look.ink) if tone else None
-            _para(cell, r[ci] if ci < len(r) else "", CELL, colour, bold=ci == 0, after=0, look=look, first=True)
+            _para(cell, r[ci] if ci < len(r) else "", _cell(look), colour, bold=ci == 0, after=0, look=look, first=True)
     _para(container, "", 2, after=2, look=look)          # a little room after the table
 
 
@@ -348,7 +356,7 @@ def _tiles(container, t: Tiles, width_in: float, look: Look) -> None:
             if ci >= len(chunk):
                 continue
             label, value, sub = chunk[ci]
-            _para(cell, label, CELL, look.grey, after=0, align=WD_ALIGN_PARAGRAPH.CENTER, look=look, first=True)
+            _para(cell, label, _cell(look), look.grey, after=0, align=WD_ALIGN_PARAGRAPH.CENTER, look=look, first=True)
             v = str(value)
             p = _para(cell, after=0, align=WD_ALIGN_PARAGRAPH.CENTER, look=look)
             if MISSING in v:
@@ -357,7 +365,7 @@ def _tiles(container, t: Tiles, width_in: float, look: Look) -> None:
                 r = p.add_run(v)
                 _style_run(r, 13 if len(v) <= 10 else 10.5, look.maroon, _font(look.bold_font), bold=True)
             if sub:
-                _para(cell, sub, CELL - 0.4, after=0, align=WD_ALIGN_PARAGRAPH.CENTER, look=look)
+                _para(cell, sub, _cell(look) - 0.4, after=0, align=WD_ALIGN_PARAGRAPH.CENTER, look=look)
     _para(container, "", 2, after=2, look=look)
 
 
@@ -435,7 +443,8 @@ def _fact_strip(doc, facts: list, width_in: float, look: Look) -> None:
 
 
 def _heading(doc, title: str, look: Look) -> None:
-    p = _para(doc, "", look.heading_size + 1, after=4, before=8, look=look)
+    p = _para(doc, "", look.heading_size + 1, after=2 if look.word_fitted else 4,
+              before=4 if look.word_fitted else 8, look=look)
     write(p, title, look.heading_size + 1, look.maroon, bold=True, look=look)
     _rule_under(p, look.orange, 9, 1)
     _keep_with_next(p)
@@ -443,11 +452,12 @@ def _heading(doc, title: str, look: Look) -> None:
 
 def _section(doc, sec: Section, width_in: float, look: Look) -> None:
     _heading(doc, sec.title, look)
+    gap = 2.5 if look.word_fitted else 4
     figs = sec.figures()
     paras = [p for p in sec.paragraphs if str(p).strip()] or ([] if figs else [MISSING])
     if not figs or sec.wide:
         for i, text in enumerate(paras):
-            p = _para(doc, text, BODY, after=4, look=look)
+            p = _para(doc, text, look.word_body, after=gap, look=look)
             if i == 0 and len(paras) == 1 and figs:
                 _keep_with_next(p)
         for f in figs:
@@ -460,7 +470,8 @@ def _section(doc, sec: Section, width_in: float, look: Look) -> None:
     _table_borders(tab)
     _cell_margins(tab, 0, 0, 0, 0)
     _fixed(tab, [left_w + gutter, right_w])
-    _no_split(tab.rows[0])                         # the writing and its figure stay on one page, as in the PDF
+    if not sec.flow:
+        _no_split(tab.rows[0])                     # the writing and its figure stay on one page, as in the PDF
     left, right = tab.rows[0].cells
     tcm = left._tc.get_or_add_tcPr()                # room between the two columns
     mar = OxmlElement("w:tcMar")
@@ -470,7 +481,7 @@ def _section(doc, sec: Section, width_in: float, look: Look) -> None:
     mar.append(el)
     tcm.append(mar)
     for i, text in enumerate(paras or [""]):
-        _para(left, text, BODY, after=4, look=look, first=i == 0)
+        _para(left, text, look.word_body, after=gap, look=look, first=i == 0)
     for f in figs:
         _figure(right, f, right_w, look)
 
@@ -519,20 +530,26 @@ def _running_head(section, header: Header, look: Look) -> None:
     section.first_page_header.is_linked_to_previous = False
 
 
+def fitted(made, look: Look = LOOK) -> Look:
+    """The look that keeps the Word file to the pages this PDF took: its text size and chart heights."""
+    return replace(look, word_body=made.body_size, word_chart=made.chart_k, word_fitted=True)
+
+
 def build(header: Header, sections: list, look: Look = LOOK) -> bytes:
     """The report as a Word document (bytes), from the same Header and Sections as report_pdf.build."""
     doc = Document()
+    margin = 0.5 if look.word_fitted else MARGIN
     sec = doc.sections[0]
     sec.page_width, sec.page_height = Inches(PAGE_W), Inches(PAGE_H)
     for side in ("left_margin", "right_margin", "top_margin", "bottom_margin"):
-        setattr(sec, side, Inches(MARGIN))
+        setattr(sec, side, Inches(margin))
     sec.header_distance = Inches(0.3)
     sec.footer_distance = Inches(0.3)
-    width_in = PAGE_W - 2 * MARGIN
+    width_in = PAGE_W - 2 * margin
 
     normal = doc.styles["Normal"]
     normal.font.name = _font(look.body_font)
-    normal.font.size = Pt(BODY)
+    normal.font.size = Pt(look.word_body)
     normal.paragraph_format.space_after = Pt(3)
 
     props = doc.core_properties

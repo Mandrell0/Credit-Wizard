@@ -40,12 +40,29 @@ def test_the_report_tab_end_to_end(monkeypatch):
     assert at.session_state["pu"]["filing"].doc_type == "10k"
     at.text_area(key="pu_reply").set_value(json.dumps(REPLY)).run()
     assert not at.exception, at.exception
-    pdf = [d for d in at.get("download_button") if "2-page report" in str(d.proto.label)]
+    pdf = [d for d in at.get("download_button") if "Download PDF" in str(d.proto.label)]
     assert pdf, [d.proto.label for d in at.get("download_button")]
-    made = at.session_state["pu_pdf_made"][1]
+    made = at.session_state["pu_pdf_made"][2]
     assert made.pdf.startswith(b"%PDF") and made.pages <= 2
     word = [d for d in at.get("download_button") if "Word" in str(d.proto.label)]
     assert word, [d.proto.label for d in at.get("download_button")]
     from engine import report_docx as RD
     text = RD.text_of(at.session_state["pu_docx_made"][1])
-    assert "Quarterly Pitch Update" in text and all(s.title in text for s in made.sections)
+    assert "Quarterly Review" in text and all(s.title in text for s in made.sections)
+    assert any("Credit Wizard's opinion: Add more." in str(i.value) for i in at.info)
+    assert "Cheap and improving" not in text
+    # downloaded, then an input changed: the message pops up, and the button holds the new version
+    assert not [w for w in at.warning if "Download it again" in str(w.value)]
+    from engine import redownload
+    now = {"": redownload.signature((at.session_state["pu_pdf_made"][1], made.sections))}
+    at.session_state["taken"] = {("pu_docx_dl", "ACME_quarterly_review.docx"): now,
+                                 ("pu_pdf_dl", "ACME_quarterly_review.pdf"): now}
+    at.run()
+    assert not [w for w in at.warning if "Download it again" in str(w.value)]
+    at.number_input(key="pu_price_now").set_value(95.0).run()
+    assert not at.exception, at.exception
+    assert len([w for w in at.warning if "since you downloaded the Quarterly Review." in str(w.value)]) == 1
+    assert len([t for t in at.toast if "Download it again" in str(t.value)]) == 1
+    assert "/ 95.00" in RD.text_of(at.session_state["pu_docx_made"][1])
+    at.run()
+    assert not at.toast

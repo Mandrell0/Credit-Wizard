@@ -247,7 +247,7 @@ def test_wrong_pastes_get_plain_errors():
         U.read_reply('{"thesis_points": [{"point": "a"', [])
 
 
-# ------------------------------------------------------------------ the 2-page report
+# ------------------------------------------------------------------ the Quarterly Review
 
 def _update_report():
     from engine import pitch_update_pdf as P
@@ -267,16 +267,16 @@ def test_the_report_has_the_facts_strip_and_sections_with_missing_info_marked():
     assert facts["Analysts"] == "A. Analyst, B. Analyst"
     assert facts["Industry"] == P.MISSING and facts["CUSIP"] == P.MISSING and facts["Rating"] == P.MISSING
     assert facts["Price then / now"] == "101.00 / 98.00"
-    assert facts["Pitch"] == "BUY on Oct 15, 2026"
-    assert h.report_name == "Quarterly Pitch Update" and h.date == "February 20, 2027"
+    assert facts["Our pitch"] == "BUY on Oct 15, 2026"
+    assert h.report_name == "Quarterly Review" and h.date == "February 20, 2027"
     titles = [s.title for s in sections]
-    assert titles[:5] == ["Bottom Line", "Price, Yield and Call Likelihood", "Thesis Check",
-                          "Key Numbers, Pitch Against Now", "Risks Grown or Mitigated"]
+    assert titles == ["Investment Thesis, Then and Now", "Risks and Mitigants", "What This Quarter Changed",
+                      "Price, Yield and Call Likelihood", "What It Means for the Pitch"]
     assert any("The thesis still holds." in p for p in sections[0].paragraphs)
     assert any("Missing info" in p for p in sections[0].paragraphs)           # no thesis_summary in the reply
-    chart = sections[3].figure
-    assert chart.categories == ["Net leverage", "FCCR"] and chart.refs == [(1.5, "1.50x FCCR hurdle")]
-    assert sections[1].figure.fmt == "{:.2f}%"
+    chart = sections[1].figures()[1]
+    assert chart.categories == ["Net leverage", "FCCR"] and "hurdle for a buy is 1.50x" in chart.note
+    assert sections[0].figures()[1].fmt == "{:.2f}%"
     assert P.number("$1,552mm") == 1552 and P.unit_of("2.1x") == "x" and P.unit_of("6.1%") == "%"
 
 
@@ -312,3 +312,78 @@ def test_a_call_today_is_reported_on_its_own_not_as_the_yield_change():
     text = " ".join(m.readings())
     assert "if the company called it today" in text and "1748" not in text
     assert abs(m.ytw_change_bp) < 600
+
+
+FULL = dict(REPLY, thesis_changed="partly", thesis_summary="Falling leverage.",
+            thesis_now="Leverage fell a year early. We should hold the bond. The yield is lower.",
+            quarter_results=[{"name": "Revenue", "year_ago": "$1.92bn", "now": "$1,985 million", "sources": []},
+                             {"name": "Adjusted EBITDA", "year_ago": "$303mm", "now": "$342mm", "sources": []},
+                             {"name": "Net income", "year_ago": "-$5mm", "now": "$40mm", "sources": []}],
+            deep_dive=[{"topic": "Margins grew", "finding": "Pricing covered lost volume. Cash rose. " * 3, "sources": []}] * 5,
+            risks=[{"risk": "Labor cost", "status": "unchanged", "what_changed": "Flat.", "mitigant": "Insourcing.",
+                    "mitigant_status": "holds", "mitigant_now": "Still in place.", "sources": []},
+                   {"risk": "Freight recession", "status": "worse", "what_changed": "Tonnage fell 4%.",
+                    "credit_impact": "Less cash.", "mitigant": "Liquidity of $860mm.", "mitigant_status": "stronger",
+                    "mitigant_now": "Liquidity is $900mm.", "sources": []}],
+            decision={"supports": ["Leverage is 1.9x"], "against": ["Tonnage fell 4%"]},
+            recommendation={"action": "Add", "why": "Cheap for its rating. Leverage is falling. A third sentence."})
+
+
+def _review(reply, **kw):
+    from engine import pitch_update_pdf as P
+    deck, tenk, m, before, after = _setup()
+    u = U.read_reply(json.dumps(reply), [deck, tenk])
+    return P, u, (u, m, before, after, "Acme Freight", "7.125% notes due 2031")
+
+
+def test_the_review_covers_the_thesis_the_mitigants_and_the_quarter_without_an_opinion():
+    from engine import report_docx as RD
+    P, u, args = _review(FULL)
+    header, made = P.make(*args, today=dt.date(2027, 2, 20))
+    assert made.fits and made.pages <= 2
+    text = RD.text_of(P.word(header, made))
+    assert "At the pitch: Falling leverage." in text and "Leverage fell a year early. The yield is lower." in text
+    assert text.index("Freight recession (worse)") < text.index("Labor cost (unchanged)")       # what moved comes first
+    assert "Mitigant (stronger): Liquidity of $860mm. Liquidity is $900mm." in text
+    assert "Margins grew: Pricing covered lost volume." in text
+    assert "Supports the pitch's BUY call: Leverage is 1.9x." in text and "Tonnage fell 4%" in text
+    for opinion in ("should hold", "Cheap for its rating", "suggested", "Confidence", "Add more", "opinion"):
+        assert opinion not in text, opinion
+    assert U.opinion(u) == ("Add more", "Cheap for its rating. Leverage is falling.")
+    memo = U.memo(*args[:4], "Acme", "bond")
+    assert "Cheap for its rating" not in memo and "suggest" not in memo.lower()
+
+
+def test_a_reply_saved_before_the_new_questions_still_makes_the_review():
+    P, u, args = _review(REPLY)
+    header, made = P.make(*args)
+    assert made.fits and U.opinion(u) == ("Add more", "Cheap and improving.")
+    assert "Leverage falling (holds)" in made.sections[-1].paragraphs[0]              # from the reasons' own statuses
+
+
+def test_results_against_a_year_ago_share_one_percent_scale():
+    P, u, _ = _review(FULL)
+    ch = P.year_chart(u)
+    assert ch.categories == ["Revenue", "Adj. EBITDA"]                               # a loss a year ago has no % change
+    assert [round(v, 1) for v in ch.series[0][1]] == [3.4, 12.9]
+    assert P.amount("$1.2bn") == 1.2e9 and P.amount("$1,204 million") == 1.204e9 and P.amount("($45mm)") == -45e6
+
+
+def test_advice_is_left_out_but_facts_about_the_fund_stay():
+    assert U.no_advice("We should sell. Leverage rose.") == "Leverage rose."
+    assert U.no_advice("Hold the bond. We would be repaid first.") == "We would be repaid first."
+    assert U.no_advice("Management recommended a dividend.") == "Management recommended a dividend."
+    assert U.no_advice("The buyback adds risk.") == "The buyback adds risk."
+
+
+def test_a_long_review_is_shortened_to_two_pages_in_word_sizes():
+    from engine import report_docx as RD
+    long = "Pricing more than covered the volume the company lost in the quarter. " * 5
+    reply = dict(FULL, thesis_points=[dict(REPLY["thesis_points"][0], evidence=long)] * 8,
+                 deep_dive=[{"topic": "T", "finding": long}] * 8,
+                 risks=[dict(FULL["risks"][1], what_changed=long, mitigant_now=long)] * 8)
+    P, u, args = _review(reply)
+    header, made = P.make(*args)
+    assert made.fits and made.pages == 2 and made.body_size >= P.READABLE - 0.01 and len(made.sections) == 5
+    look = RD.fitted(made)
+    assert look.word_body == made.body_size and look.word_fitted and P.word(header, made)[:2] == b"PK"

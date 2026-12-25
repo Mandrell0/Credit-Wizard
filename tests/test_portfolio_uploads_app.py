@@ -97,7 +97,7 @@ def test_uploads_on_the_left_feed_the_quarterly_report(monkeypatch):
     assert any("uploaded on the left" in str(c.value) for c in at.caption)
     at.text_area(key="pu_reply").set_value(json.dumps(REPLY)).run()
     assert not at.exception, at.exception
-    assert any("2-page report" in str(d.proto.label) for d in at.get("download_button"))
+    assert any("Download Word (.docx)" in str(d.proto.label) for d in at.get("download_button"))
 
 
 def test_the_pitch_saves_under_the_company_and_loads_next_time(monkeypatch):

@@ -55,11 +55,15 @@ def _fresh_engine() -> str:
         for name in [m for m in sys.modules if m == "engine" or m.startswith("engine.")]:
             del sys.modules[name]
         st.cache_data.clear()
+        st.cache_resource.clear()     # documents read before the update were made by the old code
+        _engine_stamp()["v"] = version
     return version
 
 
 ENGINE_VERSION = _fresh_engine()
 
+from engine import redownload
+from engine import refresh
 from engine import cache_files
 from engine import calculations as calc
 from engine import documents as docs_engine
@@ -231,6 +235,9 @@ LOGO = ROOT / "assets" / "wizard.png"
 ICON = ROOT / "assets" / "wizard_icon.png"
 st.set_page_config(page_title="Credit Wizard", page_icon=str(ICON) if ICON.exists() else None, layout="wide")
 ss = st.session_state
+if ss.get("engine_seen") != ENGINE_VERSION:       # the app was updated while this page was open: see engine/refresh.py
+    refresh.bring_up_to_date([ss[k] for k in list(ss)])
+    ss["engine_seen"] = ENGINE_VERSION
 
 CSS = """
 <style>
@@ -576,6 +583,46 @@ def gloss(text_html: str) -> str:
 
 
 AI_LINE = "Download the file and paste the message below to AI (Claude preferred)."
+
+
+AGAIN_SAID: set = set()          # the messages already on this run's page (this file is run afresh each time)
+
+
+def _taken(key: str, same: str, now: dict) -> None:
+    ss.setdefault("taken", {})[(key, same)] = now
+
+
+def download(label: str, data, *, key: str, file_name: str, what: str, content=None, parts: dict = None, ai: bool = False,
+             where=None, note_in=None, same: str = "", **kw) -> None:
+    """A download button that remembers what was downloaded: change an input afterwards and a message pops up, and stays
+    by the button, saying to download it again (the button always holds the new version).
+    what: the file in a few words ("pitch report"). content: what goes into the file, when its bytes carry the time they
+    were made (Word, Excel); else the data itself. parts: {name: content} for a file made of several requests, where one
+    already answered is no change. ai: a file for the user's AI, whose reply is then needed again too.
+    where: the column or box of the button; note_in: where its message goes (default: across the page, under it).
+    same: whose file it is (default: its file name), so another company's or deck's file is not called a change."""
+    where, same = where or st, same or file_name
+    now = {str(k): redownload.signature(v) for k, v in (parts or {"": data if content is None else content}).items()}
+    where.download_button(label, data, key=key, file_name=file_name, on_click=_taken, args=(key, same, now), **kw)
+    old = (ss.get("taken") or {}).get((key, same))
+    if old and redownload.stale(old, now):
+        download_again(what, now, note_in, ai=ai)
+
+
+def download_again(what: str, now, where=None, ai: bool = False, first: str = "") -> None:
+    """The message itself: a pop-up once for each change, and a line by the button until the new file is taken.
+    first: what to press before downloading, for a file made by its own button."""
+    text = (f"You changed something since the {what} {'were' if what.endswith('s') else 'was'} made. {first}, then download the new file." if first else
+            f"You changed something since you downloaded the {what}. Download it again"
+            + (" and paste the AI's new reply." if ai else " to get the new version."))
+    if text in AGAIN_SAID:                            # the PDF and the Word copy of one report: one message
+        return
+    AGAIN_SAID.add(text)
+    (where or st).warning(md(text))
+    told, change = ss.setdefault("told_again", set()), (what, redownload.signature(now))
+    if change not in told:
+        told.add(change)
+        st.toast(md(text), icon="🔄")
 
 
 def note(text: str, small: bool = False, bold: bool = False) -> None:

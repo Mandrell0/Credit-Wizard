@@ -36,7 +36,7 @@ from reportlab.lib.units import inch
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.platypus import (BaseDocTemplate, Frame, PageTemplate, Paragraph, Spacer, Table, TableStyle,
-                                KeepTogether, Flowable)
+                                KeepTogether, Flowable, CondPageBreak)
 
 ROOT = Path(__file__).resolve().parent.parent
 CREDIT_LOGO = ROOT / "assets" / "credit_logo.png"
@@ -73,6 +73,9 @@ class Look:
     footer: float = 0.38 * inch
     para_gap: float = 2.5            # points between paragraphs
     section_gap: float = 3.5         # points before each section heading
+    word_body: float = 9.5           # the Word copy's text size (engine/report_docx.py), its charts' share of their
+    word_chart: float = 1.0          # height, and whether it must keep to the PDF's pages (smaller gaps and margins)
+    word_fitted: bool = False
 
 
 LOOK = Look()
@@ -139,6 +142,7 @@ class Section:
     paragraphs: list
     figure: Union[Figure, list] = None
     wide: bool = False               # True: the figure goes under the text, across the page
+    flow: bool = False               # True: the section may run on to the next page instead of moving there whole
 
     def figures(self) -> list:
         f = self.figure
@@ -162,6 +166,7 @@ class Made:
     body_size: float
     fits: bool
     sections: list = field(default_factory=list)   # the sections this PDF holds (a Word copy uses the same ones)
+    chart_k: float = 1.0                           # the share of their height the charts were given
 
 
 # ------------------------------------------------------------------------------------------------ text
@@ -653,6 +658,8 @@ def _section(sec: Section, width: float, st: _Styles, look: Look) -> list:
                              ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (0, -1), look.gutter),
                              ("RIGHTPADDING", (1, 0), (1, -1), 0),
                              ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0)]))
+    if sec.flow:
+        return [CondPageBreak(1.6 * inch)] + out + [tab]
     return [KeepTogether(out + [tab])]          # the heading, the writing and the figure stay on one page
 
 
@@ -773,4 +780,4 @@ def build(header: Header, sections: list, max_pages: int = 2, look: Look = LOOK)
             break
     pdf, pages = _build(header, sections, look, size, pages)       # again, now that "Page n of N" knows N
     _CHART_K[0] = 1.0
-    return Made(pdf, pages, size, pages <= max_pages, list(sections))
+    return Made(pdf, pages, size, pages <= max_pages, list(sections), k)

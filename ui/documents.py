@@ -966,6 +966,6 @@ keep_boxes_with("company", (_company,), COMPANY_BOXES)
 keep_boxes_with("bond", (_company, bond_choice.option.key if bond_choice.option else ""), BOND_BOXES)
 current_bundle = {**ss.base_bundle, "terms": base_terms, "capital_structure": edited_cap,
                   "recovery": edited_recovery}
-download_slot.download_button("Download these terms (.json)", json.dumps(current_bundle, indent=2, default=str),
-                              file_name=f"{slug(base_terms.get('company', 'terms'))}_terms_bundle.json",
-                              mime="application/json")
+download("Download these terms (.json)", json.dumps(current_bundle, indent=2, default=str), key="terms_download",
+         file_name=f"{slug(base_terms.get('company', 'terms'))}_terms_bundle.json", mime="application/json",
+         what="saved terms", where=download_slot, note_in=download_slot)

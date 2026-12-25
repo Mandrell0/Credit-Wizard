@@ -117,7 +117,7 @@ def test_the_update_in_word_matches_its_pdf():
     text = RD.text_of(U.word(h, made))
     for s in sections:
         assert s.title in text
-    assert "Quarterly Pitch Update" in text and "A. Analyst, B. Analyst" in text and "101.00 / 98.00" in text
+    assert "Quarterly Review" in text and "A. Analyst, B. Analyst" in text and "101.00 / 98.00" in text
     assert "The thesis still holds." in text
 
 

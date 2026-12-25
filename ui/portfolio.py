@@ -280,7 +280,7 @@ def pf_sort_quarter(docs: list) -> dict:
 def pf_quarter_uploads() -> dict:
     """3. The New Quarter: pulled from SEC EDGAR (the other functions' box and pull), and the transcript, presentation
     and 10-Q/10-K uploaded or pasted (their guidance box, saved as the same kind). "sec": what was pulled."""
-    pulled = edgar_box("pf", st, look_back=False)
+    pulled = edgar_box("pf", st, look_back=False, title="Pull the new quarter from SEC EDGAR")
     ups = st.file_uploader("Or upload the earnings call transcript, investor presentation and 10-Q or 10-K (.pdf)",
                            type=["pdf"], accept_multiple_files=True, key="pf_guides", help=PF_QUARTER_HELP)
     if not ups:
@@ -1166,10 +1166,11 @@ def pf_schedule(positions: list) -> None:
     if lines:
         st.markdown("**Sources**  \n" + "\n".join(lines))
         st.caption("Company sites are the address in each company's own SEC record.")
-    st.download_button("Add the dates to your calendar (.ics)", pf.calendar_ics(rows), file_name="credit_releases.ics",
-                       mime="text/calendar", key="pf_ics",
-                       help="Opens in Outlook, Google Calendar or Apple Calendar. Estimated and expected dates say so "
-                            "in their title.")
+    download("Add the dates to your calendar (.ics)", pf.calendar_ics(rows), file_name="credit_releases.ics",
+             mime="text/calendar", key="pf_ics",
+             help="Opens in Outlook, Google Calendar or Apple Calendar. Estimated and expected dates say so "
+                  "in their title.",
+             what="calendar", content=rows)
 
 
 # ----------------------------------------------------------------------------------------------- Quarterly Review
@@ -1177,7 +1178,8 @@ def pf_schedule(positions: list) -> None:
 
 def pf_quarterly(positions: list, pitch: list, quarter: dict) -> None:
     """The Quarterly Review tab: one bond's report (ui/pitch_update.py)."""
-    st.markdown("### Build One Bond's Quarterly Report")
+    st.markdown("### Build One Bond's Quarterly Review")
+    st.caption("Pull the new quarter from SEC EDGAR on the left, under The New Quarter.")
     show_pitch_update(positions, pitch, quarter)
 
 

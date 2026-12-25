@@ -593,9 +593,10 @@ def excel_download(a, c, company: str, what: str, key: str, ltm=None) -> None:
     """The build as an Excel file with live formulas: the case, version and changes shown on this tab."""
     case = "downside" if a.case == "downside" else "base"
     simple = a.simple or (c is not None and c.simple)
-    st.download_button(
-        f"Download the {'revenue and cost builds' if c is not None else 'revenue build'} (Excel)",
-        data=build_excel.workbook(a, c, company or "", ltm), key=key,
+    what_ = "revenue and cost builds" if c is not None else "revenue build"
+    download(
+        f"Download the {what_} (Excel)", build_excel.workbook(a, c, company or "", ltm), key=key, what=what_,
+        content=(a, c, ltm),
         file_name=f"{slug(company or 'company')}_{what}_{case}{'_simple' if simple else ''}.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
@@ -1434,6 +1435,18 @@ def which_bond(cik, name: str) -> tuple:
     return due, bond, True
 
 
+def model_inputs(company: str, to_year, bond: str, schedules: bool) -> str:
+    """What the person chose for this company's model, to tell whether the one built still matches: the bond, the
+    schedules, their changes to the Revenue and Cost builds, the guidance read, their answers and refinancing rate."""
+    ctx = ss.get("pb_active")
+    mine = ctx is not None and ai.same_company(company, ctx[1].company)
+    edits = {k: v for k, v in sorted(ss.items(), key=lambda x: str(x[0]))
+             if str(k).startswith(("rev_edits_", "cost_edits_")) and v} if mine else {}
+    answers = {k: v for k, v in pb_answers(ctx[1].company).items() if v} if mine else {}
+    return redownload.signature((to_year, bond, schedules, edits, ctx[2] if mine else [], answers,
+                                 refi_given_for(company)))
+
+
 def show_export_tab(hint: str = "") -> None:
     st.subheader(EXPORT_TAB)
     reading_lists()
@@ -1480,6 +1493,7 @@ def show_export_tab(hint: str = "") -> None:
             return
         built[0].our_bond = bond
         ss.mx_result = (cik, *built)
+        ss["mx_inputs"] = model_inputs(built[0].company, to_, bond, own_)
         ss["mx_built_as"] = (cik, ticker, to_, own_, built[0].company)     # the bond function can use it as its Base case
         st.rerun()                                       # the check and projection tabs use it from now on
     if not have:
@@ -1513,6 +1527,9 @@ def show_export_tab(hint: str = "") -> None:
         st.info("Your Revenue Build and Cost Build are in the model. Changed one since? Press the button again.")
     elif b.rev_build is not None:
         st.info("Your Revenue Build is in the model. Open the Cost Build tab and press the button again to add the costs.")
+    chosen_now = model_inputs(b.company, to_, bond, own_)
+    if chosen and ss.get("mx_inputs") and ss["mx_inputs"] != chosen_now:
+        download_again("model", chosen_now, first=f"Press \"Build the model for {name}\" again")
     st.download_button("Download the model (.xlsx)", data, key="mx_download", type="primary",
                        file_name=f"{b.ticker or 'Company'}_CREDIT_Underwriting_Model.xlsx",
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")

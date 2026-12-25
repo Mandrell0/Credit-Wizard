@@ -111,8 +111,9 @@ def show_pitch_scores(points: list) -> None:
         st.info("No pitches yet. Upload your holdings file or add an older pitch above.")
         return
     if ss.get("score_unsaved"):                      # pitches added here are lost when the app restarts
-        st.download_button("Save these pitches", data=positions.to_bytes(held), file_name="credit_holdings.json",
-                           mime="application/json", key="score_save", help="Upload the file here next time.")
+        download("Save these pitches", positions.to_bytes(held), file_name="credit_holdings.json",
+                 mime="application/json", key="score_save", help="Upload the file here next time.",
+                 what="saved pitches")
     index = pf_fred([perf.BENCHMARKS["US High Yield (ICE BofA)"]])
     hy = next(iter(index.values()), None)
     latest, scores = {**pf_latest(points), **{c: x[0] for c, x in (ss.get("pf_now_prices") or {}).items()}}, []

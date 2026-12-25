@@ -76,7 +76,7 @@ def test_ticking_the_example_fills_all_four_tabs(monkeypatch):
     for bit in ("U9840LAB1", "CoreWeave", "Tenet Healthcare", "Allocation by industry", "Diversification",
                 "Example: real bonds", "TMT", "Healthcare", "on a made-up example path", "Example price, made up",
                 "Portfolio Returns Over Time", "Bond market view", "Bonds That Went Wrong", "Losing money",
-                "Build One Bond's Quarterly Report", "price plus accrued interest plus the coupons",
+                "Build One Bond's Quarterly Review", "price plus accrued interest plus the coupons",
                 "Yield to maturity only", "leaving out calls today", "repricing each bond to worst"):
         assert bit in text, bit
     assert sum(e.label == "What this chart shows" for e in at.expander) >= 3      # the long explanations, closed
@@ -183,7 +183,7 @@ def test_the_quarterly_review_is_the_report_alone(monkeypatch):
     at = open_example(monkeypatch)
     assert at.tabs[3].label == "Quarterly Review"
     text = page(at)
-    assert "Build One Bond's Quarterly Report" in text and "Part 1" not in text and "Part 2" not in text
+    assert "Build One Bond's Quarterly Review" in text and "Part 1" not in text and "Part 2" not in text
     assert not [e for e in at.expander if "Check each holding" in e.label]    # no second copy in Manage
 
 

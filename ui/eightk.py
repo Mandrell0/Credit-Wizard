@@ -197,10 +197,10 @@ def eightk_ai_box(entries: list, grades: dict) -> None:
         st.markdown(AI_LINE)
         cols = st.columns(min(n, 4))
         for i, t in enumerate(texts, 1):
-            cols[(i - 1) % len(cols)].download_button(
-                "Download the file" + (f", part {i} of {n}" if n > 1 else ""), t.encode("utf-8"),
-                file_name="new_8ks" + (f"_part{i}" if n > 1 else "") + ".txt", mime="text/plain",
-                key=f"pf_8k_dl_{i}")
+            download("Download the file" + (f", part {i} of {n}" if n > 1 else ""), t.encode("utf-8"),
+                     file_name="new_8ks" + (f"_part{i}" if n > 1 else "") + ".txt", mime="text/plain",
+                     key=f"pf_8k_dl_{i}", what="8-K file for your AI", ai=True, where=cols[(i - 1) % len(cols)],
+                     same="8ks", parts={e.key: e.pages for e in readable})
         st.code(eightk.FIRST_MESSAGE, language=None, wrap_lines=True)
         if n > 1:
             st.caption(f"With each next part: {eightk.NEXT_MESSAGE}")

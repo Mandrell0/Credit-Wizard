@@ -265,10 +265,10 @@ def one_box(box: str, entries: dict, heading: str, help_: str, file_stem: str, i
         st.markdown(AI_LINE)
         cols = st.columns(min(n, 4))
         for i, t in enumerate(texts, 1):
-            cols[(i - 1) % len(cols)].download_button(
-                "Download the file" + (f", part {i} of {n}" if n > 1 else ""), t.encode("utf-8"),
-                file_name=f"{file_stem}" + (f"_part{i}" if n > 1 else "") + ".txt", mime="text/plain",
-                key=f"one_dl_{box}_{i}")
+            download("Download the file" + (f", part {i} of {n}" if n > 1 else ""), t.encode("utf-8"),
+                     file_name=f"{file_stem}" + (f"_part{i}" if n > 1 else "") + ".txt", mime="text/plain",
+                     key=f"one_dl_{box}_{i}", what="story and slides file for your AI", ai=True, where=cols[(i - 1) % len(cols)],
+                     same=file_stem, parts={b.id: b for b in blocks})
         st.code(one_engine.first_message(n), language=None, wrap_lines=True)
         st.caption(f"Then, while answers are left, just type: {one_engine.NEXT_MESSAGE}")
         st.text_area("Paste the AI's reply here, then press Ctrl + Enter",

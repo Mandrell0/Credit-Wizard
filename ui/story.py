@@ -302,9 +302,10 @@ def show_story_tab(company: str, bond: str, terms: dict, cap: dict, read_docs: l
         else:
             text = cstory.story_file(company, bond, docs, secs, facts, lessons=ss.get("default_lessons") or ())
             st.markdown(AI_LINE)
-            st.download_button("Download the file", data=text.encode("utf-8"),
-                               file_name=f"{slug(company)}_credit_story_for_your_AI.txt", mime="text/plain",
-                               key="story_file")
+            download("Download the file", text.encode("utf-8"),
+                     file_name=f"{slug(company)}_credit_story_for_your_AI.txt", mime="text/plain",
+                     key="story_file",
+                     what="credit story file for your AI", ai=True)
             st.code(cstory.first_message(), language=None, wrap_lines=True)
             st.caption(md("Written from: " + ", ".join(d.name for d in docs) + "."))
         for i in range(1, cstory.N_PARTS + 1):

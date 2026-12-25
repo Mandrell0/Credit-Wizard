@@ -235,8 +235,9 @@ def findings_box(secs: list, facts: dict, company: str, bond: str) -> None:
                                            events=lookback.for_the_writer(lb) if lb else "",
                                            lessons=ss.get("default_lessons") or ())
         ss["findings_text"] = text
-        st.download_button("Download the file", data=text.encode("utf-8"), key="findings_dl",
-                           file_name=f"{slug(company)}_credit_wizard_findings.txt", mime="text/plain")
+        download("Download the file", text.encode("utf-8"), key="findings_dl",
+                 file_name=f"{slug(company)}_credit_wizard_findings.txt", mime="text/plain",
+                 what="findings file", ai=True)
         st.code(findings_file.first_message(company, bond), language=None, wrap_lines=True)
 
 
@@ -387,9 +388,10 @@ def deck_writing_box(fmt: str, reqs: list, company: str, bond: str, secs: list, 
                                          story=story_for_deck(), lessons=ss.get("default_lessons") or ())
     allowed = deck_writer.allowed_numbers(secs, facts)
     st.markdown(AI_LINE)
-    st.download_button("Download the file", data=file_text.encode("utf-8"),
-                       file_name=f"{slug(company)}_slides_for_your_AI_format{fmt}.txt", mime="text/plain",
-                       key="deck_write_file")
+    download("Download the file", file_text.encode("utf-8"),
+             file_name=f"{slug(company)}_slides_for_your_AI_format{fmt}.txt", mime="text/plain",
+             key="deck_write_file",
+             what="slides file for your AI", ai=True)
     st.code(deck_writer.first_message(len(ps)), language=None, wrap_lines=True)
     kept_at = deck_reply_file(fmt, sig[:2], docs)
     kept = deck_replies(kept_at)
