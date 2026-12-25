@@ -58,12 +58,44 @@ def test_what_cannot_be_scored_says_why():
     assert by(loss, "ebitda").verdict == "" and by(loss, "ebitda").why_not
 
 
-def test_the_team_is_judged_on_three_pitches_or_more():
-    bad = S.score(holding(plan=plan(base=BASE)), S.Actual({2024: year(1000, 100), 2025: year(1000, 100)}))
-    good = S.score(holding(plan=plan(base=BASE)), S.Actual({2024: year(1000, 100), 2025: year(1100, 120)}))
-    assert "Too few pitches" in S.summary([bad, bad])[0].text()
-    h = S.summary([bad, bad, good])[0]
-    assert (h.n, h.optimistic) == (3, 2) and h.text().startswith("Usually too optimistic")
+def full(rev, ebitda, **more):
+    return {**year(rev, ebitda), "interest": 40.0, "capex": 30.0, "ebit": ebitda - 20, "net_income": 30.0, "cfo": 80.0, **more}
+
+
+FULL = {"2024": full(1000, 100), "2025": full(1100, 120), "2026": full(1200, 140)}
+
+
+def test_every_line_the_pitch_has_is_scored_with_coverage_and_credits_own_fccr():
+    s = S.score(holding(plan=plan(base=FULL)), S.Actual({2024: full(1000, 100), 2025: full(1100, 120, interest=60.0, capex=60.0)}))
+    assert [x.figure.key for x in s.lines] == [f.key for f in S.FIGURES]
+    cov, fccr = by(s, "coverage"), by(s, "fccr")
+    assert (cov.said, cov.came) == (pytest.approx(3.0), pytest.approx(2.0)) and cov.verdict == S.HIGH
+    # (EBITDA - capex) / interest on both sides, never the indenture's EBITDA / fixed charges on one of them
+    assert (fccr.said, fccr.came) == (pytest.approx(90 / 40), pytest.approx(60 / 60)) and fccr.verdict == S.HIGH
+    assert by(s, "capex").verdict == by(s, "interest").verdict == S.HIGH                 # spending more is worse for a bondholder
+    old = S.score(holding(plan=plan(base=BASE)), S.Actual({2024: full(1000, 100), 2025: full(1100, 120)}))
+    assert not {"coverage", "fccr", "capex", "ebit"} & {x.figure.key for x in old.lines}     # a pitch saved with fewer lines
+
+
+def test_the_score_is_about_accuracy_and_five_is_a_typical_miss():
+    def score(**now):
+        return S.score(holding(plan=plan(base=FULL)), S.Actual({2024: full(1000, 100), 2025: {**FULL["2025"], **now}}))
+    assert score().points() == pytest.approx(10)
+    line = by(score(revenue=1100 * 1.03), "revenue")
+    assert line.points == pytest.approx(5)                                               # exactly a typical miss
+    assert by(score(revenue=1100 * .97), "revenue").points == pytest.approx(5)           # too low costs as much as too high
+    assert by(score(revenue=1100 * 1.5), "revenue").points < 1
+    assert 5 < score(revenue=1100 * .97).points() < 10
+    assert S.score(holding(plan=plan(base=FULL)), S.Actual({2024: full(1000, 100)})).points() is None       # no year closed
+    later = S.score(holding(plan=plan(base=FULL)), S.Actual({2024: full(1000, 100), 2026: full(1200 * 1.045, 140)}))
+    assert by(later, "revenue", 2026).points == pytest.approx(5)                         # the second year is harder to call
+
+
+def test_the_main_lines_count_double():
+    s = S.score(holding(plan=plan(base=FULL)), S.Actual({2024: full(1000, 100), 2025: full(1100, 120, cash=1e6)}))
+    n = sum(2 if x.figure.main else 1 for x in s.lines)
+    bad = [x for x in s.lines if x.points < 1]
+    assert {x.figure.key for x in bad} == {"cash", "leverage"} and s.points() == pytest.approx(10 * (n - 3) / n, abs=.1)
 
 
 @pytest.mark.parametrize("call, price, right", [("BUY", 110.0, True), ("BUY", 90.0, False), ("SELL", 90.0, True)])
@@ -107,5 +139,7 @@ def test_the_tab(monkeypatch):
     at = upload(at, P.to_bytes([holding(plan=p), holding(company="Beta Corp", ticker="BETA", cusip="1")]))
     assert not at.exception, at.exception
     page = text(at)
-    assert "Too few pitches to judge (1 of the 3 needed)" in page and "Too optimistic" in page
+    assert "Team's Record" not in page and "Too optimistic" in page and " / 10" in page
+    assert any(" / 10" in e.label for e in at.expander) and "$9,000m (+11.5%)" in page
+    assert not [b for b in at.get("download_button") if b.key == "score_download"]
     assert "without its projections" in page and "2026, so far (to 2026-09-30)" in page

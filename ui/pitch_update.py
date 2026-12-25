@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from engine import bond_math
 from engine import finra
+from engine import fund_prices
 from engine import pitch_update as pupdate
 from engine import pitch_update_pdf as pupdf
 from engine import report_docx
@@ -46,9 +47,10 @@ def pu_fill_from_holding(p) -> None:
     """Fill the boxes from a holding in the sheet: company, bond, coupon, maturity, calls, CUSIP, and the purchase
     date and price as the pitch's (change them if the pitch came earlier)."""
     ss["pu_company_q"] = p.ticker or p.company
-    ss["pu_bond"] = p.bond
+    ss["pu_security"] = pupdate.security_of(p.bond)
     ss["pu_coupon"] = p.coupon
-    ss["pu_maturity"] = p.maturity
+    ss["pu_year"] = p.maturity.year if p.maturity else None
+    ss["pu_sheet_maturity"] = p.maturity             # the exact date, used while the year matches
     ss["pu_calls"] = p.calls
     ss["pu_cusip"] = p.cusip
     if p.purchase_date:
@@ -82,7 +84,21 @@ def pu_pitch_documents(holdings: list, pitch_docs: list) -> list:
     return list(pitch_docs)
 
 
-def pu_bond_inputs(guess: str | None) -> dict:
+@st.cache_data(show_spinner=False, ttl=86400, max_entries=200)
+def _fund_price(company: str, coupon: float, year: int, day: str, cusip: str, today: str) -> tuple:
+    return fund_prices.find(company, coupon, year, dt.date.fromisoformat(day) if day else None, cusip)
+
+
+def fund_price(company: str, coupon, year, day=None, cusip: str = "") -> tuple:
+    """(fund_prices.Found or None, message): the clean price the funds that own the bond reported to SEC."""
+    if os.environ.get("CREDIT_OFFLINE_FUNDS") or not (company and coupon and year):
+        return None, ""
+    with st.spinner("Looking for the bond's price in funds' reports to SEC..."):
+        return _fund_price(company, float(coupon), int(year), day.isoformat() if day else "", cusip or "",
+                           dt.date.today().isoformat())
+
+
+def pu_bond_inputs(guess: str | None, pitch_docs: list = ()) -> dict:
     """Step 2: the company and the bond's terms, the pitch's date and price, and today's price."""
     st.markdown("**Step 2. The company and the bond**")
     out = {"cik": 0, "ticker": "", "name": ""}
@@ -97,11 +113,12 @@ def pu_bond_inputs(guess: str | None) -> dict:
         else:
             st.caption(sec_miss(rows))
     c1, c2, c3 = st.columns(3)
-    out["bond"] = c1.text_input("Bond", key="pu_bond", placeholder="e.g. 7.125% senior notes due 2031")
+    security = c1.text_input("Security", key="pu_security", placeholder="e.g. Senior Notes")
     out["coupon"] = c2.number_input("Coupon (%)", min_value=0.0, max_value=25.0, value=None, step=0.125,
                                     format="%.3f", key="pu_coupon")
-    out["maturity"] = c3.date_input("Maturity", value=None, key="pu_maturity", min_value=dt.date(2000, 1, 1),
-                                    max_value=dt.date(2075, 12, 31))
+    year = c3.number_input("Maturity year", min_value=2000, max_value=2100, value=None, step=1, format="%d", key="pu_year",
+                           placeholder="e.g. 2031")
+    out["bond"] = pupdate.bond_name(out["coupon"], security, year) if out["coupon"] and year else security
     out["calls"] = st.text_area("Call schedule (as the indenture or your pitch gives it; optional)", key="pu_calls",
                                 height=68, placeholder="e.g. 2027 103.563%; 2028 101.781%; 2029 and after 100%",
                                 help="Each line a year and a price, or a sentence such as \"No call until June 1, "
@@ -115,22 +132,37 @@ def pu_bond_inputs(guess: str | None) -> dict:
                                       help="Read from your pitch report when it prints a date; change it if needed. "
                                            "The app looks for filings made after this day.")
     out["pitch_price"] = c2.number_input("Clean price at the pitch", min_value=0.0, max_value=250.0, value=None,
-                                         step=0.125, format="%.3f", key="pu_pitch_price")
-    out["price_now"], out["price_note"] = pu_price_now()
+                                         step=0.125, format="%.3f", key="pu_pitch_price", placeholder="Leave blank to look it up")
+    cusip, then = ss.get("pu_cusip") or "", None
+    if out["pitch_price"] is None and out["pitch_date"]:
+        printed, where = pupdate.deck_price(pitch_docs)
+        if printed is not None:
+            out["pitch_price"] = printed
+            c2.caption(md(f"{printed:.2f}, from {where}."))
+        else:
+            then, why = fund_price(out["name"], out["coupon"], year, out["pitch_date"], cusip)
+            out["pitch_price"] = then.price if then else None
+            if then or why:
+                c2.caption(md(f"{then.line}." if then else why))
+    out["price_now"], out["price_note"], now = pu_price_now(out, year, cusip or (then.cusip if then else ""))
+    out["price_day"] = now.day if now else None      # the price's own date, when it isn't today's
+    out["maturity"] = pupdate.due_date(int(year), (ss.get("pu_sheet_maturity"), *(f.maturity for f in (then, now) if f))) \
+        if year else None
     return out
 
 
-def pu_price_now() -> tuple:
-    """Today's price: typed in, filled in from the holdings sheet, or from FINRA (TRACE) when its keys are set."""
+def pu_price_now(b: dict, year, cusip: str) -> tuple:
+    """(today's price, where it came from, the funds' Found or None): typed in, filled in from the holdings sheet,
+    from FINRA (TRACE) when its keys are set, or the latest the funds that own the bond reported to SEC."""
     c1, _ = st.columns(2)
     typed = c1.number_input("Clean price now", min_value=0.0, max_value=250.0, value=None, step=0.125,
-                            format="%.3f", key="pu_price_now", help="Typed in, or filled in from the holdings sheet.")
+                            format="%.3f", key="pu_price_now", placeholder="Leave blank to look it up")
     if typed is not None:
         came = ss.get("pu_price_from")
         if came and came[0] == typed:
             c1.caption(md(f"From the holdings' prices ({came[1]}), as on Manage the Portfolio."))
-            return typed, came[1]
-        return typed, "typed in"
+            return typed, came[1], None
+        return typed, "typed in", None
     pts = []
     if finra.enabled():
         cus = st.text_input("CUSIP (for FINRA)", key="pu_cusip")
@@ -141,12 +173,18 @@ def pu_price_now() -> tuple:
                 st.caption(msg)
         pts = pts or ss.get("pu_finra_points") or []
     if not pts:
-        return None, ""
+        got, why = fund_price(b["name"], b["coupon"], year, None, cusip)
+        if got and b["pitch_date"] and got.day <= b["pitch_date"]:
+            c1.caption(md(f"The latest fund reports to SEC ({got.day}) are from before the pitch. Type in today's price."))
+            return None, "", None
+        if got or why:
+            c1.caption(md(f"{got.line}. Type in a newer price if you have one." if got else why))
+        return (got.price, f"fund reports to SEC, {got.day}", got) if got else (None, "", None)
     last, vwap = bond_math.latest(pts)
     price = vwap or last.price
     st.caption(md(f"Last trade {last.price:.2f} on {last.day} ({last.source or 'FINRA'})"
                   + (f"; size-weighted price of its last 5 days {vwap:.2f}" if vwap else "") + f": using {price:.2f}."))
-    return price, f"last trade {last.day}"
+    return price, f"last trade {last.day}", None
 
 
 def pu_treasuries() -> dict:
@@ -166,11 +204,12 @@ def pu_treasuries() -> dict:
 def pu_market(b: dict):
     """The price, yield and call likelihood at the pitch and now. (Market, odds at the pitch, odds now) or None."""
     if not (b["coupon"] and b["maturity"] and b["pitch_date"] and b["pitch_price"]):
-        st.caption("Enter the coupon, maturity, date and price of the pitch to see the price, yield and call "
+        st.caption("Enter the coupon, maturity year, date and price of the pitch to see the price, yield and call "
                    "likelihood since then.")
         return None
     m = pupdate.market_change(b["coupon"], b["maturity"], b["calls"], b["pitch_date"], b["pitch_price"],
-                              b["price_now"], treasuries_now=pu_treasuries())
+                              b["price_now"], today=b["price_day"],
+                              treasuries_now={} if b["price_day"] else pu_treasuries())
     before = pupdate.call_odds(b["coupon"], b["maturity"], m.calls, m.pitch, m.pitch_date)
     after = pupdate.call_odds(b["coupon"], b["maturity"], m.calls, m.now, m.today) if m.now else before
     st.markdown("**Price, yield and call likelihood**")
@@ -458,7 +497,7 @@ def show_pitch_update(holdings: list = (), pitch_docs: list = (), quarter: dict 
     Quarter)."""
     quarter = quarter or {}
     pitch_docs = pu_pitch_documents(list(holdings), list(pitch_docs or []))
-    b = pu_bond_inputs(pupdate.pitch_date_guess(pitch_docs))
+    b = pu_bond_inputs(pupdate.pitch_date_guess(pitch_docs), pitch_docs)
     mk = pu_market(b)
     got = pu_sec(b)
     transcript, extra = pu_transcript(quarter)

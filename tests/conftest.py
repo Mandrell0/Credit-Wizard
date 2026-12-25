@@ -12,6 +12,7 @@ os.environ.setdefault("CREDIT_MODEL_CHOICES", str(Path(tempfile.mkdtemp()) / "mo
 os.environ.setdefault("CREDIT_BOND_CHOICES", str(Path(tempfile.mkdtemp()) / "bond_choices.json"))
 # the default page researches defaults on SEC EDGAR; tests stay offline and never write the saved research
 os.environ.setdefault("CREDIT_OFFLINE_RESEARCH", "1")
+os.environ.setdefault("CREDIT_OFFLINE_FUNDS", "1")       # no search of the funds' reports for a bond's price
 os.environ.setdefault("CREDIT_NO_INTRO", "1")             # the opening animation
 os.environ.setdefault("CREDIT_OFFLINE_RATES", "1")       # market rates: the saved copy only
 os.environ.setdefault("CREDIT_OFFLINE_SCHEDULE", "1")    # the release schedule waits for its button (no SEC)

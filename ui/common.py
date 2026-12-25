@@ -363,6 +363,7 @@ a.more {font-size:.85rem; white-space:nowrap}
 .ct td.lab {white-space:normal; min-width:230px; max-width:320px}
 .ct tr.slim td.lab {min-width:0}
 .ct td.left, .ct th.left {text-align:left; white-space:normal}
+.ct tr.main td:first-child {font-weight:700}
 .ct tr.total td {font-weight:700; border-top:2px solid rgba(128,128,128,.45)}
 .ct tr.dim td {opacity:.75}
 .ct tr.wrap td {white-space:normal; font-size:.78rem; max-width:150px}

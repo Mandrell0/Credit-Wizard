@@ -1,6 +1,6 @@
-"""Credit Wizard screens: the portfolio function ("Monitor a Position"): the holdings sheet, then five tabs:
-Manage the Portfolio, Where Can We Improve, Schedule of Quarterly Releases, the Quarterly Review (check every
-holding against its pitch, ui/positions.py, then build one bond's report, ui/pitch_update.py), and New 8-Ks (ui/eightk.py). The math is in engine/portfolio.py and engine/portfolio_perf.py.
+"""Credit Wizard screens: the portfolio function ("Monitor a Position"): the holdings sheet, then six tabs:
+Manage the Portfolio, Where Can We Improve, Schedule of Quarterly Releases, the Quarterly Review (one bond's
+report, ui/pitch_update.py), New 8-Ks (ui/eightk.py) and Score Past Pitches (ui/pitch_score.py). The math is in engine/portfolio.py and engine/portfolio_perf.py.
 
 Run by app.py in its own namespace, in order (see ui/__init__.py). This file only defines things: nothing is drawn
 until show_portfolio_function() is called. The table helpers (table, R, C) from display.py exist by then."""
@@ -18,7 +18,7 @@ from engine import portfolio_perf as perf
 from engine import rate_scenario as pf_rs
 from engine import timeframe as pf_tf
 
-QUARTERLY_TAB = "Quarterly Review: Check Holdings and Build the Report"
+QUARTERLY_TAB = "Quarterly Review"
 PORTFOLIO_TABS = ["Manage the Portfolio", "Where Can We Improve", "Schedule of Quarterly Releases", QUARTERLY_TAB,
                   "New 8-Ks", "Score Past Pitches"]
 # Chart colours: a colourblind-safe set, checked for contrast and for telling neighbours apart in both the light and
@@ -1173,13 +1173,9 @@ def pf_schedule(positions: list) -> None:
 # ----------------------------------------------------------------------------------------------- Quarterly Review
 
 
-def pf_quarterly(positions: list, pitch: list, quarter: dict, points: list = ()) -> None:
-    """The Quarterly Review tab: the check of every holding (ui/positions.py), then one bond's report
-    (ui/pitch_update.py)."""
-    st.markdown("### Part 1. Check Every Holding Against Its Pitch")
-    show_positions(points)
-    st.divider()
-    st.markdown("### Part 2. Build One Bond's Quarterly Report")
+def pf_quarterly(positions: list, pitch: list, quarter: dict) -> None:
+    """The Quarterly Review tab: one bond's report (ui/pitch_update.py)."""
+    st.markdown("### Build One Bond's Quarterly Report")
     show_pitch_update(positions, pitch, quarter)
 
 
@@ -1212,7 +1208,7 @@ def show_portfolio_function() -> None:
         else:
             st.info("Upload the holdings sheet on the left first, or tick the example portfolio.")
     with tabs[3]:
-        pf_quarterly(positions, pitch, quarter, points)
+        pf_quarterly(positions, pitch, quarter)
     with tabs[4]:
         pf_8ks(positions)
     with tabs[5]:

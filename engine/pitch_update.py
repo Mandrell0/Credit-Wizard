@@ -189,6 +189,41 @@ def filing_pages(doc: D.Document, limit: int = MAX_FILING_PAGES) -> list:
     return sorted(keep)[:limit]
 
 
+# ------------------------------------------------------------------------------------------- the bond's name
+def security_of(bond: str) -> str:
+    """"7.125% Senior Notes due 2031" -> "Senior Notes"."""
+    s = re.sub(r"\d{1,2}(?:\.\d+)?\s*%|\b(?:due|maturing)\b.*$|\b20\d\d\b|\(.*?\)", " ", bond or "", flags=re.I)
+    return re.sub(r"\s+", " ", s).strip(" ,;:-")
+
+
+def bond_name(coupon: Optional[float], security: str, year: Optional[int]) -> str:
+    """The other way round: the coupon, the security and the maturity year as one name."""
+    return " ".join(x for x in (f"{coupon:.3f}%" if coupon else "", (security or "").strip() or "Notes",
+                                f"due {year}" if year else "") if x)
+
+
+def due_date(year: int, known: tuple = (), today: Optional[dt.date] = None) -> dt.date:
+    """The maturity date for the yields: an exact date found for that year, else the middle of the year."""
+    exact = next((d for d in known if d and d.year == year), None)
+    middle = dt.date(year, 6, 30)
+    return exact or (middle if middle > (today or dt.date.today()) else dt.date(year, 12, 31))
+
+
+def deck_price(docs: list) -> tuple:
+    """(price, "slide 3 of deck.pptx") the pitch itself prints as the bond's price, or (None, "")."""
+    from types import SimpleNamespace
+
+    from . import deck_report
+    for d in docs:
+        try:
+            vals, where = deck_report.facts_of(SimpleNamespace(titles=[], slides=lambda d=d: [(p.number, "", p.text) for p in d.pages]))
+            if vals.get("price"):
+                return float(vals["price"]), f"{'slide' if d.doc_type == 'pitch_deck' else 'page'} {where['price']} of {d.name}"
+        except ValueError:
+            continue
+    return None, ""
+
+
 # ------------------------------------------------------------------------------------------- price and yield
 
 @dataclass

@@ -1,31 +1,18 @@
-"""Credit Wizard screens: "Monitor a Position" (Milestone 19 part B), and the "Save as a holding" box in the first tab.
+"""Credit Wizard screens: the holdings file (used by Score Past Pitches), and the "Save as a holding" box in the first tab.
 
 Run by app.py in its own namespace, in order (see ui/__init__.py): names from the earlier parts are available here,
 and the table helpers (table, R, C, colour_css) from display.py exist by the time these functions are called. This
-file only defines things: nothing is drawn until show_positions() or holding_box() is called.
+file only defines things: nothing is drawn until _holdings_upload() or holding_box() is called.
 
 Holdings are kept in a download/upload file (several holdings per file), because Streamlit Cloud forgets saved files
-when it restarts. All the checking lives in engine/positions.py; prices from a file in engine/bond_math.py."""
+when it restarts."""
 from __future__ import annotations
 
-from engine import bond_math
 from engine import positions
 
 POSITION_FUNCTION = "Monitor a Position"
 POSITION_CAPTION = "Track the portfolio's returns, spreads and news."
 HOLDINGS = "holdings"                 # session: the holdings on screen (a list of positions.Holding)
-HOLDING_CHECKS = "holding_checks"     # session: file name -> (Check, problems, price line)
-
-
-# what each verdict looks like in the tables
-VERDICT_COLOUR = {"better": "green", "worse": "red", "same": "", "not checked": "n.a."}
-THESIS_COLOUR = {"still holds": "green", "weaker": "yellow", "broken": "red", "not checked": "n.a."}
-ACTION_COLOUR = {"no change": "green", "keep": "green", "review": "yellow", "consider selling": "red"}
-ACTION_WORDS = {"no change": "No change", "keep": "Keep", "review": "Review", "consider selling": "Consider selling"}
-
-# what a reason for the call can be tied to (the figure the check reads it against)
-REASON_FIGURES = {"": "Not tied to a figure (checked by hand)"} | {k: name for k, name, *_ in positions.FIGURES} | \
-    {"rating": "S&P rating", "price": "Bond price"}
 
 
 # ----------------------------------------------------------------------------------------------- the screen
@@ -34,14 +21,13 @@ def _add_holdings(new: list) -> int:
     have = ss.setdefault(HOLDINGS, [])
     for h in new:
         have[:] = [x for x in have if x.file_name != h.file_name] + [h]
-        ss.setdefault(HOLDING_CHECKS, {}).pop(h.file_name, None)
     return len(new)
 
 
 def _holdings_upload() -> None:
     up = st.file_uploader("Upload your holdings file (.json)", type=["json"], key="holdings_upload",
-                          help="The file from \"Save as a holding\" or from \"Download updated holdings\". It can "
-                               "hold several bonds. No file yet? Save one from the bond function's first tab.")
+                          help="The file from \"Save as a holding\" (the bond function's first tab) or from "
+                               "\"Save these pitches\". It can hold several bonds.")
     if up is None:
         return
     seen = (up.name, docs_engine.fingerprint(up.getvalue()))      # its contents: an edited file can keep its size
@@ -54,141 +40,6 @@ def _holdings_upload() -> None:
         st.error(md(f"Could not read {up.name}: {e}"))
         return
     st.toast(f"{n} holding{'s' if n != 1 else ''} loaded from {up.name}")
-
-
-def _price_for(h, typed, points: list) -> tuple:
-    """(today's price or None, a line saying where it came from)."""
-    if typed is not None:
-        return float(typed), f"Price {typed:.2f}, typed in."
-    cusip = (h.cusip or "").upper()[:8]
-    now = (ss.get("pf_now_prices") or {}).get(cusip) if cusip else None
-    if now and now[1] == "sheet":
-        return now[0], f"Price {now[0]:.2f}, from the holdings sheet."
-    mine = [p for p in points if cusip and (p.cusip or "").upper()[:8] == cusip]
-    if not mine:
-        return None, ""
-    last, vwap = bond_math.latest(mine)
-    extra = f" (5-day size-weighted {vwap:.2f})" if vwap is not None else ""
-    return last.price, f"Price {last.price:.2f} on {last.day}, from {'the ' + pf.SHEET if last.source in ('', pf.SHEET) else last.source}{extra}."
-
-
-def check_holding(h, price) -> tuple:
-    """Run one check: (positions.Check, problems in plain English). The holding's last check date moves to today
-    when SEC's list of filings could be read."""
-    problems, now, filings = [], positions.Snapshot(), []
-    if not h.cik:
-        problems.append("No SEC company number (CIK) is saved for this holding, so its filings and numbers can't "
-                        "be looked up. Save it again with the CIK filled in.")
-    else:
-        try:
-            facts, msg = positions.load_facts(h.cik, fetch=True)
-            if facts is None:
-                problems.append(msg)
-            else:
-                now = positions.snapshot_from_sec(facts, h.ticker)
-        except Exception as e:                       # noqa: BLE001  (a filing the reader can't follow: say so)
-            problems.append(f"The latest numbers could not be read from SEC: {plain_reason(e)}.")
-        try:
-            filings = positions.new_filings(h.cik, h.last_checked or h.purchase_date)
-            h.last_checked = dt.date.today().isoformat()
-        except sec_filings.SecError as e:
-            problems.append(f"New filings could not be checked: {e}")
-    rating = (ss.get(f"hold_rating_{h.file_name}") or "").strip()
-    if rating:
-        now = replace(now, rating=rating)
-    return positions.compare(h, now, filings, price), problems
-
-
-def show_check(check, problems: list, price_line: str, pitch_notes: list) -> None:
-    """One holding's result: alerts first, the suggested action, new filings, pitch vs now, the thesis check."""
-    for p in problems:
-        st.warning(md(p))
-    if check.alerts:
-        st.error(md("**Alerts**\n" + "\n".join(f"- {a.text}" for a in check.alerts)))
-    else:
-        st.success("No alerts.")
-    colour = ACTION_COLOUR.get(check.action, "")
-    st.markdown(f"<div class='note' style='{colour_css(colour)};padding:.5rem .8rem;border-radius:6px'>"
-                f"<b>Suggested action: {esc(ACTION_WORDS.get(check.action, check.action))}.</b> "
-                f"{esc(check.action_why)}</div>", unsafe_allow_html=True)
-
-    st.markdown("**New filings since the last check**")
-    if check.filings:
-        lines = []
-        for f in check.filings:
-            flag = "".join(f" ⚠️ **Item {i}:** {md(meaning)}." for i, meaning in f.flags)
-            lines.append(f"- [{md(f.label)}]({f.link}) (filed {f.filed}){flag}")
-        st.markdown("\n".join(lines))
-    else:
-        st.caption("None.")
-
-    st.markdown("**What changed: the pitch against now**" +
-                (f" (latest quarter: {check.period_end})" if check.period_end else ""))
-    if price_line:
-        st.caption(md(price_line))
-    if check.rows:
-        table(["At the pitch", "Now", "What it means"],
-              [R(r.figure, [C(r.pitch), C(r.now, VERDICT_COLOUR.get(r.verdict, "")), C(r.reading)])
-               for r in check.rows], first="Figure", slide=False)
-    else:
-        st.caption("No figures to compare.")
-
-    st.markdown(f"**Thesis check** (the call: {esc(check.call or 'not saved')})")
-    if check.thesis:
-        table(["Now", "Why"], [R(t.reason, [C(t.status, THESIS_COLOUR.get(t.status, "")), C(t.why)])
-                               for t in check.thesis], first="Reason for the call", slide=False)
-    else:
-        st.caption("No reasons were saved with this holding.")
-    for n in list(pitch_notes) + list(check.notes):
-        st.caption(md(n))
-
-
-def _holding_box(i: int, h, points: list, check_all: bool) -> None:
-    with st.container(border=True):
-        st.markdown(f"#### {esc(h.company)}: {esc(h.bond)}", unsafe_allow_html=True)
-        bought = (f"bought {h.purchase_date}" if h.purchase_date else "") + \
-            (f" at {h.purchase_price:.2f}" if h.purchase_price is not None else "")
-        st.caption(md(" · ".join(x for x in (f"CUSIP {h.cusip}" if h.cusip else "", f"Call: {h.call}" if h.call
-                                                                                       else "", bought,
-                                             f"last checked {h.last_checked}" if h.last_checked else
-                                             "not checked yet") if x)))
-        c1, c2, c3 = st.columns([2, 2, 1.4], vertical_alignment="bottom")
-        typed = c1.number_input("Today's price (clean, optional)", min_value=0.0, max_value=300.0, value=None,
-                                step=0.25, format="%.2f", key=f"hold_px_{h.file_name}",
-                                help="A typed price wins over the holdings sheet's.")
-        c2.text_input("Today's S&P rating (optional)", key=f"hold_rating_{h.file_name}",
-                      placeholder=h.pitch.rating or "e.g. BB+",
-                      help="Compared with the rating at the pitch: a cut raises an alert.")
-        pressed = c3.button("Check for changes", key=f"hold_check_{i}", width="stretch")
-        price, price_line = _price_for(h, typed, points)
-        if pressed or check_all:
-            with st.spinner(f"Checking {h.company} on SEC EDGAR..."):
-                check, problems = check_holding(h, price)
-            ss.setdefault(HOLDING_CHECKS, {})[h.file_name] = (check, problems, price_line)
-        got = ss.get(HOLDING_CHECKS, {}).get(h.file_name)
-        if got:
-            show_check(*got, h.pitch.notes)
-
-
-def show_positions(points: list = ()) -> None:
-    """The check of every holding. points: the holdings sheet's and FINRA's prices with dates."""
-    _holdings_upload()
-    holdings = ss.get(HOLDINGS) or []
-    if not holdings:
-        st.info("No holdings yet. Upload a holdings file above, or save one from the bond function: first tab, "
-                "\"Save as a holding\".")
-        return
-    top_l, top_r = st.columns([3, 1], vertical_alignment="center")
-    top_l.markdown(f"**{len(holdings)} holding{'s' if len(holdings) != 1 else ''}**")
-    check_all = top_r.button("Check all", key="hold_check_all", width="stretch", type="primary")
-    st.caption("The suggested action is only a suggestion from the figures: the team decides.")
-    for i, h in enumerate(holdings):
-        _holding_box(i, h, points, check_all)
-    st.download_button("Download updated holdings", data=positions.to_bytes(holdings),
-                       file_name="credit_holdings.json", mime="application/json", key="holdings_download",
-                       type="primary",
-                       help="Keep this file (the app forgets it when it restarts) and upload it next time. It "
-                            "remembers each holding's last check date.")
 
 
 # ----------------------------------------------------------------------------------------------- saving a holding
@@ -266,7 +117,7 @@ def make_holding(result, base_terms: dict, edited_cap: dict) -> positions.Holdin
                                f"(to {sec.period_end}), the same way the check reads them. Headroom, debt room "
                                "and recovery are from the app's covenant and recovery calculations."] + sec.notes)
     facts = deck_facts(base_terms, edited_cap, ss.get("our_ytw"))
-    reasons = [positions.Reason(t.strip(), ss.get(f"hold_new_fig_{n}") or "")
+    reasons = [positions.Reason(t.strip())
                for n in range(3) if (t := ss.get(f"hold_new_reason_{n}") or "").strip()]
     bought = ss.get("hold_new_date") or dt.date.today()
     return positions.Holding(
@@ -307,13 +158,10 @@ def holding_box(result, base_terms: dict, edited_cap: dict) -> None:
         else:
             c6.selectbox("The call", positions.CALLS, key="hold_new_call",
                          help="Pick it on the Slides or Credit story tab to have it filled in here.")
-        st.markdown("**Top 3 reasons for the call**, each tied to the figure that would show it breaking")
+        st.markdown("**Top 3 reasons for the call**")
         for n in range(3):
-            r1, r2 = st.columns([3, 2])
-            r1.text_input(f"Reason {n + 1}", key=f"hold_new_reason_{n}", label_visibility="collapsed",
+            st.text_input(f"Reason {n + 1}", key=f"hold_new_reason_{n}", label_visibility="collapsed",
                           placeholder=f"Reason {n + 1}, e.g. \"Leverage is low for the rating\"")
-            r2.selectbox(f"Figure {n + 1}", list(REASON_FIGURES), format_func=REASON_FIGURES.get,
-                         key=f"hold_new_fig_{n}", label_visibility="collapsed")
         h = make_holding(result, base_terms, edited_cap)
         if not h.cusip:
             st.caption("Add the CUSIP so the holdings sheet's price is found.")

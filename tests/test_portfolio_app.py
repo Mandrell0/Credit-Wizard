@@ -86,6 +86,7 @@ def test_the_report_tab_fills_from_the_sheet(monkeypatch):
     at.button(key="pu_fill").click().run()
     assert not at.exception, at.exception
     assert at.session_state["pu_coupon"] == 7.125 and at.session_state["pu_pitch_price"] == 101
+    assert at.session_state["pu_year"] == 2031 and "%" not in at.session_state["pu_security"]
     assert "Price, yield and call likelihood" in page(at)
 
 

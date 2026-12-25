@@ -2,18 +2,20 @@
 
     plan_from_models(models)      the pitch's yearly projections, frozen with the holding (positions.Holding.plan)
     actuals(facts, base_year)     what the company reported since, from SEC's tagged numbers
-    score(holding, got, today)    -> Score: every closed year, figure by figure, and how this year is going
+    score(holding, got, today)    -> Score: every closed year, figure by figure, how this year is going, points out of 10
     call_score(...)               was BUY (or passing) right? The bond's return against the high-yield index
-    summary(scores)               is the team usually too optimistic? Nothing is claimed on fewer than 3 pitches
 
 A team's EBITDA and SEC's tagged one are seldom defined the same way, so levels are never compared. Both sides are
 measured as the change since the pitch's last actual year, each on its own basis: a pitch that said +10% against a
-company that did +4% was too optimistic by 5.5%, whatever each calls EBITDA. Money is in $ millions."""
+company that did +4% was too optimistic by 5.5%, whatever each calls EBITDA. Money is in $ millions.
+
+Points: 10 / (1 + miss / typical miss), so a line spot on gets 10, a typical miss 5 and a big one close to 0. Too high and too
+low cost the same: the score is about accuracy. The main figures count double. FCCR is CREDIT's own, (Adj. EBITDA - capex) /
+interest, for the pitch and the company alike: the indenture's (EBITDA / fixed charges) would be interest coverage again."""
 from __future__ import annotations
 
 import datetime as dt
 import re
-import statistics
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -21,27 +23,38 @@ from . import model_build as mb
 
 BASE, DOWN = "base", "downside"
 HIGH, LOW, RIGHT = "too optimistic", "too cautious", "about right"
-MIN_PITCHES = 3                    # fewer than this says nothing about the team
-KINDS = {"growth": "%", "share": "% of revenue", "turns": "x"}
+MIN_LINES = 3                      # fewer scored lines than this: no points
 
 
 @dataclass(frozen=True)
 class Figure:
     key: str
     name: str
-    kind: str                      # growth: change since the pitch | share: of base-year revenue | turns: x
-    tol: float                     # how far off still counts as about right, in the first year
+    kind: str                      # growth: % change since the pitch | share: change in % of base-year revenue |
+    #                                points: change in % points | turns: change in x | cover: % change of a ratio in x
+    tol: float                     # a typical miss in the first year: within it is about right, and it scores 5 out of 10
     good_up: bool = True           # higher than projected is better for a bondholder
+    main: bool = False             # counts double
 
 
-FIGURES = (Figure("revenue", "Revenue", "growth", 0.03), Figure("ebitda", "Adj. EBITDA", "growth", 0.075),
-           Figure("fcf", "Free cash flow", "share", 0.02), Figure("leverage", "Net leverage", "turns", 0.5, False))
+FIGURES = (Figure("revenue", "Revenue", "growth", 0.03, main=True), Figure("ebitda", "Adj. EBITDA", "growth", 0.075, main=True),
+           Figure("margin", "Adj. EBITDA margin", "points", 0.01), Figure("ebit", "Operating income", "growth", 0.10),
+           Figure("interest", "Interest expense", "growth", 0.10, False), Figure("net_income", "Net income", "share", 0.015),
+           Figure("cfo", "Operating cash flow", "share", 0.02), Figure("capex", "Capex", "share", 0.01, False),
+           Figure("fcf", "Free cash flow", "share", 0.02, main=True), Figure("debt", "Total debt", "growth", 0.075, False),
+           Figure("cash", "Cash", "share", 0.03), Figure("leverage", "Net leverage", "turns", 0.5, False, main=True),
+           Figure("coverage", "Interest coverage", "cover", 0.125, main=True),
+           Figure("fccr", "FCCR", "cover", 0.20, main=True))
 LATER = 1.5                        # the second year on is harder to call: its tolerance is wider
 
 
 # ------------------------------------------------------------------------------------------- the frozen projections
 def _mm(x) -> Optional[float]:
     return None if x is None else round(float(x) / 1000.0, 3)
+
+
+def _abs(x) -> Optional[float]:
+    return None if x is None else abs(_mm(x))
 
 
 def _case(m) -> dict:
@@ -52,7 +65,8 @@ def _case(m) -> dict:
         g = lambda k: m.lines.get(k, {}).get(p.key)                       # noqa: E731
         debt = m.total_debt(p.key)
         got = dict(revenue=_mm(g("revenue")), ebitda=_mm(g("adj_ebitda")), fcf=_mm(g("free_cash_flow")),
-                   debt=_mm(debt), cash=_mm(g("cash")), interest=_mm(g("interest")), capex=_mm(g("capex")))
+                   debt=_mm(debt), cash=_mm(g("cash")), interest=_abs(g("interest")), capex=_abs(g("capex")),
+                   ebit=_mm(g("ebit")), net_income=_mm(g("net_income")), cfo=_mm(g("cfo")))
         out[str(p.year)] = {k: v for k, v in got.items() if v is not None}
     return out
 
@@ -83,7 +97,9 @@ def _read(v: dict) -> dict:
     one_offs = v.get("one_offs")
     adds = sum(one_offs.values()) if isinstance(one_offs, dict) else v.get("addbacks") or 0.0
     out = {"revenue": v.get("revenue"), "capex": abs(v["capex"]) if v.get("capex") is not None else None,
-           "cash": v.get("cash"), "interest": abs(v.get("int_expense") or 0.0) or None}
+           "cash": v.get("cash"), "interest": abs(v.get("int_expense") or 0.0) or None, "ebit": v.get("ebit"), "cfo": v.get("cfo")}
+    if v.get("pretax") is not None and v.get("tax") is not None:
+        out["net_income"] = v["pretax"] + v["tax"]               # tax is negative
     if v.get("ebit") is not None:
         out["ebitda"] = v["ebit"] + (v.get("dna") or 0.0) + (v.get("sbc") or 0.0) + adds
     if v.get("cfo") is not None and v.get("capex") is not None:
@@ -119,6 +135,16 @@ class Line:
     verdict: str = ""              # HIGH / LOW / RIGHT, "" when it can't be worked out
     below_downside: bool = False   # worse than even the pitch's downside case
     why_not: str = ""
+    said: Optional[float] = None   # the figure itself: $mm, x or a margin
+    came: Optional[float] = None
+
+    @property
+    def points(self) -> Optional[float]:
+        """10 when spot on, 5 at a typical miss, towards 0 for a big one."""
+        if self.miss is None:
+            return None
+        return 10.0 / (1.0 + abs(self.miss) / (self.figure.tol * (LATER if self.late else 1.0)))
+    late: bool = False             # the second year after the pitch, or later
 
 
 @dataclass
@@ -139,12 +165,17 @@ class Score:
         return [x for x in self.lines if x.year == self.base_year + 1 and x.verdict]
 
     def verdict(self) -> str:
-        got = [x.verdict for x in self.first_year()]
+        got = [x.verdict for x in self.first_year() if x.figure.main]
         if not got:
             return ""
         n = {v: got.count(v) for v in (HIGH, LOW, RIGHT)}
         top = max(n, key=n.get)
         return top if n[top] * 2 > len(got) else "mixed"
+
+    def points(self) -> Optional[float]:
+        """Out of 10: how close the pitch's model came over every closed year. None until enough lines can be checked."""
+        got = [(x.points, 2 if x.figure.main else 1) for x in self.lines if x.points is not None]
+        return sum(p * w for p, w in got) / sum(w for _, w in got) if len(got) >= MIN_LINES else None
 
 
 def _leverage(v: dict) -> Optional[float]:
@@ -153,36 +184,57 @@ def _leverage(v: dict) -> Optional[float]:
     return (v["debt"] - (v.get("cash") or 0.0)) / v["ebitda"]
 
 
+def level(fig: Figure, v: dict) -> Optional[float]:
+    """The figure itself in one year's numbers."""
+    ebitda, interest, capex = v.get("ebitda"), v.get("interest"), v.get("capex")
+    if fig.key == "leverage":
+        return _leverage(v)
+    if fig.key == "margin":
+        return ebitda / v["revenue"] if ebitda is not None and v.get("revenue") else None
+    if fig.key == "coverage":
+        return ebitda / interest if ebitda is not None and interest else None
+    if fig.key == "fccr":
+        return (ebitda - capex) / interest if ebitda is not None and capex is not None and interest else None
+    return v.get(fig.key)
+
+
 def _change(fig: Figure, now: dict, base: dict) -> Optional[float]:
-    if fig.kind == "turns":
-        a, b = _leverage(now), _leverage(base)
-        return None if a is None or b is None else a - b
-    a, b = now.get(fig.key), base.get(fig.key)
+    a, b = level(fig, now), level(fig, base)
     if a is None or b is None:
         return None
+    if fig.kind in ("turns", "points"):
+        return a - b
     if fig.kind == "share":
         return (a - b) / base["revenue"] if base.get("revenue") else None
     return a / b - 1 if b > 0 else None
 
 
 def _miss(fig: Figure, got: float, said: float) -> float:
-    m = (1 + got) / (1 + said) - 1 if fig.kind == "growth" and 1 + said > 0 else got - said
+    m = (1 + got) / (1 + said) - 1 if fig.kind in ("growth", "cover") and 1 + said > 0 else got - said
     return m if fig.good_up else -m
 
 
 def _why_not(fig: Figure, got, said) -> str:
-    if fig.kind == "growth" and (got is None or said is None):
+    if fig.kind in ("growth", "cover") and (got is None or said is None):
         return "it was zero or below in the pitch's last actual year, or isn't reported"
     return "needs debt, cash and a positive EBITDA" if fig.kind == "turns" else "not in the numbers"
+
+
+def _lines(year: int, n: int, now: dict, base: dict, plan: dict, plan_base: dict, down: Optional[dict],
+           down_base: Optional[dict]) -> list:
+    """Every figure the pitch's model has (an older pitch was saved with fewer)."""
+    return [_line(fig, year, n, now, base, plan, plan_base, down, down_base) for fig in FIGURES
+            if fig.main and fig.key not in ("coverage", "fccr") or level(fig, plan) is not None and level(fig, plan_base) is not None]
 
 
 def _line(fig: Figure, year: int, n: int, now: dict, base: dict, plan: dict, plan_base: dict, down: Optional[dict],
           down_base: Optional[dict]) -> Line:
     got, said = _change(fig, now, base), _change(fig, plan, plan_base)
+    levels = dict(said=level(fig, plan), came=level(fig, now), late=n > 1)
     if got is None or said is None:
-        return Line(fig, year, said, got, None, why_not=_why_not(fig, got, said))
+        return Line(fig, year, said, got, None, why_not=_why_not(fig, got, said), **levels)
     miss, tol = _miss(fig, got, said), fig.tol * (LATER if n > 1 else 1.0)
-    out = Line(fig, year, said, got, miss, HIGH if miss < -tol else LOW if miss > tol else RIGHT)
+    out = Line(fig, year, said, got, miss, HIGH if miss < -tol else LOW if miss > tol else RIGHT, **levels)
     if down and down_base:
         low = _change(fig, down, down_base)
         out.below_downside = low is not None and _miss(fig, got, low) < 0 and _miss(fig, low, said) < 0
@@ -212,9 +264,8 @@ def score(h, got: Actual, today: Optional[dt.date] = None) -> Score:
         said = main.get(str(y))
         if y <= base_y or not said:
             continue
-        for fig in FIGURES:
-            out.lines.append(_line(fig, y, y - base_y, got.years[y], base, said, plan_base,
-                                   (down or {}).get(str(y)), (down or {}).get(str(base_y))))
+        out.lines += _lines(y, y - base_y, got.years[y], base, said, plan_base, (down or {}).get(str(y)),
+                            (down or {}).get(str(base_y)))
     last = max(got.years)
     if got.ltm and str(last + 1) in main and str(last) in main:
         m = int(plan.get("year_end_month") or 12)
@@ -222,8 +273,7 @@ def score(h, got: Actual, today: Optional[dt.date] = None) -> Score:
         months = (end.year - last) * 12 + end.month - m
         if 0 < months < 12:                              # part way through: the pitch's path at the same point
             said = _between(main[str(last)], main[str(last + 1)], months / 12.0)
-            out.early = [_line(fig, last + 1, last + 1 - base_y, got.ltm, base, said, plan_base, None, None)
-                         for fig in FIGURES]
+            out.early = _lines(last + 1, last + 1 - base_y, got.ltm, base, said, plan_base, None, None)
             out.early_to = got.ltm_end
     if not out.lines and not out.early:
         out.problem = f"No year has closed since the pitch: the first score comes with the fiscal {base_y + 1} 10-K."
@@ -261,40 +311,20 @@ def call_score(h, price: Optional[float], index: dict, today: dt.date) -> tuple:
             f"{'right' if right else 'wrong'}."), right
 
 
-# ------------------------------------------------------------------------------------------- the team
-@dataclass
-class Habit:
-    figure: Figure
-    n: int                         # pitches with a first year that closed
-    optimistic: int
-    cautious: int
-    middle: Optional[float]        # the middle miss, in the figure's own units
-
-    def text(self) -> str:
-        if self.n < MIN_PITCHES:
-            return f"Too few pitches to judge ({self.n} of the {MIN_PITCHES} needed)"
-        way = ("Usually too optimistic" if self.optimistic * 2 > self.n else
-               "Usually too cautious" if self.cautious * 2 > self.n else "No clear lean")
-        return f"{way}: {self.optimistic} of {self.n} too optimistic, {self.cautious} too cautious"
-
-
-def show(x: Optional[float], kind: str) -> str:
+# ------------------------------------------------------------------------------------------- on screen
+def show(x: Optional[float], fig: Figure) -> str:
+    """A change, in the figure's own units."""
     if x is None:
         return "n.a."
-    return f"{x:+.1f}x" if kind == "turns" else f"{x * 100:+.1f}%"
+    if fig.kind == "turns":
+        return f"{x:+.1f}x"
+    return f"{x * 100:+.1f}" + {"points": " pts", "share": "% rev."}.get(fig.kind, "%")
 
 
-def summary(scores: list) -> list:
-    """The team's habits, one per figure, from each pitch's FIRST closed year (one vote a pitch)."""
-    out = []
-    for fig in FIGURES:
-        got = [x for s in scores for x in s.first_year() if x.figure.key == fig.key]
-        out.append(Habit(fig, len(got), sum(x.verdict == HIGH for x in got), sum(x.verdict == LOW for x in got),
-                         statistics.median(x.miss for x in got) if got else None))
-    return out
-
-
-def calls(scores: list) -> tuple:
-    """(right, scored)."""
-    got = [s.call_right for s in scores if s.call_right is not None]
-    return sum(got), len(got)
+def cell(value: Optional[float], change: Optional[float], fig: Figure) -> str:
+    """The figure with its change since the pitch: "$8,157m (+1.1%)"."""
+    if value is None:
+        return "n.a."
+    txt = (f"{value * 100:.1f}%" if fig.kind == "points" else f"{value:.2f}x" if fig.kind in ("turns", "cover") else
+           f"{'-' if value < 0 else ''}${abs(value):,.0f}m")
+    return txt + (f" ({show(change, fig)})" if change is not None else "")
