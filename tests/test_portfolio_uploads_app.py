@@ -114,3 +114,60 @@ def test_the_pitch_saves_under_the_company_and_loads_next_time(monkeypatch):
     assert not again.exception, again.exception
     side = _sidebar_text(again)
     assert "Using the saved Acme pitch.pptx" in side and "✓ Acme pitch.pptx" in side
+
+
+def _sec(monkeypatch, tmp_path):
+    """The left column's SEC box, with a made-up SEC."""
+    import streamlit as st
+    from engine import sec_facts, sec_filings
+    from test_sec_filings import CIK, FakeSec
+    monkeypatch.setenv("CREDIT_SAVED_DIR", str(tmp_path / "saved"))
+    monkeypatch.setattr(sec_filings, "_download", FakeSec())
+    monkeypatch.setattr(sec_filings, "CACHE", tmp_path / "sec")
+    st.cache_data.clear()
+    at = _open(monkeypatch)
+    monkeypatch.setattr(sec_facts, "companies", lambda *a, **k: [("XPO", "XPO, Inc.", CIK), ("ACME", "Acme Freight", 123)])
+    at.sidebar.text_input(key="pf_edgar_q").set_value("XPO").run()
+    at.sidebar.button(key="pf_edgar_go").click().run()
+    assert not at.exception, at.exception
+    return at
+
+
+def test_the_new_quarter_is_pulled_from_sec_on_the_left(monkeypatch, tmp_path):
+    seen = {}
+    real = U.reading_file
+
+    def spy(*a, **k):
+        seen["args"], seen["extra"] = a, k.get("extra")
+        return real(*a, **k)
+    monkeypatch.setattr(U, "reading_file", spy)
+    at = _sec(monkeypatch, tmp_path)
+    assert at.session_state["sec_core"]["ticker"] == "XPO"                    # the one pull the whole app shares
+    assert any("XPO 10-Q 2026-09-30" in str(m.value) for m in at.sidebar.markdown)
+    assert not [t for t in at.text_area if str(t.key).startswith("pf_lb_reply_")]
+    assert at.text_input(key="pu_company_q").value == "XPO"                    # the bond's company fills in
+    at.sidebar.file_uploader(key="pu_deck").set_value(("XPO pitch.pptx", _deck_bytes(), PPTX)).run()
+    at.number_input(key="pu_coupon").set_value(7.125).run()
+    at.number_input(key="pu_year").set_value(2031).run()
+    at.number_input(key="pu_pitch_price").set_value(101.0).run()
+    at.number_input(key="pu_price_now").set_value(102.0).run()
+    at.date_input(key="pu_pitch_date").set_value(dt.date(2026, 10, 15)).run()
+    assert not at.exception, at.exception
+    # Step 3 read the quarter without its own click, and the release is read once
+    assert "pu_pull" not in {b.key for b in at.button} or at.session_state["pu"]["problems"]
+    _, filing, release, transcript = seen["args"][:4]
+    assert filing.name == "XPO 10-Q 2026-09-30 (SEC EDGAR)"
+    assert release.name == "XPO earnings release 2026-11-02 (SEC EDGAR)"
+    assert transcript is None and release.name not in [d.name for d in seen["extra"]]
+
+
+def test_another_companys_pull_is_not_used(monkeypatch, tmp_path):
+    from engine import sec_filings
+    at = _sec(monkeypatch, tmp_path)
+    monkeypatch.setattr(sec_filings, "filings", lambda *a, **k: [
+        sec_filings.Filing("10-Q", "b1", "2026-09-30", "2026-10-30", "q.htm")])
+    at.text_input(key="pu_company_q").set_value("ACME").run()
+    at.date_input(key="pu_pitch_date").set_value(dt.date(2026, 10, 15)).run()
+    assert not at.exception, at.exception
+    assert any("so they are not used here" in str(w.value) for w in at.warning)
+    assert at.button(key="pu_pull") and not at.session_state["pu"].get("filing")

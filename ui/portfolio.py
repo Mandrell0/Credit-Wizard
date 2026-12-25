@@ -278,9 +278,10 @@ def pf_sort_quarter(docs: list) -> dict:
 
 
 def pf_quarter_uploads() -> dict:
-    """3. The New Quarter: transcript, presentation and 10-Q/10-K, uploaded or pasted (the other functions' guidance
-    box, saved as the same kind)."""
-    ups = st.file_uploader("Upload the earnings call transcript, investor presentation and 10-Q or 10-K (.pdf)",
+    """3. The New Quarter: pulled from SEC EDGAR (the other functions' box and pull), and the transcript, presentation
+    and 10-Q/10-K uploaded or pasted (their guidance box, saved as the same kind). "sec": what was pulled."""
+    pulled = edgar_box("pf", st, look_back=False)
+    ups = st.file_uploader("Or upload the earnings call transcript, investor presentation and 10-Q or 10-K (.pdf)",
                            type=["pdf"], accept_multiple_files=True, key="pf_guides", help=PF_QUARTER_HELP)
     if not ups:
         ups = saved("guidance")
@@ -298,6 +299,7 @@ def pf_quarter_uploads() -> dict:
         what = "transcript" if d is got["transcript"] else names.get(d.doc_type, "other")
         st.caption(md(f"✓ {d.name} ({what}, {d.page_count} pages)"))
     st.caption("The most recent quarter: the report compares it with your pitch.")
+    got["sec"] = pulled if pulled.get("cik") else {}
     return got
 
 

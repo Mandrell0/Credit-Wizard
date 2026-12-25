@@ -46,7 +46,7 @@ def pu_filings(cik: int, since: str) -> list:
 def pu_fill_from_holding(p) -> None:
     """Fill the boxes from a holding in the sheet: company, bond, coupon, maturity, calls, CUSIP, and the purchase
     date and price as the pitch's (change them if the pitch came earlier)."""
-    ss["pu_company_q"] = p.ticker or p.company
+    ss["pu_company_q"] = ss["pf_edgar_q"] = p.ticker or p.company      # the SEC box on the left too
     ss["pu_security"] = pupdate.security_of(p.bond)
     ss["pu_coupon"] = p.coupon
     ss["pu_year"] = p.maturity.year if p.maturity else None
@@ -247,13 +247,68 @@ def pu_market(b: dict):
     return m, before, after
 
 
-def pu_sec(b: dict) -> dict:
-    """Step 3: the new quarter's filing, its earnings release and the 8-Ks since the pitch, from SEC EDGAR."""
+def pu_pull(got: dict, b: dict, f, release, events: list) -> None:
+    """Read the quarter's filing f, its earnings release and the 8-Ks since the pitch from SEC into got."""
+    who = b["ticker"] or b["name"]
+    got.update({"cik": b["cik"], "pitch_date": b["pitch_date"].isoformat(), "acc": f.acc, "problems": []})
+    try:
+        got["filing"] = sec_filings.fetch_document(b["cik"], f, who)
+        got["filing_label"] = f.label()
+    except (sec_filings.SecError, docs_engine.DocumentError) as e:
+        got["problems"].append(f"{f.label()}: {e}")
+    got["release"] = None
+    if release is not None:
+        try:
+            got["release"] = pupdate.release_document(b["cik"], release, who)
+            if got["release"] is None:
+                got["problems"].append(f"The results 8-K filed {release.filed} has no earnings release "
+                                       "attached: add it on the left, under 3. The New Quarter.")
+        except (sec_filings.SecError, docs_engine.DocumentError) as e:
+            got["problems"].append(f"The earnings release could not be read ({e}).")
+    got["events"] = events
+    got["event_docs"] = []
+    for ev in pupdate.key_events(events):
+        try:
+            got["event_docs"].append(sec_filings.fetch_document(b["cik"], ev, who))
+        except (sec_filings.SecError, docs_engine.DocumentError) as e:
+            got["problems"].append(f"{ev.label()}: {e}")
+
+
+def pu_left(quarter: dict, b: dict) -> dict:
+    """What the left column pulled from SEC, only when it is this bond's company ({} otherwise)."""
+    left = quarter.get("sec") or {}
+    return left if left and int(left["cik"]) == int(b["cik"] or 0) else {}
+
+
+def pu_left_docs(left: dict, got: dict) -> tuple:
+    """(the newest 10-Q or 10-K, the other documents) pulled on the left, to read with what Step 3 read (got): not
+    the release Step 3 already has, and nothing from another quarter than the one picked there."""
+    every = list(left.get("tenks") or []) + list(left.get("guides") or [])
+    filings = sorted([d for d in every if d.doc_type in PF_FILING_TYPES], key=lambda d: d.date or "", reverse=True)
+    rest = [d for d in every if d.doc_type not in PF_FILING_TYPES]
+    release = got.get("release")
+    if release is not None and release.date:
+        day = dt.date.fromisoformat(release.date)
+        near = (day.isoformat(), (day + dt.timedelta(days=1)).isoformat())      # a presentation can follow a day later
+        rest = [d for d in rest if d.date in near and d.name != release.name]
+    elif got.get("filing") is not None and not got.get("newest"):
+        rest = []
+    older = bool(got.get("acc")) and not got.get("newest")
+    return (filings[0] if filings and not older else None), rest
+
+
+def pu_sec(b: dict, quarter: dict = None) -> dict:
+    """Step 3: the new quarter's filing, its earnings release and the 8-Ks since the pitch, from SEC EDGAR. Read
+    without a click when the left column's pull is this company's."""
     got = pu_state()
     st.markdown("**Step 3. The new quarter from SEC EDGAR**")
     if not (b["cik"] and b["pitch_date"]):
         st.caption("Pick the company and the date of the pitch first.")
         return got
+    left, pulled = pu_left(quarter or {}, b), (quarter or {}).get("sec") or {}
+    if pulled and not left:
+        st.warning(md(f"The filings pulled on the left are {pulled.get('name') or pulled.get('ticker')}'s, so they are "
+                      "not used here."))
     if got.get("cik") != b["cik"] or got.get("pitch_date") != b["pitch_date"].isoformat():
         got.clear()
     since = (b["pitch_date"] - dt.timedelta(days=PU_SINCE_DAYS)).isoformat()
@@ -279,31 +334,13 @@ def pu_sec(b: dict) -> dict:
                   f"8-Ks since the pitch: {len(events)}."))
     if got.get("acc") and got["acc"] != acc:
         got.clear()                                    # another quarter picked: pull again
-    if st.button("Pull them from SEC EDGAR", key="pu_pull", type="primary"):
-        who = b["ticker"] or b["name"]
+    auto = bool(left) and not got.get("acc")
+    if (not left or got.get("problems")) and st.button("Pull them from SEC EDGAR", key="pu_pull", type="primary"):
+        auto = True
+    if auto:
         with st.spinner("Reading the filings from SEC EDGAR: about 20 seconds the first time..."):
-            got.update({"cik": b["cik"], "pitch_date": pitch_iso, "acc": acc, "problems": []})
-            try:
-                got["filing"] = sec_filings.fetch_document(b["cik"], f, who)
-                got["filing_label"] = f.label()
-            except (sec_filings.SecError, docs_engine.DocumentError) as e:
-                got["problems"].append(f"{f.label()}: {e}")
-            got["release"] = None
-            if release is not None:
-                try:
-                    got["release"] = pupdate.release_document(b["cik"], release, who)
-                    if got["release"] is None:
-                        got["problems"].append(f"The results 8-K filed {release.filed} has no earnings release "
-                                               "attached: add it on the left, under 3. The New Quarter.")
-                except (sec_filings.SecError, docs_engine.DocumentError) as e:
-                    got["problems"].append(f"The earnings release could not be read ({e}).")
-            got["events"] = events
-            got["event_docs"] = []
-            for ev in pupdate.key_events(events):
-                try:
-                    got["event_docs"].append(sec_filings.fetch_document(b["cik"], ev, who))
-                except (sec_filings.SecError, docs_engine.DocumentError) as e:
-                    got["problems"].append(f"{ev.label()}: {e}")
+            pu_pull(got, b, f, release, events)
+    got["newest"] = acc == opts[0].acc
     for p_ in got.get("problems", []):
         st.warning(md(p_))
     for d in [got.get("filing"), got.get("release")] + list(got.get("event_docs") or []):
@@ -331,10 +368,11 @@ def pu_filing(got: dict, quarter: dict):
     the left."""
     if got.get("filing") is not None:
         return got["filing"], got.get("filing_label", "")
-    ups = list(quarter.get("filings") or [])
-    if ups:
-        f = ups[0]
-        return f, f"{'10-K' if f.doc_type == '10k' else '10-Q'} {f.date or ''} (uploaded)".replace("  ", " ")
+    ups, sec = list(quarter.get("filings") or []), quarter.get("sec_filing")
+    if ups or sec is not None:
+        f = ups[0] if ups else sec
+        return f, f"{'10-K' if f.doc_type == '10k' else '10-Q'} {f.date or ''} ({'uploaded' if ups else 'SEC EDGAR'})" \
+            .replace("  ", " ")
     return None, ""
 
 
@@ -343,7 +381,7 @@ def pu_ai(pitch_docs: list, b: dict, mk, got: dict, transcript, quarter: dict = 
     st.markdown("**Step 5. What changed**")
     filing, filing_label = pu_filing(got, quarter or {})
     if filing is not None and got.get("filing") is None:
-        st.caption(md(f"Using the {filing.name} uploaded on the left as the new quarter's filing (Step 3 gets SEC's "
+        st.caption(md(f"Using the {filing.name} {'uploaded' if quarter.get('filings') else 'pulled'} on the left as the new quarter's filing (Step 3 gets SEC's "
                       "copy and the 8-Ks since the pitch)."))
     missing = [w for w, ok in (("your pitch deck or report (on the left)", pitch_docs),
                                ("the price at the pitch and the bond's terms (Step 2)", mk),
@@ -499,6 +537,8 @@ def show_pitch_update(holdings: list = (), pitch_docs: list = (), quarter: dict 
     pitch_docs = pu_pitch_documents(list(holdings), list(pitch_docs or []))
     b = pu_bond_inputs(pupdate.pitch_date_guess(pitch_docs), pitch_docs)
     mk = pu_market(b)
-    got = pu_sec(b)
+    got = pu_sec(b, quarter)
+    sec_filing, sec_rest = pu_left_docs(pu_left(quarter, b), got)
+    quarter = {**quarter, "sec_filing": sec_filing, "extra": list(quarter.get("extra") or []) + sec_rest}
     transcript, extra = pu_transcript(quarter)
     pu_ai(pitch_docs, b, mk, got, transcript, quarter, extra)

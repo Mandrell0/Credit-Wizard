@@ -436,7 +436,7 @@ def paste_box(prefix: str, where) -> list:
 # ----------------------------------------------------------------------------------------------- SEC EDGAR
 
 
-EDGAR_PREFIXES = ("mr", "slide")     # the SEC boxes for the core filings: they all share one pull
+EDGAR_PREFIXES = ("mr", "slide", "pf")     # the SEC boxes for the core filings: they all share one pull
 
 
 def edgar_state(prefix: str) -> dict:
@@ -545,9 +545,9 @@ def edgar_pull(prefix: str, pick: tuple) -> None:
                              "eight_list": [f for f in fs if f.form.startswith("8-K")]})
 
 
-def edgar_box(prefix: str, where) -> dict:
-    """Pull from SEC EDGAR, and the five-year look back. Returns what was pulled: {"tenks", "guides" (the 10-Q),
-    "eightks", "lookback"}."""
+def edgar_box(prefix: str, where, look_back: bool = True) -> dict:
+    """Pull from SEC EDGAR, and the five-year look back (look_back). Returns what was pulled: {"tenks", "guides" (the
+    10-Q), "eightks", "lookback"}."""
     got = edgar_state(prefix)
     with where.container(border=True):
         st.markdown("**Pull them from SEC EDGAR** (no download needed)")
@@ -577,7 +577,7 @@ def edgar_box(prefix: str, where) -> dict:
             st.markdown(md(f"✓ **{d.name}** ({d.page_count} pages)"))
         for n in got.get("guide_notes", []):
             st.caption(md(n))
-        if got.get("cik"):
+        if got.get("cik") and look_back:
             lookback_box(prefix, got)
     return got
 
