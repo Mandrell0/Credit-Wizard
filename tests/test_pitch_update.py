@@ -125,28 +125,50 @@ def test_no_price_now_asks_for_one():
 
 
 def test_call_likelihood_high_when_the_bond_trades_above_its_call_price():
-    m = U.market_change(COUPON, MAT, CALLS, dt.date(2026, 10, 15), 101.0, 104.5, today=dt.date(2027, 2, 20))
+    m = U.market_change(COUPON, MAT, CALLS, dt.date(2026, 10, 15), 101.0, 102.5, today=dt.date(2028, 12, 20))
     odds = U.call_odds(COUPON, MAT, m.calls, m.now, m.today)
-    assert odds.level == "High"
-    assert "callable now at 103.563;" in odds.reasons[0]                # the call price as the indenture writes it
-    assert odds.call_date == dt.date(2028, 6, 1) and odds.call_price == 100.0      # par: the best time to call
+    assert odds.level == "High" and 0.40 <= odds.year1 < 0.8 and odds.year2 is None
+    assert "current call price of 100" in odds.reasons[1]                    # par since June 2028
+    assert odds.words == f"High ({odds.year1:.0%})"
 
 
 def test_call_likelihood_low_when_refinancing_would_cost_more():
     m = U.market_change(COUPON, MAT, CALLS, dt.date(2026, 10, 15), 101.0, 92.0, today=dt.date(2027, 2, 20))
     odds = U.call_odds(COUPON, MAT, m.calls, m.now, m.today)
-    assert odds.level == "Low"
-    assert odds.saving_pts < 0
-    assert "above its 7.125% coupon" in " ".join(odds.reasons)                # not 7.12%
+    assert odds.level == "Low" and odds.year1 < 0.15 and odds.year1 < odds.year2 < 0.6
+    dear = U.call_odds(COUPON, MAT, m.calls, m.now, m.today, index=9.5)
+    assert dear.year1 < odds.year1 and "Its 7.125% coupon is about 1.5 points below" in " ".join(dear.reasons)
     before = U.call_odds(COUPON, MAT, m.calls, U.market_change(COUPON, MAT, CALLS, dt.date(2026, 10, 15), 104.5,
                                                                None).pitch, dt.date(2026, 10, 15))
-    assert "fell from High to Low" in U.call_reading(before, odds)
+    assert "fell from Medium to Low" in U.call_reading(before, odds)
 
 
-def test_call_likelihood_medium_when_a_later_par_call_would_pay_off():
-    m = U.market_change(COUPON, MAT, CALLS, dt.date(2026, 10, 15), 101.0, None)
-    odds = U.call_odds(COUPON, MAT, m.calls, m.pitch, m.pitch_date)
-    assert odds.level == "Medium" and m.pitch.worst.startswith("call")
+def test_a_call_gets_likelier_near_maturity_and_waits_for_the_first_call_date():
+    from engine import call_chance as CC
+    day = dt.date(2026, 10, 15)
+
+    def one(years, wait=-1.0, price=100.5):
+        on = lambda y: day + dt.timedelta(days=int(365.25 * y))                      # noqa: E731
+        return CC.chance(price, 6.5, on(years), [(on(wait), 100.0)], day, 7.0)[0]
+    assert one(2.2) > one(3.5) > one(6)
+    assert one(6, wait=2.5) < 0.05 < one(6)
+    assert one(3, price=88) < one(3, price=97) < one(3)
+    assert one(1.0) == one(2.1)                                # nearer than the study reaches: held at its edge
+    assert abs(CC.market_yield(dt.date(2026, 8, 1)) - CC.market_yield(dt.date(2026, 8, 1), 7.28)) < 0.2
+
+
+def test_a_redemption_notice_beats_the_estimate_and_boilerplate_does_not():
+    from engine import call_chance as CC
+    may = "We may redeem the 7.125% Senior Notes due 2031 at any time at the prices below."
+    other = "On January 5 the Company issued a notice of redemption for its 6.250% Senior Notes due 2028."
+    says = "On January 5, 2027, the Company issued a notice of redemption for all of its 7 1/8% Senior Notes due 2031."
+    assert CC.call_notice(COUPON, 2031, [_doc("10-Q", [may, other], "10q")]) is None
+    m = U.market_change(COUPON, MAT, CALLS, dt.date(2026, 10, 15), 101.0, 98.0, today=dt.date(2027, 2, 20))
+    odds = U.call_odds(COUPON, MAT, m.calls, m.now, m.today)
+    assert U.announced(odds, COUPON, MAT, [_doc("10-Q", [may], "10q")]) is odds
+    got = U.announced(odds, COUPON, MAT, [_doc("8-K", ["Item 8.01.", "Other events. " + says], "8k")])
+    assert got.level == "High" and got.words == "Announced" and got.notice == (says, "8-K", 2)
+    assert "page 2" in got.reasons[0]
 
 
 def test_no_call_schedule_says_so():

@@ -6,6 +6,7 @@ files before it set up, as when everything was one file."""
 from __future__ import annotations
 
 from engine import bond_math
+from engine import call_chance
 from engine import finra
 from engine import fund_prices
 from engine import pitch_update as pupdate
@@ -201,7 +202,16 @@ def pu_treasuries() -> dict:
     return out
 
 
-def pu_market(b: dict):
+def pu_hy_yield(day):
+    """The high yield market's yield (%) on a day, from FRED, or None."""
+    try:
+        x = fred_series((call_chance.HY_YIELD,), dt.date.today().isoformat())[call_chance.HY_YIELD].on_or_before(day)
+        return x[1] if x and (day - dt.date.fromisoformat(str(x[0])[:10])).days < 30 else None
+    except Exception:                                    # noqa: BLE001  (not known: the estimate's own table)
+        return None
+
+
+def pu_market(b: dict, docs: list = ()):
     """The price, yield and call likelihood at the pitch and now. (Market, odds at the pitch, odds now) or None."""
     if not (b["coupon"] and b["maturity"] and b["pitch_date"] and b["pitch_price"]):
         st.caption("Enter the coupon, maturity year, date and price of the pitch to see the price, yield and call "
@@ -210,8 +220,11 @@ def pu_market(b: dict):
     m = pupdate.market_change(b["coupon"], b["maturity"], b["calls"], b["pitch_date"], b["pitch_price"],
                               b["price_now"], today=b["price_day"],
                               treasuries_now={} if b["price_day"] else pu_treasuries())
-    before = pupdate.call_odds(b["coupon"], b["maturity"], m.calls, m.pitch, m.pitch_date)
-    after = pupdate.call_odds(b["coupon"], b["maturity"], m.calls, m.now, m.today) if m.now else before
+    before = pupdate.call_odds(b["coupon"], b["maturity"], m.calls, m.pitch, m.pitch_date, pu_hy_yield(m.pitch_date))
+    after = pupdate.call_odds(b["coupon"], b["maturity"], m.calls, m.now, m.today, pu_hy_yield(m.today)) if m.now else before
+    after = pupdate.announced(after, b["coupon"], b["maturity"], docs)
+    if after.notice:
+        st.warning(md(f"This bond is being redeemed, or part of it was. {after.reasons[0]}"))
     st.markdown("**Price, yield and call likelihood**")
     from engine import portfolio as _pf
     unpriced = "Not judged" if not m.calls and _pf.FIRST_CALL.search(b["calls"] or "") else ""
@@ -229,10 +242,12 @@ def pu_market(b: dict):
                                  C(yl(m.now, "ytw") + (f" ({m.now.worst})" if m.now else "")),
                                  C(f"{m.ytw_change_bp:+.0f} bp" if m.ytw_change_bp is not None else "")],
               hover="The lowest yield the bond can give: to maturity or to the call date the company would pick."),
-            R("Call likelihood", [C(unpriced or before.level), C(unpriced or (after.level if m.now else "n.a.")),
-                                  C("" if unpriced or not m.now or before.level == after.level else "changed",
+            R("Call likelihood", [C(unpriced or before.words), C(unpriced or (after.words if m.now else "n.a.")),
+                                  C("" if unpriced or not m.now or None in (before.year1, after.year1) or after.notice else
+                                    f"{round(100 * after.year1) - round(100 * before.year1):+d} pts",
                                     flags.YELLOW if not unpriced and m.now and before.level != after.level else "")],
-              hover="An estimate: the bond's own yield stands in for what the company would pay on new debt.")]
+              hover="The chance of a call within a year, from how often bonds like it were called in 2020-2026: about 2,500 "
+                    "bonds in funds' reports to SEC. Under 15% is Low, 40% or more is High.")]
     table(["At the pitch", "Now", "Change"], rows, first="", slide=False)
     for r in m.readings():
         st.markdown(md(f"- {r}"))
@@ -536,8 +551,10 @@ def show_pitch_update(holdings: list = (), pitch_docs: list = (), quarter: dict 
     quarter = quarter or {}
     pitch_docs = pu_pitch_documents(list(holdings), list(pitch_docs or []))
     b = pu_bond_inputs(pupdate.pitch_date_guess(pitch_docs), pitch_docs)
-    mk = pu_market(b)
+    spot = st.container()                            # above Step 3, which reads the filings it needs
     got = pu_sec(b, quarter)
+    with spot:
+        mk = pu_market(b, [d for d in [got.get("filing"), got.get("release"), *(got.get("event_docs") or [])] if d])
     sec_filing, sec_rest = pu_left_docs(pu_left(quarter, b), got)
     quarter = {**quarter, "sec_filing": sec_filing, "extra": list(quarter.get("extra") or []) + sec_rest}
     transcript, extra = pu_transcript(quarter)

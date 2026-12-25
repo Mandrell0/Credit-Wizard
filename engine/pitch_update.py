@@ -8,7 +8,7 @@ is not filed with SEC). Then:
     market_change(...)       -> Market    the bond's price, yield to maturity and yield to worst at the pitch and
                                           now (worked out by the app, no AI)
     call_odds(...)           -> CallOdds  how likely the company is to call the bond, at the pitch and now (an
-                                          estimate from the price, the call schedule and what refinancing would save)
+                                          estimate from how often bonds like it were called: engine/call_chance)
     reading_file(...)        -> str       ONE file for the team's own AI chat (free): instructions, the pitch, the
                                           new filings and the app's numbers. The AI explains what changed for the
                                           argument, with a page and an exact quote for every claim.
@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Optional
 
 from . import bond_math as bm
+from . import call_chance
 from . import documents as D
 from . import sec_filings as S
 from . import segments as seg
@@ -315,74 +316,62 @@ def market_change(coupon: float, maturity: dt.date, calls_text: str, pitch_date:
 class CallOdds:
     level: str                    # High / Medium / Low / No call
     reasons: list = field(default_factory=list)
-    call_price: Optional[float] = None
-    call_date: Optional[dt.date] = None
-    saving_pts: Optional[float] = None        # coupon minus the bond's own yield, % a year
-    benefit_pts: Optional[float] = None       # saving x years left after the call, points
+    year1: Optional[float] = None             # the chance of a call within a year, 0 to 1
+    year2: Optional[float] = None             # within two years
+    notice: Optional[tuple] = None            # (sentence, document, page): the company says it is redeeming the bond
+
+    @property
+    def words(self) -> str:
+        """"Medium (24%)", for a table's cell."""
+        return "Announced" if self.notice else self.level if self.year1 is None else f"{self.level} ({self.year1:.0%})"
 
 
 LEVELS = ("No call", "Low", "Medium", "High")
 
 
 def call_odds(coupon: float, maturity: dt.date, calls: list, y: Optional[bm.Yields],
-              day: Optional[dt.date] = None) -> CallOdds:
-    """How likely the company is to call (redeem early) the bond, judged like a CFO would. The bond's own yield is
-    roughly what the company would pay on new debt, so calling on a date saves (coupon - yield) a year for the years
-    left after it, and costs that date's call premium (call price - 100). The app takes the call date where that
-    trade is best (now, or a later date when the premium is lower).
-    High: the call saves at least 0.5% a year and either the market already prices it (the yield to worst is to a
-    call and the price is at or above that call price) or the best call saves more than 2 points. Medium: a call would still pay off,
-    or the yield to worst is to a call. Low: new debt would cost the company more than the bond does.
-    An estimate: the company also needs market access, and management's own words (the AI reads the call
-    transcript for them) can override it."""
+              day: Optional[dt.date] = None, index: Optional[float] = None) -> CallOdds:
+    """How likely the company is to call the bond within a year and two, from how often bonds like it were called in
+    2020-2026 (engine/call_chance). index: the high yield market's yield that day (%, FRED), when known.
+    An estimate: the company's own words (call_notice, and the AI's reading of the call) can override it."""
     day = day or dt.date.today()
     if not calls:
         return CallOdds("No call", ["No call schedule entered (or the bond has only a make-whole call, which is "
                                     "rarely used because it costs the company the full value of the coupons)."])
     if y is None:
         return CallOdds("Low", ["No price: the call likelihood needs the bond's price."])
-    callable_now = [(d, p) for d, p in calls if d <= y.settle]
-    ahead = [(d, p) for d, p in calls if d > y.settle]
-    options = ([(y.settle, callable_now[-1][1])] if callable_now else []) + ahead
-    if not options:
-        return CallOdds("No call", ["The call schedule has no dates before maturity."])
-    saving = coupon - y.ytm * 100
+    one, two = call_chance.chance(y.clean, coupon, maturity, calls, day, index)
+    wait, price = call_chance.next_call(calls, day)
+    reasons = [f"About a {one:.0%} chance of a call within a year{'' if two is None else f' and {two:.0%} within two'}, going by how often bonds "
+               "like it were called in 2020-2026."]
+    gap = y.clean - price
+    side = "at" if abs(gap) < 0.05 else f"{abs(gap):.2f} {'above' if gap > 0 else 'below'}"
+    reasons.append(f"It trades at {y.clean:.2f}, {side} its {'current' if wait <= 0 else 'first'} call price of {price:g}"
+                   + ("." if wait <= 0 else f" (callable from {calls[0][0].isoformat()})."))
+    years = (maturity - day).days / 365.25
+    reasons.append(f"It has {years:.1f} years left: " + ("companies usually refinance at this stage." if years < 3.5 else
+                                                          "most companies wait until about three years before maturity."))
+    diff = coupon - call_chance.market_yield(day, index)
+    reasons.append(f"Its {coupon:g}% coupon is " + ("about what similar new bonds pay, so refinancing saves little."
+                   if abs(diff) < 0.5 else f"about {abs(diff):.1f} points {'above' if diff > 0 else 'below'} what similar "
+                   f"bonds yield, so refinancing would {'save' if diff > 0 else 'cost'} the company money."))
+    return CallOdds(call_chance.level_of(one), reasons, one, two)
 
-    def net(opt):
-        d, p = opt
-        return saving * max((maturity - d).days / 365.25, 0.0) - (p - 100)
-    best = max(options, key=net)
-    c_date, c_price = best
-    benefit = net(best) + (c_price - 100)
-    when = (f"callable now at {callable_now[-1][1]:g}" if callable_now else
-            f"first callable {ahead[0][0].isoformat()} at {ahead[0][1]:g}")
-    reasons = [f"The bond is {when}; it trades at {y.clean:.2f}."]
-    if saving > 0:
-        on = "now" if c_date == y.settle else f"on {c_date.isoformat()}"
-        reasons.append(f"Refinancing at the bond's own yield ({y.ytm * 100:.2f}%) saves about {saving:.2f}% a year. "
-                       f"The best time to call is {on} at {c_price:g}: about {benefit:.1f} points saved against "
-                       f"{c_price - 100:.2f} points of call premium.")
-    else:
-        reasons.append(f"The bond's own yield ({y.ytm * 100:.2f}%) is above its {coupon:g}% coupon: new debt "
-                       "would cost the company more, so it has no reason to call.")
-    worst_is_call = y.worst.startswith("call")
-    worst_price = y.worst_price if worst_is_call else None
-    if worst_is_call:
-        reasons.append(f"The yield to worst is to a call ({y.worst}): the market prices an early call.")
-    if (worst_is_call and worst_price is not None and y.clean >= worst_price - 0.5 and saving >= 0.5) or \
-            (saving >= 0.5 and net(best) > 2.0):
-        level = "High"
-    elif saving > 0 and (net(best) > 0 or worst_is_call):
-        level = "Medium"
-    else:
-        level = "Low"
-    return CallOdds(level, reasons, c_price, c_date, saving, benefit)
+
+def announced(odds: CallOdds, coupon: float, maturity: dt.date, docs: list) -> CallOdds:
+    """The call likelihood once the new filings are read: High when one says the bond is being redeemed."""
+    got = call_chance.call_notice(coupon, maturity.year, docs)
+    if got is None:
+        return odds
+    return CallOdds("High", [f"The company says so: \"{got[0]}\" ({got[1]}, page {got[2]})."] + odds.reasons,
+                    odds.year1, odds.year2, got)
 
 
 def call_reading(before: CallOdds, after: CallOdds) -> str:
     """One sentence: how the call likelihood moved, and what it means for the fund's upside."""
     if before.level == after.level:
-        return f"Call likelihood unchanged: {after.level}."
+        return f"Call likelihood unchanged: {after.level}." if before.year1 is None or after.year1 is None else \
+            f"Call likelihood still {after.level} (a {before.year1:.0%} chance within a year at the pitch)."
     up = LEVELS.index(after.level) > LEVELS.index(before.level)
     return (f"Call likelihood {'rose' if up else 'fell'} from {before.level} to {after.level}: "
             + ("an early call caps the price near the call price and cuts the years of coupon we collect."

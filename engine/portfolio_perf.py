@@ -576,6 +576,8 @@ def recommendations(valued: list, s: P.Summary, perfs: list, tranche_yields: dic
     from . import pitch_update as U
     today = today or dt.date.today()
     out = []
+    hy = tranche_yields.get("HY")
+    hy = (hy.on_or_before(today) or (None, None))[1] if hy is not None else None
     for f in s.flags:
         area = "Mandate" if "outside the fund" in f else "Pricing" if "no price" in f else "Diversification"
         out.append(Rec(area, "act" if area != "Pricing" else "watch", f))
@@ -625,11 +627,11 @@ def recommendations(valued: list, s: P.Summary, perfs: list, tranche_yields: dic
         if v.price is not None and v.p.coupon is not None and v.p.maturity and v.p.calls:
             try:
                 y = bm.yields(v.price, v.p.coupon, v.p.maturity, bm.parse_calls(v.p.calls, v.p.maturity), trade=today)
-                odds = U.call_odds(v.p.coupon, v.p.maturity, bm.parse_calls(v.p.calls, v.p.maturity), y, today)
+                odds = U.call_odds(v.p.coupon, v.p.maturity, bm.parse_calls(v.p.calls, v.p.maturity), y, today, hy)
             except (ValueError, ZeroDivisionError):
                 odds = None
             if odds is not None and odds.level == "High":
-                out.append(Rec("Call", "watch", f"{v.p.label} is likely to be called (it trades at {v.price:.2f}): its "
+                out.append(Rec("Call", "watch", f"{v.p.label} has about a {odds.year1:.0%} chance of being called within a year (it trades at {v.price:.2f}): its "
                                "price can't rise much past the call price. Consider taking the gain and reinvesting."))
     if len(rich) > 3:                    # one line, not a bullet per bond
         out = [r for r in out if not (r.area == "Relative value" and r.level == "watch" and "points below" in r.text)]

@@ -189,7 +189,7 @@ def report(u: U.Update, m: U.Market, before: U.CallOdds, after: U.CallOdds, comp
 
     moved = U.call_reading(before, after).split(": ", 1)[-1] if before.level != after.level else ""
     price_par = m.readings() + [_s(f"**Call likelihood {before.level.lower()} at the pitch, "
-                                   f"{after.level.lower()} now:**", moved, " ".join(after.reasons[1:2]))]
+                                   f"{after.level.lower()} now:**", moved, " ".join(after.reasons[:2]))]
     cc = g("call_comment") if isinstance(g("call_comment"), dict) else {}
     if cc.get("what_management_said"):
         price_par.append(_s("**Management:**", cc["what_management_said"],
