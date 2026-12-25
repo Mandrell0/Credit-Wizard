@@ -225,3 +225,48 @@ def test_relative_value_leaves_out_a_call_today():
                      TODAY, call_today=False)
     assert life.worst.startswith("call 2027-06-01") and life.ytw * 100 > -2   # still rich, but not -13%
     assert rv == [rv[0]] and f"yields {life.ytw * 100:.2f}%" in rv[0], rv
+
+
+def _bills(rate=4.0, start=dt.date(2025, 5, 1), days=500):
+    return fred.Series(F.RISK_FREE, obs={(start + dt.timedelta(days=i)).isoformat(): rate for i in range(days)})
+
+
+def test_treasury_bills_earn_their_yield():
+    i = F.risk_free_index(_bills(), dt.date(2026, 12, 19))
+    assert F.index_return(i, dt.date(2025, 6, 1), dt.date(2026, 6, 1)) == pytest.approx(4.04, abs=0.001)   # (1 + 2%)^2
+    assert i.latest()[0] == "2026-12-19"                         # carried to today at the last yield
+    assert F.risk_free_index(None) is None and F.risk_free_index(fred.Series("x")) is None
+
+
+def test_an_index_is_not_compared_outside_its_history_or_when_the_copy_is_old():
+    s = fred.Series("x", obs={"2026-01-02": 100.0, "2026-06-01": 110.0})
+    assert F.index_return(s, dt.date(2026, 1, 5), dt.date(2026, 6, 3)) == pytest.approx(10.0)
+    assert F.index_return(s, dt.date(2025, 12, 1), dt.date(2026, 6, 3)) is None
+    assert F.index_return(s, dt.date(2026, 1, 5), dt.date(2026, 9, 1)) is None
+    assert F.index_return(None, dt.date(2026, 1, 5), TODAY) is None
+
+
+def test_the_growth_line_reinvests_coupons_and_ignores_new_purchases():
+    a = P.Position(company="A", cusip="00000AAA1", coupon=8.0, maturity=dt.date(2033, 1, 15), par=1e6, purchase_price=100.0,
+                   purchase_date=dt.date(2024, 12, 16), industry="X")
+    pts = [bm.PricePoint("2024-12-16", 100.0, "00000AAA1")]
+    alone = F.growth_line([a], pts, TODAY)
+    assert alone[-1][1] == pytest.approx(((1.04 ** 2) ** ((TODAY - dt.date(2024, 12, 16)).days / 365.25) - 1) * 100, abs=0.25)
+    b = P.Position(company="B", cusip="00000BBB1", coupon=8.0, maturity=dt.date(2033, 1, 15), par=5e6, purchase_price=100.0,
+                   purchase_date=dt.date(2026, 12, 7), industry="Y")
+    both = F.growth_line([a, b], pts + [bm.PricePoint("2026-12-07", 100.0, "00000BBB1")], TODAY)
+    assert both[-1][1] == pytest.approx(alone[-1][1], abs=0.05)               # the big new bond does not dilute it
+    assert set(F.growth_lines([a, b], pts, TODAY)) == {"Portfolio", "X"}
+
+
+def test_each_bond_against_its_ratings_index_and_bills():
+    book = _book()
+    valued = P.value(book, {}, TODAY)
+    perfs = F.performance(valued, TODAY)
+    idx = {k: fred.Series(k, obs={(dt.date(2025, 1, 1) + dt.timedelta(days=i)).isoformat(): 100 + i / 100 for i in range(720)})
+           for k in ("BBB", "BB", "B")}
+    rows = F.against_rating(valued, perfs, idx, F.risk_free_index(_bills(days=600), TODAY), TODAY)
+    assert rows and all(x.gap is None or x.gap == pytest.approx(x.ret - x.index_ret) for x in rows)
+    gaps = [x.gap for x in rows if x.gap is not None]
+    assert gaps and gaps == sorted(gaps, reverse=True)
+    assert all(x.gap is None for x in F.against_rating(valued, perfs, {}, None, TODAY))

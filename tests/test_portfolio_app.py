@@ -155,3 +155,23 @@ def test_when_sec_does_not_answer_the_schedule_says_so_once(monkeypatch):
     warns = [str(w.value) for w in at.warning]
     assert sum("could not be read just now" in w for w in warns) == 1
     assert not any("check the ticker" in w.lower() for w in warns)
+
+
+def test_the_portfolio_is_compared_with_an_index_and_treasury_bills(monkeypatch):
+    """Growth over each period and every bond, beside the benchmark, the bond's own rating's index and Treasury bills."""
+    import streamlit as st
+    from engine import fred, portfolio_perf as perf
+    today = dt.date.today()
+    days = [today - dt.timedelta(days=i) for i in range(1200)][::-1]
+    def load(sids, *a, **k):
+        return {s: fred.Series(s, s, obs={d.isoformat(): 4.0 if s == perf.RISK_FREE else 100 + i / 100
+                                          for i, d in enumerate(days)}) for s in sids}
+    monkeypatch.setattr(fred, "load", load)
+    st.cache_data.clear()
+    at = open_portfolio(monkeypatch)
+    text = page(at)
+    st.cache_data.clear()
+    assert at.selectbox(key="pf_benchmark").value == "US High Yield (ICE BofA)"
+    for bit in ("vs. benchmark", "vs. bills", "vs. index", "Each Bond Against Its Rating", "beat the index of their own rating",
+                "3-Month Treasury Bills by"):
+        assert bit in text, bit

@@ -328,12 +328,12 @@ def pf_sidebar() -> tuple:
 # What each chart shows and how to read it: (a short caption, the longer explanation in "What this chart shows")
 CHART_HELP = {
     "returns": (
-        "The whole portfolio's value over time, with 100 = what the bonds cost on the first purchase date. Above "
-        "100 the fund is ahead; a benchmark, if picked, starts at 100 on the same day.",
-        "**What it shows:** every week, the value of the bonds held that week (price plus accrued interest plus the "
-        "coupons already received) against what they cost, as an index that starts at 100.\n\n"
-        "**How to read it:** 104 means the bonds held are worth 4% more than they cost, coupons included. A bond "
-        "joins the line on its purchase date, so jumps can come from new purchases as well as price moves.\n\n"
+        "What $100 in the portfolio grew to, beside the same $100 in the benchmark and in Treasury bills.",
+        "**What it shows:** the time-weighted return, the standard way to measure a fund. Each week's return is the change "
+        "in the bonds held that week (price plus accrued interest plus coupons received), and the weeks are chained.\n\n"
+        "**How to read it:** 104 means the portfolio grew 4%, coupons included. Buying a new bond does not move the "
+        "line.\n\n**Treasury bills:** the risk-free return: 3-month bills (FRED's DGS3MO yield), bought again as they "
+        "mature. The gap above that line is what the fund earned for taking credit risk.\n\n"
         "**The benchmark:** an ICE BofA total return index from FRED (for example US High Yield; FRED shows about "
         "the last 3 years), or a fund that stands in for an index that isn't free: BKLN for leveraged loans (it "
         "follows the Morningstar LSTA US Leveraged Loan 100) and HYG for high yield bonds with a longer history. "
@@ -343,11 +343,11 @@ CHART_HELP = {
         "**The time frame:** pick 3M to 5Y, Max or your own dates. The lines restart at 100 on the first day "
         "shown, so the chart compares returns over just that stretch."),
     "by_industry": (
-        "The same return, split by industry: each line is only our bonds in that industry, in % since their cost.",
+        "The same return, split by industry: each line is only our bonds in that industry, in %.",
         "**What it shows:** for each industry the fund holds, the cumulative total return (price, accrued interest "
         "and coupons) of our bonds in it, in %, restarted at 0% on the first day of the time frame.\n\n"
-        "**How to read it:** 0% is break-even. A line below 0 means that industry's bonds are worth less than they "
-        "cost, even after coupons. A line that rises steadily at about the coupon rate means the prices held and "
+        "**How to read it:** 0% is break-even. A line below 0 means that industry's bonds lost money over the "
+        "time frame, even after coupons. A line that rises steadily at about the coupon rate means the prices held and "
         "the fund is earning its carry. Compare the lines to see which sector is dragging the portfolio."),
     "stock": ("The industry's stock market fund (a sector ETF), weekly, started at 100. It shows how equity "
               "investors see the industry, which often moves before its bonds do.", ""),
@@ -595,6 +595,76 @@ def pf_headline(s, perfs: list, div, valued: list = ()) -> None:
                 help="Diversification: as spread out as this many issuers of the same size (1 / HHI).")
 
 
+def pf_benchmark_series(name: str):
+    """The chosen benchmark as a series of index values (or fund prices with payouts put back), or None, saying why."""
+    if name in perf.BENCHMARKS:
+        got = pf_fred([perf.BENCHMARKS[name]]).get(perf.BENCHMARKS[name])
+        if got and got.obs:
+            return got
+        pf_key_note("FRED_API_KEY")
+    elif name in perf.ETF_BENCHMARKS:
+        closes, msg = perf.etf_benchmark(name)
+        if msg or not closes:
+            st.caption(md(msg or "No prices for this fund yet."))
+        if not closes and "ALPHAVANTAGE" in (msg or ""):
+            pf_key_note("ALPHAVANTAGE_API_KEY")
+        st.caption(md(ETF_NOTE))
+        return fred.Series(name, name, obs=dict(closes)) if closes else None
+    return None
+
+
+def pf_bills():
+    """Money kept in 3-month Treasury bills, as an index, or None when FRED has not answered yet."""
+    return perf.risk_free_index(pf_fred([perf.RISK_FREE]).get(perf.RISK_FREE))
+
+
+def _gap(v) -> dict:
+    return C("n.a.") if v is None else C(f"{v:+.1f}\u00a0pts", "green" if v > 0 else "red" if v < 0 else "")
+
+
+def pf_growth_table(growth: list, bench_name: str, bench, bills) -> None:
+    """The portfolio's growth over each period beside the benchmark's and Treasury bills' over the same days."""
+    rows = []
+    for g in growth:
+        b, r = perf.index_return(bench, g.start, g.end), perf.index_return(bills, g.start, g.end)
+        rows.append(R(g.name, [
+            C(_pct(g.ret), "green" if g.ret > 0 else "red" if g.ret < 0 else ""),
+            *([C(_pct(b), hover="" if b is not None else "This benchmark's free history starts later than this period"),
+               _gap(None if b is None else g.ret - b)] if bench is not None else []),
+            *([C(_pct(r)), _gap(None if r is None else g.ret - r)] if bills is not None else []),
+            C("n.a." if g.annualized is None else _pct(g.annualized) + (" ‡" if g.short else ""),
+              hover=f"(1 + {g.ret:.2f}%) ^ (365 / {g.days}) - 1" if g.annualized is not None else
+              f"Under {perf.MIN_DAYS} days: too short to annualize")], formula=f"{g.start} to {g.end}"))
+    cols = ["Ours"] + (["Benchmark", "vs. benchmark"] if bench is not None else []) + (
+        ["Treasury bills", "vs. bills"] if bills is not None else []) + ["Ours, annualized"]
+    table(cols, rows, first="Period", look="fit", slide=False)
+    st.caption(md((f"**Benchmark:** {bench_name}. " if bench is not None else "")
+                  + ("**Treasury bills:** the risk-free return, 3-month bills bought again as they mature. " if bills is not None
+                     else "") + f"{perf.ANNUALIZE_NOTE} ‡ under {perf.SHORT_DAYS} days: read with care."))
+
+
+def pf_against_rating(valued: list, perfs: list, bills) -> None:
+    """Each bond since its purchase, beside the index of its own rating and Treasury bills over the same days."""
+    got = pf_fred(list(perf.TRANCHE_RETURN.values()))
+    rows = perf.against_rating(valued, perfs, {k: got.get(sid) for k, sid in perf.TRANCHE_RETURN.items()}, bills)
+    if not any(x.index_ret is not None or x.bills_ret is not None for x in rows):
+        return
+    known = [x for x in rows if x.gap is not None]
+    st.markdown("#### Each Bond Against Its Rating")
+    if known:
+        st.markdown(md(f"**{sum(x.gap > 0 for x in known)} of {len(known)} bonds beat the index of their own rating** "
+                       "since the day we bought them."))
+    table(["Ours", "Its rating's index", "vs. index", "Treasury bills", "vs. bills"],
+          [R(x.label, [
+              C(_pct(x.ret), "green" if x.ret > 0 else "red" if x.ret < 0 else ""),
+              C(f"{x.index}: {_pct(x.index_ret)}" if x.index_ret is not None else "n.a.",
+                hover="" if x.index_ret is not None else "No index for this rating" if not x.index else
+                "The index's free history starts after we bought this bond"),
+              _gap(x.gap), C(_pct(x.bills_ret)), _gap(x.over_bills)], formula=f"bought {x.start}") for x in rows],
+          first="Bond", look="fit", slide=False)
+    st.caption("Total returns since purchase, not annualized. Each bond's index is the one for its rating today.")
+
+
 def pf_performance(valued: list, perfs: list, positions: list, points: list) -> None:
     best, worst = perf.best_worst(perfs)
     total, yearly = perf.portfolio_total(perfs)
@@ -604,8 +674,8 @@ def pf_performance(valued: list, perfs: list, positions: list, points: list) -> 
         c1.success(md(f"**Best performing:** {best.label}, {_pct(val)}"))
         val = worst.total_return if worst.total_return is not None else worst.price_change
         (c2.error if (val or 0) < 0 else c2.warning)(md(f"**Worst performing:** {worst.label}, {_pct(val)}"))
-    hist = perf.history(positions, points)
-    growth = perf.periods(perf.growth_line(positions, points))
+    hist = perf.growth_lines(positions, points)
+    growth = perf.periods(hist.get("Portfolio") or [])
     since = next((g for g in growth if g.name == "Since the first purchase"), None)
     if since is not None and since.annualized is not None:
         c3.info(md(f"**Annualized growth:** {_pct(since.annualized)} a year since {since.start} "
@@ -613,57 +683,39 @@ def pf_performance(valued: list, perfs: list, positions: list, points: list) -> 
     else:
         c3.info(md(f"**Annualized growth:** {_pct(yearly)} a year (each bond's since purchase, weighted by cost)"
                    if yearly is not None else "**Annualized growth:** needs purchase dates and prices."))
+    st.markdown("#### Against the Market")
+    names = ["None"] + list(perf.BENCHMARKS) + list(perf.ETF_BENCHMARKS)
+    bench_name = st.selectbox("Benchmark", names, index=1, key="pf_benchmark",
+                              help="ICE BofA total return indexes from FRED (about the last 3 years), or bond funds that "
+                                   "stand in for indexes that aren't free (Alpha Vantage, adjusted for their payouts).")
+    bench, bills = pf_benchmark_series(bench_name), pf_bills()
     if growth:
-        st.markdown("#### Growth, Annualized")
-        table(["Period", "Days", "Growth over the period", "Annualized (if the trend continues)"],
-              [R(g.name, [C(f"{g.start} to {g.end}"), C(str(g.days)),
-                          C(_pct(g.ret), "green" if g.ret > 0 else "red" if g.ret < 0 else ""),
-                          C("n.a." if g.annualized is None else _pct(g.annualized) + (" ‡" if g.short else ""),
-                            hover=f"(1 + {g.ret:.2f}%) ^ (365 / {g.days}) - 1" if g.annualized is not None else
-                            f"Under {perf.MIN_DAYS} days: too short to annualize")])
-               for g in growth], first="Period", col_cls=["", "", "", ""], slide=False)
-        st.caption(md(f"{perf.ANNUALIZE_NOTE} ‡ under {perf.SHORT_DAYS} days: read with care."))
+        pf_growth_table(growth, bench_name, bench, bills)
+    pf_against_rating(valued, perfs, bills)
 
     st.markdown("#### Portfolio Returns Over Time")
-    if not hist:
+    if not hist.get("Portfolio"):
         st.caption("Add past prices to the holdings sheet (one column per date) to draw the returns over time. Until then, "
                    "the returns above run from each purchase to today.")
     else:
-        bench_name = st.selectbox("Benchmark", ["None"] + list(perf.BENCHMARKS) + list(perf.ETF_BENCHMARKS),
-                                  key="pf_benchmark",
-                                  help="ICE BofA total return indexes from FRED (about the last 3 years), or bond "
-                                       "funds that stand in for indexes that aren't free (Alpha Vantage, adjusted for "
-                                       "their payouts). Started at 100 on the same day as the portfolio.")
         choice, start, end = pf_timeframe("pf_returns")
+        first = hist["Portfolio"][0][0]
         full = {"Portfolio": perf.as_return(hist["Portfolio"])}
-        if bench_name in perf.BENCHMARKS:
-            sid = perf.BENCHMARKS[bench_name]
-            got = pf_fred([sid]).get(sid)
-            if got and got.obs:
-                full[bench_name] = perf.rebased(got.obs, hist["Portfolio"][0][0])
-            else:
-                pf_key_note("FRED_API_KEY")
-        elif bench_name in perf.ETF_BENCHMARKS:
-            closes, msg = perf.etf_benchmark(bench_name)
-            if closes:
-                full[bench_name] = perf.rebased(closes, hist["Portfolio"][0][0])
-                if msg:
-                    st.caption(md(msg))
-            else:
-                st.caption(md(msg or "No prices for this fund yet."))
-                if "ALPHAVANTAGE" in (msg or ""):
-                    pf_key_note("ALPHAVANTAGE_API_KEY")
-            st.caption(md(ETF_NOTE))
+        for name, series in ((bench_name, bench), (perf.RISK_FREE_NAME, bills)):
+            line = perf.rebased(series.obs, first) if series is not None else []
+            if line:
+                full[name] = line
         lines = pf_tf.clip_lines(full, start, end)
         if lines:                                        # every line starts at 100 on the first day they all have
             common = max(v[0][0] for v in lines.values())
             lines = {k: pf_tf.reindex(pf_tf.clip(v, common, end)) for k, v in lines.items()}
             lines = {k: v for k, v in lines.items() if v}
-        if len(lines) > 1 and "Portfolio" in lines:
-            other = next(k for k in lines if k != "Portfolio")
-            gap = lines["Portfolio"][-1][1] - lines[other][-1][1]
-            st.caption(md(f"From {lines['Portfolio'][0][0]} to {lines['Portfolio'][-1][0]}: the portfolio is "
-                          f"{'ahead of' if gap >= 0 else 'behind'} the {other} by {abs(gap):.1f} points."))
+        others = [k for k in lines if k != "Portfolio"]
+        if others and "Portfolio" in lines:
+            mine = lines["Portfolio"]
+            said = [f"{'ahead of' if (gap := mine[-1][1] - lines[k][-1][1]) >= 0 else 'behind'} "
+                    f"{'the ' if k == bench_name else ''}{k} by {abs(gap):.1f} points" for k in others]
+            st.caption(md(f"From {mine[0][0]} to {mine[-1][0]}: the portfolio is {' and '.join(said)}."))
         if lines:
             pf_line(lines, "Value (start = 100)", bold="Portfolio")
         else:

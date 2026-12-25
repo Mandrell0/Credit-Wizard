@@ -19,7 +19,7 @@ import json
 import re
 import statistics
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Optional
 
@@ -35,6 +35,9 @@ BENCHMARKS = {"US High Yield (ICE BofA)": "BAMLHYH0A0HYM2TRIV",
               "US Investment Grade Corporates (ICE BofA)": "BAMLCC0A0CMTRIV",
               "BBB Corporates (ICE BofA)": "BAMLCC0A4BBBTRIV", "BB High Yield (ICE BofA)": "BAMLHYH0A1BBTRIV",
               "B High Yield (ICE BofA)": "BAMLHYH0A2BTRIV", "CCC and Lower (ICE BofA)": "BAMLHYH0A3CMTRIV"}
+RISK_FREE = "DGS3MO"                             # 3-month Treasury bill yield (constant maturity, bond-equivalent)
+RISK_FREE_NAME = "3-Month Treasury Bills"
+STALE_DAYS = 10
 TRANCHE_SPREAD = {"High yield (all)": fred.OAS["HY"], "BBB": fred.OAS["BBB"], "BB": fred.OAS["BB"],
                   "B": fred.OAS["B"], "CCC and below": fred.OAS["CCC"]}
 TRANCHE_YIELD = {"HY": "BAMLH0A0HYM2EY", "BBB": "BAMLC0A4CBBBEY", "BB": "BAMLH0A1HYBBEY", "B": "BAMLH0A2HYBEY",
@@ -132,8 +135,9 @@ class Period:
 def growth_line(positions: list, points: list, today: Optional[dt.date] = None, step_days: int = 7) -> list:
     """[(date, cumulative %)]: the portfolio's time-weighted return, the standard way to measure a fund's growth.
     Each week's return is the change in value of the bonds held over that week (price, accrued interest and coupons
-    received), so buying a new bond adds to the portfolio without counting as growth; the weeks are then chained:
-    (1 + r1) x (1 + r2) x ... - 1."""
+    received that week), so buying a new bond adds to the portfolio without counting as growth; the weeks are then
+    chained: (1 + r1) x (1 + r2) x ... - 1. Coupons from earlier weeks are left out of both ends of a week, as if put
+    back into the portfolio: a total return index does the same, so the two can be compared."""
     today = today or dt.date.today()
     prices = _by_cusip(points)
     usable = [p for p in positions if p.cusip and p.cusip.upper()[:8] in prices and p.purchase_date and p.par
@@ -158,12 +162,83 @@ def growth_line(positions: list, points: list, today: Optional[dt.date] = None, 
     for a, b in zip(days, days[1:]):
         # a bond bought during the week joins from the next week, at its market value then
         held = [p for p in usable if p.purchase_date <= a and p.maturity > b]
-        v0 = sum(worth(p, a) for p in held)
-        v1 = sum(worth(p, b) for p in held)
+        before = sum(p.par * coupons_between(p, bm.settlement(p.purchase_date), bm.settlement(a)) / 100 for p in held)
+        v0 = sum(worth(p, a) for p in held) - before
+        v1 = sum(worth(p, b) for p in held) - before
         if v0 > 0:
             level *= v1 / v0
         line.append((b, (level - 1) * 100))
     return line
+
+
+def growth_lines(positions: list, points: list, today: Optional[dt.date] = None) -> dict:
+    """{"Portfolio": growth_line, industry: growth_line}: the whole portfolio, and the bonds of each industry."""
+    groups = {"Portfolio": list(positions)}
+    for p in positions:
+        groups.setdefault(p.industry or "Not given", []).append(p)
+    lines = {k: growth_line(v, points, today) for k, v in groups.items()}
+    return {k: v for k, v in lines.items() if len(v) > 1}
+
+
+# ------------------------------------------------------------------------- against an index and Treasury bills
+def risk_free_index(bills: Optional[fred.Series], today: Optional[dt.date] = None) -> Optional[fred.Series]:
+    """Money kept in 3-month Treasury bills, as an index: each day earns that day's yield (a bond-equivalent yield, so
+    (1 + y/2) ^ (2 x days / 365)). Runs to today at the last yield."""
+    if bills is None or not bills.obs:
+        return None
+    today = today or dt.date.today()
+    days = [dt.date.fromisoformat(k) for k in sorted(bills.obs)]
+    level, obs = 100.0, {days[0].isoformat(): 100.0}
+    for a, b in zip(days, days[1:] + ([today] if days[-1] < today else [])):
+        level *= (1 + bills.obs[a.isoformat()] / 200) ** (2 * (b - a).days / 365)
+        obs[b.isoformat()] = level
+    return replace(bills, title=RISK_FREE_NAME, units="Index", obs=obs)
+
+
+def index_return(series: Optional[fred.Series], start: Optional[dt.date], end: dt.date) -> Optional[float]:
+    """% an index moved between two days, or None when it has no reading within STALE_DAYS before either one (its
+    history starts later, or the saved copy is old)."""
+    if series is None or start is None:
+        return None
+    a, b = series.on_or_before(start), series.on_or_before(end)
+    late = lambda got, day: got is None or (day - dt.date.fromisoformat(got[0])).days > STALE_DAYS
+    if late(a, start) or late(b, end) or not a[1] or a[0] == b[0]:
+        return None
+    return (b[1] / a[1] - 1) * 100
+
+
+@dataclass
+class Against:
+    label: str
+    start: Optional[dt.date]
+    ret: float                       # the bond's total return since purchase, %
+    index: str                       # its rating's index ("BB"), "" without one
+    index_ret: Optional[float]
+    bills_ret: Optional[float]
+
+    @property
+    def gap(self) -> Optional[float]:
+        return None if self.index_ret is None else self.ret - self.index_ret
+
+    @property
+    def over_bills(self) -> Optional[float]:
+        return None if self.bills_ret is None else self.ret - self.bills_ret
+
+
+def against_rating(valued: list, perfs: list, returns: dict, bills: Optional[fred.Series],
+                   today: Optional[dt.date] = None) -> list:
+    """[Against]: each bond's total return since purchase next to its rating's index and Treasury bills over the same
+    days, the biggest lead first; bonds without an index to compare with come last."""
+    today = today or dt.date.today()
+    out = []
+    for v, b in zip(valued, perfs):
+        if b.total_return is None or not b.days:
+            continue
+        key = _tranche_key(v.p.rating) or ""
+        out.append(Against(b.label, v.p.purchase_date, b.total_return, key,
+                           index_return(returns.get(key), v.p.purchase_date, today),
+                           index_return(bills, v.p.purchase_date, today)))
+    return sorted(out, key=lambda x: (x.gap is None, -(x.gap or 0)))
 
 
 def periods(line: list, today: Optional[dt.date] = None) -> list:
