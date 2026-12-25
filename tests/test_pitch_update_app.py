@@ -51,6 +51,12 @@ def test_the_report_tab_end_to_end(monkeypatch):
     assert "Quarterly Review" in text and all(s.title in text for s in made.sections)
     assert any("Credit Wizard's opinion: Add more." in str(i.value) for i in at.info)
     assert "Cheap and improving" not in text
+    key = [str(m.value) for m in at.markdown if "<th>Key number</th>" in str(m.value)]
+    assert len(key) == 1 and "class='ct fit'" in key[0] and "<th class='src'>Sources</th>" in key[0]
+    heads = [h for h in ("Thesis point", "Key number", "Risk", "Result", "What changed", "New event")
+             if any(f"<thead><tr><th>{h}</th>" in str(m.value) for m in at.markdown)]
+    assert heads == ["Thesis point", "Key number", "Risk"]              # one table a topic (no deep dive in this reply)
+    assert not [m for m in at.markdown if "<th class='left wrap'>Sources</th>" in str(m.value)]
     # downloaded, then an input changed: the message pops up, and the button holds the new version
     assert not [w for w in at.warning if "Download it again" in str(w.value)]
     from engine import redownload

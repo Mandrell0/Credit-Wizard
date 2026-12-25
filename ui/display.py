@@ -72,9 +72,9 @@ def record(columns: list, rows: list, first: str, **slide) -> None:
 
 
 def table(columns: list, rows: list, first: str = "", col_cls: list = None, col_tips: list = None,
-          **slide) -> None:
+          look: str = "", **slide) -> None:
     """Draw an HTML table. Hover tips work on row names (the ▸ arrow), on cells and, with col_tips (one text per
-    column, "" for none), on the column headings."""
+    column, "" for none), on the column headings. look="fit": only as wide as what is in it."""
     flush_cards()
     record(columns, rows, first, **slide)
     col_cls = col_cls or [""] * len(columns)
@@ -105,7 +105,7 @@ def table(columns: list, rows: list, first: str = "", col_cls: list = None, col_
             style = colour_css(c["color"])
             tds.append(f"<td class='{col_cls[j]}' style='{style}'>{inner}</td>")
         body.append(f"<tr class='{r['cls']}'>{''.join(tds)}</tr>")
-    st.markdown(f"<table class='ct'><thead><tr>{head}</tr></thead><tbody>{''.join(body)}</tbody></table>",
+    st.markdown(f"<table class='{f'ct {look}'.strip()}'><thead><tr>{head}</tr></thead><tbody>{''.join(body)}</tbody></table>",
                 unsafe_allow_html=True)
     if not HIDDEN["on"] and not first and EXPORT["title"] not in GRAPH_SLOTS:
         GRAPH_SLOTS[EXPORT["title"]] = st.container()

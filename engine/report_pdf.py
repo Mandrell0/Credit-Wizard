@@ -54,6 +54,7 @@ class Look:
     rule: str = "#D9D9D9"           # thin lines
     ink: str = "#222222"            # body text
     good: str = "#2E7D32"
+    new: str = "#1F5FA8"            # blue: neither good nor bad by itself
     warn: str = "#C77700"
     bad: str = "#B71C1C"
     body_font: str = "Helvetica"
@@ -114,7 +115,7 @@ class Chart:
 @dataclass
 class SmallTable:
     """A small table for the right column (or across the page). rows: [[cell text]]; the first column is the label.
-    colours: {(row, col): "good" / "warn" / "bad"} to colour a cell's text."""
+    colours: {(row, col): "good" / "warn" / "bad" / "new"} to colour a cell's text."""
     title: str
     header: list
     rows: list

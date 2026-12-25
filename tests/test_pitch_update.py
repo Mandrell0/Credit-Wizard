@@ -387,3 +387,51 @@ def test_a_long_review_is_shortened_to_two_pages_in_word_sizes():
     assert made.fits and made.pages == 2 and made.body_size >= P.READABLE - 0.01 and len(made.sections) == 5
     look = RD.fitted(made)
     assert look.word_body == made.body_size and look.word_fitted and P.word(header, made)[:2] == b"PK"
+
+
+def test_key_numbers_put_each_figure_on_one_row():
+    deck, tenk, *_ = _setup()
+    raw = dict(REPLY, metrics=[{"name": "Adj. EBITDA (LTM)", "at_pitch": "$1,248mm", "now": "$1,331mm", "reading": "better",
+                                "sources": []},
+                               {"name": "EBITDA margin", "at_pitch": "15%", "now": "16%", "reading": "better", "sources": []},
+                               {"name": "Net leverage", "at_pitch": "2.4x", "now": "1.9x", "reading": "better", "sources": []}],
+               quarter_results=[{"name": "Adjusted EBITDA", "year_ago": "$303mm", "now": "$342mm", "sources": []},
+                                {"name": "Revenue", "year_ago": "$1.9bn", "now": "$2.0bn", "sources": []}])
+    rows = U.key_numbers(U.read_reply(json.dumps(raw), [deck, tenk]))
+    assert [r["name"] for r in rows] == ["Adj. EBITDA (LTM)", "EBITDA margin", "Net leverage", "Revenue"]
+    assert (rows[0]["now"], rows[0]["year_ago"], rows[0]["quarter"]) == ("$1,331mm", "$303mm", "$342mm")
+    assert rows[1]["quarter"] is None and rows[3]["at_pitch"] is None and rows[3]["quarter"] == "$2.0bn"
+
+
+def test_new_is_blue_not_red_in_the_review():
+    from engine import pitch_update_pdf as P
+    deck, tenk, *_ = _setup()
+    raw = dict(REPLY, risks=[dict(REPLY["risks"][0], status="new", mitigant_status="new")])
+    t = P.risk_table(U.read_reply(json.dumps(raw), [deck, tenk]))
+    assert t.colours == {(0, 1): "new", (0, 2): "new"}
+
+
+@pytest.mark.parametrize("said, want", [
+    ("Ba1 / BB+ / BBB-", "Ba1 / BB+ / BBB-"),
+    ("Ba1 / BB+ / NR", "Ba1 / BB+ / NR"),
+    ("Ba1 / BB+ (upgraded from Ba2 in January 2027)", "Ba1 / BB+"),
+    ("Ba2 (Moody's), BB (S&P) and BB+ (Fitch) at the pitch; S&P raised it to BB+ in January", "Ba2 / BB+ / BB+"),
+    ("Moody's Ba2, S&P BB, Fitch BB+ at the pitch. Moody's upgraded it to Ba1 on January 9, 2027.", "Ba1 / BB / BB+"),
+    ("Ba2/BB at the pitch, now Ba1/BB+", "Ba1 / BB+"),
+    ("Fitch: BB-. A downgrade is possible.", "– / – / BB-"),
+    ("NR / B+ / NR", "NR / B+ / NR"), ("not stated", ""), ("", "")])
+def test_the_rating_line_holds_only_the_ratings(said, want):
+    assert U.ratings(U.Update({"rating": said}, [], [])) == want
+
+
+def test_a_rating_change_is_told_later_in_the_review():
+    why = "Moody's raised the notes to Ba1 from Ba2 on January 9, 2027 because leverage fell."
+    from engine import report_docx as RD
+    for reply in (dict(FULL, rating="Ba1 / BB+ / BBB-", rating_change={"what": why, "sources": []}),
+                  dict(FULL, rating="Ba2 / BB+ / BBB- at the pitch. " + why)):
+        P, u, args = _review(reply)
+        header, made = P.make(*args)
+        assert dict(header.facts)["Rating"] == "Ba1 / BB+ / BBB-"
+        text = RD.text_of(P.word(header, made))
+        assert text.index("What This Quarter Changed") < text.index(why) and text.count(why) == 1
+    assert U.rating_change(U.Update({"rating": "Ba1 / BB+", "rating_change": {"what": "No change"}}, [], [])) == ""

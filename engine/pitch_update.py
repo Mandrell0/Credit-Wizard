@@ -32,7 +32,7 @@ from . import documents as D
 from . import sec_filings as S
 from . import segments as seg
 
-PROMPT_VERSION = 3
+PROMPT_VERSION = 4
 PERIODIC = ("10-Q", "10-K", "10-KT")
 RELEASE_BEFORE, RELEASE_AFTER = 60, 10        # days: the results 8-K is filed up to ~2 months before the 10-Q
 MAX_FILING_PAGES = 40
@@ -405,7 +405,11 @@ Reply with ONE JSON object, in one ```json code block, and nothing else:
   "analysts": ["each analyst's name as the pitch lists it"],
   "industry": "the company's industry, in a few words",
   "bond": "the bond, e.g. 7.125% senior notes due 2031",
-  "rating": "the bond's (or company's) rating at the pitch, and now if a new filing or event says it changed",
+  "rating": "the bond's (else the company's) ratings as of now and nothing else: Moody's / S&P / Fitch, in that order,
+             e.g. Ba1 / BB+ / NR (NR: not rated by that agency)",
+  "rating_change": {"what": "only if a rating or its outlook changed since the pitch: one or two sentences on who changed
+                    it, from what to what, when and why; else empty",
+                    "sources": [{"file": "...", "page": 3, "quote": "..."}]},
   "business": "one or two sentences: what the company does and where its revenue comes from, as the pitch says",
   "pitch_date": "the pitch's date as the pitch prints it",
   "new_period": "the quarter just reported, e.g. Q4 2026 (10-K for fiscal 2026)",
@@ -699,6 +703,80 @@ def _sentences(text) -> list:
     return [s for s in re.split(r"(?<=[.!?])\s+(?=[A-Z\"$(])", str(text or "").strip()) if s]
 
 
+_MOODYS = r"(?:Aaa|Aa[1-3]|A[1-3]|Baa[1-3]|Ba[1-3]|B[1-3]|Caa[1-3]|Ca)"
+_SP = r"(?:AAA|AA[+-]?|A[+-]|BBB[+-]?|BB[+-]?|B[+-]?|CCC[+-]?|CC|D|NR|WR)"
+_GRADE = re.compile(rf"(?<![A-Za-z0-9&])({_MOODYS}|{_SP})(?![A-Za-z0-9+&-])")
+_AGENCY = re.compile(r"(moody)|(s&p|standard (?:&|and) poor)|(fitch)", re.I)
+_MOVED = re.compile(r"\b(?:from|to|now|since|upgrad\w*|downgrad\w*|rais\w*|cut|lower\w*|affirm\w*|was|were|after)\b", re.I)
+
+
+def ratings(u: Update) -> str:
+    """Only the ratings, "Ba1 / BB+ / BBB-" (Moody's / S&P / Fitch). A reply saved before the ratings were asked for on
+    their own can hold a sentence; the ratings in it are read, a later change ("raised to Ba1") over the first ones."""
+    text = str(u.get("rating") or "").strip()
+    got = [None, None, None]
+    for m in _GRADE.finditer(text):
+        grade, before, after = m.group(1), text[:m.start()], text[m.end():]
+        if re.search(r"\bfrom\s*$", before, re.I):               # what it was
+            continue
+        clause = re.split(r"[;,()/.]|\band\b", before)[-1]
+        behind = re.match(r"\s*(?:\(|by |from )?\s*(moody|s&p|standard|fitch)", after, re.I)
+        named = [n for n in _AGENCY.finditer(clause)] or ([_AGENCY.search(after)] if behind else [])
+        who = next(i for i, x in enumerate(named[-1].groups()) if x) if named and named[-1] else None
+        moved = bool(_MOVED.search(before))
+        if re.fullmatch(_MOODYS, grade):
+            who = 0
+        elif who is None:
+            free = [i for i in ((0, 1, 2) if grade in ("NR", "WR") else (1, 2)) if got[i] is None]
+            if moved and got[1] and not got[2]:
+                who = 1                                           # one letter rating, changed
+            elif free and not moved or free and free[0] == 1:
+                who = free[0]
+            else:
+                continue                                          # cannot tell whose it is
+        if got[who] is None or moved:
+            got[who] = grade
+    while got and got[-1] is None:
+        got.pop()
+    return " / ".join(g or "–" for g in got)
+
+
+def rating_change(u: Update) -> str:
+    """What happened to the ratings since the pitch, or ""; an older reply says it beside the ratings themselves."""
+    r = u.get("rating_change")
+    if isinstance(r, dict):
+        r = r.get("what")
+    if r:
+        return "" if re.match(r"(?i)\s*(none|no change|no rating change|unchanged|n/?a|empty)\b", str(r)) else str(r).strip()
+    old = str(u.get("rating") or "").strip()
+    return old if re.search(r"(?i)upgrad|downgrad|rais|cut\b|lower|outlook|\bnow\b", old) else ""
+
+
+def _same_number(name) -> str:
+    """A figure's name without its period or spelling, so "Adj. EBITDA (LTM)" and "Adjusted EBITDA" meet."""
+    t = re.sub(r"\([^)]*\)", " ", str(name or "").lower())
+    t = re.sub(r"\badj\b\.?", "adjusted", t)
+    t = re.sub(r"\bfcf\b", "free cash flow", t)
+    t = re.sub(r"\b(ltm|ttm|total|quarterly|quarter|q[1-4]|fy)\b", " ", t)
+    return " ".join(re.findall(r"[a-z&]+", t))
+
+
+def key_numbers(u: Update) -> list:
+    """One list of every key number: the pitch's figure and the new one, with the quarter against a year ago on the same
+    row when the AI gave both. Each: name, at_pitch, now, year_ago, quarter, reading, sources."""
+    rows = [dict(name=x.get("name", ""), at_pitch=x.get("at_pitch"), now=x.get("now"), year_ago=None, quarter=None,
+                 reading=x.get("reading"), sources=list(x.get("sources") or [])) for x in u.items("metrics")]
+    for q in u.items("quarter_results"):
+        same = [r for r in rows if r["quarter"] is None and _same_number(r["name"]) == _same_number(q.get("name"))]
+        row = next((r for r in same if str(r["now"]).strip() == str(q.get("now")).strip()), same[0] if same else None)
+        if row is None:
+            row = dict(name=q.get("name", ""), at_pitch=None, now=None, reading=None, sources=[])
+            rows.append(row)
+        row.update(year_ago=q.get("year_ago"), quarter=q.get("now") or "")
+        row["sources"] = row["sources"] + list(q.get("sources") or [])
+    return rows
+
+
 def opinion(u: Update) -> tuple:
     """("Sell" / "Hold" / "Add more" or "", why in at most two sentences): shown on screen only, never in the report.
     Replies saved before the recommendation was asked for hold it under call_check."""
@@ -731,6 +809,8 @@ def memo(u: Update, market: Market, before: CallOdds, after: CallOdds, company: 
     cc = g("call_comment") or {}
     if isinstance(cc, dict) and cc.get("what_management_said"):
         lines.append(f"- Management: {cc['what_management_said']} ({cc.get('effect', '')})")
+    if rating_change(u):
+        lines.append(f"- Ratings: {rating_change(u)}")
     lines += ["", "THESIS POINTS"]
     for t in u.items("thesis_points"):
         lines.append(f"- [{str(t.get('status', '?')).upper()}] {t.get('point', '')}: {t.get('evidence', '')}")

@@ -17,7 +17,7 @@ from engine import report_docx
 
 PU_SINCE_DAYS = 400               # how far before the pitch the SEC list reaches (to find the pitch's own filing)
 PU_STATUS_COLOR = {"stronger": "green", "holds": "green", "weaker": "yellow", "broken": "red",
-                   "new": "red", "worse": "red", "unchanged": "", "mitigated": "green", "resolved": "green",
+                   "new": "blue", "worse": "red", "unchanged": "", "mitigated": "green", "resolved": "green",
                    "positive": "green", "negative": "red", "neutral": "", "better": "green", "same": ""}
 
 
@@ -433,22 +433,39 @@ def pu_ai(pitch_docs: list, b: dict, mk, got: dict, transcript, quarter: dict = 
 
 
 def _pu_cell(status) -> dict:
-    s = str(status or "").lower()
-    word = s.split()[0] if s else ""
+    s = str(status or "").strip().lower()
+    word = s.split()[0].rstrip(".,:;") if s else ""
     return C(s.capitalize() or "?", PU_STATUS_COLOR.get(word, ""))
+
+
+def _join(*parts) -> str:
+    """Sentences one after another, each ending with a full stop."""
+    said = [str(p).strip() for p in parts if p and str(p).strip()]
+    return " ".join(p if p.endswith((".", "!", "?")) else p + "." for p in said)
+
+
+def _pu_mitigant(r: dict) -> dict:
+    """What the pitch relied on, with how it looks now on a small line under it."""
+    kind = str(r.get("mitigant_status") or "").strip().lower()
+    now = _join("" if kind == "none" else kind.capitalize(), r.get("mitigant_now"))
+    return C(r.get("mitigant") or "None", under=f"Now: {now}" if now else "")
 
 
 def _pu_src(item: dict, u) -> str:
     """The pages a row's quotes come from, each with the app's check."""
-    out = []
+    out = {}                                          # one entry per file, with its pages
     for s in item.get("sources") or []:
         if not isinstance(s, dict):
             continue
         match = next((x for x in u.sources if x.quote == str(s.get("quote") or "")), None)
         mark = "" if match is None else "✓" if match.check.startswith("found") else \
             "web" if match.check == "web" else "✗ not found"
-        out.append(f"{s.get('file', '?')} p.{s.get('page') or '?'} {mark}".strip())
-    return "; ".join(out)
+        name = str(s.get("file") or "?").replace(" (SEC EDGAR)", "")
+        page = f"p.{s.get('page') or '?'} {mark}".strip()
+        pages = out.setdefault(name, [])
+        if page not in pages:
+            pages.append(page)
+    return "; ".join(f"{name} {', '.join(pages)}" for name, pages in out.items())
 
 
 def pu_show_update(u, m, before, after, b: dict, bond: str, filing_label: str) -> None:
@@ -467,34 +484,31 @@ def pu_show_update(u, m, before, after, b: dict, bond: str, filing_label: str) -
     if u.items("thesis_points"):
         table(["Now", "What the new quarter shows", "Sources"],
               [R(t.get("point", ""), [_pu_cell(t.get("status")), C(t.get("evidence", "")), C(_pu_src(t, u))])
-               for t in u.items("thesis_points")], first="Thesis point", col_cls=["", "left wrap", "left wrap"],
+               for t in u.items("thesis_points")], first="Thesis point", col_cls=["", "left wrap", "src"],
               slide=False)
-    if u.items("metrics"):
-        table(["At the pitch", "Now", "For us", "Sources"],
-              [R(x.get("name", ""), [C(x.get("at_pitch", "")), C(x.get("now", "")), _pu_cell(x.get("reading")),
-                                     C(_pu_src(x, u))]) for x in u.items("metrics")],
-              first="Key number", col_cls=["", "", "left wrap", "left wrap"], slide=False)
+    numbers = pupdate.key_numbers(u)
+    if numbers:
+        table(["At the pitch", "Now", "Quarter a year ago", "This quarter", "For us", "Sources"],
+              [R(x["name"], [C(x["at_pitch"] or "–"), C(x["now"] or "–"), C(x["year_ago"] or "–"), C(x["quarter"] or "–"),
+                             _pu_cell(x["reading"]) if x["reading"] else C("–"), C(_pu_src(x, u))]) for x in numbers],
+              first="Key number", col_cls=["", "", "", "", "left wrap", "src"], look="fit", slide=False)
     if u.items("risks"):
-        table(["Status", "What changed", "What it means for repayment", "Mitigant", "Mitigant now", "Sources"],
-              [R(r.get("risk", ""), [_pu_cell(r.get("status")), C(r.get("what_changed", "")),
-                                     C(r.get("credit_impact", "")), C(r.get("mitigant", "")),
-                                     C(": ".join(str(x) for x in (r.get("mitigant_status"), r.get("mitigant_now")) if x)),
-                                     C(_pu_src(r, u))]) for r in pupdf.risks_of(u)],
-              first="Risk", col_cls=["", "left wrap", "left wrap", "left wrap", "left wrap", "left wrap"], slide=False)
-    if u.items("quarter_results"):
-        table(["A year ago", "This quarter", "Sources"],
-              [R(x.get("name", ""), [C(x.get("year_ago", "")), C(x.get("now", "")), C(_pu_src(x, u))])
-               for x in u.items("quarter_results")], first="Result", col_cls=["", "", "left wrap"], slide=False)
-    if u.items("deep_dive"):
-        table(["What the quarter shows", "Sources"],
-              [R(d.get("topic", ""), [C(d.get("finding", "")), C(_pu_src(d, u))]) for d in u.items("deep_dive")],
-              first="What changed", col_cls=["left wrap", "left wrap"], slide=False)
-    if u.items("events"):
-        table(["Date", "For us", "Why", "Sources"],
-              [R(e.get("event", ""), [C(e.get("date", "")), _pu_cell(e.get("impact")), C(e.get("why", "")),
-                                      C(_pu_src(e, u))]) for e in u.items("events")],
-              first="New event", col_cls=["", "", "left wrap", "left wrap"], slide=False)
-    else:
+        table(["Status", "What changed", "Mitigant", "Sources"],
+              [R(r.get("risk", ""), [
+                  _pu_cell(r.get("status")), C(_join(r.get("what_changed"), r.get("credit_impact"))),
+                  _pu_mitigant(r),
+                  C(_pu_src(r, u))]) for r in pupdf.risks_of(u)],
+              first="Risk", col_cls=["", "left wrap", "left wrap", "src"], slide=False)
+    rated = pupdate.rating_change(u)
+    if u.items("deep_dive") or u.items("events") or rated:
+        table(["For us", "What it means", "Sources"],
+              [R(d.get("topic", ""), [C("–"), C(d.get("finding", "")), C(_pu_src(d, u))]) for d in u.items("deep_dive")]
+              + [R(f"{e.get('event', '')}" + (f" ({e['date']})" if e.get("date") else ""),
+                   [_pu_cell(e.get("impact")), C(e.get("why", "")), C(_pu_src(e, u))]) for e in u.items("events")]
+              + ([R("Ratings", [C("–"), C(rated), C(_pu_src(u.get("rating_change") if isinstance(
+                  u.get("rating_change"), dict) else {}, u))])] if rated else []),
+              first="What changed", col_cls=["", "left wrap", "src"], slide=False)
+    if not u.items("events"):
         st.caption("No new events since the pitch, as the AI read the filings.")
     cc = g("call_comment") if isinstance(g("call_comment"), dict) else {}
     if cc.get("what_management_said"):

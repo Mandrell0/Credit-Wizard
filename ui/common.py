@@ -164,6 +164,7 @@ PALETTE = {
     "green": ("#c3e6cb", "#155724"),
     "grey": ("#c6cacf", "#2b2f33"),          # Altman grey zone (as the CREDIT guide shades it)
     "n.a.": ("#e2e3e5", "#383d41"),
+    "blue": ("#cfe2ff", "#084298"),          # something new
     "Available": ("#bee5eb", "#0c5460"),
     "Not available": ("#d6d8db", "#1b1e21"),
 }
@@ -370,6 +371,13 @@ a.more {font-size:.85rem; white-space:nowrap}
 .ct td.lab {white-space:normal; min-width:230px; max-width:320px}
 .ct tr.slim td.lab {min-width:0}
 .ct td.left, .ct th.left {text-align:left; white-space:normal}
+.ct th.src, .ct td.src {text-align:left; white-space:normal; width:150px; min-width:110px; max-width:150px}
+.ct td.src {font-size:.86em; line-height:1.3; opacity:.8; overflow-wrap:anywhere}
+table.ct.fit {width:auto; max-width:100%}      /* as wide as its contents, not the page */
+table.ct.fit td, table.ct.fit th {text-align:left; padding-right:18px}
+table.ct.fit td {white-space:normal; max-width:260px}
+table.ct.fit td.lab {min-width:0; max-width:240px}
+table.ct.fit td.src {max-width:150px}
 .ct tr.main td:first-child {font-weight:700}
 .ct tr.total td {font-weight:700; border-top:2px solid rgba(128,128,128,.45)}
 .ct tr.dim td {opacity:.75}
@@ -389,7 +397,7 @@ a.more {font-size:.85rem; white-space:nowrap}
     table.ct td.lab {min-width:120px}}
 @container (max-width:640px) {table.ct {display:block; overflow-x:auto}}
 .fx {display:block; font-size:.74rem; opacity:.9; font-weight:400; margin-top:1px}
-.ct td .fx {white-space:normal}
+.ct td .fx {white-space:normal; font-size:.86em}
 .tip {position:relative; cursor:help}
 .tip .tt {visibility:hidden; opacity:0; transition:opacity .12s; position:absolute; z-index:9999; top:100%;
           left:0; margin-top:4px; width:max-content; max-width:330px; background:#1f2430; color:#f4f6fa;

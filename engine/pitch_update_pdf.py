@@ -27,10 +27,9 @@ from . import report_pdf as RP
 
 MISSING = RP.MISSING
 REPORT_NAME = "Quarterly Review"
-STATUS_COLOUR = {"stronger": "good", "holds": "good", "weaker": "warn", "broken": "bad", "new": "bad",
+STATUS_COLOUR = {"stronger": "good", "holds": "good", "weaker": "warn", "broken": "bad", "new": "new",
                  "worse": "bad", "unchanged": "", "mitigated": "good", "resolved": "good", "positive": "good",
                  "negative": "bad", "neutral": "", "gone": "bad", "none": "bad"}
-NEW_IS_GOOD = {"new": "good"}                  # a new mitigant, unlike a new risk
 RISK_ORDER = ("new", "worse", "mitigated", "resolved", "unchanged")
 
 
@@ -69,7 +68,7 @@ def _s(*parts) -> str:
 
 def _word(status) -> str:
     s = str(status or "").strip().lower()
-    return s.split()[0] if s else ""
+    return s.split()[0].rstrip(".,:;") if s else ""
 
 
 # ------------------------------------------------------------------------------------------- the figures
@@ -107,7 +106,7 @@ def risk_table(u: U.Update, n: int = 6) -> Optional[RP.SmallTable]:
     for r in risks_of(u)[:n]:
         w, w2 = _word(r.get("status")), _word(r.get("mitigant_status"))
         rows.append([str(r.get("risk", ""))[:60], w.capitalize() or MISSING, w2.capitalize() or MISSING])
-        for col, colour in ((1, STATUS_COLOUR.get(w)), (2, NEW_IS_GOOD.get(w2) or STATUS_COLOUR.get(w2))):
+        for col, colour in ((1, STATUS_COLOUR.get(w)), (2, STATUS_COLOUR.get(w2))):
             if colour:
                 colours[(len(rows) - 1, col)] = colour
     return RP.SmallTable("Risks and what protects us, since the pitch", ["Risk", "Risk now", "Mitigant now"], rows,
@@ -211,7 +210,7 @@ def report(u: U.Update, m: U.Market, before: U.CallOdds, after: U.CallOdds, comp
     facts = [("Analysts", RP.value_or_missing(analysts)), ("Industry", RP.value_or_missing(g("industry"))),
              ("Company", RP.value_or_missing(company)), ("Bond", RP.value_or_missing(bond)),
              ("CUSIP", RP.value_or_missing(cusip)), ("Coupon / maturity", f"{m.coupon:.3f}% / {day(m.maturity, True)}"),
-             ("Rating", RP.value_or_missing(g("rating"))), ("Call schedule", RP.value_or_missing(calls)),
+             ("Rating", RP.value_or_missing(U.ratings(u))), ("Call schedule", RP.value_or_missing(calls)),
              ("Our pitch", " ".join(x for x in (pitch_call, f"on {day(m.pitch_date, True)}") if x)),
              ("Price then / now", price), ("YTW then / now", ytw),
              ("New quarter", RP.value_or_missing(g("new_period") or filing_label))]
@@ -250,6 +249,9 @@ def report(u: U.Update, m: U.Market, before: U.CallOdds, after: U.CallOdds, comp
     deep += [_s(f"**{(str(e.get('date') or '') + ' ' + str(e.get('event') or '')).strip()} "
                 f"({_word(e.get('impact')) or '?'}):**", say(e.get("why"), 2))
              for e in u.items("events")[:deep_items - 2]]
+    rated = say(U.rating_change(u), 2)
+    if rated:
+        deep.append(f"**Ratings:** {rated}")
     figures = [f for f in (year_chart(u), metrics_table(u, deep_items)) if f is not None]
     sections.append(RP.Section("What This Quarter Changed", deep or [MISSING], figures))
 
