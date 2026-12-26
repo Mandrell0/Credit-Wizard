@@ -486,7 +486,32 @@ def activity_for(industry: str) -> Optional[tuple]:
     return best[1], best[2]
 
 
+def without_splits(closes: dict) -> dict:
+    """A fund's closes with share splits taken out: a week that ends at a half, a third... of the last one (or 2, 3... times it)
+    is a split, never a sector's return, so the earlier prices are put on today's share count."""
+    days, out, k = sorted(closes), {}, 1.0
+    for i in range(len(days) - 1, -1, -1):
+        out[days[i]] = closes[days[i]] * k
+        if i and closes[days[i - 1]]:
+            r = closes[days[i]] / closes[days[i - 1]]
+            for n in range(2, 11):
+                if abs(r * n - 1) < 0.08:
+                    k /= n
+                    break
+                if abs(r / n - 1) < 0.08:
+                    k *= n
+                    break
+    return {d: out[d] for d in days}
+
+
 def sector_prices(etf: str, today: Optional[dt.date] = None, cache: Path = SECTOR_CACHE,
+                  fetch: bool = True, adjusted: bool = False) -> tuple:
+    """sector_closes, with share splits taken out."""
+    closes, msg = sector_closes(etf, today, cache, fetch, adjusted)
+    return without_splits(closes), msg
+
+
+def sector_closes(etf: str, today: Optional[dt.date] = None, cache: Path = SECTOR_CACHE,
                   fetch: bool = True, adjusted: bool = False) -> tuple:
     """({date text: weekly close}, message). Alpha Vantage's free key (ALPHAVANTAGE_API_KEY), shared with the rest of
     the app's 25 requests a day; each fund is saved and refreshed once a week, up to HISTORY_YEARS back.

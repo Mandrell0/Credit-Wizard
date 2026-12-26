@@ -460,17 +460,6 @@ def reply_text(tag: str) -> str:
     return ss.get(f"free_paste_{tag}", "") or ""
 
 
-def ai_choice_label(name: str) -> str:
-    return "Claude (preferred)" if name == "Claude" else name
-
-
-def ai_picker(key: str, where=st) -> str:
-    """Which AI chat the replies come from. Saved with each reading, so its label says who wrote it."""
-    return where.selectbox("Which AI are you using?", ai.AI_CHOICES, key=key, format_func=ai_choice_label,
-                           help="Claude is preferred: the instructions were written and tested with it. The app "
-                                "checks every reply the same way whichever AI wrote it.")
-
-
 def start_free_run(pending: list) -> None:
     """The Run button: the replies are checked at the start of the next run, under a loading wheel."""
     ss.free_run_pending = [d.fingerprint for d in pending]
@@ -478,7 +467,7 @@ def start_free_run(pending: list) -> None:
 
 def run_free_replies(pending: list) -> None:
     """Check every pasted reply, save the good ones, keep a message for the others."""
-    reader = ss.get("ai_used") or "Claude"
+    reader = ai_used()
     for d in pending:
         tag = d.fingerprint[:12]
         text = reply_text(tag)
@@ -633,25 +622,55 @@ def show_get_documents(who) -> None:
         st.caption("Upload them on the left.")
 
 
-def show_free_route(unread: list) -> None:
-    pending = unread
+@st.cache_data(show_spinner="Picking the documents worth adding...", max_entries=20)
+def _extra_docs(key: tuple, _docs: list, _needed: list, _debt: list, _bond: dict, company: str) -> list:
+    """[(fingerprint, what it is, importance, why)] of the additional documents. key: what they depend on."""
+    return [(x.doc.fingerprint, x.what, x.importance, x.why) for x in extra_docs.pick(_docs, _needed, _debt, _bond, company)]
+
+
+def additional_documents() -> list:
+    """The up to three agreements besides the required ones, with a sentence on each for this company."""
+    bond, debt = base_terms.get("our_bond") or {}, edited_cap.get("instruments") or []
+    needed, others = split_needed(read_docs, bond, bond_file(read_docs, bond))
+    if not others:                                            # nothing could be told apart: every document may be an extra
+        needed = []
+    key = (tuple(sorted(d.fingerprint for d in read_docs)), tuple(sorted(d.fingerprint for d in needed)), bond.get("coupon"),
+           str(bond.get("maturity_date")), bool(bond.get("secured")),
+           tuple((str(x.get("name")), x.get("principal"), str(x.get("maturity_date"))) for x in debt))
+    return _extra_docs(key, read_docs, needed, debt, bond, base_terms.get("company") or "")
+
+
+def debt_reading_lists(unread: list) -> tuple:
+    """(required, additional, {fingerprint: (what, importance, why)}). Of the documents pulled from SEC only the few worth adding
+    are listed; a document the person uploaded always is."""
+    need, rest = to_read(unread)
+    about = {fp: (what, high, why) for fp, what, high, why in additional_documents()} if rest else {}
+    pulled = {d.fingerprint for d in sec_debt_documents()}
+    order = list(about)
+    more = [d for d in rest if d.fingerprint in about or d.fingerprint not in pulled or d.fingerprint in ss.get("reread", ())]
+    more.sort(key=lambda d: order.index(d.fingerprint) if d.fingerprint in about else len(order))
+    return need, more, about
+
+
+def show_free_route(need: list, rest: list, about: dict) -> None:
+    pending, n = need + rest, len(need)
     if not pending:
         return
-    need, rest = to_read(pending)
-    n = len(need)
-    ai_message(ai.PASTE_MESSAGE)
+    ai_message(ai.PASTE_MESSAGE, key="terms")
     if n + len(rest) > 1:
         st.caption("Use a new chat for each document.")
-    ai_picker("ai_used")
     if need:
-        st.markdown("#### Recommended")
+        st.markdown("#### Required")
         for d in need:
             reading_box(d)
     if rest:
-        with st.expander(f"For a deeper analysis ({len(rest)})", expanded=not need and any(
+        with st.expander(f"Additional documents ({len(rest)}, optional)", expanded=not need and any(
                 d.fingerprint in ss.get("reread", ()) for d in rest)):
             for d in rest:
-                reading_box(d)
+                reading_box(d, about.get(d.fingerprint))
+            left = len(unread_docs) - n - len(rest)
+            if left:
+                st.caption(f"Left out: {left} more from SEC (older versions, short amendments, or little to add).")
     filled = [d for d in pending if reply_text(d.fingerprint[:12]).strip()]
     st.button("Run", key="free_run", type="primary", disabled=not filled, on_click=start_free_run,
               args=(filled,), width="stretch",
@@ -659,14 +678,16 @@ def show_free_route(unread: list) -> None:
                    "take up to 2 minutes, depending on size.")
 
 
-def reading_box(d) -> None:
-    """One document: its file to download, and the box for the AI's reply."""
+def reading_box(d, about: tuple = None) -> None:
+    """One document: its file to download, and the box for the AI's reply. about: an additional one's (what, importance, why)."""
     tag = d.fingerprint[:12]
     with st.container(border=True):
         st.markdown(f"**{esc(d.type_label)}:** {esc(d.name)}")
+        if about:
+            st.markdown(md(f"**{about[1]} importance.** {about[2]}"))
         c1, c2 = st.columns([1, 2])
         c1.download_button("Download the file", free_file(d),
-                           file_name=f"{slug(d.name.rsplit('.', 1)[0])}_for_ai.txt", mime="text/plain",
+                           file_name=ai_file_name(d, "terms"), mime="text/plain",
                            key=f"free_dl_{tag}")
         if d.fingerprint in ss.get("reread", ()):
             c1.button("Keep the saved reading instead", key=f"keep_{tag}",

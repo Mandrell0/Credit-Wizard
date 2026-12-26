@@ -301,7 +301,7 @@ def show_story_tab(company: str, bond: str, terms: dict, cap: dict, read_docs: l
             sec_pull_here("story")
         else:
             text = cstory.story_file(company, bond, docs, secs, facts, lessons=ss.get("default_lessons") or ())
-            st.markdown(AI_LINE)
+            ai_line("story")
             download("Download the file", text.encode("utf-8"),
                      file_name=f"{slug(company)}_credit_story_for_your_AI.txt", mime="text/plain",
                      key="story_file",

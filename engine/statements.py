@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import math
 import re
+import dataclasses
 from dataclasses import dataclass, field
 from itertools import combinations
 from typing import Optional
@@ -34,6 +35,8 @@ GUESS = [
      r"incentives?\b| expenses?\b)", "revenue"),
     (r"^(\(?(gain|loss)\)?[a-z() ]*) (on|from) [a-z ]*(retirement|repurchase|redemption|modification)[a-z ]* of [a-z ]*"
      r"(debt|notes)", "one_off"),
+    (r"^\(?(gain|loss)\)?[a-z() ]* (on|from) (the )?(early )?debt [a-z ]*(refinancing|modification|retirement|repayment|repurchase)",
+     "one_off"),                                          # Blue Bird's "Loss on debt refinancing or modification"
     (r"depreciation|amortization", "d_and_a"),
     (r"restructuring|business consolidation|transaction|integration|impairment|litigation|legal matter|environmental|"
      r"(?<!subscriber )(?<!customer )(?<!policy )acquisition(?! of (customers|subscribers))", "one_off"),
@@ -393,7 +396,7 @@ def calls(st: Statements, source, matched: dict = None) -> list:
             split, why = False, "small, and it does not drive cash: combine with other liabilities or assets"
         elif avg >= 0.05:
             split, why = True, f"big: {_pct(avg)} of {what}"
-        elif re.match(r"other\b", ln.item, re.I) and state in ("own", "folded"):
+        elif re.match(r"other\b", ln.item, re.I) and state in ("own", "folded", "combined"):
             split, why = True, f"the catch-all line ({_pct(avg)} of {what}): other small lines go into it"
         elif ln.statement == IS and moved >= 1.0:
             split, why = True, f"small, but its share of revenue moved {moved:.1f} points, so it does not follow revenue"
@@ -404,7 +407,7 @@ def calls(st: Statements, source, matched: dict = None) -> list:
             if state != "none":
                 call = "Leave it out of the projections (the model has a row for it)"
         elif split:
-            call, agrees = (("Keep it separate ✓", True) if state in ("own", "folded")
+            call, agrees = (("Keep it separate ✓", True) if state in ("own", "folded") or "catch-all" in why
                             else ("Keep it separate: split it out", False))
         elif state == "own":
             call, agrees = "Could be combined (optional)", False
@@ -511,7 +514,7 @@ def layout(st: Statements, source) -> list:
     """The income statement and balance sheet as the model should have them, each kept line with the lines to add
     into it, how to project it, and what the model does now."""
     if source is None:                    # no team model (the Full model export): "Other ..." lines are the
-        f, rows, by_row = None, [], {}    # catch-alls that small lines go into, as most models have them
+        f, v, rows, by_row = None, None, [], {}    # catch-alls that small lines go into, as most models have them
         matched = {(ln.statement, S._key(ln.item)): (("own", "its own row", "", None)
                                                      if re.match(r"other\b", ln.item, re.I) else
                                                      ("none", "not in the model", "", None)) for ln in st.lines}
@@ -547,6 +550,15 @@ def layout(st: Statements, source) -> list:
             n = section(ln) or 0
             nxt = names[n] if n < len(names) else ""
             return statement == BS and "current" in nxt.lower() and "long" not in nxt.lower()
+
+        ta = next((x for x in st.of(BS) if x.role == "subtotal" and re.match(r"total assets", x.item, re.I)), None)
+
+        def asset(ln):
+            """Which side of the balance sheet the line is printed on; its kind where there is no total to tell
+            (a deferred tax asset and a deferred tax liability are the same kind)."""
+            if ta is not None:
+                return ln.order < ta.order
+            return ln.role in BS_ROLES - {"payables", "accrued", "lease_liability", "pension", "other_liability"}
 
         def add(key, name, role, ln, c, kind, new=False):
             if key not in by_key:
@@ -594,8 +606,7 @@ def layout(st: Statements, source) -> list:
             elif statement == IS:
                 name, role = "Other operating costs", "operating_cost"
             else:
-                side = "assets" if ln.role in BS_ROLES - {"payables", "accrued", "lease_liability", "pension",
-                                                           "other_liability"} else "liabilities"
+                side = "assets" if asset(ln) else "liabilities"
                 name = f"Other {'current' if current(ln) else 'long-term'} {side}"
                 role = "other_asset" if side == "assets" else "other_liability"
             g = add(("new", name), name, role, ln, c, COMBINED, new=True)
@@ -615,6 +626,10 @@ def layout(st: Statements, source) -> list:
             if source is not None:
                 _model_status(g, state, labels, matched["__rows__"])
             _ways(g, st, current(first), f, by_row)
+            if g.kind == LEAVE and g.row in by_row:           # a row kept for its past years, zero from now on
+                later = [y for y in by_row[g.row].cols if y > max(st.years)]
+                if later and all(_zero(v, g.row, by_row[g.row].cols[y]) for y in later):
+                    g.agrees, g.model = True, f"Its past years only, projected at zero ✓ ('{g.row[0]}' row {g.row[1]}, {labels.get(g.row, '')})"
         groups += out
     if source is not None:
         _by_name(groups, st, f, rows, labels)
@@ -632,6 +647,121 @@ _ONE_ROW = {"revenue", "d_and_a", "interest", "tax", "cash", "receivables", "inv
 _CURRENT = re.compile(r"\bcurrent\b|short[- ]term", re.I)
 _LONG = re.compile(r"non[- ]?current|long[- ]term|excluding current|less current|net of current", re.I)
 _REVOLVER = re.compile(r"revolv|commercial paper|credit facilit", re.I)
+
+
+def _zero(values, row: tuple, col) -> bool:
+    try:
+        v = values[row[0]].cell(row[1], col).value
+    except Exception:                                     # noqa: BLE001  (no number there)
+        return False
+    return v in (None, "") or (isinstance(v, (int, float)) and abs(v) < 0.5)
+
+
+# ------------------------------------------------------------------------------------------------ one logic for both
+
+def _same_lines(st: Statements, mine: Statements) -> dict:
+    """{(statement, item) of st: the line of mine that is the same one}: by name, then by its numbers in every year
+    both have (the two can be in different units)."""
+    a, b = _revenue(st), _revenue(mine)
+    both = [y for y in (a.values if a else {}) if b and b.values.get(y) and a.values[y]]
+    if not both:
+        return {}
+    ratio = abs(a.values[max(both)] / b.values[max(both)])
+    k = min((1e-6, 1e-3, 1.0, 1e3, 1e6), key=lambda x: abs(math.log10(ratio / x)))
+    if abs(ratio / k - 1) > 0.02:                         # not the same company, or not the same revenue
+        return {}
+    out, taken = {}, set()
+
+    def fits(x, y):
+        ys = [n for n in x.values if n in y.values and (x.values[n] or y.values[n])]
+        return bool(ys) and all(abs(abs(x.values[n]) - abs(y.values[n]) * k) <= 0.51 * max(k, 1.0) + 1e-6 for n in ys)
+
+    for by_name in (True, False):
+        for x in st.lines:
+            if x.role == "subtotal" or (x.statement, x.item) in out:
+                continue
+            hit = [y for y in mine.lines if y.statement == x.statement and y.role != "subtotal" and id(y) not in taken and
+                   (S._key(y.item) == S._key(x.item) if by_name else fits(x, y))]
+            if len(hit) > 1:                              # the same number twice: the name that has more in common
+                hit.sort(key=lambda y: -len(_words(y.item) & _words(x.item)))
+            if hit:
+                out[(x.statement, x.item)] = hit[0]
+                taken.add(id(hit[0]))
+    return out
+
+
+def follow(groups: list, st: Statements, mine: Statements) -> list:
+    """The export's lines (groups, from the statements SEC publishes: st) put together the way the Model Check and
+    Consolidations tab recommends from the 10-Ks the person had read (mine), so the model has that tab's consolidations.
+    A line the reading doesn't have stays where it was."""
+    same = _same_lines(st, mine)
+    if not same:
+        return groups
+    from .sec_statements import sections
+    stage = sections(st.of(BS))
+    oi = next((x for x in st.of(IS) if x.role == "subtotal" and re.match(r"(total )?operating \(?(income|profit|loss)|"
+                                                                          r"\(?(income|earnings|loss)\)?.* from operations",
+                                                                          x.item, re.I)), None)
+
+    def place(ln):
+        return stage.get(ln.item) if ln.statement == BS else (oi is not None and ln.order > oi.order)
+
+    home = {}                                             # the tab's group of each of its lines
+    for n, g in enumerate(layout(mine, None)):
+        for m, _ in g.members:
+            home[id(m)] = (n, g)
+    at = {(m.statement, m.item): n for n, g in enumerate(groups) for m, _ in g.members}
+    out = [dataclasses.replace(g, members=list(g.members)) for g in groups]
+    call = {(m.statement, m.item): c for g in groups for m, c in g.members}
+    lines = {(m.statement, m.item): m for g in groups for m, _ in g.members}
+    never = {"revenue", "cash", "debt", "retained_earnings", "ppe", "tax", "interest", "d_and_a", "discontinued"}
+    tab = {}                                              # {tab group: [the export's lines in it]}
+    for key, y in same.items():
+        if key in at and id(y) in home:
+            tab.setdefault(home[id(y)][0], []).append(key)
+
+    def leave(key):
+        g = out[at[key]]
+        g.members = [m for m in g.members if (m[0].statement, m[0].item) != key]
+
+    for n, keys in tab.items():
+        theirs = home[id(same[keys[0]])][1]
+        keys.sort(key=lambda k_: lines[k_].order)
+        if theirs.kind == COMBINED and len(keys) > 1 and not any(lines[k_].role in never for k_ in keys):
+            lead = next((k_ for k_ in keys if same[k_] is theirs.members[0][0]), None) or \
+                max(keys, key=lambda k_: abs(lines[k_].values.get(max(lines[k_].values), 0.0)))
+            t = at[lead]
+            for k_ in keys:
+                if at[k_] == t or place(lines[k_]) != place(lines[lead]):
+                    continue
+                leave(k_)
+                out[t].members.append((lines[k_], call[k_]))
+                at[k_] = t
+            if len(out[t].members) > 1 and out[t].kind != COMBINED:
+                out[t].kind = COMBINED
+                if theirs.new_name:
+                    out[t].name, out[t].role, out[t].new_name, out[t].why = theirs.name, theirs.role, True, theirs.why
+                    out[t].ways = None
+        elif theirs.kind == KEEP and len(keys) == 1 and len(out[at[keys[0]]].members) > 1:
+            key, g = keys[0], out[at[keys[0]]]
+            if not g.new_name and (g.members[0][0].statement, g.members[0][0].item) == key:
+                continue                                  # it already leads its line; the small ones join it
+            leave(key)
+            ln = lines[key]
+            out.append(Group(ln.statement, ln.item, KEEP, ln.role, [(ln, call[key])], why=theirs.why))
+            at[key] = len(out) - 1
+    out = [g for g in out if g.members]
+    names = [x.item for x in st.of(BS) if x.role == "subtotal"]
+    sec = _sections(st)
+    for g in out:
+        if g.ways is None:
+            n = sec.get((g.statement, S._key(g.members[0][0].item))) or 0
+            nxt = names[n].lower() if g.statement == BS and n < len(names) else ""
+            cur = "current" in nxt and "long" not in nxt
+            g.method, g.how = _method(g.role, g.name, st, cur)
+            _ways(g, st, cur, None, {})
+    out.sort(key=lambda g: (g.statement != IS, min(m.order for m, _ in g.members) if g.new_name else g.members[0][0].order))
+    return out
 
 
 def _plain(label: str) -> str:
@@ -796,6 +926,9 @@ def _model_status(g: Group, state: dict, labels: dict, rows: dict) -> None:
         return
     if g.kind == KEEP:
         g.agrees = first[0] in ("own", "folded")
+        if first[0] == "combined" and "catch-all" in g.why:
+            g.agrees, g.model = True, f"Combined with other small lines ✓ ({where(first[3])})"
+            return
         g.model = ("Its own row ✓" if g.agrees else
                    "Your model combines it with other lines: keep it separate." if first[0] == "combined" else
                    "Not in your model: add a row.")

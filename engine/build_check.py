@@ -88,7 +88,7 @@ def revenue_findings(h, a, docs: list, ltm=None) -> list:
     names = tuple(s.name for s in a.segments)
     for s in a.segments:
         pieces = s.plan.get("pieces") or []
-        if any(p["type"] == "vxp" for p in pieces) or not s.revenue.get(last) or doc is None:
+        if any(p["type"] == "vxp" and p.get("basis") != B.ESTIMATED for p in pieces) or not s.revenue.get(last) or doc is None:
             continue
         used = _place([p["name"] for p in pieces]) if len(pieces) > 1 else 9
         better = [(p, x) for p, x in splits(doc, s.revenue[last], names) if _place(x) < used]
@@ -156,7 +156,8 @@ def cost_findings(h, a, c, readings: list, ltm=None) -> list:
 LOOK_FOR = {
     REVENUE: """- Every split of each segment's revenue (or sales): by product line, end market, customer type, country and timing. The pieces
   of a split add up to the segment's revenue. Name them "Revenue by product: <piece>", "Revenue by country: <piece>" ...
-- Volumes and prices by segment (units, shipments, production, average prices), as "measure".
+- Volumes and prices by segment (units sold, shipments, production, average prices), as "measure", in the text as well as the
+  tables. Where the text only says how much volume or price changed sales, kind "change", item "Volume" or "Price", unit "%".
 - A segment that is missing, or a segment's revenue that is wrong.""",
     COST: """- Every expense given for each segment and for Corporate (cost of sales, selling, salaries, ...), as "cost".
 - Each segment's profit measure, by its exact name, as "profit": operating income and EBITDA are not the same.
@@ -186,8 +187,9 @@ Reply with ONE JSON object for this file, in its own code block, with ONLY the l
   "items": [
     {{"segment": "a segment name, or "Corporate", or "Total"",
      "item": "the line's name",
-     "kind": "revenue | revenue_part | cost | profit | measure | other",
+     "kind": "revenue | revenue_part | cost | profit | measure | change | other",
      "unit": "e.g. $ millions",
+     "of": "for measure and change: the revenue_part it goes with, or empty for the whole segment",
      "values": {{"2025": 4832, "2024": 4899, "2023": 4671}},
      "sources": [{{"page": 87, "quote": "the table row copied exactly, with its numbers"}}]}}
   ],

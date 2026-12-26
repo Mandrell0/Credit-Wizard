@@ -25,7 +25,7 @@ OPTIMISTIC = ("Outside guidance: more optimistic than management",
 CAUTIOUS = ("Outside guidance: more cautious than management",
             "The model expects less than management does. Fine for a credit fund (a cushion against a miss), "
             "as long as it is on purpose.")
-IN_LINE = ("In line with guidance", "The model agrees with what management has said.")
+IN_LINE = ("Guidance your model agrees with", "What management has said that is already in the model's numbers.")
 NO_GUIDANCE = ("No guidance", "Management gives no number for these, so they are compared with the company's own "
                               "past years instead.")
 CANT = ("Could not check", "Guidance the model has no row for, or that covers one quarter only.")
@@ -460,9 +460,52 @@ def check(source, guides: list, history: S.History, comparison: C.Comparison, re
                 f"Outside management's {rng}: the model has {model_txt}.")
         out.append(Verdict(grp, name, model_txt, rng, _source(g), what, fix, where.split(";")[0],
                            how=how[0].upper() + how[1:] if how else ""))
+    out += _same_direction(m, comments)
     out += _without_guidance(m, covered, comments, review_findings)
     order = {g: i for i, (g, _) in enumerate(GROUPS)}
     out.sort(key=lambda v: order[v.group])
+    return out
+
+
+def _same_direction(m: _Model, comments: list) -> list:
+    """Management says a line will rise or fall, with no number, and the model has it moving that way."""
+    out = []
+    for g in comments:
+        if g.basis == "quarter":
+            continue
+        rev = m.revenue(g.segment)
+        if g.metric in ("revenue_growth", "revenue"):
+            sr = rev
+        elif g.metric in ("ebitda_growth", "ebitda"):
+            sr = m.ebitda(g.segment)
+        elif g.metric == "ebitda_margin":
+            eb = m.ebitda(g.segment)
+            sr = _Series({y: eb.values[y] / rev.values[y] for y in eb.values if rev.values.get(y)}, eb.how, eb.where) \
+                if eb is not None and rev is not None else None
+        elif g.metric == "operating_ratio":
+            sr = m.operating_ratio(g.segment)
+        elif g.metric in ("capex", "interest_expense", "tax_rate") and S._key(g.segment) == S._key(S.TOTAL):
+            sr = m.labelled({"capex": CAPEX, "interest_expense": INTEREST, "tax_rate": TAX}[g.metric],
+                            **({"percent": True} if g.metric == "tax_rate" else {}))
+        else:
+            sr = None
+        proj = m.projected(sr.values) if sr is not None else []
+        if not proj or sr.values.get(m.last) is None:
+            continue
+        to = min(g.to_year or proj[-1], proj[-1])
+        a, b = sr.values[m.last], sr.values.get(to)
+        if to <= m.last or b is None or abs(b - a) <= 0.001 * abs(a) or (b > a) != (g.direction == "up"):
+            continue
+        ratio = g.metric in ("ebitda_margin", "operating_ratio", "tax_rate")
+
+        def f(v):
+            return f"{v * 100:.1f}%" if ratio else _fmt(v, "$ millions")
+        seg = "" if S._key(g.segment) == S._key(S.TOTAL) else f"{g.segment}: "
+        period = f" ({g.period_text()})" if g.period_text() else ""
+        way = "rises" if b > a else "falls"
+        out.append(Verdict(IN_LINE[0], f"{seg}{g.name}{period}", f"{f(a)} in {m.last} to {f(b)} in {to}", g.range_text(), _source(g),
+                           f"Both say it {way}. Management gives no number, so only the direction is checked.",
+                           "Nothing to change.", sr.where[0] if sr.where else "", how=f"{sr.how}."))
     return out
 
 

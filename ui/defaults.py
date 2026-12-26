@@ -430,16 +430,15 @@ def show_summary_route(picks: list) -> None:
         docs = docs_all.get(key)
         if not docs:
             return
-        st.markdown(AI_LINE)
+        ai_line("default")
         download("Download the file", dres.summary_file(d, docs),
                  file_name=f"{slug(d.company)}_default_for_ai.txt", mime="text/plain", key="sum_dl",
                  what="default file for your AI", ai=True)
         st.code(dres.SUMMARY_MESSAGE, language=None, wrap_lines=True)
-        sum_ai = ai_picker("sum_ai")
         reply = st.text_area("Paste the AI's reply here, then press Ctrl + Enter", key=f"sum_reply_{key}", height=120,
                              placeholder='The response starts with {"summary": ...')
         if st.button("Check and save the summary", key="sum_check", type="primary"):
-            result, problems = dres.check_summary(reply, docs, sum_ai) if reply.strip() else (
+            result, problems = dres.check_summary(reply, docs, ai_used()) if reply.strip() else (
                 None, ["The reply box is empty: paste the AI's whole response, starting with {."])
             if problems:
                 st.error(md("The reply could not be used yet:\n\n" + "\n".join(f"- {x}" for x in problems[:8])))

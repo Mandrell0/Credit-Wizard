@@ -159,11 +159,12 @@ def test_the_xpo_sample_statements_and_calls():
     assert calls["Salaries, wages and employee benefits"].call == "Keep it separate ✓"
     assert "folded in" in calls["Salaries, wages and employee benefits"].in_model
     for small in ("Operating taxes and licenses", "Insurance and claims", "Restructuring costs",
-                  "Transaction and integration costs", "Identifiable intangible assets", "Other current liabilities"):
+                  "Transaction and integration costs", "Identifiable intangible assets"):
         assert calls[small].call == "Combine it ✓", small
     assert calls["Long-term debt"].call == "Keep it separate ✓"
     assert calls["Interest expense"].call == "Keep it separate ✓"
-    assert calls["Other current assets"].call == "Keep it separate ✓"           # the catch-all line
+    for catch_all in ("Other current assets", "Other current liabilities"):
+        assert calls[catch_all].call == "Keep it separate ✓", catch_all
     assert calls["Purchased transportation"].behaviour.startswith("27% in 2021")
 
 
@@ -196,7 +197,7 @@ def test_the_xpo_layout_says_what_each_line_goes_into_and_how_to_project_it():
     lease = g["Operating lease assets"]                          # little growth: hold flat; the model grows them
     assert lease.ways.recommended == "simple" and lease.read.way == "grow_rate" and lease.fit == "other"
     assert all(x.ways and x.ways.why for x in groups)
-    assert sum(x.fit == "best" for x in groups) == 21
+    assert sum(x.fit == "best" for x in groups) == 22
     assert g["Loss from discontinued operations, net of taxes"].kind == T.LEAVE
     assert g["Loss from discontinued operations, net of taxes"].method == "Zero it out"
     equity = g["Paid-in capital and other equity"]

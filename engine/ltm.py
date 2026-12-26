@@ -189,6 +189,8 @@ def _shifted(h, reading, year: int) -> tuple:
     """The 10-K history with the LTM in the last fiscal year's place; a line the 10-Q does not give has no value there."""
     items, last, sources, lines = _items(reading, (year, year - 1)), h.years[-1], {}, []
     for x in h.lines:
+        if x.kind == "acquired" or x.of.lower().startswith("without"):
+            continue                             # a business bought in the last fiscal year is not apart in the LTM
         x = copy.copy(x)
         x.values, x.sources = dict(x.values), dict(x.sources)
         i = _match(x, items) if last in x.values and _flow(x) else None
@@ -222,6 +224,8 @@ def columns(h, reading, quarter_end: str, months: int, rsimple: bool = False, cs
 
     def take(seg, rows):
         for r in rows:
+            if r.basis or r.name == C.VOLUME_ROW or r.input_key.endswith(("|unit", "|infl", "|follow")):
+                continue                         # a 10-Q's volumes and prices are not read, so these have no LTM
             if r.kind != "growth" and r.values.get(last) is not None:
                 v[(seg, r.name)] = r.values[last]
 

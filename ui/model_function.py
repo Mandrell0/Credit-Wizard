@@ -151,8 +151,8 @@ def pb_model_questions(h, guides: list) -> list:
                                       "can't be added."))
             return []
         ticker, name, cik = hits[0]
-        st.markdown(md(f"**The model export's questions** (capex, D&A, dividends, buybacks, cash, debt and every "
-                       f"balance sheet line) need {esc(name)}'s filings from SEC."))
+        st.markdown(md(f"**The model export's questions** (capex, dividends, buybacks, cash, debt and the balance "
+                       f"sheet lines that matter most) need {esc(name)}'s filings from SEC."))
         if not st.button(f"Add the model export's questions for {name}", key="pb_model_go"):
             return []
         with st.spinner(BUILD_SPINNER):
@@ -201,6 +201,8 @@ def pb_question(q, company: str) -> None:
         if q.history:
             st.caption(md("In the 10-Ks: " + ", ".join(f"{y}: {quest.show(q.kind, v, q.unit)}"
                                                       for y, v in sorted(q.history.items()) if v is not None)))
+        if getattr(q, "matters", ""):
+            st.caption(md(f"**Why it matters:** {q.matters}"))
         st.caption(md(f"What to research: {q.research}"))
         if q.note:
             st.caption(md(q.note))
@@ -280,18 +282,24 @@ def show_pb_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -> 
         return
     h, guides, lists, key = got
     ss["pb_active"] = (key, h, guides)
+    st.caption(tab_links("Your answers set the numbers in the Revenue Build tab, the Cost Build tab and the Full Model Export tab."),
+               unsafe_allow_html=True)
     qs, evs = pb_core(key, h, guides, lists)
+    a0, c0 = _segment_raw(key, h, guides, False, "base"), _cost_raw(key, h, guides, False, False, "base")
     with st.container(border=True):
         with st.expander("The reading list"):
             st.markdown(md("\n".join(f"- {x}" for x in READ_LIST)))
-        if evs:
+        worth = question_pick.events_worth(evs, a0)
+        if worth:
             st.markdown("**Deals and plans found in the documents** (each gets its own questions):")
-            for e in evs:
+            for e in worth:
                 st.markdown(md(f"- **{esc(e.title)}**: {esc(e.source())}"))
     mq = pb_model_questions(h, guides)
-    allq = qs + mq
-    ss["pb_dialog_qs"] = allq
     ans = pb_answers(h.company)
+    got_model = ss.get("pb_model") if mq else None
+    allq = question_pick.pick(qs + mq, a0, c0, got_model[1] if got_model else None, got_model[2] if got_model else None,
+                              evs, ans)
+    ss["pb_dialog_qs"] = allq
     n = quest.counts(allq)
     done = quest.answered(allq, ans)
     st.markdown(md(f"#### {len(allq)} questions for {esc(h.company)}: {n[quest.BASE]} Base case, "
@@ -300,7 +308,7 @@ def show_pb_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -> 
                                for sec, v in n["sections"].items()]), hide_index=True, width="stretch")
     st.progress(done["answered"] / max(1, len(allq)),
                 text=f"{done['answered']} answered ({done['decide']} left to Credit Wizard), {done['left']} to go")
-    c1, c2, c3 = st.columns(3)
+    c1, c2, c3 = st.columns([3, 5, 3])
     if c1.button("Start the questions" if not done["answered"] else "Continue the questions", key="pb_open",
                  type="primary"):
         pb_dialog(h.company)
@@ -349,6 +357,7 @@ def show_segment_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool
     readings, _, docs = tenk_readings(tenks, sample)
     second_check(build_check.REVENUE, [] if h.whole or not docs else build_check.revenue_findings(
         h, segment_analysis(key, h, guides, False, "base"), docs, ltm), segs.combine(readings) if readings else None, tenks)
+    web_step(h, segment_analysis(key, h, guides, False, "base"), docs)
     st.caption(BLUE_INPUTS)
     if simple:
         st.caption(SIMPLE_REV)
@@ -481,6 +490,9 @@ def whole_costs(h, revenue, simple: bool, case: str) -> tuple:
             grow.values[y] = revenue.total[y] / revenue.total[y - 1] - 1
     grow.why = "The Revenue build's total revenue."
     grow.reasons = {y: grow.why for y in w.projected}
+    volumes = cbuild.company_volumes(revenue)
+    if volumes:
+        w.segments[0].plan["volumes"] = volumes
     sbuild.compute(w)
     c = cbuild.build(h, w, None, simple=simple)
     if case == "downside":
@@ -633,7 +645,7 @@ NONE_SAVED = "None: upload above"
 UPLOAD_KINDS = [("review_upload", "model"), ("model_uploads", "bond_models"), ("doc_uploads", "bond_documents"),
                 ("seg_upload", "tenks"), ("slide_seg_upload", "tenks"), ("gd_upload", "guidance"),
                 ("slide_gd_upload", "guidance"), ("pf_guides", "guidance"), ("pu_deck", "pitch_deck"),
-                ("pu_report", "pitch_report")]
+                ("pu_report", "pitch_report"), ("adj_10q", "guidance"), ("adj_deck", "guidance")]
 
 
 @st.cache_resource(show_spinner=False)
@@ -863,6 +875,7 @@ def _sync_readings(company: str, kinds: dict) -> None:
     have, seen = set(kinds.get(saved_docs.READINGS, [])), ss.setdefault("reading_crc", {})
     for n, d in _reading_files(datas, fps):
         crc = zlib.crc32(d)
+        ss.setdefault("readings_back", set()).add((company, n))     # made in this session: "Read again" must not bring it back either
         if n not in have or seen.get((company, n), crc) != crc:         # new, or read again since
             new.append((saved_docs.READINGS, n, d))
         seen[(company, n)] = crc
@@ -1194,6 +1207,9 @@ def build_company_model(cik, ticker: str, answers: bool = True, workbook: bool =
     except ValueError as e:
         return str(e)
     b.refi_given = refi_given_for(b.company)
+    own = ss.get("mr_adjust")                             # the company's own EBITDA adjustments, read in the first tab
+    if own and (str(own[0]).lstrip("0") == str(cik).lstrip("0") or ai.same_company(own[1].company, b.company)):
+        b.adjust = own[1]
     pb = pb_for_model(b) if answers else None
     if pb is not None:
         pb_into_model(b, *pb)
@@ -1209,7 +1225,11 @@ def build_company_model(cik, ticker: str, answers: bool = True, workbook: bool =
                 extra_ = filing_items.read(cik, b.years)
             except Exception:                             # noqa: BLE001  (not in the data: the model says nothing of it)
                 extra_ = None
-            fit = model_fit.build(b, got, stmts.layout(got.statements, None), a_, c_, stack=stack, extra=extra_)
+            groups_ = stmts.layout(got.statements, None)
+            mine = ss.get("mr_statements")               # the 10-Ks as read for the Model Check and Consolidations tab:
+            if mine and str(mine[0]).lstrip("0") == str(cik).lstrip("0"):       # the model takes that tab's consolidations
+                groups_ = stmts.follow(groups_, got.statements, mine[1])
+            fit = model_fit.build(b, got, groups_, a_, c_, stack=stack, extra=extra_)
             if pb is not None:
                 fqs = quest.fitted_questions(fit, [b.last_year + n for n in range(1, 6)])
                 quest.apply_fitted(fit, fqs, pb[1])
@@ -1444,7 +1464,7 @@ def model_inputs(company: str, to_year, bond: str, schedules: bool) -> str:
              if str(k).startswith(("rev_edits_", "cost_edits_")) and v} if mine else {}
     answers = {k: v for k, v in pb_answers(ctx[1].company).items() if v} if mine else {}
     return redownload.signature((to_year, bond, schedules, edits, ctx[2] if mine else [], answers,
-                                 refi_given_for(company)))
+                                 refi_given_for(company), (ss.get("mr_adjust") or (None, None, ""))[2]))
 
 
 def show_export_tab(hint: str = "") -> None:
@@ -1533,6 +1553,8 @@ def show_export_tab(hint: str = "") -> None:
     st.download_button("Download the model (.xlsx)", data, key="mx_download", type="primary",
                        file_name=f"{b.ticker or 'Company'}_CREDIT_Underwriting_Model.xlsx",
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    if getattr(b, "adjust", None) is not None:
+        st.info("The Adjusted EBITDA tab has the company's own adjustments, from the documents you had read.")
     if fit is None:
         st.warning(md("The model couldn't be fitted to this company's own 10-K lines, so this file is the template "
                       f"layout (every 10-K line added into the template's rows). Why: {why_not}"))

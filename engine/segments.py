@@ -21,9 +21,9 @@ from . import cache_files
 from . import documents as D
 
 PROMPT_VERSION = 2              # 2: the income statement and balance sheet are read too
-RULES = 2                       # 2: the pages with sales by product or market are included
+RULES = 3                       # 2: the pages with sales by product or market are included; 3: volumes and prices in the text
 KINDS = {"revenue": "Revenue", "revenue_part": "Part of revenue", "cost": "Cost", "profit": "Segment profit",
-         "measure": "Operating measure", "other": "Other", "income_statement": "Income statement",
+         "measure": "Operating measure", "change": "Change in volume or price", "acquired": "Bought business", "other": "Other", "income_statement": "Income statement",
          "balance_sheet": "Balance sheet"}
 STATEMENT_KINDS = ("income_statement", "balance_sheet")
 STATEMENT_TITLE = re.compile(r"consolidated (?:statements? of (?:operations|income|earnings)(?! and comprehensive)|"
@@ -40,6 +40,14 @@ MDNA = re.compile(r"\bsegment\b", re.I)
 MEASURES = re.compile(r"per day|per shipment|per hundredweight|tonnage|volumes?|production|per unit|same[- ]store|"
                       r"subscribers|units sold|average (?:price|selling)|backlog|bookings", re.I)
 MAX_PAGES = 26
+MAX_DRIVER_PAGES = 8            # more pages for sentences that give volumes or prices, wherever they are in the 10-K
+_THINGS = (r"(?:units?|buses|vehicles|trucks|trailers|tires|tons|tonnes|barrels|pounds|gallons|cases|homes|aircraft|engines|"
+           r"boats|stores|restaurants|rooms|beds|admissions|subscribers|customers|shipments|loads|passengers|volumes?)")
+DRIVER_TEXT = re.compile(                          # "we sold 11,724 buses", "a 6.2% increase in average sales price per unit"
+    rf"\b(?:sold|delivered|shipped|produced|booked)\s+(?:approximately |about )?\d[\d,.]*\s+(?:million |thousand )?(?:\w+ ){{0,3}}?{_THINGS}\b|"
+    rf"\b\d[\d,.]*\s+(?:million |thousand )?(?:\w+ )?{_THINGS} (?:were |was )?(?:sold|delivered|shipped|produced|booked)\b|"
+    r"\b\d+(?:\.\d+)?\s?%[^.]{0,60}\b(?:average (?:sales |selling |unit )?pric\w+|sales volumes?|unit (?:sales|volume)|pricing)\b|"
+    r"\b(?:average (?:sales |selling |unit )?pric\w+|sales volumes?|unit (?:sales|volumes?)|pricing)\b[^.%]{0,60}\b\d+(?:\.\d+)?\s?%", re.I)
 NUMBER = re.compile(r"\(?-?\$?\s*\d[\d,]*(?:\.\d+)?\)?")
 
 INSTRUCTIONS = """INSTRUCTIONS FOR THE AI
@@ -67,9 +75,14 @@ Reply with ONE JSON object for this file, in its own code block:
      "kind": "revenue | revenue_part | cost | profit | measure | other | income_statement | balance_sheet",
      "role": "for income_statement and balance_sheet lines only: one of the roles below",
      "unit": "e.g. $ millions, shipments, pounds, $ per hundredweight",
+     "of": "for measure and change: the revenue_part it goes with; empty when it goes with the segment's whole revenue",
+     "months": "for acquired only: the months of the year the business was owned, e.g. 6",
      "values": {"2025": 4832, "2024": 4899, "2023": 4671},
      "sources": [{"page": 87, "quote": "the table row or sentence copied exactly, with its numbers"}]}
   ],
+  "price_series": [
+    {"segment": "a segment name", "of": "a revenue_part, or empty for the whole segment",
+     "series": "the code, from the list under Volumes and prices, of the prices closest to what it sells"}],
   "not_found": ["anything the instructions ask for that these pages do not give"]
 }
 
@@ -84,10 +97,25 @@ Kinds:
 - profit: the segment profit measure the company uses (e.g. adjusted EBITDA, operating income), per segment, for
   Corporate, and the Total.
 - measure: operating measures that are not dollars (volumes, prices per unit, shipments, stores, production).
+- change: how much volume or price alone changed a segment's sales, in % (see Volumes and prices).
+- acquired: the revenue a business bought during the year added to a segment that year.
 - other: anything else given by segment (depreciation and amortization, capital expenditures).
 - income_statement: every line of the consolidated income statement (statement of operations), in order, with
   segment "Total", including subtotals (operating income, net income). Leave out per-share data and share counts.
 - balance_sheet: every line of the consolidated balance sheet, in order, with segment "Total", including totals.
+
+Volumes and prices. Each segment's revenue is projected as volume x price, so look hard for these, in the text as well as
+the tables:
+- Units sold, delivered, shipped, booked or produced, for every year given, as "measure" with "unit" e.g. "buses" or
+  "millions of tires". "In fiscal 2026, 9,327 units were booked compared to 9,409" gives {"2026": 9327, "2025": 9409}.
+  Use the same name for the same measure in every file, e.g. "Buses sold".
+- Average selling prices, as "measure" with "unit" e.g. "$ per ton".
+- When no units are given but the text says how much volume or price changed sales, give kind "change", with the item
+  named exactly "Volume" or "Price", unit "%", e.g. {"2026": 6.2}; a decrease is negative: -0.9.
+- When a business was bought during the year: its revenue as "acquired" (the item is the business's name), and in "of" write
+  "without <its name>" for a volume or change that leaves it out.
+- price_series: pick one for every segment and every revenue_part by product, from this list:
+  PRICE_MENU
 
 Roles (income statement and balance sheet lines): revenue, operating_cost, d_and_a, one_off (restructuring,
 transaction costs, impairments, legal matters, debt extinguishment), interest, other_income, tax, discontinued,
@@ -137,7 +165,10 @@ def thin(saved: dict, doc) -> bool:
     if (saved or {}).get("rules", 1) >= RULES:
         return False
     parts = any(isinstance(i, dict) and i.get("kind") == "revenue_part" for i in saved["answer"].get("items") or [])
-    return not parts and any(_splits_sales(p) and not DISAGG.search(p.text) for p in doc.pages)
+    if saved.get("rules", 1) < 2 and not parts and any(_splits_sales(p) and not DISAGG.search(p.text) for p in doc.pages):
+        return True
+    items = [i for i in saved["answer"].get("items") or [] if isinstance(i, dict)]
+    return not any(i.get("kind") in ("measure", "change") for i in items) and any(DRIVER_TEXT.search(p.text) for p in doc.pages)
 
 
 def relevant_pages(doc) -> dict:
@@ -177,13 +208,20 @@ def relevant_pages(doc) -> dict:
         add(n, "segment results (MD&A)")
         if MEASURES.search(doc.page(n + 1).text if doc.page(n + 1) else ""):
             add(n + 1, "segment results (MD&A)")
-    return dict(sorted(keep.items())[:MAX_PAGES])
+    keep = dict(sorted(keep.items())[:MAX_PAGES])
+    found = sorted(((len(DRIVER_TEXT.findall(re.sub(r"\s+", " ", p.text))), -p.number) for p in doc.pages if p.number not in keep), reverse=True)
+    for hits, n in found[:MAX_DRIVER_PAGES]:
+        if hits:
+            add(-n, "volumes and prices")
+    return dict(sorted(keep.items()))
 
 
 def reading_file(doc) -> str:
     pages = relevant_pages(doc)
     body = "".join(f'<page number="{n}">\n{doc.page(n).text.strip()}\n</page>\n' for n in pages)
-    return (f"{INSTRUCTIONS}\nDOCUMENT: {doc.name} ({D.TYPE_LABELS.get(doc.doc_type, doc.doc_type)}, "
+    from . import price_index
+    told = INSTRUCTIONS.replace("PRICE_MENU", price_index.menu())
+    return (f"{told}\nDOCUMENT: {doc.name} ({D.TYPE_LABELS.get(doc.doc_type, doc.doc_type)}, "
             f"{doc.page_count} pages; {len(pages)} pages included)\n\n{body}")
 
 
@@ -286,6 +324,8 @@ class Item:
     document: str = ""           # file name
     role: str = ""               # income statement / balance sheet lines: revenue, debt, one_off, ...
     dropped: list = field(default_factory=list)      # years left out: their number was not found
+    of: str = ""                 # a measure's revenue line (a piece's name; "without X": it leaves the bought business X out)
+    months: float = 0            # a bought business: the months of the year it was owned
 
 
 @dataclass
@@ -299,6 +339,7 @@ class Reading:
     not_found: list = field(default_factory=list)
     problems: list = field(default_factory=list)
     descriptions: dict = field(default_factory=dict)    # {segment: one sentence on what it does}, quotes checked
+    price_series: dict = field(default_factory=dict)    # {(segment, piece): FRED series the AI picked for its price}
 
     @property
     def unverified(self) -> list:
@@ -410,14 +451,24 @@ def check_reading(answer: dict, doc) -> Reading:
         items.append(Item(str(raw.get("segment") or "").strip() or TOTAL, str(raw.get("item") or "").strip(),
                           kind if kind in KINDS else "other", str(raw.get("unit") or "").strip(), vals, sources,
                           not problem and bool(vals), problem or ("" if vals else "no numbers given"), doc.name,
-                          str(raw.get("role") or "").strip().lower(), dropped))
+                          str(raw.get("role") or "").strip().lower(), dropped, str(raw.get("of") or "").strip(),
+                          min(12.0, max(0.0, _value(raw.get("months")) or 0.0))))
     years = sorted({int(re.sub(r"\D", "", str(y))[:4]) for y in answer.get("years") or []
                     if len(re.sub(r"\D", "", str(y))) >= 4}, reverse=True)
     if not years:
         years = sorted({y for i in items for y in i.values}, reverse=True)
     return Reading(doc.name, str(answer.get("company") or ""), str(answer.get("units") or ""), years,
                    [str(s) for s in answer.get("segments") or []], items,
-                   [str(x) for x in answer.get("not_found") or []], descriptions=_descriptions(answer, doc))
+                   [str(x) for x in answer.get("not_found") or []], descriptions=_descriptions(answer, doc),
+                   price_series=_price_series(answer))
+
+
+def _price_series(answer: dict) -> dict:
+    out = {}
+    for raw in answer.get("price_series") or []:
+        if isinstance(raw, dict) and raw.get("segment") and raw.get("series"):
+            out[(_key(str(raw["segment"])), _key(str(raw.get("of") or "")))] = str(raw["series"]).strip().upper()
+    return out
 
 
 def _descriptions(answer: dict, doc) -> dict:
@@ -449,7 +500,10 @@ class Line:
     kind: str
     unit: str
     values: dict = field(default_factory=dict)       # {year: value}
-    sources: dict = field(default_factory=dict)      # {year: (document, page, quote)}
+    sources: dict = field(default_factory=dict)      # {year: (document, page, quote)}; from the web: (title, address, quote)
+    of: str = ""
+    months: float = 0
+    basis: str = ""                                  # "" = the 10-K; "web" (engine/web_drivers.py)
 
 
 @dataclass
@@ -463,6 +517,8 @@ class History:
     checks: list = field(default_factory=list)       # the checks that passed, for the note under the table
     unverified: list = field(default_factory=list)   # items left out because their quote or number failed
     descriptions: dict = field(default_factory=dict) # {segment: what it does}, newest 10-K first
+    price_series: dict = field(default_factory=dict) # {(segment, piece): FRED series}, newest 10-K first
+    price_index: dict = field(default_factory=dict)  # {(segment, piece): price_index.Index} (engine/price_index.attach)
     whole: bool = False              # the company as one segment (engine/whole_company.py), not its reported segments
 
     def line(self, segment: str, item: str) -> Optional[Line]:
@@ -485,10 +541,10 @@ def combine(readings: list) -> History:
             if it.dropped:
                 unverified.append(f"{it.segment}: {it.item} ({rd.document}): only {', '.join(map(str, it.dropped))} "
                                   "left out, because that number was not found")
-            ln = next((x for x in lines if _key(x.segment) == _key(it.segment) and _key(x.item) == _key(it.item)),
-                      None)
+            ln = next((x for x in lines if _key(x.segment) == _key(it.segment) and _key(x.item) == _key(it.item)
+                       and _key(x.of) == _key(it.of)), None)
             if ln is None:
-                ln = Line(it.segment, it.item, it.kind, it.unit)
+                ln = Line(it.segment, it.item, it.kind, it.unit, of=it.of, months=it.months)
                 lines.append(ln)
             src = next((s for s in it.sources if s["check"] in (D.FOUND, D.OTHER_PAGE)), it.sources[0])
             for y, v in it.values.items():
@@ -516,6 +572,8 @@ def combine(readings: list) -> History:
         for seg, text in rd.descriptions.items():
             if _key(seg) not in {_key(k) for k in hist.descriptions}:
                 hist.descriptions[seg] = text
+        for k, sid in rd.price_series.items():
+            hist.price_series.setdefault(k, sid)
     _add_up(hist)
     shared = sorted(set.intersection(*[set(r.years) for r in readings])) if len(readings) > 1 else []
     if shared and not problems:

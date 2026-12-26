@@ -109,7 +109,7 @@ def show_pitch_report_tab(company: str, bond: str, terms: dict, cap: dict, read_
                 maturity = facts.get("maturity", "")
                 text = preport.report_file(company, bond, docs, secs, facts, call=deck_call(), maturity=maturity,
                                            story=story)
-                st.markdown(AI_LINE)
+                ai_line("pitch_report")
                 download("Download the file", text.encode("utf-8"),
                          file_name=f"{slug(company)}_pitch_report_for_your_AI.txt", mime="text/plain",
                          key="report_file",

@@ -16,9 +16,14 @@ How each line is projected:
   x (1 - productivity gain), as the XPO model does for LTL salaries. Wage inflation starts at the history's growth of
   salaries per unit of volume; management's margin or operating ratio guidance moves the productivity gain.
 - gains, pension and other (income) expense: held at the average of the years the 10-K gives (they swing).
+- where the revenue build works out a price or a volume itself (segment_build._driver), costs follow the volume too:
+  materials, labor and other running costs = last year x (1 + growth of the cost per unit) x volume growth; the cost per unit
+  starts at the segment's price growth, so the margin holds until the user changes a price, a cost or a volume. Overhead
+  (selling, administration, rent, insurance) = last year x (1 + inflation) x half of the volume growth.
 - every other cost: a share of the segment's revenue, the last year's share when the share has moved one way every
   year (e.g. purchased transportation falling as work is brought in-house), otherwise the average share.
-- a segment with no revenue (corporate): every line held at last year, like the XPO model's flat corporate cost.
+- a segment with no revenue (corporate): every line held at last year, like the XPO model's flat corporate cost; where the whole
+  company's volume is known from the lines above, it grows like overhead instead, with inflation and half of that volume.
 The 10-K numbers keep their page and quote. Nothing here changes the team's model.
 """
 from __future__ import annotations
@@ -43,6 +48,80 @@ SMALL = 0.03                                  # simple version: a line under 3% 
 LABOR_FLEX = 0.5                              # the XPO model: half of a volume decline is cut from staffing
 DELEVERAGE = (0.0, 0.005, 0.01, 0.0075, 0.0025)   # the XPO model's downside fixed-cost add-on, % of revenue
 DELEVERAGE_ITEM = "Fixed-cost deleverage"
+OVERHEAD = re.compile(r"selling|general|administrati|\bsg&?a\b|overhead|corporate|marketing|advertis|research|development|\brent\b|lease|"
+                      r"occupancy|insurance|professional", re.I)
+OVERHEAD_INFLATION, OVERHEAD_FOLLOWS = 0.03, 0.5       # half of overhead moves with volume, like the XPO model's labor flex
+VOLUME_ROW = "Volume index"
+
+
+def volume_index(rev_seg, actual: list, projected: list) -> dict:
+    """The segment's volume (the last actual year = 100) when every piece of its revenue is volume x price: each piece's volume
+    growth weighted by its revenue the year before. Empty when a piece has no volume, or both sides are printed in the 10-K
+    (then the costs stay as in the XPO model)."""
+    if rev_seg is None:
+        return {}
+    if rev_seg.plan.get("volumes"):
+        return dict(rev_seg.plan["volumes"])
+    return _index(_pairs(rev_seg), actual, projected)
+
+
+def _index(pairs: list, actual: list, projected: list) -> dict:
+    if not pairs:
+        return {}
+    out, last = {actual[-1]: 100.0}, actual[-1]
+
+    def grow(y):
+        got = [(r.values.get(y - 1), v.values.get(y - 1), v.values.get(y)) for r, v in pairs if r.values.get(y - 1)]
+        base = sum(r for r, _, _ in got)
+        return sum(r * b / a for r, a, b in got) / base if got and base and all(a and b for _, a, b in got) else None
+
+    for y in projected:
+        g = grow(y)
+        if g is None:
+            return {}
+        out[y] = out[y - 1] * g
+    for y in range(last, actual[0], -1):
+        g = grow(y)
+        if not g:
+            break
+        if y == last:                            # a business bought this year: its volume is new
+            g *= sum(r.values.get(y) or 0 for r, _ in pairs) / sum(r.values.get(y) or 0 for r, _ in pairs if r.values.get(y - 1))
+        out[y - 1] = out[y] / g
+    return dict(sorted(out.items()))
+
+
+def company_pairs(a) -> list:
+    got = [_pairs(s) for s in a.segments]
+    return [p for g in got for p in g] if got and all(got) else []
+
+
+def company_volumes(a) -> dict:
+    """The whole company's volume index, when every segment has one."""
+    return _index(company_pairs(a), a.actual, a.projected)
+
+
+def _pairs(rev_seg) -> list:
+    """[(revenue row, volume row)] of every piece, or [] when one has no volume or none was worked out."""
+    pieces = rev_seg.plan.get("pieces") or []
+    if not any(pc.get("basis") for pc in pieces) or any(pc["type"] != "vxp" or pc.get("sp") for pc in pieces):
+        return []
+    out = []
+    for pc in pieces:
+        vk = f"{rev_seg.name}|{pc['v'].item}"
+        vol = next((r for r in rev_seg.rows if r.input_key == vk or r.name == pc["v"].item), None)
+        name = f"{rev_seg.name} revenue" if len(pieces) == 1 else f"{pc['name']} revenue"
+        rev = next((r for r in rev_seg.rows if r.name in (name, f"{name} before deals")), None)
+        if vol is None or rev is None:
+            return []
+        out.append((rev, vol))
+    return out
+
+
+def price_growth(rev_seg, index: dict, projected: list) -> dict:
+    """The segment's price growth: its revenue growth (before deals) over its volume growth."""
+    total = next((r for r in rev_seg.rows if r.name == f"{rev_seg.name} revenue before deals"), None)
+    rev = total.values if total else rev_seg.revenue
+    return {y: (rev[y] / rev[y - 1]) / (index[y] / index[y - 1]) - 1 for y in projected if rev.get(y - 1) and index.get(y - 1)}
 
 
 def _da(lines: list) -> tuple:
@@ -238,7 +317,7 @@ def _fold(seg: str, name: str, lines: list) -> _Folded:
                    [x.item for x in lines])
 
 
-def _plan(h, seg: str, rev_seg, projected: list, simple: bool = False) -> Optional[CostSegment]:
+def _plan(h, seg: str, rev_seg, projected: list, simple: bool = False, company: dict = None) -> Optional[CostSegment]:
     lines = [x for x in h.lines if x.segment == seg and x.kind == "cost" and any(abs(v) > 1e-9 for v in x.values.values())]
     if not lines:
         return None
@@ -246,6 +325,12 @@ def _plan(h, seg: str, rev_seg, projected: list, simple: bool = False) -> Option
     has_rev = any(revenue.get(y) for y in h.years)
     vol = _volume(rev_seg) if has_rev else None
     vols = _volume_series(rev_seg, vol) if vol else {}
+    actual = sorted(y for y in revenue if y < projected[0])
+    units = volume_index(rev_seg, actual, projected) if has_rev and actual else {}
+    prices = price_growth(rev_seg, units, projected) if units else {}
+    if not has_rev and company:
+        units = company
+    now = projected[0] - 1
     folded = None
     if simple and has_rev:
         small = [x for x in lines if all(abs(v) < SMALL * revenue[y] for y, v in x.values.items() if revenue.get(y))]
@@ -263,7 +348,7 @@ def _plan(h, seg: str, rev_seg, projected: list, simple: bool = False) -> Option
         src = B._src(ln)
         lead = (f"The smaller lines added together ({', '.join(ln.parts)}), each under {SMALL * 100:.0f}% of revenue. "
                 if isinstance(ln, _Folded) else "")
-        if not has_rev:
+        if not has_rev and not (units and last == now and ln.values[last] > 0 and not SWINGS.search(ln.item)):
             inputs.append(B.Input(key, seg, ln.item, "", B.LEVEL, dict(ln.values), {y: ln.values[last] for y in projected},
                                   lead.replace("The smaller lines", "Every line") +
                                   f"Held at its {last} level ({ln.values[last]:,.0f}): this part of the company has no "
@@ -276,6 +361,25 @@ def _plan(h, seg: str, rev_seg, projected: list, simple: bool = False) -> Option
                                   f"({', '.join(f'{y}: {ln.values[y]:,.0f}' for y in ys)}), so no trend is assumed.",
                                   src))
             plan.append((ln, "average"))
+        elif units and last == now and ln.values[last] > 0 and (not has_rev or OVERHEAD.search(ln.item) and not SALARIES.search(ln.item)):
+            inputs += [B.Input(key + "|infl", seg, f"{ln.item}: inflation", "", B.LEVEL, {},
+                               {y: OVERHEAD_INFLATION for y in projected},
+                               lead + f"Overhead grows with inflation ({OVERHEAD_INFLATION * 100:.0f}% a year)."
+                               + (f" The whole line grew {B._pct(B._cagr(ln.values))} a year in {ys[0]}-{last}, volume included."
+                                  if len(ys) > 1 and ln.values[ys[0]] > 0 else ""), src, pct=True),
+                       B.Input(key + "|follow", seg, f"{ln.item}: share that follows volume", "", B.LEVEL, {},
+                               {y: OVERHEAD_FOLLOWS for y in projected},
+                               f"{OVERHEAD_FOLLOWS * 100:.0f}% of it moves with volume; the rest is fixed. Credit Wizard's assumption.",
+                               "", pct=True)]
+            plan.append((ln, "overhead"))
+        elif units and last == now and ln.values[last] > 0:
+            per = {y: ln.values[y] / units[y] for y in ys if units.get(y) and ln.values[y] > 0}
+            seen = f" It grew {B._pct(B._cagr(per))} a year in {min(per)}-{last}." if len(per) > 1 else ""
+            inputs.append(B.Input(key + "|unit", seg, f"{ln.item}, per unit: growth", "", B.LEVEL, B._yoy(per),
+                                  {y: prices.get(y, OVERHEAD_INFLATION) for y in projected},
+                                  lead + "The cost of one unit starts at the segment's price growth, so the margin holds; change either "
+                                  "one to move the margin." + seen, src, pct=True))
+            plan.append((ln, "unit"))
         elif SALARIES.search(ln.item) and vol and all(y in vols for y in ys):
             per = {y: ln.values[y] / vols[y] for y in ys}
             g = (per[last] / per[ys[0]]) ** (1 / (last - ys[0])) - 1 if len(ys) > 1 and per[ys[0]] > 0 else 0.0
@@ -297,11 +401,15 @@ def _plan(h, seg: str, rev_seg, projected: list, simple: bool = False) -> Option
             inputs.append(_share_input(key, seg, ln.item, ln.values, revenue, projected, src, lead,
                                        getattr(h, "whole", False)))
             plan.append((ln, "share"))
-    if not has_rev:
+    if not has_rev and any(m == "overhead" for _, m in plan):
+        how = "Overhead with no revenue of its own: it grows with inflation and half of the whole company's volume growth."
+    elif not has_rev:
         how = ("No revenue, so " + ("its costs are one line held at last year." if folded else
                                     "every line is held at last year."))
     else:
-        how = ("Each cost the 10-K reports for this segment, projected on its own"
+        how = ("Each cost the 10-K reports for this segment: running costs as cost per unit × volume, and overhead with inflation and "
+               "half of the volume growth." if units else
+               "Each cost the 10-K reports for this segment, projected on its own"
                + (f": salaries from wage inflation × {vol[1].lower()} growth less productivity (as the XPO model does "
                   "for LTL), " if vol and any(m == "volume" for _, m in plan) else ": ")
                + "the other costs as a share of the segment's revenue"
@@ -313,7 +421,7 @@ def _plan(h, seg: str, rev_seg, projected: list, simple: bool = False) -> Option
         how += (" The 10-K gives this segment's profit after depreciation and amortization, so its D&A is added back to get "
                 "EBITDA.")
     B._set_reasons(inputs, projected)
-    return CostSegment(seg, how, inputs, plan, plan={"profit": profit, "da": da, "vol": vol, "has_rev": has_rev})
+    return CostSegment(seg, how, inputs, plan, plan={"profit": profit, "da": da, "vol": vol, "has_rev": has_rev, "units": bool(units) and any(m in ("unit", "overhead") for _, m in plan)})
 
 
 def _staffed(vols: dict, flex: Optional[dict], c: Costs) -> dict:
@@ -349,6 +457,13 @@ def compute(c: Costs, a, edits: dict = None) -> Costs:
             s.rows.append(B.Row(f"{s.name} revenue", c.units, s.revenue, "calc", note="from the Revenue build tab",
                                 f=("ref", src) if src else None))
             rev_row = s.rows[-1]
+        index, index_row = {}, None
+        if s.plan.get("units"):
+            index = volume_index(rseg, c.actual, c.projected) if s.plan["has_rev"] else company_volumes(a)
+            pairs = company_pairs(a) if not s.plan["has_rev"] else [] if rseg.plan.get("volumes") else _pairs(rseg)
+            s.rows.append(B.Row(VOLUME_ROW, f"{c.actual[-1]} = 100", index, "calc", note="volume growth from the Revenue build tab",
+                                f=("vindex", pairs) if pairs else ("input",)))
+            index_row = s.rows[-1]
         for ln, method in s.lines:
             key = f"cost|{s.name}|{ln.item}"
             vals = {y: ln.values[y] for y in c.actual if y in ln.values}
@@ -356,6 +471,21 @@ def compute(c: Costs, a, edits: dict = None) -> Costs:
                 for y in c.projected:
                     vals[y] = val[key][y]
                 s.rows.append(B.Row(ln.item, c.units, vals, "input", key, B._src(ln), f=("input",)))
+            elif method in ("unit", "overhead"):
+                k = key + ("|unit" if method == "unit" else "|infl")
+                kf, prev = key + "|follow", ln.values[max(ln.values)]
+                for y in c.projected:
+                    g = index[y] / index[y - 1]
+                    prev = prev * (1 + val[k][y]) * (g if method == "unit" else 1 + val[kf][y] * (g - 1))
+                    vals[y] = prev
+                s.rows.append(B.Row(by[k].name, "%", dict(by[k].history) | {y: val[k][y] for y in c.projected}, "input", k, f=("input",)))
+                rate, follow = s.rows[-1], None
+                if method == "overhead":
+                    s.rows.append(B.Row(by[kf].name, "%", {y: val[kf][y] for y in c.projected}, "input", kf, f=("input",)))
+                    follow = s.rows[-1]
+                s.rows.append(B.Row(ln.item, c.units, vals, "calc", source=B._src(ln),
+                                    note="cost per unit × volume" if method == "unit" else "inflation, and part of the volume growth",
+                                    f=("unit", rate, index_row, follow)))
             elif method == "share":
                 k = key + "|share"
                 for y in c.projected:
@@ -539,6 +669,10 @@ def _lever(s: CostSegment) -> list:
     prod = [i for i in s.inputs if i.key.endswith("|prod")]
     if prod:
         return prod
+    per_unit = [i for i in s.inputs if i.key.endswith("|unit")]
+    if per_unit:
+        biggest = {f"cost|{s.name}|{ln.item}|unit": max(ln.values.values()) for ln, _ in s.lines}
+        return [max(per_unit, key=lambda i: biggest.get(i.key, 0))]
     shares = [i for i in s.inputs if i.key.endswith("|share")]
     return [max(shares, key=lambda i: max(i.history.values(), default=0))] if shares else []
 
@@ -623,7 +757,8 @@ def build(h, a, guides: list = None, simple: bool = False) -> Costs:
     segs = [x for x in (h.segments or []) if S._key(x) != "total"]
     if not any(S._key(x) == "corporate" for x in segs) and any(x.segment.lower() == "corporate" for x in h.lines):
         segs.append(next(x.segment for x in h.lines if x.segment.lower() == "corporate"))
-    planned = [_plan(h, seg, revs.get(seg), a.projected, simple) for seg in segs]
+    company = company_volumes(a)
+    planned = [_plan(h, seg, revs.get(seg), a.projected, simple, company) for seg in segs]
     c = Costs(a.units, a.actual, a.projected, [p for p in planned if p], simple=simple)
     for x in h.lines:
         if S._key(x.segment) == "total" and x.kind in ("cost", "profit"):
@@ -657,11 +792,19 @@ def downside(base: Costs, a) -> Costs:
     c.case, c.notes, c.checks = "downside", [], []
     first, rest = c.projected[0], c.projected[1:]
     steps = dict(zip(c.projected, DELEVERAGE))
+    revs = {s.name: s for s in a.segments}
     for s in c.segments:
+        prices = {}
+        if s.plan.get("units") and s.plan["has_rev"] and s.name in revs:
+            prices = price_growth(revs[s.name], volume_index(revs[s.name], c.actual, c.projected), c.projected)
         for i in s.inputs:
             i.reasons[first] = "Same as the base case. " + i.reasons.get(first, i.why)
             for y in rest:
-                if i.key.endswith("|prod"):
+                if i.key.endswith("|unit") and y in prices:
+                    i.values[y] = prices[y]
+                    i.reasons[y] = ("Downside: suppliers' prices slow with the segment's own. What it can't cut is in the fixed-cost "
+                                    "deleverage below.")
+                elif i.key.endswith("|prod"):
                     i.values[y] = 0.0
                     i.reasons[y] = ("Downside: no productivity gain. Management's productivity targets are not assumed "
                                     "in a downturn; the cost cuts come only from labor flex.")

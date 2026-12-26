@@ -95,9 +95,10 @@ with tab_first:         # the bond, the documents, what's missing, the review an
     with b2:
         rating_box(base_terms.get("company") or "", ss.base_bundle["recovery"])
     show_bond_indenture(company_analyzed())
-    if unread_docs:
+    need_docs, more_docs, about_docs = debt_reading_lists(unread_docs)
+    if need_docs or more_docs:
         with st.container(border=True):
-            show_free_route(unread_docs)
+            show_free_route(need_docs, more_docs, about_docs)
     elif nothing_read:
         with st.container(border=True):
             show_get_documents(company_analyzed())

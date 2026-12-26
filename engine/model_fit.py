@@ -3214,6 +3214,7 @@ def _ebitda_tab(wb, f: Fitted, M: dict) -> None:
         ws[f"{col}18"] = f"=SUM({col}6:{col}16)"
         ws[f"{col}18"].number_format = MONEY
         ws[f"{col}6"].number_format = MONEY
+    MB.own_adjustments(ws, f.b, f.ltm_ok)
     if not f.ltm_ok:                                 # the LTM columns (F, and CREDIT's LTM in H) stay empty
         ws["F6"] = ws["F18"] = ws["F20"] = None
         for r in (4, 6, 18, 20) + tuple(range(7, 17)):
@@ -3352,6 +3353,8 @@ def _output_tab(wb, f: Fitted, M: dict) -> None:
         ws[f"{oc}20"] = f"={q}{ic}{R['gp']}" if "gp" in R else None
         ws[f"{oc}21"] = f"=IFERROR({oc}20/{oc}18,0)" if "gp" in R else None
         ws[f"{oc}22"] = f"={q}{ic}{R['adj']}" if oc != "F" else "='Adjusted EBITDA'!F18"
+        if getattr(f.b, "adjust", None) is not None and ic in f.cols[-2:]:        # the company's own, like the LTM beside them
+            ws[f"{oc}22"] = f"='Adjusted EBITDA'!{'DE'[f.cols[-2:].index(ic)]}18"
         for r in (18, 20, 22):
             ws[f"{oc}{r}"].number_format = MONEY
         ws[f"{oc}25"] = f"={oc}22"

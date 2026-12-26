@@ -117,7 +117,7 @@ def show_deck_report(company: str = "", bond: str = "", app_export: dict | None 
     ai = None
     reply = ""
     with st.expander("For a deeper analysis: let your AI read the deck", expanded=False):
-        st.markdown(AI_LINE)
+        ai_line("deck_report")
         download("Download the file",
                  dreport.deck_file(deck_, company, bond).encode("utf-8"),
                  file_name=f"{slug(up.name.rsplit('.', 1)[0])}_deck_for_your_AI.txt", mime="text/plain",

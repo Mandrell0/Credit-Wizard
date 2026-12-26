@@ -111,6 +111,13 @@ def _formula(b: _Book, row, y, here: str, r: int) -> Optional[str]:
     if kind == "chain_from":
         start = repr(f[1]) if y == b.projected[0] else prev
         return f"={start}*{_ratio_of(b, f[2], y, here)}"
+    if kind == "vindex":                            # each piece's volume growth, weighted by its revenue the year before
+        top = "+".join(f"{b.ref(r, y - 1, here)}*{b.ref(v, y, here)}/{b.ref(v, y - 1, here)}" for r, v in f[1])
+        return f"={prev}*({top})/({'+'.join(b.ref(r, y - 1, here) for r, _ in f[1])})"
+    if kind == "unit":
+        _, rate, index, follow = f
+        g = f"{b.ref(index, y, here)}/{b.ref(index, y - 1, here)}"
+        return f"={prev}*(1+{b.ref(rate, y, here)})*" + (f"(1+{b.ref(follow, y, here)}*({g}-1))" if follow else f"{g}")
     if kind == "mul":
         return f"={b.ref(f[1], y, here)}*{b.ref(f[2], y, here)}"
     if kind == "sum":
@@ -240,7 +247,8 @@ def _write_sheet(ws, b: _Book, plan: list, money: str) -> None:
             row = item
             fmt = _number_format(row, money)
             lv = _level(row)
-            _label(ws, r, row.name, lv, bold=row.kind in ("total", "sub"),
+            told = f" ({row.basis[0].lower() + row.basis[1:]})" if row.basis and row.basis != "Reported" else ""
+            _label(ws, r, row.name + told, lv, bold=row.kind in ("total", "sub"),
                    italic=lv == 2 or (row.f is not None and row.f[0] == "ref"))
             for y in b.years:
                 cell = f"{b.col(y)}{r}"

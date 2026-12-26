@@ -652,19 +652,19 @@ def pf_against_rating(valued: list, perfs: list, bills) -> None:
     if not any(x.index_ret is not None or x.bills_ret is not None for x in rows):
         return
     known = [x for x in rows if x.gap is not None]
-    st.markdown("#### Each Bond Against Its Rating")
-    if known:
-        st.markdown(md(f"**{sum(x.gap > 0 for x in known)} of {len(known)} bonds beat the index of their own rating** "
-                       "since the day we bought them."))
-    table(["Ours", "Its rating's index", "vs. index", "Treasury bills", "vs. bills"],
-          [R(x.label, [
-              C(_pct(x.ret), "green" if x.ret > 0 else "red" if x.ret < 0 else ""),
-              C(f"{x.index}: {_pct(x.index_ret)}" if x.index_ret is not None else "n.a.",
-                hover="" if x.index_ret is not None else "No index for this rating" if not x.index else
-                "The index's free history starts after we bought this bond"),
-              _gap(x.gap), C(_pct(x.bills_ret)), _gap(x.over_bills)], formula=f"bought {x.start}") for x in rows],
-          first="Bond", look="fit", slide=False)
-    st.caption("Total returns since purchase, not annualized. Each bond's index is the one for its rating today.")
+    with st.expander("Each Bond Against Its Rating"):
+        if known:
+            st.markdown(md(f"**{sum(x.gap > 0 for x in known)} of {len(known)} bonds beat the index of their own rating** "
+                           "since the day we bought them."))
+        table(["Ours", "Its rating's index", "vs. index", "Treasury bills", "vs. bills"],
+              [R(x.label, [
+                  C(_pct(x.ret), "green" if x.ret > 0 else "red" if x.ret < 0 else ""),
+                  C(f"{x.index}: {_pct(x.index_ret)}" if x.index_ret is not None else "n.a.",
+                    hover="" if x.index_ret is not None else "No index for this rating" if not x.index else
+                    "The index's free history starts after we bought this bond"),
+                  _gap(x.gap), C(_pct(x.bills_ret)), _gap(x.over_bills)], formula=f"bought {x.start}") for x in rows],
+              first="Bond", look="fit", slide=False)
+        st.caption("Total returns since purchase, not annualized. Each bond's index is the one for its rating today.")
 
 
 def pf_performance(valued: list, perfs: list, positions: list, points: list) -> None:
@@ -738,7 +738,13 @@ def pf_performance(valued: list, perfs: list, positions: list, points: list) -> 
 
 def pf_market(positions: list, points: list) -> None:
     """The market's lines, each picked from a dropdown: an industry, a rating tranche's spread, a benchmark."""
-    st.markdown("#### Industry Performance")
+    with st.expander("Industry Performance"):
+        pf_industry(positions, points)
+    with st.expander("Spreads by Rating Tranche"):
+        pf_spreads()
+
+
+def pf_industry(positions: list, points: list) -> None:
     inds = sorted({p.industry for p in positions if p.industry}) or ["Not given"]
     ind = st.selectbox("Industry", inds, key="pf_industry")
     c1, c2 = st.columns(2)
@@ -795,7 +801,8 @@ def pf_market(positions: list, points: list) -> None:
         st.caption("Needs prices with dates for at least one bond in this industry: a column per date in the "
                    "holdings sheet.")
 
-    st.markdown("#### Spreads by Rating Tranche")
+
+def pf_spreads() -> None:
     tranche = st.selectbox("Tranche", list(perf.TRANCHE_SPREAD), key="pf_tranche",
                            help="ICE BofA option-adjusted spreads from FRED: what the market pays over Treasuries "
                                 "for each rating.")

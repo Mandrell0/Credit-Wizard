@@ -32,9 +32,10 @@ def test_manage_the_portfolio_shows_every_bond_returns_and_the_mix(monkeypatch):
     assert not at.exception, at.exception
     text = page(at)
     for bit in ("00000AAA1", "11111BBB2", "Price change", "Total return", "Best performing", "Worst performing",
-                "Portfolio Returns Over Time", "Allocation by industry", "Diversification", "equal-size issuers",
-                "Spreads by Rating Tranche", "Industry Performance"):
+                "Portfolio Returns Over Time", "Allocation by industry", "Diversification", "equal-size issuers"):
         assert bit in text, bit
+    folded = {e.label: e.proto.expanded for e in at.expander}                   # in dropdowns, closed until opened
+    assert folded["Spreads by Rating Tranche"] is False and folded["Industry Performance"] is False
     assert "Gamma Chem" in text and "outside the fund's B to BBB range" in text
     assert at.selectbox(key="pf_benchmark") and at.selectbox(key="pf_tranche") and at.selectbox(key="pf_industry")
     at.selectbox(key="pf_industry").set_value("Retail").run()
@@ -172,9 +173,10 @@ def test_the_portfolio_is_compared_with_an_index_and_treasury_bills(monkeypatch)
     text = page(at)
     st.cache_data.clear()
     assert at.selectbox(key="pf_benchmark").value == "US High Yield (ICE BofA)"
-    for bit in ("vs. benchmark", "vs. bills", "vs. index", "Each Bond Against Its Rating", "beat the index of their own rating",
+    for bit in ("vs. benchmark", "vs. bills", "vs. index", "beat the index of their own rating",
                 "3-Month Treasury Bills by"):
         assert bit in text, bit
+    assert "Each Bond Against Its Rating" in [e.label for e in at.expander]
 
 
 def test_the_function_starts_with_the_holdings_sheet_and_has_five_tabs():

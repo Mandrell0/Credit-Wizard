@@ -228,7 +228,7 @@ def findings_box(secs: list, facts: dict, company: str, bond: str) -> None:
     """Every finding in one file for the user's AI chat, with a first message."""
     with st.container(border=True):
         st.markdown("**Send the findings to Claude**")
-        st.markdown(AI_LINE)
+        ai_line("findings")
         lb = company_core().get("lookback")
         text = findings_file.findings_file(company, bond, secs, facts, call=deck_call(),
                                            story=story_for_deck(),
@@ -387,7 +387,7 @@ def deck_writing_box(fmt: str, reqs: list, company: str, bond: str, secs: list, 
                                          events=lookback.for_the_writer(lb) if lb else "",
                                          story=story_for_deck(), lessons=ss.get("default_lessons") or ())
     allowed = deck_writer.allowed_numbers(secs, facts)
-    st.markdown(AI_LINE)
+    ai_line("slides")
     download("Download the file", file_text.encode("utf-8"),
              file_name=f"{slug(company)}_slides_for_your_AI_format{fmt}.txt", mime="text/plain",
              key="deck_write_file",

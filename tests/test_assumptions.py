@@ -221,3 +221,12 @@ def test_a_small_segment_that_behaves_like_the_rest_is_kept_together():
     assert by["Big"].call == "Split it out"                                  # 89% of revenue, not in the model
     assert by["Small: Rent"].call == "Keep it together ✓"
     assert by["Big: Fuel"].call == "Split it out" and "moved" in by["Big: Fuel"].why
+
+
+def test_guidance_without_numbers_counts_when_the_model_moves_the_same_way(xpo):
+    def says(way):
+        return G.Guide("revenue", S.TOTAL, "revenue", "long term", None, None, None, None, "range", "", False, way,
+                       [{"document": "Q3 call.pdf", "page": 2, "quote": "we expect revenue to move", "check": D.FOUND}], True)
+    up = [v for v in _verdicts(xpo, [says("up")]) if "only the direction is checked" in v.what]
+    assert len(up) == 1 and up[0].group == A.IN_LINE[0] and "Both say it rises" in up[0].what and "Q3 call.pdf" in up[0].source
+    assert not [v for v in _verdicts(xpo, [says("down")]) if "only the direction is checked" in v.what]

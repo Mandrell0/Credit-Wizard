@@ -366,13 +366,14 @@ def show_modeling_function() -> None:
         data, name = built[2], f"{built[1].company} (built by the app)"
     else:
         data, name = None, None
+    keep_statements(tenks or [], bool(ss.get("seg_sample")))
     ss["mr_model_data"] = data                # the tabs that work without 10-Ks ask it which company this is
     sampled = bool(ss.get("seg_sample")) and not tenks
     to_read = len(tenk_readings(tenks, False)[1]) + ltm_to_read(tenks, guides) if tenks else 0
     if to_read or not (tenks or sampled):
         yellow_first_tab("model_tabs")
     with st.container(key="model_tabs"):
-        first_tab, check_tab, proj_tab, rev_tab, cost_tab, pb_tab, export_tab = st.tabs(
+        first_tab, check_tab, proj_tab, pb_tab, rev_tab, cost_tab, export_tab = st.tabs(
             [read_first_label(to_read), *MODEL_TABS[1:]])
     with st.container(key="model_tab_script"):
         st.iframe(MODEL_TAB_SCRIPT, height=1)
@@ -382,13 +383,11 @@ def show_modeling_function() -> None:
         if not sampled or (guides and guidance_readings(guides, False)[1]):
             model_reading(tenks or [], guides or [], sampled)
     if to_read:
-        for tab in (check_tab, proj_tab, rev_tab, cost_tab, pb_tab):
+        for tab in (check_tab, proj_tab, pb_tab, rev_tab, cost_tab):
             with tab:
                 read_first_note(to_read, f"<a class='tablink' href='#tab-first' target='_self'>{read_first_label(to_read)}</a>")
     if data is None and not tenks and not ss.get("seg_sample"):
-        with check_tab:
-            st.info("Upload your model on the left, or build one in the Full Model Export tab.")
-        for tab, k in ((proj_tab, "nomodel_proj"), (rev_tab, "nomodel_rev"), (cost_tab, "nomodel_cost")):
+        for tab, k in ((check_tab, "nomodel_check"), (proj_tab, "nomodel_proj"), (rev_tab, "nomodel_rev"), (cost_tab, "nomodel_cost")):
             with tab:
                 sec_pull_here(k)
         with proj_tab:
@@ -407,13 +406,20 @@ def show_modeling_function() -> None:
         show_cost_tab(tenks or [], bool(ss.get("seg_sample")), guides or [], bool(ss.get("gd_sample")))
     with export_tab:
         show_export_tab("XPO" if (ss.get("review_sample") and up is None) or sampled else "")
-    if data is None:
+    if data is None:                          # no model yet: the recommendations from the 10-Ks alone
+        with check_tab:
+            st.caption("No model yet. Once you upload or build one, it is checked against these.")
+            with st.container(border=True):
+                got = show_tenk_section(None, "", tenks or [], bool(ss.get("seg_sample")))
+            with st.container(border=True):
+                show_statement_section(None, "", got, "layout")
         with proj_tab:
             with st.container(border=True):
+                show_statement_section(None, "", got, "howto")
+            with st.container(border=True):
+                show_guidance_section(None, "", got, None, guides or [], bool(ss.get("gd_sample")))
+            with st.container(border=True):
                 show_analysts(build_lines(), "your Revenue build")
-        for tab in (check_tab, proj_tab):
-            with tab:
-                st.info("Upload your model on the left, or build one in the Full Model Export tab.")
         return
     with st.spinner("Checking the model..."):
         res = review_model(data, name)

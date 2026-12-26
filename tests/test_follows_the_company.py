@@ -131,6 +131,8 @@ def test_the_model_function_reads_its_documents_in_the_yellow_first_tab(tmp_path
     assert sum(": the numbers**" in t for t in titles) == len(tenks)
     assert sum(": management's outlook only**" in t for t in titles) == 1 and len(set(titles)) == len(titles)
     assert any("still to read" in str(m.value) for m in at.tabs[3].markdown)              # the other tabs say so
+    assert [t.label for t in at.tabs[1:7]] == ["Model Check and Consolidations", "Projections", "Projection Building",
+                                               "Revenue Build", "Cost Build", "Full Model Export"]
 
 
 def test_the_chosen_bond_needs_its_own_indenture(tmp_path, monkeypatch):

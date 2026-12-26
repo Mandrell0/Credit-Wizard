@@ -363,8 +363,8 @@ def test_the_ai_used_is_saved_with_each_reading(monkeypatch, tmp_path):
     at = ai_app(monkeypatch, tmp_path, samples=True)
     words = lambda: " ".join(str(m.value) for m in list(at.markdown) + list(at.caption))
     assert "Download the file and paste the message below to AI (Claude preferred)." in words()
-    assert at.selectbox(key="ai_used").value == "Claude"                  # Claude is the first choice
-    at.selectbox(key="ai_used").set_value("ChatGPT")
+    assert at.selectbox(key="ai_pick_terms").value == "Claude"                  # Claude is the first choice
+    at.selectbox(key="ai_pick_terms").set_value("ChatGPT")
     for kind, box in free_rows(at):
         at.text_area(key=box).set_value(json.dumps(answers[kind]))
     at.run()
@@ -1026,14 +1026,14 @@ def test_which_function_question_switches_between_the_bond_and_modeling_help():
     assert len([t for t in at.tabs if not t.label.startswith(("BUY", "HOLD", "SELL"))]) == 8   # the bond side
     q.set_value("Build and Improve the Model").run()
     assert not at.exception, at.exception
-    assert [t.label for t in at.tabs] == ["Read your documents first", "Model Check and Consolidations", "Projections", "Revenue Build",
-                                          "Cost Build", "Projection Building", "Full Model Export"]   # no bond tabs
+    assert [t.label for t in at.tabs] == ["Read your documents first", "Model Check and Consolidations", "Projections",
+                                          "Projection Building", "Revenue Build", "Cost Build", "Full Model Export"]   # no bond tabs
     text = " ".join(str(m.value) for m in at.markdown)
     assert "**Recommended:** the latest 10-K" in text and "Function's Purpose" not in text
     at.checkbox(key="review_sample").check().run()                     # the XPO sample model is checked
     assert not at.exception, at.exception
-    assert [t.label for t in at.tabs] == ["Read your documents first", "Model Check and Consolidations", "Projections", "Revenue Build",
-                                          "Cost Build", "Projection Building", "Full Model Export"]
+    assert [t.label for t in at.tabs] == ["Read your documents first", "Model Check and Consolidations", "Projections",
+                                          "Projection Building", "Revenue Build", "Cost Build", "Full Model Export"]
     assert [s.value for s in at.tabs[1].subheader] == [
         "Suggestions for XPO_CREDIT_Underwriting_Model Base.xlsx", "Against the 10-Ks",
         "Income statement and balance sheet: keep separate or combine"]
@@ -1054,9 +1054,9 @@ def test_the_income_statement_and_balance_sheet_calls_use_the_xpo_sample():
     assert not at.exception, at.exception
     labels = [e.label for e in at.expander]
     assert "Income statement (10 lines in the model)" in labels
-    assert "Balance sheet (19 lines in the model, 1 to look at)" in labels
+    assert "Balance sheet (20 lines in the model, 1 to look at)" in labels
     html_ = " ".join(str(m.value) for m in at.markdown)
-    assert "28 of 29 lines already set up the suggested way; 1 to look at: Paid-in capital and other equity" in html_
+    assert "29 of 30 lines already set up the suggested way; 1 to look at: Paid-in capital and other equity" in html_
     assert "<tr class='into'><td><span class='tip'><span class='g'>Operating taxes and licenses" in html_ and "XPO 2025 10-K.pdf, p.66" in html_
     assert "How to project each line" in [x.value for x in at.tabs[2].subheader] and "Zero it out" in html_
     assert "Days receivable (DSO)" in html_ and "Debt schedule" in html_ and "RECOMMENDED" in html_
@@ -1075,16 +1075,18 @@ def test_the_segment_analysis_builds_xpo_revenue_and_takes_edits():
     at.radio(key="function").set_value("Build and Improve the Model").run()
     at.checkbox(key="seg_sample").check().run()                       # no model needed for the segment tab
     assert not at.exception, at.exception
-    seg = at.tabs[3]
+    seg = at.tabs[4]
     assert [s.value for s in seg.subheader] == ["Revenue Build"]
-    assert any("Upload your model" in str(i.value) and "Full Model Export" in str(i.value) for i in at.tabs[1].info)
+    assert "How to project each line" in [s.value for s in at.tabs[2].subheader]          # both tabs work without a model
+    assert any(e.label.startswith("Balance sheet (") for e in at.tabs[1].expander)
+    assert not [i for t in at.tabs[1:3] for i in t.info if "Upload your model" in str(i.value)]
     html_ = " ".join(str(m.value) for m in seg.markdown)
     assert "#### North American LTL" in html_ and "#### European Transportation" in html_
-    assert "Working days" in html_ and "2030E" in html_ and "10,319" not in html_   # no guidance yet
+    assert "Working days" in html_ and "2030E" in html_ and "10,346" not in html_   # no guidance yet
     assert any("follow history only" in str(c.value) for c in seg.caption)
     at.checkbox(key="gd_sample").check().run()
-    html_ = " ".join(str(m.value) for m in at.tabs[3].markdown)
-    assert "10,319" in html_                                          # total revenue 2030E with the guidance
+    html_ = " ".join(str(m.value) for m in at.tabs[4].markdown)
+    assert "10,346" in html_                                          # total revenue 2030E with the guidance
     assert "low end" in html_ and "Revenue CAGR of 6% to 8%" in html_  # why, on hover
 
 
@@ -1119,7 +1121,7 @@ def test_the_projections_are_checked_against_the_xpo_sample_guidance():
     assert not at.exception, at.exception
     labels = [e.label for e in at.expander]
     assert "Outside guidance: more cautious than management (4)" in labels
-    assert "In line with guidance (5)" in labels and "Segments (2)" not in labels      # split section removed
+    assert "Guidance your model agrees with (5)" in labels and "Segments (2)" not in labels      # split section removed
     assert "Outside the past range: management gives a direction, not a number (6)" in labels   # no number to match
     html_ = " ".join(str(m.value) for m in at.markdown)
     assert "Revenue CAGR of 6% to 8%" in html_ and "Keep it split ✓" not in html_
@@ -1224,7 +1226,7 @@ def test_the_cost_build_projects_xpo_costs_and_meets_the_guidance():
     at.radio(key="function").set_value("Build and Improve the Model").run()
     at.checkbox(key="seg_sample").check().run()
     assert not at.exception, at.exception
-    cost = at.tabs[4]
+    cost = at.tabs[5]
     assert [s.value for s in cost.subheader] == ["Cost Build"]
     html_ = " ".join(str(m.value) for m in cost.markdown)
     assert "#### North American LTL" in html_ and "#### Corporate" in html_
@@ -1233,9 +1235,9 @@ def test_the_cost_build_projects_xpo_costs_and_meets_the_guidance():
     assert "**Management's guidance**" not in html_                          # nothing to check without guidance
     at.checkbox(key="gd_sample").check().run()
     assert not at.exception, at.exception
-    html_ = " ".join(str(m.value) for m in at.tabs[4].markdown)
+    html_ = " ".join(str(m.value) for m in at.tabs[5].markdown)
     assert html_.count("✓ meets it") == 3 and "250 basis points or better" in html_
-    assert "costs aimed at management" in " ".join(str(c.value) for c in at.tabs[4].caption)
+    assert "costs aimed at management" in " ".join(str(c.value) for c in at.tabs[5].caption)
 
 
 def test_the_downside_and_simple_switches_change_both_builds():
@@ -1246,19 +1248,19 @@ def test_the_downside_and_simple_switches_change_both_builds():
     at.toggle(key="down_rev").set_value(True).run()                 # one switch for both build tabs
     assert not at.exception, at.exception
     assert at.session_state["down_cost"] is True
-    rev = " ".join(str(m.value) for m in at.tabs[3].markdown)
+    rev = " ".join(str(m.value) for m in at.tabs[4].markdown)
     assert "Base case total revenue" in rev and "Downside, the trough" in rev      # the Why these numbers drop-down
-    cost = " ".join(str(m.value) for m in at.tabs[4].markdown)
+    cost = " ".join(str(m.value) for m in at.tabs[5].markdown)
     assert "Fixed-cost deleverage" in cost and "Base case adjusted EBITDA" in cost
     assert cost.count("✗ misses it") == 2                         # the downside is not meant to meet the guidance
     at.toggle(key="simple_cost").set_value(True).run()
     at.toggle(key="simple_rev").set_value(True).run()
     assert not at.exception, at.exception
-    assert "Other costs (smaller items)" in " ".join(str(m.value) for m in at.tabs[4].markdown)
-    assert "Pounds per day" in " ".join(str(m.value) for m in at.tabs[3].markdown)
+    assert "Other costs (smaller items)" in " ".join(str(m.value) for m in at.tabs[5].markdown)
+    assert "Pounds per day" in " ".join(str(m.value) for m in at.tabs[4].markdown)
     at.toggle(key="down_cost").set_value(False).run()
     assert at.session_state["down_rev"] is False
-    assert " ".join(str(m.value) for m in at.tabs[4].markdown).count("✓ meets it") == 3
+    assert " ".join(str(m.value) for m in at.tabs[5].markdown).count("✓ meets it") == 3
 
 
 def test_build_tabs_download_excel():
@@ -1317,10 +1319,10 @@ def test_fred_checks_the_builds_against_industry_demand_and_wages():
     at.radio(key="function").set_value("Build and Improve the Model").run()
     at.checkbox(key="seg_sample").check().run()
     assert not at.exception, at.exception
-    rev = " ".join(str(m.value) for m in at.tabs[3].markdown)
+    rev = " ".join(str(m.value) for m in at.tabs[4].markdown)
     assert "#### Industry demand check (FRED)" in rev and "Industry: truck tonnage" in rev
     assert "2009: -8.6%" in rev and "The downside case's weakest year is" in rev
-    cost = " ".join(str(m.value) for m in at.tabs[4].markdown)
+    cost = " ".join(str(m.value) for m in at.tabs[5].markdown)
     assert "#### Wage inflation check (FRED)" in cost and "Industry: hourly pay, Transportation" in cost
     assert "North American LTL: wage inflation" in cost
 
@@ -1331,10 +1333,10 @@ def test_oil_and_gas_demand_check_adds_oil_and_gas_prices():
     at.checkbox(key="seg_sample").check().run()
     at.selectbox(key="demand_industry").set_value("Oil and gas").run()
     assert not at.exception, at.exception
-    rev = " ".join(str(m.value) for m in at.tabs[3].markdown)
+    rev = " ".join(str(m.value) for m in at.tabs[4].markdown)
     assert "WTI crude oil price" in rev and "Henry Hub natural gas price" in rev
     assert "2015" in rev and "together moved revenue by about -44%" in rev
-    caps = " ".join(str(c.value) for c in at.tabs[3].caption)
+    caps = " ".join(str(c.value) for c in at.tabs[4].caption)
     assert "DCOILWTICO" in caps
 
 
@@ -1569,21 +1571,21 @@ def test_projection_building_asks_about_every_line_and_its_answers_reach_the_bui
     at.checkbox(key="seg_sample").check().run()
     at.checkbox(key="gd_sample").check().run()
     assert not at.exception, at.exception
-    pb = at.tabs[5]
+    pb = at.tabs[3]
     assert pb.label == "Projection Building" and [s.value for s in pb.subheader] == ["Projection Building"]
     html_ = " ".join(str(m.value) for m in pb.markdown)
     assert "questions for XPO" in html_ and "Downside" in html_
     assert "A sale or spin-off: European business" in html_            # a deal found in the 10-Q, p.32
     assert any("Let Credit Wizard decide everything left" in b.label for b in at.button)
-    assert "10,319" in " ".join(str(m.value) for m in at.tabs[3].markdown)    # the app's own projections first
+    assert "10,346" in " ".join(str(m.value) for m in at.tabs[4].markdown)    # the app's own projections first
     at.session_state["pb_ans"] = {"xpo_inc": {"rev|base|North American LTL|Shipments per day": {
         "pick": "other", "text": "grows 2% a year", "values": {str(y): 0.02 for y in range(2026, 2031)},
         "why": "2026-2030: 2%."}}}
     at.run()
     assert not at.exception, at.exception
-    rev = " ".join(str(m.value) for m in at.tabs[3].markdown)
-    assert "10,319" not in rev and "10,345" in rev                      # total revenue 2030E from the answer
-    assert any("Your answers" in str(m.value) for m in at.tabs[5].markdown)
+    rev = " ".join(str(m.value) for m in at.tabs[4].markdown)
+    assert "10,372" in rev                      # total revenue 2030E from the answer
+    assert any("Your answers" in str(m.value) for m in at.tabs[3].markdown)
 
 
 def test_free_cash_flow_note_says_where_money_beyond_free_cash_flow_comes_from():

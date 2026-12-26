@@ -270,3 +270,11 @@ def test_each_bond_against_its_ratings_index_and_bills():
     gaps = [x.gap for x in rows if x.gap is not None]
     assert gaps and gaps == sorted(gaps, reverse=True)
     assert all(x.gap is None for x in F.against_rating(valued, perfs, {}, None, TODAY))
+
+
+def test_a_share_split_is_not_a_fall():
+    got = F.without_splits({"2025-11-21": 230.0, "2025-11-28": 236.0, "2025-12-05": 119.0, "2025-12-12": 121.0})
+    assert got == {"2025-11-21": 115.0, "2025-11-28": 118.0, "2025-12-05": 119.0, "2025-12-12": 121.0}
+    crash = {"2020-03-06": 100.0, "2020-03-13": 80.0, "2020-03-20": 65.0}            # a real fall stays
+    assert F.without_splits(crash) == crash and F.without_splits({}) == {}
+    assert F.without_splits({"2025-01-03": 10.0, "2025-01-10": 41.0})["2025-01-03"] == 40.0       # a reverse split

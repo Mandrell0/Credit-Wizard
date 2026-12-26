@@ -93,6 +93,7 @@ class Question:
     note: str = ""                     # one line under the question (e.g. what it can't do)
     one_value: bool = False            # the model holds this one number in every year
     retired: list = field(default_factory=list)   # options no longer offered; answers saved with one still count
+    matters: str = ""                  # what a step on it moves, in dollars (engine/question_pick.py)
 
     def __post_init__(self):
         old = [o for o in self.options if o.old]
@@ -283,6 +284,8 @@ RESEARCH = {
             "industry (Cost build tab's wage check); headcount plans.",
     "productivity": "Management's operating ratio or margin targets (investor presentation), automation and network "
                     "projects named on calls, hours per shipment or unit in past years.",
+    "unit_cost": "The 10-K's MD&A for why the cost of each unit moved (materials, labor, tariffs, mix); supplier "
+                 "contracts and commodity prices; whether the price per unit is keeping up with it.",
     "flex": "How the company cut staff in its last downturn (the 10-K and calls from that year); union rules; whether "
             "management says it keeps staff for the recovery.",
     "cost_share": "The 10-K's MD&A for why this cost moved as a share of revenue; management's margin targets; "
@@ -421,17 +424,21 @@ def shape(qs: list, answers: dict, projected: list) -> Shape:
 # ------------------------------------------------------------------------------------------------ revenue
 
 def _role(i) -> str:
-    n = (i.name or "").lower()
-    if i.key.endswith("|factor") or "working days" in n or "days" in (i.unit or "").lower():
+    n, unit = (i.name or "").lower(), (i.unit or "").lower()
+    if i.key.endswith("|factor") or "working days" in n or "days" in unit:
         return "days"
-    if "surcharge" in n:
+    if i.pct and "surcharge" in n:
         return "surcharge"
+    if i.mode == B.GROWTH and ("dollars" in unit or "united " in n and not B.PRICE_WORDS.search(n)):
+        return "piece"                               # "United Kingdom" isn't a count of units
     if B.PRICE_WORDS.search(n) or "price" in n:
         return "price"
     if B._is_count(n.split("|")[-1]) or B.ADJUSTABLE.search(n):
         return "volume" if not B.NOT_A_COUNT.search(n) else "mix"
     if B.NOT_A_COUNT.search(n):
         return "mix"
+    if i.mode == B.GROWTH and unit and unit not in ("$", "%") and "$" not in unit:
+        return "volume"                              # "Buses sold (buses)"
     return "piece"
 
 
@@ -639,6 +646,8 @@ def revenue_questions(a, guides: list = None, down=None) -> list:
     for s in a.segments:
         sec = f"Revenue: {s.name}"
         for i in s.inputs:
+            if i.follows:                        # a business bought this year moves with its segment
+                continue
             role = _role(i)
             kind = GROWTH if i.mode == B.GROWTH else (SHARE if i.pct else DAYS if role == "days" else SHARE)
             decide = Option(DECIDE, f"{DECIDE_LABEL}: {show_values_kind(kind, i.values, ys)}", dict(i.values),
@@ -655,7 +664,7 @@ def revenue_questions(a, guides: list = None, down=None) -> list:
                 hist = dict(i.history)
             refs["app"] = next(iter(i.values.values()), None)
             refs.update(_guide_refs(opts))
-            name = i.name.lower() if role != "piece" else i.name
+            name = i.name[0].lower() + i.name[1:] if role != "piece" else i.name
             whole = role == "piece" and i.name.lower() in ("revenue", s.name.lower())   # the segment as one line
             if role == "piece" and not re.search(r"revenues?$|sales$", name, re.I):
                 name += " revenue"
@@ -719,7 +728,7 @@ def _down_growth_q(a, s, i, role, down) -> Question:
                                    {ys[0]: v}, f"Falls {int(-v * 100)}% at the worst point of the downturn."))
     whole = role == "piece" and i.name.lower() in ("revenue", s.name.lower())
     piece = "its revenue" if whole else i.name if re.search(r"revenues?$|sales$", i.name, re.I) else i.name + " revenue"
-    text = (f"{s.name}: in the downturn, how much does {i.name.lower() if role != 'piece' else piece} "
+    text = (f"{s.name}: in the downturn, how much does {i.name[0].lower() + i.name[1:] if role != 'piece' else piece} "
             f"{'grow (or fall)' if price else 'fall'} in the worst year?")
     yoy = list(_yoy(i.history).values())
     return Question(f"rev|down|{i.key}", DOWN, sec, text, RESEARCH[role], GROWTH, ys, _dedupe(opts),
@@ -757,6 +766,8 @@ def _cost_kind(i) -> str:
         return "flex"
     if k.endswith("|share"):
         return "cost_share"
+    if k.endswith("|unit"):
+        return "unit_cost"
     if k.endswith("|deleverage"):
         return "deleverage"
     return "cost_flat"
@@ -775,7 +786,7 @@ def cost_questions(c, down_c=None, wage_trend: Optional[float] = None) -> list:
             if role == "cost_flat":
                 kind = MONEY
             else:
-                kind = SHARE
+                kind = GROWTH if role == "unit_cost" else SHARE
             decide = Option(DECIDE, f"{DECIDE_LABEL}: {show_values_kind(kind, i.values, ys)}", dict(i.values),
                             "The app's own projection: " + B.summary(i), i.source)
             opts, refs = [], {"app": next(iter(i.values.values()), None)}
@@ -795,6 +806,19 @@ def cost_questions(c, down_c=None, wage_trend: Optional[float] = None) -> list:
                                           f"Its typical year ({pct(med)})."))
                 band = (-0.02, 0.10)
                 refs["history"] = _median(h) if h else None
+            elif role == "unit_cost":
+                text = f"{s.name}: how much will {line.lower()} per unit sold rise each year?"
+                h = {y: v for y, v in i.history.items() if v is not None}
+                if h:
+                    med, last = _median(list(h.values())), h[max(h)]
+                    opts += [Option("last", f"As fast as in {max(h)}: {pct(last)} a year", _flat(ys, _r(last)),
+                                    f"As fast as in {max(h)} ({pct(last)} a year)."),
+                             Option("median", f"Its typical year: {pct(med)}", _flat(ys, _r(med)), f"Its typical year ({pct(med)}).")]
+                    refs.update({"history": med, "last": last})
+                for v in (0.0, 0.02, 0.03, 0.04, 0.05):
+                    opts.append(Option(f"u{v}", f"{pct(v)} a year" + (" (savings cancel inflation)" if not v else ""),
+                                       _flat(ys, v), f"Cost per unit rising {pct(v)} a year."))
+                band = _band(GROWTH, list(h.values()) + [0.0, 0.05], 0.03)
             elif role == "productivity":
                 text = f"{s.name}: how much productivity gain (fewer hours for the same volume) each year?"
                 for v in (0.0, 0.005, 0.01, 0.015, 0.02, 0.03):
@@ -863,7 +887,7 @@ def cost_questions(c, down_c=None, wage_trend: Optional[float] = None) -> list:
             dq = _down_cost_q(s, i, role, line, kind, ys)
             if dq:
                 qs.append(dq)
-        if any(_cost_kind(i) != "cost_flat" for i in s.inputs):
+        if any(_cost_kind(i) not in ("cost_flat", "unit_cost") for i in s.inputs):
             qs.append(_deleverage_q(s, ys))
     return qs
 
@@ -1605,6 +1629,7 @@ def apply_revenue(a, qs: list, answers: dict) -> list:
                 _set(i, got[0], got[1], a.projected)
                 changed.append(i.key)
     if changed:
+        B.follow(a, changed)
         B.compute(a)
     return changed
 

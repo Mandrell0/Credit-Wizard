@@ -262,7 +262,7 @@ def one_box(box: str, entries: dict, heading: str, help_: str, file_stem: str, i
                        + (f", in {n} parts" if n > 1 else ", one file") + ")"))
         if n > 1:
             st.info(f"Too long for one AI chat: {n} parts. Use a new chat for each, and paste every reply below.")
-        st.markdown(AI_LINE)
+        ai_line(f"one_{box}")
         cols = st.columns(min(n, 4))
         for i, t in enumerate(texts, 1):
             download("Download the file" + (f", part {i} of {n}" if n > 1 else ""), t.encode("utf-8"),

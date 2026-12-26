@@ -76,6 +76,7 @@ from engine import review as rv
 from engine import model_review as mreview
 from engine import build_check
 from engine import ltm as ltm_engine
+from engine import ebitda_adjust, extra_docs, price_index, web_drivers
 from engine import segments as segs
 from engine import model_compare as mcompare
 from engine import guidance as guide_engine
@@ -83,7 +84,7 @@ from engine import statements as stmts
 from engine import line_help
 from engine import segment_build as sbuild
 from engine import cost_build as cbuild
-from engine import questionnaire as quest
+from engine import questionnaire as quest, question_pick
 from engine import stance
 from engine import events as events_engine
 from engine import credit_story as cstory
@@ -520,6 +521,25 @@ def slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", str(text).lower()).strip("_") or "item"
 
 
+_FORM_IN_NAME = re.compile(r"^(.*?)\s*\b((?:10-?[KQ]|8-?K|Ex\. ?\d|earnings release|investor presentation).*)$", re.I)
+
+
+def ai_file_name(d, what: str) -> str:
+    """The name of a document's file for the AI: the form and year first, then what the file is for, then the company
+    ("10-K_FY2025_outlook_XPO_Inc.txt"), so several files are easy to tell apart where an AI chat cuts long names off."""
+    name = re.sub(r"\.(pdf|html?|txt|json|docx?|xlsx?)$", "", d.name.strip(), flags=re.I)
+    name = re.sub(r"\s*\(SEC EDGAR[^)]*\)", "", name).replace("_", " ")
+    m = _FORM_IN_NAME.match(name)
+    who, form = (m.group(1), m.group(2)) if m else ("", name)
+    year = re.search(r"\s*\b(?:FY ?)?20\d\d$", who, re.I)
+    if year and not re.search(r"20\d\d", form):                                  # "XPO 2025 10-K.pdf"
+        who, form = who[:year.start()], f"{form} {year.group(0).strip()}"
+    if form.lower().startswith("ex") and d.date and str(d.date) not in form:      # two amendments can share a title
+        form += f" {d.date}"
+    parts = [re.sub(r"[^A-Za-z0-9.-]+", "_", x).strip("_.-") for x in (form, what, who)]
+    return "_".join(p for p in parts if p) + ".txt"
+
+
 def to_mm(v):
     v = clean(v)
     return None if v is None else v / 1000.0
@@ -591,6 +611,27 @@ def gloss(text_html: str) -> str:
 
 
 AI_LINE = "Download the file and paste the message below to AI (Claude preferred)."
+
+
+def ai_used() -> str:
+    """The AI chat the person uses: picked at any upload, kept for the whole app and saved with each reading."""
+    return ss.get("ai_name") or ai.AI_CHOICES[0]
+
+
+def ai_choice(key: str) -> None:
+    """The "Which AI are you using?" box. key: the place on the page; every box shows the same choice."""
+    box = f"ai_pick_{key}"
+    ss[box] = ai_used()
+    st.selectbox("Which AI are you using?", ai.AI_CHOICES, key=box, width=300,
+                 format_func=lambda n: "Claude (preferred)" if n == "Claude" else n, on_change=lambda: ss.update(ai_name=ss[box]),
+                 help="Claude is preferred: the instructions were written and tested with it. The app checks every reply the same "
+                      "way whichever AI wrote it.")
+
+
+def ai_line(key: str) -> None:
+    """The one line of directions, and the AI choice."""
+    st.markdown(AI_LINE)
+    ai_choice(key)
 
 
 AGAIN_SAID: set = set()          # the messages already on this run's page (this file is run afresh each time)

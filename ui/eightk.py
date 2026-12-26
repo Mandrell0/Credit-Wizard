@@ -194,7 +194,7 @@ def eightk_ai_box(entries: list, grades: dict) -> None:
                        + (f" ({n} parts)" if n > 1 else "")))
         if n > 1:
             st.info(f"Too long for one AI chat: {n} parts. Paste every reply in the box below.")
-        st.markdown(AI_LINE)
+        ai_line("8k")
         cols = st.columns(min(n, 4))
         for i, t in enumerate(texts, 1):
             download("Download the file" + (f", part {i} of {n}" if n > 1 else ""), t.encode("utf-8"),

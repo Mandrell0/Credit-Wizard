@@ -37,6 +37,7 @@ import openpyxl
 from openpyxl.comments import Comment
 
 from . import downturn
+from . import ebitda_adjust
 from openpyxl.styles import Border, Font, Side
 from openpyxl.utils import get_column_letter
 
@@ -202,6 +203,7 @@ class Build:
     shares_mm: Optional[float] = None
     maturities: list = field(default_factory=list)   # debt due in each of the next five years ($000s or None)
     rev_build: object = None          # the app's Revenue build (segment_build.Analysis) when the export uses it
+    adjust: object = None             # engine/ebitda_adjust.Adjustments: the company's own, for the Adjusted EBITDA tab
     cost_build: object = None         # the app's Cost build (cost_build.Costs): it then drives the model's costs
     checks: list = field(default_factory=list)       # (ok, text)
     notes: list = field(default_factory=list)
@@ -1382,6 +1384,13 @@ def _ebitda_tab(wb, b: Build) -> None:
         ws[f"{c}18"] = f"=SUM({c}6:{c}16)"
         ws[f"{c}18"].number_format = MONEY
         ws[f"{c}6"].number_format = MONEY
+    own_adjustments(ws, b)
+
+
+def own_adjustments(ws, b: Build, ltm: bool = True) -> None:
+    """The company's own adjustments in place of the ones found by tag, when its documents were read for them."""
+    if getattr(b, "adjust", None) is not None and len(b.years) >= 2:
+        ebitda_adjust.into_sheet(ws, b.adjust, b.years[-2:], _put, MONEY, ltm, b.ltm_end)
 
 
 def readable_output(ws) -> None:

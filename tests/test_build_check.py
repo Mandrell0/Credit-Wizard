@@ -137,7 +137,8 @@ def test_the_dropdown_opens_itself_and_the_reply_repairs_both_builds(tmp_path, m
                                     "eightks": [], "eight_list": []}
 
     def box(kind):
-        return next(s for s in at.selectbox if s.label == f"Does this {kind} build look right?")
+        return next(s for s in at.selectbox if s.label.startswith(f"Does this {kind} build look right? (")
+                    and "detailed enough" in s.label and "wrong numbers" in s.label)
 
     at.run()
     assert not at.exception, at.exception
