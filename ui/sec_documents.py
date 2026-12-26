@@ -214,10 +214,16 @@ def forget_ltm_reading(fp: str) -> None:
 
 
 def ltm_box(tenks: list, guides: list) -> None:
-    """The dropdown that adds the last twelve months to the builds."""
-    k, q = ltm_documents(tenks, guides)
-    if k is None:
+    """The last twelve months in a dropdown of its own, open while its 10-Q waits to be read."""
+    if ltm_documents(tenks, guides)[0] is None:
         return
+    with st.expander("Optional last twelve months (LTM)", expanded=bool(ltm_to_read(tenks, guides))):
+        ltm_question(tenks, guides)
+
+
+def ltm_question(tenks: list, guides: list) -> None:
+    """The choice that adds the last twelve months to the builds, and the 10-Q's file for the AI."""
+    k, q = ltm_documents(tenks, guides)
     saved = ltm_reading(q)
     # the choice is kept apart from the box, which Streamlit forgets while another function is open
     ss["ltm_pick"] = "Yes" if (ltm_wanted(q) if q is not None else ss.get("ltm_choice", LTM_NO) != LTM_NO) else LTM_NO
@@ -236,6 +242,8 @@ def ltm_box(tenks: list, guides: list) -> None:
         c2.button("Read again", key=f"ltm_again_{q.fingerprint[:12]}", on_click=forget_ltm_reading, args=(q.fingerprint,))
         return
     st.caption(f"LTM to {ltm_engine.long_date(q.date)}: the 10-K's year + this 10-Q's {ltm_engine.WORDS[months]} months − the same months last year.")
+    ai_message(segs.PASTE_MESSAGE, key="ltm")
+    show_ltm_paste(tenks, guides)
 
 
 def show_ltm_paste(tenks: list, guides: list) -> None:
@@ -1483,7 +1491,8 @@ def adjust_box(tenks: list, guides: list) -> None:
 
 def model_reading(tenks: list, guides: list, sampled: bool = False) -> None:
     """The yellow first tab of Build and Improve the Model: the documents the whole function uses. Recommended: the
-    10-Ks. For a deeper analysis: management's guidance."""
+    10-Ks. For a deeper analysis: management's guidance. Last, the optional
+    EBITDA adjustments and last twelve months."""
     pending = tenk_readings(tenks, False)[1] if tenks else []
     more = guidance_readings(guides, False)[1] if guides else []
     if not tenks and not sampled:
@@ -1491,21 +1500,19 @@ def model_reading(tenks: list, guides: list, sampled: bool = False) -> None:
         sec_pull_here("first")
         if not more:
             return
-    ltm_box(tenks, guides)
-    adjust_box(tenks, guides)
     quarter = ltm_to_read(tenks, guides)
-    if not pending and not more and not quarter:
+    if pending or more:
+        ai_message(segs.PASTE_MESSAGE, len(pending) + len(more), "model")
+    elif not quarter:
         st.success("Your documents are read. The other tabs use them.")
-        return
-    ai_message(segs.PASTE_MESSAGE, len(pending) + len(more) + quarter, "model")
-    if pending or quarter:
+    if pending:
         st.markdown("#### Recommended")
         show_tenk_paste(pending, message=False)
-    if quarter:
-        show_ltm_paste(tenks, guides)
     if more:
         with st.expander(f"For a deeper analysis: management's guidance ({len(more)})", expanded=not pending and not quarter):
             show_guide_paste(more, message=False)
+    adjust_box(tenks, guides)                                 # the optional ones last, below management's guidance
+    ltm_box(tenks, guides)
 
 
 @st.cache_data(show_spinner=False)

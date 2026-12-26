@@ -126,7 +126,9 @@ def test_the_model_function_reads_its_documents_in_the_yellow_first_tab(tmp_path
     words = [str(m.value) for m in first.markdown]
     assert "Download the file and paste the message below to AI (Claude preferred)." in words and "#### Recommended" in words
     assert len([t for t in first.text_area if t.key.startswith("seg_paste_")]) == len(tenks)
-    assert any(e.label.startswith("For a deeper analysis") for e in first.expander)       # guidance is optional
+    labels = [e.label for e in first.expander]
+    deeper = next(i for i, x in enumerate(labels) if x.startswith("For a deeper analysis"))       # guidance is optional
+    assert deeper < labels.index("Optional EBITDA adjustments") < labels.index("Optional last twelve months (LTM)")
     titles = [w for w in words if w.startswith("**") and "10-K" in w]                   # the newest 10-K is there twice
     assert sum(": the numbers**" in t for t in titles) == len(tenks)
     assert sum(": management's outlook only**" in t for t in titles) == 1 and len(set(titles)) == len(titles)
@@ -208,9 +210,11 @@ def test_the_ltm_dropdown_asks_for_the_10q_and_adds_the_column(tmp_path, monkeyp
     pick.select("Yes").run()
     assert not at.exception, at.exception
     assert at.tabs[0].label == "Read your documents first (1)"
+    fold = next(e for e in at.expander if e.label == "Optional last twelve months (LTM)")
+    assert fold.proto.expanded and any(t.key.startswith("ltm_paste_") for t in fold.text_area)       # its file is inside it
     box = next(t for t in at.text_area if t.key.startswith("ltm_paste_"))
-    messages = [m for m in at.tabs[0].markdown if str(m.value).startswith("Download the file and paste")]
-    assert len(messages) == 1
+    says = lambda part: len([m for m in part.markdown if str(m.value).startswith("Download the file and paste")])
+    assert says(fold) == 1 and says(at.tabs[0]) == 2                       # once in the dropdown, once for the other documents
     key = ("EIG", "Net sales", "revenue")
     box.set_value(reply({**ROWS, key: (4028, 1246)})).run()                                   # not in the 10-Q at all
     next(b for b in at.button if b.key.startswith("ltm_check_")).click().run()
