@@ -170,7 +170,6 @@ with tab_first:
     review_box(top=True)
     alert_slot = st.empty()
     run_section("The alerts", lambda: show_alerts(alert_slot, *build_alerts(result, terms, cap)), box=False)
-    run_section("Save as a holding", holding_box, result, base_terms, edited_cap, box=False)
 
 with tab_cov:
     EXPORT["tab"] = "EBITDA and covenants"

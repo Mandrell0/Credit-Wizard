@@ -1010,7 +1010,7 @@ def test_the_first_tab_holds_what_was_above_the_ebitda_add_backs():
     cov_text = " ".join(str(m.value) for m in cov.markdown)
     assert any("Terms and sources" in e.label for e in home.expander)          # documents and quotes
     assert "Breaks the limit" not in home_text                                  # no colour key on Home
-    assert [b.label for b in home.get("download_button")] == ["Save as a holding (download)"]   # the rest: slides
+    assert not home.get("download_button") and "Save as a holding" not in [e.label[:17] for e in home.expander]   # on Slides
     assert any(t.label == "Slides" for t in at.tabs)
     assert "Breaks the limit" not in cov_text and not any("Terms and sources" in e.label for e in cov.expander)
     assert "EBITDA" in cov_text                                                 # the first tab starts at EBITDA

@@ -9,7 +9,6 @@ def test_typed_prices_and_the_call_stay_with_their_company():
     at.number_input(key="px_clean").set_value(94.0)
     at.number_input(key="our_ytw").set_value(8.4)
     at.number_input(key="drsk").set_value(1.5)
-    at.text_input(key="hold_new_cusip").set_value("98379KAB8")
     at.run()
     at.radio(key="slide_call").set_value("Buy")
     at.run()
@@ -29,7 +28,6 @@ def test_typed_prices_and_the_call_stay_with_their_company():
     assert not at.exception, at.exception
     for key in ("px_clean", "our_ytw", "drsk"):
         assert at.number_input(key=key).value is None, key
-    assert at.text_input(key="hold_new_cusip").value == ""
     assert at.session_state["team_call"] != "Buy"
     assert not at.session_state["story_reply_1"]             # or it would be saved as the next company's story
 

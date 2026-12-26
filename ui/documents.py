@@ -930,12 +930,9 @@ if not saved_bond and company_analyzed() and company_analyzed()[2]:       # the 
 bond_choice = bonds.apply(ss.base_bundle["terms"], edited_cap, BOND_BY_LABEL.get(ss.get(BOND_KEY)) or saved_bond)
 base_terms, edited_cap = bond_choice.terms, bond_choice.capital_structure
 
-# What is typed about one bond (its price, yield, CUSIP) or one company (default chance, the call, the story) stays
+# What is typed about one bond (its price, yield) or one company (default chance, the call, the story) stays
 # with it. Without this, picking another company kept the last one's numbers in the boxes and used them.
-BOND_BOXES = {**{k: None for k in ("px_clean", "px_accrued", "px_duration", "px_oas", "px_fair", "our_ytw",
-                                   "hold_new_price", "hold_new_date")},
-              "hold_new_cusip": "", "hold_new_for": None,
-              **{f"hold_new_reason_{n}": "" for n in range(3)}}
+BOND_BOXES = {**{k: None for k in ("px_clean", "px_accrued", "px_duration", "px_oas", "px_fair", "our_ytw")}}
 COMPANY_BOXES = {**{k: None for k in ("drsk", "drsk_other", "drsk_other_years")},
                  "team_call": "Not made yet", "credit_story_obj": None, "deck_lead": "",
                  "report_industry": "", "report_scorecard": "", "report_scorecard_note": "", "report_reply": "",

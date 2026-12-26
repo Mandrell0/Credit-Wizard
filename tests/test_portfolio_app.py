@@ -175,3 +175,13 @@ def test_the_portfolio_is_compared_with_an_index_and_treasury_bills(monkeypatch)
     for bit in ("vs. benchmark", "vs. bills", "vs. index", "Each Bond Against Its Rating", "beat the index of their own rating",
                 "3-Month Treasury Bills by"):
         assert bit in text, bit
+
+
+def test_the_function_starts_with_the_holdings_sheet_and_has_five_tabs():
+    at = AppTest.from_file(APP, default_timeout=120)
+    at.session_state["function"] = "Monitor a Position"
+    at.run()
+    assert not at.exception, at.exception
+    assert [t.label for t in at.tabs] == ["Read your documents first (1)", "Manage the Portfolio", "Where Can We Improve",
+                                          "Schedule of Quarterly Releases", "Quarterly Review", "New 8-Ks"]
+    assert "pitches" not in page(at).lower()                        # Score Past Pitches is gone
