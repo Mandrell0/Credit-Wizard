@@ -88,6 +88,7 @@ if must_read:           # a reminder at the top of every other tab
     for t in OTHER_TABS:
         with t:
             read_first_note(must_read, f"<a href='#read-first'>{read_first_label(must_read)}</a>")
+name_files_for((company_analyzed() or ("", ""))[1])
 with tab_first:         # the bond, the documents, what's missing, the review and the alerts
     b1, b2 = st.columns([3, 1])
     with b1:
@@ -95,6 +96,7 @@ with tab_first:         # the bond, the documents, what's missing, the review an
     with b2:
         rating_box(base_terms.get("company") or "", ss.base_bundle["recovery"])
     show_bond_indenture(company_analyzed())
+    ai_choice("docs")
     need_docs, more_docs, about_docs = debt_reading_lists(unread_docs)
     if need_docs or more_docs:
         with st.container(border=True):

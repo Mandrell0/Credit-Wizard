@@ -223,5 +223,7 @@ def test_the_ltm_dropdown_asks_for_the_10q_and_adds_the_column(tmp_path, monkeyp
     next(b for b in at.button if b.key.startswith("ltm_check_")).click().run()
     assert not at.exception, at.exception
     assert at.tabs[0].label == "Read your documents first" and "5,397" in tables() and "LTM 9/30/26" in tables()
-    next(s for s in at.selectbox if s.label.startswith("Build out the last twelve months")).select("No").run()
-    assert "LTM 9/30/26" not in tables()
+    fold = lambda: [e for e in at.expander if e.label == "Optional last twelve months (LTM)"]
+    assert not fold()                                                                         # read: its dropdown is gone
+    at.button(key="ltm_out").click().run()
+    assert not at.exception and "LTM 9/30/26" not in tables() and len(fold()) == 1            # taken out: it is offered again

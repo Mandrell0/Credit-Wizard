@@ -3,6 +3,8 @@ from the best income statement at hand (the 10-Ks read, else the one SEC publish
 
     history(statements, company, depreciation, one_line) -> segments.History or None
     from_model(source) -> Statements or None          the income statement and balance sheet in the model itself
+    one_segment(h) -> bool                        the 10-Ks were read and give no segments to build from: the company is one
+    add_reading(history, h) -> History            with the volumes, prices and revenue split read for the company as a whole
     embedded_depreciation(cik, statements) -> {year: D&A kept inside the cost lines}"""
 from __future__ import annotations
 
@@ -128,3 +130,34 @@ def embedded_depreciation(cik, st: T.Statements, fetch: bool = True) -> dict:
             if left > 0.05 * got.value / k:
                 out[y] = left
     return out
+
+
+def one_segment(h: Optional[S.History]) -> bool:
+    """The 10-Ks name one segment or none (OpenText): reading them again can't give more."""
+    return h is not None and len({S._key(s) for s in h.segments} - {S._key(S.TOTAL), S._key(S.CORPORATE)}) < 2
+
+
+def more_detail(whole: S.History, h: S.History) -> bool:
+    """Whether a one-segment company's income statement gives more lines to build from than the reading of its segment."""
+    def lines(x, kind):
+        return len([i for i in x.lines if i.kind == kind and S._key(i.segment) not in (S._key(S.TOTAL), S._key(S.CORPORATE))])
+    return one_segment(h) and (lines(h, "revenue_part") < 2 <= lines(whole, "revenue_part") or lines(h, "cost") < 2 <= lines(whole, "cost"))
+
+
+def add_reading(whole: S.History, h: Optional[S.History]) -> S.History:
+    """The whole company's history with what the AI read for it beside the income statement: volumes, prices, a business bought,
+    its picks of price indexes, and a split of revenue when the income statement gives none."""
+    if not one_segment(h):
+        return whole
+    names = {S._key(s) for s in h.segments} | {S._key(S.TOTAL)}
+    mine = [x for x in h.lines if S._key(x.segment) in names]
+    kinds = {"measure", "change", "acquired"} | (set() if any(x.kind == "revenue_part" for x in whole.lines) else {"revenue_part"})
+    for x in mine:
+        if x.kind in kinds:
+            of = "" if S._key(x.of) in names else x.of
+            whole.lines.append(S.Line(NAME, x.item, x.kind, x.unit, dict(x.values), dict(x.sources), of, x.months, basis=x.basis))
+    for (seg, piece), sid in h.price_series.items():
+        if seg in names:
+            whole.price_series.setdefault((S._key(NAME), "" if piece in names else piece), sid)
+    whole.descriptions = {NAME: v for k, v in h.descriptions.items() if S._key(k) in names}
+    return whole

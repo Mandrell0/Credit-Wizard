@@ -151,6 +151,6 @@ def test_the_simple_revenue_build_keeps_volume_times_price_with_fewer_inputs():
     names = [i.name for i in ltl.inputs]
     assert "Pounds per day (thousands)" in names and "Shipments per day" not in names
     eu = seg(a, "European Transportation")
-    assert eu.method == "growth" and len(eu.inputs) == 1            # one rate instead of one per country
+    assert eu.method == "growth" and len(eu.inputs) == 3            # its three countries, not one rate for all
     full = B.build(xpo_history(), xpo_guides())
     assert all(abs(a.total[y] - full.total[y]) < 1e-6 for y in a.actual)

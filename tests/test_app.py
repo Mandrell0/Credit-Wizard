@@ -363,8 +363,8 @@ def test_the_ai_used_is_saved_with_each_reading(monkeypatch, tmp_path):
     at = ai_app(monkeypatch, tmp_path, samples=True)
     words = lambda: " ".join(str(m.value) for m in list(at.markdown) + list(at.caption))
     assert "Download the file and paste the message below to AI (Claude preferred)." in words()
-    assert at.selectbox(key="ai_pick_terms").value == "Claude"                  # Claude is the first choice
-    at.selectbox(key="ai_pick_terms").set_value("ChatGPT")
+    assert at.selectbox(key="ai_pick_docs").value == "Claude"                  # Claude is the first choice
+    at.selectbox(key="ai_pick_docs").set_value("ChatGPT")
     for kind, box in free_rows(at):
         at.text_area(key=box).set_value(json.dumps(answers[kind]))
     at.run()

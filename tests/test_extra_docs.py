@@ -73,7 +73,7 @@ def test_the_latest_10q_only_takes_an_empty_place():
     assert "Latest 10-Q" not in [x.what for x in X.pick([*ALL, q], [OWN, TERM_B], DEBT, BOND, "XPO")]
 
 
-def test_the_ai_picked_at_one_upload_is_the_one_everywhere():
+def test_the_ai_is_asked_once_in_the_documents_tab_and_kept():
     from pathlib import Path
     from streamlit.testing.v1 import AppTest
     app = str(Path(__file__).resolve().parent.parent / "app.py")
@@ -84,8 +84,10 @@ def test_the_ai_picked_at_one_upload_is_the_one_everywhere():
                                     "tenks": [D.load(folder, p.stem) for p in folder.glob("*.json")], "eightks": [], "eight_list": []}
     at.run()
     assert not at.exception, at.exception
-    boxes = [b for b in at.selectbox if (b.key or "").startswith("ai_pick_")]
-    assert len(boxes) >= 2 and {b.value for b in boxes} == {"Claude"}
-    boxes[-1].set_value("Gemini").run()
-    assert not at.exception, at.exception
-    assert {b.value for b in at.selectbox if (b.key or "").startswith("ai_pick_")} == {"Gemini"}
+    asked = lambda part: [b for b in part.selectbox if b.label == "Which AI are you using?"]
+    assert len(asked(at)) == len(asked(at.tabs[0])) == 1 and asked(at)[0].value == "Claude"
+    asked(at)[0].set_value("Gemini").run()
+    for name in ("Monitor a Position", "Build and Improve the Model"):                 # kept while another function is open
+        at.radio(key="function").set_value(name).run()
+        assert not at.exception, at.exception
+    assert [b.value for b in asked(at)] == ["Gemini"]

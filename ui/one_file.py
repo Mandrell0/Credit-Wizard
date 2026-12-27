@@ -262,7 +262,7 @@ def one_box(box: str, entries: dict, heading: str, help_: str, file_stem: str, i
                        + (f", in {n} parts" if n > 1 else ", one file") + ")"))
         if n > 1:
             st.info(f"Too long for one AI chat: {n} parts. Use a new chat for each, and paste every reply below.")
-        ai_line(f"one_{box}")
+        st.markdown(AI_LINE)
         cols = st.columns(min(n, 4))
         for i, t in enumerate(texts, 1):
             download("Download the file" + (f", part {i} of {n}" if n > 1 else ""), t.encode("utf-8"),
@@ -306,5 +306,5 @@ def one_file_deck_story(company: str, bond: str, secs: list, facts: dict, deck_t
         return                                  # only one of them left: its own steps are enough
     one_box("deck", entries, "Or: the slides and the credit story in one AI file",
             "",
-            f"{slug(company)}_story_and_slides_for_your_AI",
+            f"{file_start(company)}_story_and_slides_for_your_AI",
             intro=DECK_STORY_INTRO if len(entries) == 2 else "")

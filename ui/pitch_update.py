@@ -412,7 +412,8 @@ def pu_ai(pitch_docs: list, b: dict, mk, got: dict, transcript, quarter: dict = 
                                 got.get("event_docs") or [], numbers, extra=list(extra))
     who = re.sub(r"[^A-Za-z0-9]+", "_", b["ticker"] or b["name"] or "company").strip("_")
     with st.container(border=True):
-        ai_line("quarter")
+        st.markdown(AI_LINE)
+        ai_choice("quarter")
         download("Download the file", text, file_name=f"{who}_pitch_update.txt",
                  mime="text/plain", key="pu_file_dl", type="primary",
                  what="pitch and filings file for your AI", ai=True)

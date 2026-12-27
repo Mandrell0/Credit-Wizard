@@ -189,16 +189,19 @@ def eightk_ai_box(entries: list, grades: dict) -> None:
         readable = every
     texts = eightk.ai_files(readable)
     n = len(texts)
+    who = sorted({file_names.clean(e.ticker or e.company).upper() for e in readable})
+    stem = ("_".join(who) if len(who) <= 3 else "PORTFOLIO") + f"_8-Ks_{dt.date.today()}"
     with st.container(border=True):
         st.markdown(md(f"**Have your AI grade these {len(readable)} 8-K{'s' if len(readable) != 1 else ''}**"
                        + (f" ({n} parts)" if n > 1 else "")))
         if n > 1:
             st.info(f"Too long for one AI chat: {n} parts. Paste every reply in the box below.")
-        ai_line("8k")
+        st.markdown(AI_LINE)
+        ai_choice("8k")
         cols = st.columns(min(n, 4))
         for i, t in enumerate(texts, 1):
             download("Download the file" + (f", part {i} of {n}" if n > 1 else ""), t.encode("utf-8"),
-                     file_name="new_8ks" + (f"_part{i}" if n > 1 else "") + ".txt", mime="text/plain",
+                     file_name=stem + (f"_part{i}" if n > 1 else "") + ".txt", mime="text/plain",
                      key=f"pf_8k_dl_{i}", what="8-K file for your AI", ai=True, where=cols[(i - 1) % len(cols)],
                      same="8ks", parts={e.key: e.pages for e in readable})
         st.code(eightk.FIRST_MESSAGE, language=None, wrap_lines=True)

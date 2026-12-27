@@ -367,6 +367,12 @@ def show_modeling_function() -> None:
     else:
         data, name = None, None
     keep_statements(tenks or [], bool(ss.get("seg_sample")))
+    tenk_docs = [read_any(u) for u in tenks or []]
+    try:
+        who = filings_company(tenk_docs) if tenk_docs else None
+    except Exception:                                        # noqa: BLE001  (SEC can't be reached: named as uploaded)
+        who = None
+    name_files_for(who[0] if who else "XPO" if ss.get("seg_sample") else "", tenk_docs)
     ss["mr_model_data"] = data                # the tabs that work without 10-Ks ask it which company this is
     sampled = bool(ss.get("seg_sample")) and not tenks
     to_read = len(tenk_readings(tenks, False)[1]) + ltm_to_read(tenks, guides) if tenks else 0
@@ -411,6 +417,7 @@ def show_modeling_function() -> None:
             st.caption("No model yet. Once you upload or build one, it is checked against these.")
             with st.container(border=True):
                 got = show_tenk_section(None, "", tenks or [], bool(ss.get("seg_sample")))
+            show_optional_readings(tenks or [], guides or [])
             with st.container(border=True):
                 show_statement_section(None, "", got, "layout")
         with proj_tab:
@@ -428,6 +435,7 @@ def show_modeling_function() -> None:
             show_findings(res)                # errors in the model first
         with st.container(border=True):
             got = show_tenk_section(data, name, tenks or [], bool(ss.get("seg_sample")))
+        show_optional_readings(tenks or [], guides or [])
         with st.container(border=True):
             show_statement_section(data, name, got, "layout")
     with proj_tab:

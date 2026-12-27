@@ -430,9 +430,9 @@ def show_summary_route(picks: list) -> None:
         docs = docs_all.get(key)
         if not docs:
             return
-        ai_line("default")
+        st.markdown(AI_LINE)
         download("Download the file", dres.summary_file(d, docs),
-                 file_name=f"{slug(d.company)}_default_for_ai.txt", mime="text/plain", key="sum_dl",
+                 file_name=f"{file_names.clean(d.company)}_default_for_your_AI.txt", mime="text/plain", key="sum_dl",
                  what="default file for your AI", ai=True)
         st.code(dres.SUMMARY_MESSAGE, language=None, wrap_lines=True)
         reply = st.text_area("Paste the AI's reply here, then press Ctrl + Enter", key=f"sum_reply_{key}", height=120,

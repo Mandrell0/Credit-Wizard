@@ -116,3 +116,23 @@ def test_an_uploaded_model_is_never_saved_by_itself(place):
     pull()
     (kinds,) = V.LocalStore(place / "saved").listing().values()
     assert set(kinds) == {V.SEC_KIND, V.READINGS}
+
+
+def test_read_again_asks_for_the_reply_again_and_keeps_the_new_one(place):
+    """Also in a later visit, where the reading was already in the app's folder: the saved old one must not come back."""
+    saved_as(place, "SM Energy", 893538)
+    pull()                                                               # the old reading is in the folder now
+    at = pull()
+    assert not asked(at)
+    next(b for b in at.button if (b.key or "").startswith("seg_again_")).click().run()
+    at.run()
+    assert asked(at) and not at.exception
+    new = {**FULL, "document": "read again"}
+    next(t for t in at.text_area if t.key == asked(at)[0]).set_value(json.dumps(new)).run()
+    next(b for b in at.button if (b.key or "").startswith("seg_check_")).click().run()
+    at.run()
+    assert not asked(at)
+    restart(place)
+    again = pull()
+    kept = S.load_reading(place / "seg", doc().fingerprint)
+    assert not asked(again) and kept["answer"]["document"] == "read again"

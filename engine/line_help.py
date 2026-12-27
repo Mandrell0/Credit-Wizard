@@ -155,6 +155,9 @@ BUILD = [
     (r"^base case total revenue$", "Total revenue in the base case, to compare with the downside case."),
     (r"^other \(the reported total less the segments\)", "The part of the company's reported revenue that is in "
                                                            "no segment (for example sales between segments)."),
+    (r"price index$", "How the price moves from year to year, with the newest actual year set at 100. 104 means prices 4% higher."),
+    (r"volume index$", "How the amount sold moves from year to year, with the newest actual year set at 100. 104 means 4% more sold."),
+    (r"average price$", "What one unit brings in on average: revenue divided by the units."),
     (r"^growth$", "How much {seg} revenue grew (or fell) compared with the year before."),
     (r"^revenue before ", "What customers pay for the service itself, before the surcharge added on top."),
     (r"per hundredweight", "The price charged per 100 pounds of freight (a hundredweight), before fuel surcharges: "

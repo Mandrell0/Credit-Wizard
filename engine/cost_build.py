@@ -8,8 +8,8 @@ way CREDIT's XPO model does it, down to each segment's adjusted EBITDA and opera
     compute(costs, revenue, edits=None) -> Costs  every row worked out again (after the user's changes, or after the
                                                   revenue build changed)
 
-simple=True keeps the big lines as they are and adds the small ones (under 3% of revenue in every year) into one
-"Other costs" line; corporate becomes one line.
+simple=True keeps the big lines as they are and adds the small ones (under 3% of revenue in every year, or past the fifth) into
+one "Other costs" line; corporate becomes one line.
 
 How each line is projected:
 - salaries, when the revenue build has a volume (e.g. shipments): last year x (1 + wage inflation) x (volume growth)
@@ -44,6 +44,7 @@ AFTER_DA = re.compile(r"operating (?:income|profit|earnings|loss|\(loss\))|\bebi
                       r"^(?:total )?segment (?:income|profit|earnings)", re.I)     # a profit with D&A already taken out
 BEFORE_DA = re.compile(r"ebitda|before (?:interest|depreciation|amortization)|excluding (?:depreciation|amortization)|oibda", re.I)
 DA_INSIDE = "D&A included in the costs above"
+SIMPLE_MOST = 6                               # simple version: at most six lines, "Other costs" among them
 SMALL = 0.03                                  # simple version: a line under 3% of revenue in every year is small
 LABOR_FLEX = 0.5                              # the XPO model: half of a volume decline is cut from staffing
 DELEVERAGE = (0.0, 0.005, 0.01, 0.0075, 0.0025)   # the XPO model's downside fixed-cost add-on, % of revenue
@@ -334,9 +335,16 @@ def _plan(h, seg: str, rev_seg, projected: list, simple: bool = False, company: 
     folded = None
     if simple and has_rev:
         small = [x for x in lines if all(abs(v) < SMALL * revenue[y] for y, v in x.values.items() if revenue.get(y))]
+        size = lambda x: -abs(x.values[max(x.values)])
+        small.sort(key=size)
+        small = small[max(0, 2 - (len(lines) - len(small))):]                         # at least two lines beside "Other costs"
+        big = sorted((x for x in lines if not any(x is s for s in small)), key=size)
+        if len(lines) > SIMPLE_MOST:
+            small += big[SIMPLE_MOST - 1:]
+        small = [x for x in lines if any(x is s for s in small)]
         if len(small) >= 2:
             folded = _fold(seg, "Other costs (smaller items)", small)
-            lines = [x for x in lines if x not in small] + [folded]
+            lines = [x for x in lines if not any(x is s for s in small)] + [folded]
     elif simple and len(lines) >= 2:
         folded = _fold(seg, f"{seg} costs", lines)
         lines = [folded]
@@ -346,7 +354,7 @@ def _plan(h, seg: str, rev_seg, projected: list, simple: bool = False, company: 
         last = ys[-1]
         key = f"cost|{seg}|{ln.item}"
         src = B._src(ln)
-        lead = (f"The smaller lines added together ({', '.join(ln.parts)}), each under {SMALL * 100:.0f}% of revenue. "
+        lead = (f"The smaller lines added together ({', '.join(ln.parts)}). "
                 if isinstance(ln, _Folded) else "")
         if not has_rev and not (units and last == now and ln.values[last] > 0 and not SWINGS.search(ln.item)):
             inputs.append(B.Input(key, seg, ln.item, "", B.LEVEL, dict(ln.values), {y: ln.values[last] for y in projected},

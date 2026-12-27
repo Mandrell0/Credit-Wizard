@@ -109,9 +109,9 @@ def show_pitch_report_tab(company: str, bond: str, terms: dict, cap: dict, read_
                 maturity = facts.get("maturity", "")
                 text = preport.report_file(company, bond, docs, secs, facts, call=deck_call(), maturity=maturity,
                                            story=story)
-                ai_line("pitch_report")
+                st.markdown(AI_LINE)
                 download("Download the file", text.encode("utf-8"),
-                         file_name=f"{slug(company)}_pitch_report_for_your_AI.txt", mime="text/plain",
+                         file_name=f"{file_start(company)}_pitch_report_for_your_AI.txt", mime="text/plain",
                          key="report_file",
                          what="pitch report file for your AI", ai=True)
                 st.code(preport.first_message(), language=None, wrap_lines=True)
@@ -152,12 +152,12 @@ def show_pitch_report_tab(company: str, bond: str, terms: dict, cap: dict, read_
                        "paragraphs or the scorecard note.")
         c1, c2 = st.columns(2)
         download(f"Download the pitch report (PDF, {made.pages} pages)", made.pdf,
-                 file_name=f"{slug(company)}_pitch_report.pdf", mime="application/pdf",
+                 file_name=f"{file_start(company)}_pitch_report.pdf", mime="application/pdf",
                  key="report_pdf", type="primary", width="stretch",
                  what="pitch report", where=c1, content=(preport.header(team, dict(facts or {})), parts))
         word = report_word(preport.header(team, dict(facts or {})), parts)
         if word is not None:
-            download("Download as Word (.docx)", word, file_name=f"{slug(company)}_pitch_report.docx",
+            download("Download as Word (.docx)", word, file_name=f"{file_start(company)}_pitch_report.docx",
                      mime=report_docx.MIME, key="report_docx", width="stretch",
                      help="The same report as an editable Word document. Word does not squeeze it to "
                           "two pages, so it may run a little longer than the PDF.",

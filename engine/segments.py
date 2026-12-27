@@ -104,6 +104,10 @@ Kinds:
   segment "Total", including subtotals (operating income, net income). Leave out per-share data and share counts.
 - balance_sheet: every line of the consolidated balance sheet, in order, with segment "Total", including totals.
 
+A company with ONE reportable segment (e.g. a software company): list that one segment, give its revenue under it, and give
+every line its revenue is split into (by type, product or service first, then by country) as revenue_part of that segment, with
+its costs by line as cost. Its volumes and prices (customers, subscribers, units, renewal rates) go with that segment too.
+
 Volumes and prices. Each segment's revenue is projected as volume x price, so look hard for these, in the text as well as
 the tables:
 - Units sold, delivered, shipped, booked or produced, for every year given, as "measure" with "unit" e.g. "buses" or
@@ -524,6 +528,16 @@ class History:
     def line(self, segment: str, item: str) -> Optional[Line]:
         return next((x for x in self.lines if _key(x.segment) == _key(segment) and _key(x.item) == _key(item)),
                     None)
+
+
+def no_segment_revenue(rd) -> list:
+    """The segments a reading names when it gives no usable revenue for any of them, so nothing can be built from it. A company
+    with one segment is built from its income statement instead."""
+    names = [s for s in rd.segments if _key(s) not in (_key(TOTAL), _key(CORPORATE))]
+    keys = {_key(s) for s in names}
+    if len(keys) < 2 or any(it.kind == "revenue" and it.checked and it.values and _key(it.segment) in keys for it in rd.items):
+        return []
+    return names
 
 
 def combine(readings: list) -> History:

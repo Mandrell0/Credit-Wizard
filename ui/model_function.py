@@ -376,15 +376,16 @@ def show_segment_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool
             segment_about(h, s.name)
             st.caption(f"Built from {'volume × price' if s.method == 'volume x price' else 'growth'}: {s.how}")
             slot = st.empty()
-            st.markdown("**Change the projections** (growth and shares in %; days as days)")
-            e = segment_editor(a, s, prefix)
-            tag = prefix + _seg_tag(s.name)
-            c1, c2 = st.columns([1, 3], vertical_alignment="center")
-            c1.button("Reset to the app's projections", key=f"sb_reset_{tag}", on_click=reset_segment, args=(tag,),
-                      disabled=not e)
-            if e:
-                n = sum(len(v) for v in e.values())
-                c2.caption(f"{n} input{'s' if n != 1 else ''} changed (marked in the table above).")
+            with st.expander("Change the projections"):
+                st.caption("Growth and shares in %; days as days.")
+                e = segment_editor(a, s, prefix)
+                tag = prefix + _seg_tag(s.name)
+                c1, c2 = st.columns([1, 3], vertical_alignment="center")
+                c1.button("Reset to the app's projections", key=f"sb_reset_{tag}", on_click=reset_segment, args=(tag,),
+                          disabled=not e)
+                if e:
+                    n = sum(len(v) for v in e.values())
+                    c2.caption(f"{n} input{'s' if n != 1 else ''} changed (marked in the table above).")
             edits.update(e)
             sbuild.compute(a, edits)
             with slot.container():
@@ -553,15 +554,16 @@ def show_cost_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -
             segment_about(h, s.name)
             st.caption(s.how)
             slot = st.empty()
-            st.markdown(f"**Change the projections** (shares and rates in %; amounts in {esc(c.units)})")
-            e = segment_editor(c, s, prefix=prefix)
-            tag = prefix + _seg_tag(s.name)
-            c1, c2 = st.columns([1, 3], vertical_alignment="center")
-            c1.button("Reset to the app's projections", key=f"cb_reset_{tag}", on_click=reset_segment, args=(tag,),
-                      disabled=not e)
-            if e:
-                n = sum(len(v) for v in e.values())
-                c2.caption(f"{n} input{'s' if n != 1 else ''} changed (marked in the table above).")
+            with st.expander("Change the projections"):
+                st.caption(f"Shares and rates in %; amounts in {esc(c.units)}.")
+                e = segment_editor(c, s, prefix=prefix)
+                tag = prefix + _seg_tag(s.name)
+                c1, c2 = st.columns([1, 3], vertical_alignment="center")
+                c1.button("Reset to the app's projections", key=f"cb_reset_{tag}", on_click=reset_segment, args=(tag,),
+                          disabled=not e)
+                if e:
+                    n = sum(len(v) for v in e.values())
+                    c2.caption(f"{n} input{'s' if n != 1 else ''} changed (marked in the table above).")
             edits.update(e)
             cbuild.compute(c, a, edits)
             with slot.container():
@@ -609,7 +611,7 @@ def excel_download(a, c, company: str, what: str, key: str, ltm=None) -> None:
     download(
         f"Download the {what_} (Excel)", build_excel.workbook(a, c, company or "", ltm), key=key, what=what_,
         content=(a, c, ltm),
-        file_name=f"{slug(company or 'company')}_{what}_{case}{'_simple' if simple else ''}.xlsx",
+        file_name=f"{file_start(company or '')}_{what}_{case}{'_simple' if simple else ''}.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
@@ -779,7 +781,10 @@ def _restore_readings(company: str, kinds: dict) -> None:
     for name in kinds.get(saved_docs.READINGS, []):
         prefix, _, file = name.partition("__")
         folder = {"extract": EXTRACT_CACHE, "seg": SEG_CACHE}.get(prefix)
-        if folder is None or Path(file).name != file or (folder / file).exists():
+        if folder is None or Path(file).name != file:
+            continue
+        if (folder / file).exists():        # here already: after "Read again" deletes it, the saved copy must not come back
+            ss.setdefault("readings_back", set()).add((company, name))
             continue
         if file.startswith("answers_"):     # answers are read per person from the store (pb_answers), never shared
             continue

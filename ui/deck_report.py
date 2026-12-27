@@ -117,10 +117,10 @@ def show_deck_report(company: str = "", bond: str = "", app_export: dict | None 
     ai = None
     reply = ""
     with st.expander("For a deeper analysis: let your AI read the deck", expanded=False):
-        ai_line("deck_report")
+        st.markdown(AI_LINE)
         download("Download the file",
                  dreport.deck_file(deck_, company, bond).encode("utf-8"),
-                 file_name=f"{slug(up.name.rsplit('.', 1)[0])}_deck_for_your_AI.txt", mime="text/plain",
+                 file_name=f"{file_start(company)}_pitch_deck_for_your_AI.txt", mime="text/plain",
                  key="deck_ai_file",
                  what="pitch report file for your AI", ai=True)
         st.code(dreport.first_message(), language=None, wrap_lines=True)
@@ -251,7 +251,7 @@ def show_deck_report(company: str = "", bond: str = "", app_export: dict | None 
         if not made.fits:
             st.warning(f"The report runs to {made.pages} pages even at the smallest text size: shorten the "
                        "paragraphs or the thesis.")
-        name = slug(values.get("company") or company or "company")
+        name = file_start(values.get("company") or company or "")
         c1, c2 = st.columns(2)
         download(f"Download the pitch report (PDF, {made.pages} pages)", made.pdf,
                  file_name=f"{name}_pitch_report.pdf", mime="application/pdf", key="deck_report_pdf",

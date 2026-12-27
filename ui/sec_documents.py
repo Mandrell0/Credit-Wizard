@@ -109,6 +109,14 @@ def check_tenk_reply(d) -> None:
     tag = d.fingerprint[:12]
     try:
         answer = segs.parse_reply(ss.get(f"seg_paste_{tag}", ""), d.name)
+        names = segs.no_segment_revenue(segs.check_reading(answer, d))
+        if names and not ss.get(f"seg_retry_{tag}"):       # said now, with what to tell the AI, not after it is saved; asked once
+            ss[f"seg_retry_{tag}"] = True
+            raise segs.ReplyError(["No revenue by segment could be found in the 10-K from this reply. Paste the message below to the AI, "
+                                   "then its new reply here."],
+                                  f"Please answer that file again. I need each segment's revenue ({', '.join(names)}) as kind \"revenue\", with "
+                                  "the table row copied word for word from the page it is on, with its numbers. Send the whole JSON object "
+                                  "again, in one ```json code block, with no other text.")
     except segs.ReplyError as e:
         ss[f"seg_err_{tag}"] = (e.problems, e.message)
         return
@@ -117,6 +125,7 @@ def check_tenk_reply(d) -> None:
 
 
 def forget_tenk_reading(fp: str) -> None:
+    ss.pop(f"seg_retry_{fp[:12]}", None)
     (SEG_CACHE / f"{fp}.json").unlink(missing_ok=True)
 
 
@@ -127,9 +136,9 @@ def nice_company(name: str, ticker: str = "") -> str:
     return " ".join(w if w.strip(",.") == ticker else w.title() for w in name.split())
 
 
-def ai_message(message: str, files: int = 1, key: str = "") -> None:
+def ai_message(message: str, files: int = 1) -> None:
     """The one line of directions, and the message to copy."""
-    ai_line(key)
+    st.markdown(AI_LINE)
     st.code(message, language=None, wrap_lines=True)
     if files > 1:
         st.caption("Attach all the files in one chat, then type \"next\" after each answer.")
@@ -157,7 +166,7 @@ def _reading_paste(d, title: str, text: str, what: str, dl: str, paste: str, che
 
 def show_tenk_paste(pending: list, message: bool = True) -> None:
     if message:
-        ai_message(segs.PASTE_MESSAGE, len(pending), "tenk")
+        ai_message(segs.PASTE_MESSAGE, len(pending))
     for d in pending:
         tag = d.fingerprint[:12]
         saved = segs.load_reading(SEG_CACHE, d.fingerprint)
@@ -214,8 +223,9 @@ def forget_ltm_reading(fp: str) -> None:
 
 
 def ltm_box(tenks: list, guides: list) -> None:
-    """The last twelve months in a dropdown of its own, open while its 10-Q waits to be read."""
-    if ltm_documents(tenks, guides)[0] is None:
+    """The last twelve months in a dropdown of its own, open while its 10-Q waits to be read and gone once it is."""
+    k, q = ltm_documents(tenks, guides)
+    if k is None or ltm_wanted(q) and ltm_reading(q) is not None:
         return
     with st.expander("Optional last twelve months (LTM)", expanded=bool(ltm_to_read(tenks, guides))):
         ltm_question(tenks, guides)
@@ -224,7 +234,6 @@ def ltm_box(tenks: list, guides: list) -> None:
 def ltm_question(tenks: list, guides: list) -> None:
     """The choice that adds the last twelve months to the builds, and the 10-Q's file for the AI."""
     k, q = ltm_documents(tenks, guides)
-    saved = ltm_reading(q)
     # the choice is kept apart from the box, which Streamlit forgets while another function is open
     ss["ltm_pick"] = "Yes" if (ltm_wanted(q) if q is not None else ss.get("ltm_choice", LTM_NO) != LTM_NO) else LTM_NO
     st.selectbox("Build out the last twelve months (LTM)?", [LTM_NO, "Yes"], key="ltm_pick",
@@ -236,13 +245,8 @@ def ltm_question(tenks: list, guides: list) -> None:
                 "pull the company from SEC or upload the 10-Q on the left.")
         return
     months = ltm_engine.months_between(k.date, q.date)
-    if saved is not None:
-        c1, c2 = st.columns([4, 1], vertical_alignment="center")
-        c1.caption(f"LTM to {ltm_engine.long_date(q.date)}: read from {md(q.name)}.")
-        c2.button("Read again", key=f"ltm_again_{q.fingerprint[:12]}", on_click=forget_ltm_reading, args=(q.fingerprint,))
-        return
     st.caption(f"LTM to {ltm_engine.long_date(q.date)}: the 10-K's year + this 10-Q's {ltm_engine.WORDS[months]} months − the same months last year.")
-    ai_message(segs.PASTE_MESSAGE, key="ltm")
+    ai_message(segs.PASTE_MESSAGE)
     show_ltm_paste(tenks, guides)
 
 
@@ -312,7 +316,7 @@ def second_check(kind: str, findings: list, h, tenks: list) -> None:
     if ss[pick] == LOOKS_RIGHT:
         return
     todo = left or docs                       # all read again already: the user may ask once more
-    ai_message(segs.PASTE_MESSAGE, len(todo), f"check_{kind}")
+    ai_message(segs.PASTE_MESSAGE, len(todo))
     for d in todo:
         tag = f"{kind}_{d.fingerprint[:12]}"
         _reading_paste(d, f"**{esc(d.name)}: second check of the {kind} build**", build_check.check_file(d, kind, h, findings),
@@ -337,29 +341,42 @@ def check_web_reply(d) -> None:
     segs.save_reading(SEG_CACHE, d.fingerprint + web_drivers.TAG, answer)
 
 
+def forget_web_reading(d, before: list) -> None:
+    ss[f"web_before_{d.fingerprint[:12]}"] = before[:20]           # the next search is told what this one did not give
+    forget_tenk_reading(d.fingerprint + web_drivers.TAG)
+
+
 def web_step(h, a, docs: list) -> None:
     """Large segments still on the price index: one file for the AI to search the web, one box for its reply."""
     k, saved = web_reading(docs)
-    if k is None or h.whole:
+    if k is None:
         return
     if saved is not None:
         got, left = web_drivers.lines(saved["answer"], h)
+        in_use = web_drivers.used(a)
+        said = [str(x) for x in saved["answer"].get("not_found") or []]
+        for x in got:
+            if not any(s == x.segment and (not x.of or p == x.of) for s, p, _ in in_use):
+                left.append(f"{x.segment}: {x.item} ({', '.join(map(str, sorted(x.values)))}): it does not fit the revenue of those years")
         c1, c2 = st.columns([4, 1], vertical_alignment="center")
-        c1.caption("From the web, not checked by the app: " + "; ".join(dict.fromkeys(f"{x.segment}: {x.item}" for x in got)) + "."
-                   if got else "The web search found no volumes or prices.")
-        c2.button("Search again", key=f"web_again_{k.fingerprint[:12]}", on_click=forget_tenk_reading, args=(k.fingerprint + web_drivers.TAG,))
+        c1.caption("More accurate numbers in use, found by your AI and not checked by the app: "
+                   + "; ".join(dict.fromkeys(i if p and i.startswith(p) else f"{p or s}: {i}" for s, p, i in in_use)) + "."
+                   if in_use else "The search found nothing more accurate, so the price index stays.")
+        c2.button("Search again", key=f"web_again_{k.fingerprint[:12]}", on_click=forget_web_reading, args=(k, left + said))
+        left += [f"Not found: {x}" for x in said]
         if left:
-            with st.expander(f"Left out of the web search: {len(left)}"):
+            with st.expander(f"Not used from the search: {len(left)}"):
                 st.markdown(md("\n".join(f"- {x}" for x in left)))
         return
     found = web_drivers.gaps(h, a)
     if not found:
         return
-    names = ", ".join(dict.fromkeys(s for s, _, _, _ in found))
+    names = ", ".join(dict.fromkeys(p or s for s, p, _, _ in found))
     tag = k.fingerprint[:12]
-    with st.expander(f"Find real volumes and prices on the web: {names}", expanded=bool(ss.get(f"web_err_{tag}"))):
-        ai_message(segs.PASTE_MESSAGE, key="web")
-        _reading_paste(k, f"**{esc(names)}: volumes and prices from the web**", web_drivers.search_file(h, found), "web search",
+    with st.expander(f"Make this build more accurate: {names}", expanded=bool(ss.get(f"web_err_{tag}"))):
+        ai_message(web_drivers.MESSAGE)
+        _reading_paste(k, f"**{esc(names)}: more accurate volumes and prices**",
+                       web_drivers.search_file(h, found, "\n".join(f"- {x}" for x in ss.get(f"web_before_{tag}") or [])), "volumes and prices",
                        f"web_dl_{tag}", f"web_paste_{tag}", f"web_check_{tag}", f"web_err_{tag}", check_web_reply)
 
 
@@ -1369,7 +1386,7 @@ def check_guide_reply(d) -> None:
 
 def show_guide_paste(pending: list, message: bool = True) -> None:
     if message:
-        ai_message(guide_engine.PASTE_MESSAGE, len(pending), "guide")
+        ai_message(guide_engine.PASTE_MESSAGE, len(pending))
     for d in pending:
         tag = d.fingerprint[:12]
         # the newest 10-K is read twice: its numbers (Recommended) and, here, only its outlook pages
@@ -1434,15 +1451,44 @@ def adjust_table(adj) -> None:
                 unsafe_allow_html=True)
 
 
+def keep_adjust_file(tag: str, key: str) -> None:
+    """The 10-Q or presentation uploaded for the adjustments, kept apart from its box, which goes away once it is read."""
+    ss.setdefault("adj_files", {})[(tag, key)] = ss.get(key)
+
+
+def show_optional_readings(tenks: list, guides: list) -> None:
+    """What was read from the first tab's optional dropdowns, which are gone by then: to look at, read again or take out."""
+    got, (_, q) = ss.get("mr_adjust"), ltm_documents(tenks, guides)
+    ltm = ltm_wanted(q) and ltm_reading(q) is not None
+    if not tenks or not got and not ltm:
+        return
+    with st.container(border=True):
+        if got:
+            k = max((read_any(u) for u in tenks), key=lambda d: d.date or "")
+            c1, c2 = st.columns([4, 1], vertical_alignment="center")
+            c1.markdown("**EBITDA adjustments**")
+            c2.button("Read again", key=f"adj_again_{k.fingerprint[:12]}", on_click=forget_adjust_reading, args=(k,))
+            adjust_table(got[1])
+            if got[1].problems:
+                st.caption(md("Left out, their quote or number wasn't found: " + ", ".join(got[1].problems) + "."))
+        if ltm:
+            c1, c2, c3 = st.columns([3, 1, 1], vertical_alignment="center")
+            c1.markdown(f"**Last twelve months** to {ltm_engine.long_date(q.date)}, from {md(q.name)}")
+            c2.button("Take out", key="ltm_out", on_click=lambda: ss.update(ltm_choice=LTM_NO))
+            c3.button("Read again", key=f"ltm_again_{q.fingerprint[:12]}", on_click=forget_ltm_reading, args=(q.fingerprint,))
+
+
 def adjust_box(tenks: list, guides: list) -> None:
     """The company's own EBITDA adjustments for the Adjusted EBITDA tab: from the 10-Q (and the 10-K), else the investor
-    presentation."""
+    presentation. The dropdown is gone once two fiscal years are read."""
     if not tenks:
         return
     tenk_docs = [read_any(u) for u in tenks]
     k = max(tenk_docs, key=lambda d: d.date or "")
     others = [d for d in (read_any(u) for u in guides or []) if d.doc_type != "10k"]
-    ups = [u for key in ("adj_10q", "adj_deck") for u in [ss.get(key)] if u is not None]
+    tag = k.fingerprint[:12]
+    kept = {key: ss.get("adj_files", {}).get((tag, key)) for key in ("adj_10q", "adj_deck")}
+    ups = [u for u in kept.values() if u is not None]
     with st.spinner("Looking for the EBITDA adjustments..."):
         mine = [read_any(u) for u in ups]
         docs = ebitda_adjust.candidates([k], others + mine)
@@ -1458,32 +1504,25 @@ def adjust_box(tenks: list, guides: list) -> None:
     else:
         ss.pop("mr_adjust", None)
     quarter = [d for d in others + mine if d.doc_type == "10q"]
-    tag = k.fingerprint[:12]
+    if adj is not None and len(adj.years) >= 2:
+        return
     open_ = bool(ss.get(f"adj_err_{tag}")) or bool(ups) and adj is None
-    with st.expander("Optional EBITDA adjustments" + (" ✓" if adj is not None else ""), expanded=open_):
-        if not quarter:
-            st.file_uploader("The latest 10-Q (.pdf)", type=["pdf"], key="adj_10q")
-        elif ss.get("adj_10q") is not None:
-            st.file_uploader("The latest 10-Q (.pdf)", type=["pdf"], key="adj_10q")
+    with st.expander("Optional EBITDA adjustments", expanded=open_):
+        if not quarter or kept["adj_10q"] is not None:
+            st.file_uploader("The latest 10-Q (.pdf)", type=["pdf"], key="adj_10q", on_change=keep_adjust_file, args=(tag, "adj_10q"))
         empty = [d for d in quarter if not ebitda_adjust.pages(d)]
         short = adj is not None and len(adj.years) < 2
-        if empty or short or ss.get("adj_deck") is not None:
+        if empty or short or kept["adj_deck"] is not None:
             if short:
                 st.info("Only " + (f"FY{adj.years[0]}" if adj.years else "the year to date") + " was found, and the model needs two "
                         "fiscal years. Add the investor presentation.")
             elif empty:
                 st.info(md(f"{empty[0].name} has no table of EBITDA adjustments." + (
                     f" {', '.join(d.name for d in docs)} has one." if docs else " Add the investor presentation.")))
-            st.file_uploader("The investor presentation (.pdf)", type=["pdf"], key="adj_deck")
-        if adj is not None:
-            c1, c2 = st.columns([4, 1], vertical_alignment="center")
-            c1.caption(md("For the Adjusted EBITDA tab, from " + ", ".join(d.name for d in used) + "."))
-            c2.button("Read again", key=f"adj_again_{tag}", on_click=forget_adjust_reading, args=(k,))
-            adjust_table(adj)
-            if adj.problems:
-                st.caption(md("Left out, their quote or number wasn't found: " + ", ".join(adj.problems) + "."))
+            st.file_uploader("The investor presentation (.pdf)", type=["pdf"], key="adj_deck", on_change=keep_adjust_file,
+                             args=(tag, "adj_deck"))
         if (adj is None or short and len(docs) > len(used)) and docs:
-            ai_message(segs.PASTE_MESSAGE, key="adjust")
+            ai_message(segs.PASTE_MESSAGE)
             _reading_paste(k, f"**EBITDA adjustments** ({esc(', '.join(d.name for d in docs))})", ebitda_adjust.reading_file(docs),
                            "EBITDA adjustments", f"adj_dl_{tag}", f"adj_paste_{tag}", f"adj_check_{tag}", f"adj_err_{tag}",
                            lambda d: check_adjust_reply(d, docs))
@@ -1501,8 +1540,10 @@ def model_reading(tenks: list, guides: list, sampled: bool = False) -> None:
         if not more:
             return
     quarter = ltm_to_read(tenks, guides)
+    if tenks or more:
+        ai_choice("docs")
     if pending or more:
-        ai_message(segs.PASTE_MESSAGE, len(pending) + len(more), "model")
+        ai_message(segs.PASTE_MESSAGE, len(pending) + len(more))
     elif not quarter:
         st.success("Your documents are read. The other tabs use them.")
     if pending:
@@ -1609,13 +1650,13 @@ def show_guidance_section(data: bytes, name: str, got, review_res, ups: list, sa
 
 
 
-BLUE_INPUTS = "Light blue rows are inputs: change them under each segment."
+BLUE_INPUTS = "Light blue rows are inputs: open Change the projections under each segment. Hover over a line to see how it is built."
 NO_GUIDANCE = "No guidance read yet, so the starting projections follow history only."
 SIMPLE_REV = ("Simple version: still volume × price, with fewer inputs: one volume per segment (e.g. pounds per day "
               "instead of shipments per day × weight per shipment); a segment built from pieces with no volumes (e.g. "
-              "countries) is one volume × price.")
-SIMPLE_COST = ("Simple version: the big costs as in the detailed version; the lines under 3% of revenue in every year "
-               "are added into one \"Other costs (smaller items)\" line, and corporate is one line.")
+              "countries) has one price and a volume for each of its two to six main lines.")
+SIMPLE_COST = ("Simple version: at most six lines of cost for each segment, with the smallest added into one "
+               "\"Other costs (smaller items)\" line, and corporate is one line.")
 
 
 @st.cache_data(show_spinner=False)
@@ -1725,11 +1766,11 @@ def build_table(a, s, edits: dict, ltm=None) -> None:
     for r in s.rows:
         i = by.get(r.input_key)
         seg = "" if s.name == "All" else s.name
-        hover = line_help.explain_build(r.name, seg, r.unit) + (f" Source: {r.source}." if r.basis and r.source else "") + (f" How it is projected: {i.why}" if i and i.why
-                                                                 else "")
-        name = tip(f"<span class='g'>{esc(r.name)}</span>", hover) if hover.strip() else esc(r.name)
-        unit = " · ".join(x for x in (esc(sbuild.unit_label(r, a.units)), f" {esc(r.basis)}" if r.basis else "") if x)
-        note_ = f"<span class='nt'>{esc(r.note)}</span>" if r.note else ""
+        made = " · ".join(x[0].upper() + x[1:] for x in (r.note, r.basis) if x)       # volume × price, estimated: in the hover only
+        name = tip(f"<span class='g'>{esc(r.name)}</span>", "", parts=[
+            (made, ""), ("What it is:", line_help.explain_build(r.name, seg, r.unit)), ("Source:" if r.basis and r.source else "", r.source if r.basis else ""),
+            ("How it is projected:" if i and i.why else "", i.why if i else "")])
+        unit = esc(sbuild.unit_label(r, a.units))
         cells = "".join(f"<td>{_fmt(r.values.get(y), r.unit, r.kind, a.units)}</td>" for y in a.actual)
         if ltm:
             v = ltm.get(s.name, r.name)
@@ -1738,7 +1779,7 @@ def build_table(a, s, edits: dict, ltm=None) -> None:
         for y in a.projected:
             chg = " chg" if i and y in edits.get(i.key, {}) else ""
             cells += f"<td class='proj{chg}'>{_fmt(r.values.get(y), r.unit, r.kind, a.units)}</td>"
-        rows.append(f"<tr class='{r.kind}'><td class='lab'>{name}<span class='small'>{unit}</span>{note_}</td>"
+        rows.append(f"<tr class='{r.kind}'><td class='lab'>{name}<span class='small'>{unit}</span></td>"
                     f"{cells}</tr>")
     st.markdown(f"<table class='ct build'><thead><tr>{head}</tr></thead><tbody>{''.join(rows)}</tbody></table>",
                 unsafe_allow_html=True)
@@ -1803,30 +1844,38 @@ def build_inputs(tenks: list, sample: bool, guide_ups: list, gd_sample: bool, wh
     readings, pending, docs = tenk_readings(tenks, sample)
     h = segs.combine(readings) if readings else None
     whole = ()
-    if h is None or not sbuild.buildable(h):             # no segment revenue: the company as one segment instead
-        left = h.unverified if h is not None else []
-        got = whole_history(docs, readings)
+    got = whole_history(docs, readings) if h is None or not sbuild.buildable(h) or whole_company.one_segment(h) else None
+    if h is None or not sbuild.buildable(h) or got is not None and whole_company.more_detail(got[0], h):
+        left = h.unverified if h is not None else []     # no segment revenue, or one segment: the company's own lines instead
         if got is None:
             st.info(f"The {what} needs the company's 10-Ks.")
             sec_pull_here(f"build_{re.sub(r'[^a-z]', '', what.lower())}")
             return None
-        h, source = got
+        left_h, (h, source) = h, got
+        one = whole_company.one_segment(left_h) and not pending
+        whole_company.add_reading(h, left_h)
         better = ("Read the 10-Ks in the first tab to build it segment by segment." if pending or not readings else
                   "To build it segment by segment, press Read again next to each 10-K in the Model Check and Consolidations "
-                  "tab and paste a new reply." if left else
+                  "tab and paste a new reply." if left and not any(ss.get(f"seg_retry_{d.fingerprint[:12]}") for d in docs) else
                   "The 10-Ks give no revenue by segment.")
-        note(f"A simpler {what}: the whole company as one segment, from {source}. {better}")
-        if left:
+        if one:                                         # nothing to read again: the company itself reports one segment
+            note(f"{nice_company(h.company) or 'The company'} reports one segment, so this {what} uses its own lines of "
+                 f"{'cost' if 'cost' in what else 'revenue'}, from {source}.")
+        else:
+            note(f"A simpler {what}: the whole company as one segment, from {source}. {better}")
+        if left and not one:
             with st.expander(f"Left out of the AI's reply: {len(left)} lines"):
                 st.markdown(md("\n".join(f"- {x}" for x in left)))
         whole = ("whole", source, h.company, tuple(h.years), len(h.lines), round(sum(h.lines[0].values.values())))
     lists, _, _ = guidance_readings(guide_ups, gd_sample)
     guides = [g for g in guide_engine.combine([items for _, items in lists]) if g.checked]
-    web = web_reading(docs)[1] if not h.whole else None
+    web = web_reading(docs)[1]
     if web is not None:
         h.lines += web_drivers.lines(web["answer"], h)[0]
     found = dh.lookup_sic(h.company)
     industry = dh.industry_of_sic(found["sic"]) if found else None
+    if found and str(found["sic"]) in ("7371", "7372", "7373"):       # software: not the price of electrical equipment
+        industry = "Software"
     late = price_index.missing(h, industry)
     price_index.attach(h, industry, fred_series(late, dt.date.today().isoformat()) if late else None)
     whole += (zlib.crc32(repr((sorted((k, x.sid, sorted(x.values.items())) for k, x in h.price_index.items()),

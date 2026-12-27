@@ -144,6 +144,16 @@ def _name(item: str) -> str:
     return re.sub(r"\s*\((?:accumulated deficit|loss|income|deficit)\)\s*", " ", item).strip()
 
 
+def _cost_name(name: str, it, rd) -> str:
+    """OpenText prints "Customer support" twice, under revenues and under cost of revenues: the second is "Cost of customer
+    support", as SEC's data names it, so the cost is not lost in the revenue line."""
+    if it.kind != IS or role_of(name, it.role, IS) != "operating_cost":
+        return name
+    twin = any(o is not it and o.kind == IS and S._key(_name(o.item)) == S._key(name) and role_of(_name(o.item), o.role, IS) == "revenue"
+               for o in rd.items)
+    return f"Cost of {name[0].lower()}{name[1:]}" if twin and name else name
+
+
 def collect(readings: list) -> Statements:
     """The statement lines of every reading, the newer filing winning for a year both give."""
     readings = sorted(readings, key=lambda r: max(r.years or [0]), reverse=True)
@@ -153,7 +163,7 @@ def collect(readings: list) -> Statements:
         for it in rd.items:
             if it.kind not in (IS, BS) or not it.checked:
                 continue
-            name = _name(it.item)
+            name = _cost_name(_name(it.item), it, rd)
             ln = next((x for x in lines if x.statement == it.kind and S._key(x.item) == S._key(name)), None)
             if ln is None:
                 ln = next((x for x in lines if x.statement == it.kind and x.role == role_of(name, it.role, it.kind)

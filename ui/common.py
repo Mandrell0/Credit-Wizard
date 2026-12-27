@@ -76,7 +76,7 @@ from engine import review as rv
 from engine import model_review as mreview
 from engine import build_check
 from engine import ltm as ltm_engine
-from engine import ebitda_adjust, extra_docs, price_index, web_drivers
+from engine import ebitda_adjust, extra_docs, file_names, price_index, web_drivers
 from engine import segments as segs
 from engine import model_compare as mcompare
 from engine import guidance as guide_engine
@@ -397,6 +397,12 @@ table.ct.fit td.src {max-width:150px}
 @container (max-width:800px) {table.ct {font-size:.7rem} table.ct td, table.ct th {padding:3px 3px}
     table.ct td.lab {min-width:120px}}
 @container (max-width:640px) {table.ct {display:block; overflow-x:auto}}
+/* a table that scrolls sideways would cut its hovers off: there they float over the page instead */
+@supports (position-anchor:--tip) {@container (max-width:640px) {
+    table.ct .tip:hover {anchor-name:--tip}
+    table.ct .tip .tt {position:fixed; top:auto; left:auto}
+    table.ct .tip:hover .tt {position-anchor:--tip; top:anchor(bottom); left:anchor(left); right:auto;
+        position-try-fallbacks:flip-block, flip-inline, flip-block flip-inline}}}
 .fx {display:block; font-size:.74rem; opacity:.9; font-weight:400; margin-top:1px}
 .ct td .fx {white-space:normal; font-size:.86em}
 .tip {position:relative; cursor:help}
@@ -404,6 +410,7 @@ table.ct.fit td.src {max-width:150px}
           left:0; margin-top:4px; width:max-content; max-width:330px; background:#1f2430; color:#f4f6fa;
           padding:7px 10px; border-radius:6px; font-size:.78rem; font-weight:400; line-height:1.4;
           white-space:normal; text-align:left; box-shadow:0 4px 14px rgba(0,0,0,.25)}
+.tip .tt .tp {display:block; margin:0 0 5px 0} .tip .tt .tp:last-child {margin:0} .tip .tt .tp b {font-weight:700}
 .tip:hover .tt {visibility:visible; opacity:1}
 /* the box being hovered sits above everything after it (the next section's title no longer covers it) */
 [data-testid="stVerticalBlock"] > :has(.tip:hover), [data-testid="stLayoutWrapper"]:has(.tip:hover),
@@ -521,23 +528,23 @@ def slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", str(text).lower()).strip("_") or "item"
 
 
-_FORM_IN_NAME = re.compile(r"^(.*?)\s*\b((?:10-?[KQ]|8-?K|Ex\. ?\d|earnings release|investor presentation).*)$", re.I)
+def name_files_for(ticker: str, tenks: list = ()) -> None:
+    """The company every downloaded file is named for on this run: its ticker, and its fiscal year-end from the newest 10-K."""
+    end = None
+    for d in sorted((d for d in tenks if d.date), key=lambda d: d.date, reverse=True)[:1]:
+        day, told = dt.date.fromisoformat(d.date[:10]), re.search(r"FY ?(20\d\d)", d.name)
+        end = (day, int(told.group(1)) if told else file_names.fiscal_year(day))
+    ss["files_for"] = (ticker or "", end)
 
 
 def ai_file_name(d, what: str) -> str:
-    """The name of a document's file for the AI: the form and year first, then what the file is for, then the company
-    ("10-K_FY2025_outlook_XPO_Inc.txt"), so several files are easy to tell apart where an AI chat cuts long names off."""
-    name = re.sub(r"\.(pdf|html?|txt|json|docx?|xlsx?)$", "", d.name.strip(), flags=re.I)
-    name = re.sub(r"\s*\(SEC EDGAR[^)]*\)", "", name).replace("_", " ")
-    m = _FORM_IN_NAME.match(name)
-    who, form = (m.group(1), m.group(2)) if m else ("", name)
-    year = re.search(r"\s*\b(?:FY ?)?20\d\d$", who, re.I)
-    if year and not re.search(r"20\d\d", form):                                  # "XPO 2025 10-K.pdf"
-        who, form = who[:year.start()], f"{form} {year.group(0).strip()}"
-    if form.lower().startswith("ex") and d.date and str(d.date) not in form:      # two amendments can share a title
-        form += f" {d.date}"
-    parts = [re.sub(r"[^A-Za-z0-9.-]+", "_", x).strip("_.-") for x in (form, what, who)]
-    return "_".join(p for p in parts if p) + ".txt"
+    """A document's file for the AI: "XPO_10-K_2025_numbers.txt"."""
+    return file_names.ai_file(d, what, *(ss.get("files_for") or ("", None)))
+
+
+def file_start(company: str) -> str:
+    """How every other download's name starts: the ticker, else the company's name."""
+    return file_names.clean((ss.get("files_for") or ("",))[0]).upper() or file_names.clean(company) or "Company"
 
 
 def to_mm(v):
@@ -577,8 +584,11 @@ def as_date(s):
 
 # ------------------------------------------------------------- hover tips
 
-def tip(inner_html: str, tip_text: str, right: bool = False, cls: str = "") -> str:
-    """Wrap some HTML so hovering shows tip_text."""
+def tip(inner_html: str, tip_text: str, right: bool = False, cls: str = "", parts: list = None) -> str:
+    """Wrap some HTML so hovering shows tip_text. parts: [(bold words, text)], each on a line of its own, instead of one text."""
+    if parts:
+        body = "".join(f"<span class='tp'><b>{esc(b)}</b>{' ' if b and t else ''}{esc(t)}</span>" for b, t in parts if b or t)
+        return (f"<span class='tip{' r' if right else ''}{' ' + cls if cls else ''}'>{inner_html}<span class='tt'>{body}</span></span>")
     if not tip_text:
         return inner_html
     return (f"<span class='tip{' r' if right else ''}{' ' + cls if cls else ''}'>{inner_html}"
@@ -614,24 +624,19 @@ AI_LINE = "Download the file and paste the message below to AI (Claude preferred
 
 
 def ai_used() -> str:
-    """The AI chat the person uses: picked at any upload, kept for the whole app and saved with each reading."""
+    """The AI chat the person uses: picked once, kept for the whole app and saved with each reading."""
     return ss.get("ai_name") or ai.AI_CHOICES[0]
 
 
 def ai_choice(key: str) -> None:
-    """The "Which AI are you using?" box. key: the place on the page; every box shows the same choice."""
+    """The "Which AI are you using?" box: once, at the top of the documents tab (key "docs"). Monitor a Position has no such
+    tab, so its two upload tabs have one each. Every box shows the same choice."""
     box = f"ai_pick_{key}"
     ss[box] = ai_used()
     st.selectbox("Which AI are you using?", ai.AI_CHOICES, key=box, width=300,
                  format_func=lambda n: "Claude (preferred)" if n == "Claude" else n, on_change=lambda: ss.update(ai_name=ss[box]),
                  help="Claude is preferred: the instructions were written and tested with it. The app checks every reply the same "
                       "way whichever AI wrote it.")
-
-
-def ai_line(key: str) -> None:
-    """The one line of directions, and the AI choice."""
-    st.markdown(AI_LINE)
-    ai_choice(key)
 
 
 AGAIN_SAID: set = set()          # the messages already on this run's page (this file is run afresh each time)

@@ -656,7 +656,7 @@ def show_free_route(need: list, rest: list, about: dict) -> None:
     pending, n = need + rest, len(need)
     if not pending:
         return
-    ai_message(ai.PASTE_MESSAGE, key="terms")
+    ai_message(ai.PASTE_MESSAGE)
     if n + len(rest) > 1:
         st.caption("Use a new chat for each document.")
     if need:

@@ -228,7 +228,7 @@ def findings_box(secs: list, facts: dict, company: str, bond: str) -> None:
     """Every finding in one file for the user's AI chat, with a first message."""
     with st.container(border=True):
         st.markdown("**Send the findings to Claude**")
-        ai_line("findings")
+        st.markdown(AI_LINE)
         lb = company_core().get("lookback")
         text = findings_file.findings_file(company, bond, secs, facts, call=deck_call(),
                                            story=story_for_deck(),
@@ -236,7 +236,7 @@ def findings_box(secs: list, facts: dict, company: str, bond: str) -> None:
                                            lessons=ss.get("default_lessons") or ())
         ss["findings_text"] = text
         download("Download the file", text.encode("utf-8"), key="findings_dl",
-                 file_name=f"{slug(company)}_credit_wizard_findings.txt", mime="text/plain",
+                 file_name=f"{file_start(company)}_credit_wizard_findings.txt", mime="text/plain",
                  what="findings file", ai=True)
         st.code(findings_file.first_message(company, bond), language=None, wrap_lines=True)
 
@@ -387,9 +387,9 @@ def deck_writing_box(fmt: str, reqs: list, company: str, bond: str, secs: list, 
                                          events=lookback.for_the_writer(lb) if lb else "",
                                          story=story_for_deck(), lessons=ss.get("default_lessons") or ())
     allowed = deck_writer.allowed_numbers(secs, facts)
-    ai_line("slides")
+    st.markdown(AI_LINE)
     download("Download the file", file_text.encode("utf-8"),
-             file_name=f"{slug(company)}_slides_for_your_AI_format{fmt}.txt", mime="text/plain",
+             file_name=f"{file_start(company)}_slides_for_your_AI_format{fmt}.txt", mime="text/plain",
              key="deck_write_file",
              what="slides file for your AI", ai=True)
     st.code(deck_writer.first_message(len(ps)), language=None, wrap_lines=True)

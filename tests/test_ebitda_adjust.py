@@ -154,7 +154,7 @@ def test_the_pasted_reply_is_checked_and_kept_for_the_model(tmp_path, monkeypatc
     at.button(key=f"adj_check_{tag}").click().run()
     assert not at.exception and not at.error
     assert at.session_state["mr_adjust"][1].years == ["2025", "2024"]
-    assert any(e.label == "Optional EBITDA adjustments ✓" for e in at.expander)
+    assert not any("EBITDA adjustments" in e.label for e in at.expander)     # read: gone from the first tab, shown in the second
     assert "Share-based compensation expense" in " ".join(str(m.value) for m in at.markdown)
     at.button(key=f"adj_again_{tag}").click().run()                       # read again: back to the paste box
     assert not at.exception and "mr_adjust" not in at.session_state

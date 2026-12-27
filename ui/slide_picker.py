@@ -275,7 +275,7 @@ def show_slides_tab(tables: list, notes: dict, charts: dict, company: str, bond:
                     ss.slides_bytes, report, verify = built.data, built.report, built.verify
                 else:
                     ss.slides_bytes = deck_cw.build(fmt, requests, palette, company, bond, when, progress, report)
-            ss.slides_name = (f"{slug(company)}_" + ("presentation" if full else "slides")
+            ss.slides_name = (f"{file_start(company)}_" + ("presentation" if full else "slides")
                               + (f"_format{fmt}" if fmt else "") + ".pptx")
             ss.slides_report = report
             ss.slides_verify = verify

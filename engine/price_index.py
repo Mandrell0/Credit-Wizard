@@ -42,7 +42,7 @@ INDUSTRY = {
     "Transportation": "PCU484484", "Industrials and manufacturing": "WPU114", "Chemicals": "WPU06", "Oil and gas": "WPU0561",
     "Metals and mining": "WPU10", "Retail and restaurants": "CPIAUCSL", "Homebuilding and building materials": "WPU13",
     "Autos": "WPU1412", "Paper and packaging": "WPU091", "Food, beverage and agriculture": "WPU02",
-    "Utilities and power": "WPU0543", "Technology": "WPU117", "Aerospace and defense": "WPU142", "Healthcare": "PCU622622",
+    "Utilities and power": "WPU0543", "Technology": "WPU117", "Software": "PCU5112105112105", "Aerospace and defense": "WPU142", "Healthcare": "PCU622622",
     "Leisure, gaming and hotels": "CUSR0000SEHB",
 }
 
