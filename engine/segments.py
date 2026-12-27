@@ -21,7 +21,8 @@ from . import cache_files
 from . import documents as D
 
 PROMPT_VERSION = 2              # 2: the income statement and balance sheet are read too
-RULES = 3                       # 2: the pages with sales by product or market are included; 3: volumes and prices in the text
+RULES = 4                       # 2: the pages with sales by product or market are included; 3: volumes and prices in the text;
+                                # 4: growth without acquisitions
 KINDS = {"revenue": "Revenue", "revenue_part": "Part of revenue", "cost": "Cost", "profit": "Segment profit",
          "measure": "Operating measure", "change": "Change in volume or price", "acquired": "Bought business", "other": "Other", "income_statement": "Income statement",
          "balance_sheet": "Balance sheet"}
@@ -48,6 +49,11 @@ DRIVER_TEXT = re.compile(                          # "we sold 11,724 buses", "a 
     rf"\b\d[\d,.]*\s+(?:million |thousand )?(?:\w+ )?{_THINGS} (?:were |was )?(?:sold|delivered|shipped|produced|booked)\b|"
     r"\b\d+(?:\.\d+)?\s?%[^.]{0,60}\b(?:average (?:sales |selling |unit )?pric\w+|sales volumes?|unit (?:sales|volume)|pricing)\b|"
     r"\b(?:average (?:sales |selling |unit )?pric\w+|sales volumes?|unit (?:sales|volumes?)|pricing)\b[^.%]{0,60}\b\d+(?:\.\d+)?\s?%", re.I)
+DEAL_TEXT = re.compile(                            # "acquisitions added 6%", "organic sales decreased 1%"
+    r"\b(?:organic(?:ally)?|acquisitions?|acquired (?:business|compan)\w*|divestitures?)\b[^.%]{0,90}\b\d+(?:\.\d+)?\s?(?:%|percent)|"
+    r"\b\d+(?:\.\d+)?\s?(?:%|percent)[^.%]{0,60}\b(?:organic(?:ally)?|(?:from|by|to|of) (?:\w+ ){0,3}acquisitions?)\b", re.I)
+DEAL_ITEM = re.compile(r"\s*(?:acquisition|organic)", re.I)
+SALES_TEXT = re.compile(r"\b(?:net sales|sales|revenues?)\b", re.I)
 NUMBER = re.compile(r"\(?-?\$?\s*\d[\d,]*(?:\.\d+)?\)?")
 
 INSTRUCTIONS = """INSTRUCTIONS FOR THE AI
@@ -97,7 +103,8 @@ Kinds:
 - profit: the segment profit measure the company uses (e.g. adjusted EBITDA, operating income), per segment, for
   Corporate, and the Total.
 - measure: operating measures that are not dollars (volumes, prices per unit, shipments, stores, production).
-- change: how much volume or price alone changed a segment's sales, in % (see Volumes and prices).
+- change: how much volume, price or acquisitions alone changed a segment's sales, in % (see Volumes and prices, and
+  Growth without acquisitions).
 - acquired: the revenue a business bought during the year added to a segment that year.
 - other: anything else given by segment (depreciation and amortization, capital expenditures).
 - income_statement: every line of the consolidated income statement (statement of operations), in order, with
@@ -118,6 +125,11 @@ the tables:
   named exactly "Volume" or "Price", unit "%", e.g. {"2026": 6.2}; a decrease is negative: -0.9.
 - When a business was bought during the year: its revenue as "acquired" (the item is the business's name), and in "of" write
   "without <its name>" for a volume or change that leaves it out.
+- Growth without acquisitions: for every segment (and "Total" for the company), look in the text and tables for how much of
+  each year's sales growth came from businesses bought or sold, and for organic growth (growth without them). Give each as
+  kind "change", unit "%", with the item named exactly "Acquisitions", "Organic growth" or "Currency", one value for each year
+  given: "sales rose 5.6%: acquisitions added 6% and organic sales fell 1%" gives "Acquisitions" 6 and "Organic growth" -1.
+  Businesses sold count as negative acquisitions. Only sales or revenue, not profit or orders.
 - price_series: pick one for every segment and every revenue_part by product, from this list:
   PRICE_MENU
 
@@ -168,11 +180,27 @@ def thin(saved: dict, doc) -> bool:
     again, and used until then."""
     if (saved or {}).get("rules", 1) >= RULES:
         return False
+    if _deals_not_read(saved, doc):
+        return True
+    if saved.get("rules", 1) >= 3:
+        return False
     parts = any(isinstance(i, dict) and i.get("kind") == "revenue_part" for i in saved["answer"].get("items") or [])
     if saved.get("rules", 1) < 2 and not parts and any(_splits_sales(p) and not DISAGG.search(p.text) for p in doc.pages):
         return True
     items = [i for i in saved["answer"].get("items") or [] if isinstance(i, dict)]
     return not any(i.get("kind") in ("measure", "change") for i in items) and any(DRIVER_TEXT.search(p.text) for p in doc.pages)
+
+
+def _deal_hits(p) -> int:
+    """Sentences on the page that say how much of the growth in sales came from acquisitions."""
+    return sum(bool(SALES_TEXT.search(x)) and bool(DEAL_TEXT.search(x)) for x in re.split(r"(?<=[.;])\s+(?=[A-Z])", re.sub(r"\s+", " ", p.text)))
+
+
+def _deals_not_read(saved: dict, doc) -> bool:
+    """The 10-K says how much of its growth came from acquisitions, and the reading was made before the app asked."""
+    items = [i for i in saved["answer"].get("items") or [] if isinstance(i, dict)]
+    return not any(i.get("kind") == "acquired" or i.get("kind") == "change" and DEAL_ITEM.match(str(i.get("item") or "")) for i in items) \
+        and any(_deal_hits(p) for p in doc.pages)
 
 
 def relevant_pages(doc) -> dict:
@@ -213,10 +241,10 @@ def relevant_pages(doc) -> dict:
         if MEASURES.search(doc.page(n + 1).text if doc.page(n + 1) else ""):
             add(n + 1, "segment results (MD&A)")
     keep = dict(sorted(keep.items())[:MAX_PAGES])
-    found = sorted(((len(DRIVER_TEXT.findall(re.sub(r"\s+", " ", p.text))), -p.number) for p in doc.pages if p.number not in keep), reverse=True)
+    found = sorted(((len(DRIVER_TEXT.findall(re.sub(r"\s+", " ", p.text))) + _deal_hits(p), -p.number) for p in doc.pages if p.number not in keep), reverse=True)
     for hits, n in found[:MAX_DRIVER_PAGES]:
         if hits:
-            add(-n, "volumes and prices")
+            add(-n, "volumes, prices and acquisitions")
     return dict(sorted(keep.items()))
 
 

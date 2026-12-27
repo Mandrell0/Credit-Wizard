@@ -26,6 +26,7 @@ from typing import Optional
 
 from . import segments as S
 
+WITHOUT_DEALS = "Growth without acquisitions"
 GROWTH, LEVEL = "growth", "level"           # an input is a yearly growth rate, or the value itself (days, a %)
 MAX_SPREAD = 0.03                           # a factor that moves less than this (spread / average) counts as steady
 RECESSION = (0.75, 1.25, 0.4)               # downside years 2-4: shares of the worst year in the 10-Ks (trough harsher)
@@ -69,6 +70,7 @@ class Input:
     pct: bool = False                        # a LEVEL that is a share (shown as %)
     reasons: dict = field(default_factory=dict)   # {projected year: why this year's number}
     follows: str = ""                        # the key of the input this one copies (a business bought this year)
+    own: dict = field(default_factory=dict)  # the history without acquisitions, when the 10-Ks say what they added
     lift: dict = field(default_factory=dict) # {year: extra growth on top of that input}: its first full year
 
     def label(self) -> str:
@@ -328,8 +330,77 @@ def _shape(vals: dict, now: int, to: int) -> dict:
     return {y: v / vals[now] * to for y, v in vals.items()}
 
 
-def _trend(vals: dict, now: int, span: tuple, long_run: float, years_out: list, what: str) -> tuple:
-    """({year: growth}, why): the last three years' growth, held inside `span`, easing in even steps to the long-run rate."""
+@dataclass
+class Bought:
+    """How much of a segment's growth came from acquisitions, as the 10-Ks say it."""
+    share: dict = field(default_factory=dict)    # {year: share of the year before's revenue, less businesses sold}
+    organic: dict = field(default_factory=dict)  # {year: growth without them}
+    source: str = ""
+
+
+def bought_growth(h, seg: str, name: str = "") -> Bought:
+    """What the 10-Ks say acquisitions added to the segment's sales each year (its own piece first, when they give one), or the
+    reported growth less the organic growth and currency they give."""
+    alone = len([s for s in h.segments or [] if S._key(s) not in ("total", "corporate")]) == 1
+    where = {S._key(seg)} | ({"total"} if alone else set())
+    mine = [x for x in h.lines if x.kind == "change" and S._key(x.segment) in where and not x.basis]
+    piece = "" if name in ("", seg) else S._key(name)
+    whole = [x for x in mine if S._key(x.of) in ("", S._key(seg))]
+    own = [x for x in mine if piece and S._key(x.of) == piece]
+    lines = own if any(S.DEAL_ITEM.match(x.item) for x in own) else whole
+    rev = next((x.values for x in h.lines if S._key(x.segment) == S._key(seg) and (S._key(_piece_name(x)) == piece and x.kind == "revenue_part"
+                                                                                   if lines is own else x.kind == "revenue")), {})
+    get = lambda word: next((x for x in lines if S._key(x.item).startswith(word)), None)       # noqa: E731
+    acq, org, cur = get("acquisition"), get("organic"), get("currency")
+    out, used = Bought(), None
+    for y in sorted(rev):
+        grew = rev[y] / rev[y - 1] - 1 if rev.get(y - 1) and rev[y - 1] > 0 else None
+        if grew is None:
+            continue
+        fx = cur.values.get(y, 0.0) / 100 if cur else 0.0
+        if acq is not None and acq.values.get(y) is not None:
+            share, used = acq.values[y] / 100, acq
+        elif org is not None and org.values.get(y) is not None:
+            share, used = grew - org.values[y] / 100 - fx, org
+            share = 0.0 if abs(share) < 0.0075 else share               # the 10-K rounds to whole percents
+        else:
+            continue
+        if abs(share) > max(0.9, abs(grew) + 0.5):
+            continue
+        out.share[y] = share
+        out.organic[y] = org.values[y] / 100 if org is not None and org.values.get(y) is not None else grew - share - fx
+    shown = org if org is not None and any(y in org.values for y in out.share) else used
+    out.source = _src(shown) if shown is not None else ""
+    return out
+
+
+def _without_deals(vals: dict, share: dict) -> tuple:
+    """(the history as if nothing was bought or sold, the years changed): each year's growth less what the deals added."""
+    ys = sorted(vals)
+    if not ys:
+        return {}, []
+    out, changed = {ys[-1]: vals[ys[-1]]}, []
+    for a, b in zip(reversed(ys[:-1]), reversed(ys[1:])):
+        step = vals[b] / vals[a] if vals[a] else 1.0
+        d = share.get(b, 0.0) if b == a + 1 else 0.0
+        if d and step - d > 0.3:
+            step, changed = step - d, [b] + changed
+        out[a] = out[b] / step if step else vals[a]
+    return dict(sorted(out.items())), changed
+
+
+def _trend(vals: dict, now: int, span: tuple, long_run: float, years_out: list, what: str, share: dict = None) -> tuple:
+    """({year: growth}, why): the last three years' growth, held inside `span`, easing in even steps to the long-run rate.
+    share: what acquisitions added each year, taken out first, because growth that was bought does not repeat."""
+    if share:
+        clean, changed = _without_deals(vals, share)
+        changed = [y for y in changed if y > now - 3]
+        if changed:
+            full = _trend(vals, now, span, long_run, years_out, what)[1]
+            got, why = _trend(clean, now, span, long_run, years_out, what)
+            seen = re.search(r"growth of (\S+) a year", full)
+            return got, why.replace(" a year", f" a year without acquisitions ({seen.group(1)} with them; they are taken out of "
+                                               f"{_years(changed)})", 1) if seen else why
     ys = [now]
     while ys[0] - 1 in vals and len(ys) < 4:
         ys.insert(0, ys[0] - 1)
@@ -548,8 +619,11 @@ def _pv(h, seg, name, rev, target, hit, basis, years_out, bought, extra, apart, 
     past = dict(v.values)
     if bought is not None and not apart and now - 1 in past:           # the deal's volume is not growth that repeats
         past = {y: (q if y == now else q * target[now] / (target[now] - extra)) for y, q in past.items()}
-    vg, v_why = _trend(past, now, VOLUME_START, VOLUME_LONG_RUN, years_out, "a mature business's pace")
-    pg, p_why = _trend(p.values, now, PRICE_START, PRICE_LONG_RUN, years_out, "about long-run inflation")
+    deals = bought_growth(h, seg, name).share                          # the 10-K's own % (a deal with its own numbers is out already)
+    deals = {y: d for y, d in deals.items() if not (bought is not None and y == now)}
+    rest = bool(v.sources) and "= 100" in v.unit and not p.sources    # the 10-K gives the volume change: the deals are in the price
+    vg, v_why = _trend(past, now, VOLUME_START, VOLUME_LONG_RUN, years_out, "a mature business's pace", None if rest else deals)
+    pg, p_why = _trend(p.values, now, PRICE_START, PRICE_LONG_RUN, years_out, "about long-run inflation", deals if rest else None)
     first = 12 / bought.months - 1 if bought is not None and 0 < bought.months < 12 else 0.0
     reasons = {}
     if first and not apart:
@@ -603,7 +677,7 @@ def _plan_segment(h, seg: str, years_out: list, simple: bool = False) -> Segment
     revenue = dict(rev.values) if rev else {}
     now = years_out[0] - 1
     if revenue and now not in revenue:                  # sold, closed or merged into another: nothing to grow from
-        ins, piece = _growth_piece(seg, rev, h.units)
+        ins, piece = _growth_piece(h, seg, rev)
         return Segment(seg, "growth", f"The 10-Ks give no checked revenue for this segment after {max(revenue)}, so it is not "
                                       "projected.", ins, plan={"pieces": [piece], "rev": rev})
     # 1. volume x price for the whole segment, or for it less a surcharge (when the price leaves the surcharge out)
@@ -638,7 +712,7 @@ def _plan_segment(h, seg: str, years_out: list, simple: bool = False) -> Segment
                                            [v], years_out, simple)
             else:
                 got = _driver(h, seg, _piece_name(x), x, years_out, True)
-                ins, piece = (got[0], got[1][0]) if got else _growth_piece(seg, x, h.units)
+                ins, piece = (got[0], got[1][0]) if got else _growth_piece(h, seg, x)
             inputs += ins
             pieces.append(piece)
         vxp = [pc for pc in pieces if pc["type"] == "vxp"]
@@ -660,7 +734,7 @@ def _plan_segment(h, seg: str, years_out: list, simple: bool = False) -> Segment
     if got:
         return Segment(seg, "volume x price", got[2], got[0], plan={"pieces": got[1], "rev": rev})
     # 4. one growth rate for the segment
-    ins, piece = _growth_piece(seg, rev, h.units) if rev else ([], None)
+    ins, piece = _growth_piece(h, seg, rev) if rev else ([], None)
     return Segment(seg, "growth", "Simple version: this segment's revenue grows at one rate." if simple and plain else
                    "The 10-Ks give no volumes, prices or pieces for this segment, so its revenue grows at one rate.", ins, plan={"pieces": [piece] if piece else [], "rev": rev})
 
@@ -694,7 +768,7 @@ def _one_price(h, seg, rev, group, years_out) -> Segment:
     group = _few(group, now, seg)
     ys = [y for y in rev.values if ix is not None and ix.values.get(y)]
     if now not in ys or now - 1 not in ys or any((x.values.get(y) or 0) <= 0 for x in group for y in (now, now - 1)):
-        got = [_growth_piece(seg, x, h.units) for x in group]
+        got = [_growth_piece(h, seg, x) for x in group]
         return Segment(seg, "growth", "Simple version: each main piece of this segment's revenue grows at its own rate.",
                        [i for ins, _ in got for i in ins], plan={"pieces": [pc for _, pc in got], "rev": rev})
     unit = f"{now} = 100"
@@ -706,7 +780,8 @@ def _one_price(h, seg, rev, group, years_out) -> Segment:
     for x in group:
         name, target = _piece_name(x), {y: x.values[y] for y in ys if (x.values.get(y) or 0) > 0}
         v = S.Line(seg, f"{name}: volume index", "measure", unit, _shape({y: target[y] / ix.values[y] for y in target}, now, 100))
-        vg, v_why = _trend(v.values, now, VOLUME_START, VOLUME_LONG_RUN, years_out, "a mature business's pace")
+        vg, v_why = _trend(v.values, now, VOLUME_START, VOLUME_LONG_RUN, years_out, "a mature business's pace",
+                           bought_growth(h, seg, _piece_name(x)).share)
         key = f"{seg}|{v.item}"
         inputs.append(Input(key, seg, v.item, unit, GROWTH, dict(v.values), vg, v_why, "", worked_out=True))
         pieces.append({"type": "vxp", "name": name, "rev": x, "v": v, "p": p, "chain": None, "target": target, "sp": None, "vol_keys": [key],
@@ -753,11 +828,16 @@ def _part_groups(parts: list, revenue: dict) -> list:
     return sorted(out, key=lambda g: (_split_rank(g), -len(g)))
 
 
-def _grow_input(seg, x, name=None, units="") -> Input:
+def _grow_input(seg, x, name=None, units="", share: dict = None) -> Input:
     g = _cagr(x.values)
+    why = f"Its average growth {min(x.values)}-{max(x.values)} in the 10-Ks: {_pct(g or 0)} a year."
+    clean, changed = _without_deals({y: v for y, v in x.values.items() if v}, share or {})
+    if changed and _cagr(clean) is not None:
+        why = (f"Its average growth {min(x.values)}-{max(x.values)} in the 10-Ks without acquisitions: {_pct(_cagr(clean))} a year "
+               f"({_pct(g or 0)} with them; they are taken out of {_years(changed)}).")
+        g = _cagr(clean)
     return Input(f"{seg}|{x.item}", seg, name or x.item, units or x.unit, GROWTH, dict(x.values),
-                 {}, f"Its average growth {min(x.values)}-{max(x.values)} in the 10-Ks: {_pct(g or 0)} a year.",
-                 _src(x)), (g or 0.0)
+                 {}, why, _src(x), own=clean if changed else {}), (g or 0.0)
 
 
 def _volume_price(h, seg, name, rev, v, p, factors, target, sp, vols, years_out, simple=False) -> tuple:
@@ -769,7 +849,7 @@ def _volume_price(h, seg, name, rev, v, p, factors, target, sp, vols, years_out,
     chain = chain if chain and chain[2] is v else None
     inputs, vol_keys = [], []
     for x in ((chain[0], chain[1]) if chain else (v,)):
-        i, g = _grow_input(seg, x)
+        i, g = _grow_input(seg, x, share=bought_growth(h, seg, name).share if not inputs else None)
         i.values = {y: g for y in years_out}
         inputs.append(i)
         vol_keys.append(i.key)
@@ -802,8 +882,8 @@ def _volume_price(h, seg, name, rev, v, p, factors, target, sp, vols, years_out,
                     "sp": sp, "vol_keys": vol_keys, "fkey": fkey, "skey": skey, "how": how}
 
 
-def _growth_piece(seg, x, units) -> tuple:
-    i, g = _grow_input(seg, x, _piece_name(x), units)
+def _growth_piece(h, seg, x) -> tuple:
+    i, g = _grow_input(seg, x, _piece_name(x), h.units, bought_growth(h, seg, _piece_name(x) if x.kind == "revenue_part" else "").share)
     return [i], {"type": "growth", "name": _piece_name(x), "line": x, "key": i.key}
 
 
@@ -859,6 +939,10 @@ def compute(a: Analysis, edits: dict = None) -> Analysis:
         s.revenue = total
         s.rows.append(Row("Growth", "%", {y: total[y] / total[y - 1] - 1 for y in total
                                           if y - 1 in total and total[y - 1]}, "growth", f=("growth", s.rows[-1])))
+        deals = s.plan.get("bought")
+        if deals is not None and any(deals.share.values()):
+            s.rows.append(Row(WITHOUT_DEALS, "%", {y: v for y, v in deals.organic.items() if y in a.actual}, "growth", source=deals.source,
+                              basis=REPORTED))
     if a.other_share is not None:
         for y in a.projected:
             a.other[y] = sum(s.revenue.get(y, 0) for s in a.segments) * a.other_share / (1 - a.other_share)
@@ -1080,14 +1164,15 @@ def _with_revenue(h) -> list:
 def _ease(i, projected: list) -> None:
     """The whole company on one line: its last three years' growth (a year of purchases can't go on: held between -5%
     and 12%), easing in even steps to the long-run rate, as the exported model does."""
-    ys = sorted(y for y, v in i.history.items() if v)[-4:]
-    if len(ys) < 2 or i.history[ys[0]] <= 0 or i.history[ys[-1]] <= 0:
+    past = i.own or i.history
+    ys = sorted(y for y, v in past.items() if v)[-4:]
+    if len(ys) < 2 or past[ys[0]] <= 0 or past[ys[-1]] <= 0:
         return
-    seen = (i.history[ys[-1]] / i.history[ys[0]]) ** (1 / (ys[-1] - ys[0])) - 1
+    seen = (past[ys[-1]] / past[ys[0]]) ** (1 / (ys[-1] - ys[0])) - 1
     start, n = min(max(seen, -0.05), 0.12), max(1, len(projected) - 1)
     i.values = {y: start + (LONG_RUN - start) * k / n for k, y in enumerate(projected)}
     i.why = (f"Starts at the {ys[0]}-{ys[-1]} growth of {seen * 100:.1f}% a year"
-             + (f", held at {start * 100:.0f}%" if abs(start - seen) > 1e-9 else "")
+             + (" without acquisitions" if i.own else "") + (f", held at {start * 100:.0f}%" if abs(start - seen) > 1e-9 else "")
              + f", and eases to {LONG_RUN * 100:.0f}% (the economy's long-run pace) by {projected[-1]}.")
 
 
@@ -1107,9 +1192,10 @@ def build(h, guides: list = None, n_years: int = 5, simple: bool = False) -> Ana
     segs = [x for x in (h.segments or []) if S._key(x) not in ("total", "corporate")]
     a = Analysis(h.units, actual, projected, [_plan_segment(h, s, projected, simple) for s in segs], simple=simple)
     for s in a.segments:
+        s.plan["bought"] = bought_growth(h, s.name)
         for i in s.inputs:
             if not i.values:                      # a growth input: its average growth in every projected year
-                i.values = {y: _cagr(i.history) or 0.0 for y in projected}
+                i.values = {y: _cagr(i.own or i.history) or 0.0 for y in projected}
             if getattr(h, "whole", False) and i.mode == GROWTH and s.method == "growth":
                 _ease(i, projected)
         _set_reasons(s.inputs, projected)

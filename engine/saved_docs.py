@@ -201,6 +201,11 @@ class LocalStore:
                 out[c.name] = kinds
         return out
 
+    def names(self, company: str, kind: str) -> list:
+        """The file names in one folder ([] when there is none)."""
+        p = self.folder / company / kind
+        return sorted(f.name for f in p.iterdir() if f.is_file()) if p.is_dir() else []
+
     def read(self, company: str, kind: str, name: str) -> bytes:
         return (self.folder / company / kind / name).read_bytes()
 
@@ -308,6 +313,12 @@ class GitHubStore:
             c, kind, name = parts
             out.setdefault(c, {}).setdefault(kind, []).append(name)
         return {c: k for c, k in sorted(out.items()) if any(v for kk, v in k.items() if kk != READINGS)}
+
+    def names(self, company: str, kind: str) -> list:
+        """The file names in one folder ([] when there is none)."""
+        tree = self._call("GET", f"git/trees/{self._branch()}?recursive=1").get("tree", [])
+        start = f"{company}/{kind}/"
+        return sorted(e["path"][len(start):] for e in tree if e["type"] == "blob" and e["path"].startswith(start))
 
     def read(self, company: str, kind: str, name: str) -> bytes:
         path = "/".join(urllib.parse.quote(x) for x in (company, kind, name))

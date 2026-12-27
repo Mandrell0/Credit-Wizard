@@ -170,7 +170,7 @@ def show_tenk_paste(pending: list, message: bool = True) -> None:
     for d in pending:
         tag = d.fingerprint[:12]
         saved = segs.load_reading(SEG_CACHE, d.fingerprint)
-        again = " (read again: the file now looks for volumes and prices)" if saved and segs.thin(saved, d) else ""
+        again = " (read again: the file now looks for volumes, prices and acquisitions)" if saved and segs.thin(saved, d) else ""
         _reading_paste(d, f"**{esc(d.name)}: the numbers**{again}", segs.reading_file(d), "numbers", f"seg_dl_{tag}", f"seg_paste_{tag}",
                        f"seg_check_{tag}", f"seg_err_{tag}", check_tenk_reply)
 

@@ -1,0 +1,27 @@
+name: Filing alerts
+# Emails new SEC filings to the people who signed up in the app. SEC takes filings from 6am to 10pm Eastern on weekdays.
+on:
+  schedule:
+    - cron: "11,41 10-23 * * 1-5"
+    - cron: "11,41 0-3 * * 2-6"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: filing-alerts
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python scripts/send_alerts.py
+        env:
+          SAVED_DOCS_REPO: ${{ secrets.SAVED_DOCS_REPO }}
+          SAVED_DOCS_TOKEN: ${{ secrets.SAVED_DOCS_TOKEN }}
+          ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+          ALERT_PASSWORD: ${{ secrets.ALERT_PASSWORD }}
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
