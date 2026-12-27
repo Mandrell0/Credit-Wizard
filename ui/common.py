@@ -104,6 +104,7 @@ from engine import model_stretch
 from engine import sec_history
 from engine import whole_company
 from engine import keys
+from engine import predecessor
 from engine import sec_filings
 from engine import lookback
 from engine import findings as findings_file

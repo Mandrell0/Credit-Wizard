@@ -144,6 +144,18 @@ def _tidy(text: str) -> str:
     return text
 
 
+_PAGE_MARK = re.compile(r"\d+\s*/\s*\d+|[-–—]\s*\d+\s*[-–—]")
+_AMOUNT = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d+")
+_COLUMNS = re.compile(r"\b(?:months?|years?|weeks?|quarters?|periods?)\s+end(?:ed|ing)\b|\bin (?:millions|thousands|billions)\b", re.I)
+
+
+def _can_repeat(line: str) -> bool:
+    """Whether a line can be a page's header or footer. A number of a table never is ("3,262.3" and "1,047.9" look alike without
+    their digits), nor a row of them ("Total $3,262.3 $1,047.9") or the words over its columns ("Nine Months Ended September 30,")."""
+    line = line.strip()
+    return bool(re.search(r"[^\W\d_]", line) or _PAGE_MARK.fullmatch(line)) and not _COLUMNS.search(line) and len(_AMOUNT.findall(line)) < 2
+
+
 def _line_key(line: str) -> str:
     """Header/footer lines differ only by numbers (page 6/149, times): compare them without digits."""
     return re.sub(r"\d+", "#", line.strip())
@@ -155,13 +167,13 @@ def clean_pages(raw_pages: list) -> tuple:
     tidy = [_tidy(t) for t in raw_pages]
     counts = {}
     for t in tidy:
-        for key in {_line_key(l) for l in t.split("\n") if l.strip()}:
+        for key in {_line_key(l) for l in t.split("\n") if _can_repeat(l)}:
             counts[key] = counts.get(key, 0) + 1
     n = len(tidy)
     repeated = {k for k, c in counts.items() if n >= 3 and c >= max(3, n / 2) and len(k) > 3}
     cleaned = []
     for t in tidy:
-        lines = [l for l in t.split("\n") if _line_key(l) not in repeated]
+        lines = [l for l in t.split("\n") if _line_key(l) not in repeated or not _can_repeat(l)]
         text = "\n".join(lines)
         text = re.sub(r"(\d)\s+(st|nd|rd|th)\b", r"\1\2", text)
         text = re.sub(r"(\w)-[ \t]*\n[ \t]*(\w)", r"\1-\2", text)   # "Fall-<line break>Away" -> "Fall-Away"
@@ -327,6 +339,10 @@ def from_json(text: str) -> Optional[Document]:
         if d.pop("cache_version", None) != CACHE_VERSION:
             return None
         d["pages"] = [Page(**x) for x in d["pages"]]
+        if any(not _can_repeat(x) for x in d.get("removed_lines") or []):      # saved when table numbers were taken for footers
+            text, d["removed_lines"] = clean_pages([p.raw for p in d["pages"]])
+            for p, t in zip(d["pages"], text):
+                p.text = t
         return Document(**d)
     except (ValueError, TypeError, KeyError, AttributeError):
         return None
@@ -536,9 +552,23 @@ _CELL_END = re.compile(r"</t[dh]\s*>", re.I)
 _LINE_END = re.compile(r"<br\s*/?>|</(?:p|div|li|h[1-6]|table|center)\s*>", re.I)
 
 
+_CELL = re.compile(r"(<t[dh]\b[^>]*>)(.*?)(?=</t[dh]\s*>)", re.I | re.S)
+CELL_CHARS = 200           # a longer cell is text laid out in a table, and keeps its paragraphs
+
+
+def _one_line(m) -> str:
+    """A table's cell on one line: some filings put every number in a paragraph of its own."""
+    if re.search(r"<t[dhr]\b|<table\b", m[2], re.I) or len(re.sub(r"<[^>]+>|\s+", " ", m[2]).strip()) > CELL_CHARS:
+        return m[0]
+    return m[1] + _LINE_END.sub(" ", m[2])
+
+
 def _html_text(fragment: str) -> str:
     """The words of an HTML fragment, one line per paragraph or table row, the cells of a row on one line."""
     t = _DROP.sub(" ", fragment)
+    if not re.search(r"<pre\b", t, re.I):
+        t = re.sub(r"\s+", " ", t)                                    # a line break in the file's code is only a space
+    t = _CELL.sub(_one_line, t)
     t = _ROW_END.sub("\n", t)
     t = _CELL_END.sub("  ", t)
     t = _LINE_END.sub("\n", t)

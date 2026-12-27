@@ -383,13 +383,35 @@ def web_step(h, a, docs: list) -> None:
 def ltm_columns(h, tenks: list, guides: list, rsimple: bool, csimple: bool = False):
     """The builds' LTM column, or None."""
     k, q = ltm_documents(tenks, guides)
-    if not ltm_wanted(q) or h.whole or not any(x.sources.get(h.years[-1], ("",))[0] == k.name for x in h.lines):
+    if not ltm_wanted(q) or not h.whole and not any(x.sources.get(h.years[-1], ("",))[0] == k.name for x in h.lines):
         return None
     saved = ltm_reading(q)
     if saved is None:
         return None
-    return ltm_engine.columns(h, segs.check_reading(saved["answer"], q), q.date, ltm_engine.months_between(k.date, q.date),
-                              rsimple, csimple)
+    got = ltm_engine.columns(h, segs.check_reading(saved["answer"], q), q.date, ltm_engine.months_between(k.date, q.date),
+                             rsimple, csimple, quarter_depreciation(k, q, h) if h.whole else None)
+    if got is None:
+        note("The 10-Q's reading does not have every line of this build, so there is no LTM here. Press Read again next to Last "
+             "twelve months in the first tab.", small=True)
+    return got
+
+
+@st.cache_data(show_spinner=False, ttl=86400, max_entries=20)
+def _quarter_depreciation(cik, year_end: str, quarter_end: str) -> dict:
+    return whole_company.quarter_depreciation(cik, year_end, quarter_end)
+
+
+def quarter_depreciation(k, q, h) -> dict:
+    """{year: D&A} of the 10-Q's months, this year and last, in h's units; {} when SEC can't be reached."""
+    if os.environ.get("CREDIT_OFFLINE_RESEARCH"):
+        return {}
+    try:
+        who = filings_company([k])
+        got = _quarter_depreciation(who[2], k.date, q.date) if who else {}
+    except Exception:                                    # noqa: BLE001  (no data)
+        return {}
+    unit = ltm_engine._dollars(h.units)
+    return {y: v / unit for y, v in got.items()}
 
 
 def history_table(h) -> None:
@@ -546,7 +568,7 @@ def core_file():
         return None
     docs = {k: [docs_engine.to_json(d) for d in got.get(k) or []] for k in ("tenks", "guides", "eightks")}
     rec = {"version": 1, **{k: got.get(k, "") for k in ("cik", "ticker", "name", "since")}, **docs,
-           "guide_notes": got.get("guide_notes") or [],
+           "guide_notes": got.get("guide_notes") or [], "missing": got.get("missing") or [],
            "eight_list": [dataclasses.asdict(f) for f in got.get("eight_list") or []]}
     return gzip.compress(json.dumps(rec).encode("utf-8"), mtime=0)
 
@@ -562,6 +584,7 @@ def read_core_file(data: bytes) -> dict:
             out[k] = [d for d in docs if d is not None]
             out["stale"] = out.get("stale", False) or len(out[k]) < len(docs)
         out["guide_notes"] = rec.get("guide_notes") or []
+        out["missing"] = [tuple(x) for x in rec.get("missing") or []]
         out["eight_list"] = [sec_filings.Filing(**f) for f in rec.get("eight_list") or []]
         return out if out["cik"] else {}
     except (OSError, EOFError, ValueError, TypeError, AttributeError, KeyError):
@@ -599,24 +622,47 @@ def edgar_pull(prefix: str, pick: tuple) -> None:
     since = sec_filings.years_back(5)
     try:
         fs = sec_filings.filings(cik, since=since)
-        docs = [sec_filings.fetch_document(cik, f, ticker or name) for f in sec_filings.core(fs)]
-    except (sec_filings.SecError, docs_engine.DocumentError) as e:
-        _set_core({"error": str(e)})
+    except sec_filings.SecError as e:
+        _set_core({"error": f"{e} You can also upload the documents below."})
         return
+    filed, docs, unread = sec_filings.core(fs), [], []
+    for f in filed:                                          # one that can't be read never loses the others
+        try:
+            docs.append(sec_filings.fetch_document(cik, f, ticker or name))
+        except (sec_filings.SecError, docs_engine.DocumentError) as e:
+            unread.append(str(e))
     if not docs:
-        _set_core({"error": f"SEC lists no 10-K for {name} in the last five years."})
+        _set_core({"error": " ".join(dict.fromkeys(unread)) + " Upload the documents below." if unread else
+                   f"SEC lists no 10-K for {name} in the last five years. Upload its 10-Ks below."})
         return
     sec_remember(pick)
     try:            # the latest earnings release and investor presentation (8-K exhibits 99.x) join the 10-Q
         extra, notes = sec_filings.guidance_documents(cik, fs, ticker or name)
     except (sec_filings.SecError, docs_engine.DocumentError, ValueError) as e:
         extra, notes = [], [f"The earnings release could not be pulled ({e})."]
+    notes = [n for n in notes if not n.startswith("SEC lists no results 8-K")]          # said by what is missing
+    old = sec_filings.older_names(filed)
+    if old:
+        notes.insert(0, f"Its older 10-Ks were filed as {' and '.join(old)}, the same company.")
+    deck = any(d.doc_type == "presentation" for d in extra)
     _set_core({"cik": int(cik), "ticker": ticker, "name": name, "since": since,
                              "tenks": [d for d in docs if d.doc_type == "10k"],
                              "guides": [d for d in docs if d.doc_type == "10q"] + extra, "eightks": [],
-                             "guide_notes": notes + ["Earnings call transcripts are not filed with SEC: upload or "
-                                                     "paste them."],
+                             "missing": sec_filings.missing(ticker or name, filed, docs + extra),
+                             "guide_notes": notes + [("" if deck else "No investor presentation was found on SEC. ") +
+                                                     "Earnings call transcripts are not filed with SEC. Upload or paste them."],
                              "eight_list": [f for f in fs if f.form.startswith("8-K")]})
+
+
+# where each SEC box's missing documents are uploaded: {kind: the upload box's key}
+MISSING_UPLOADS = {"mr": {"10k": "seg_upload", "guide": "gd_upload"}, "slide": {"10k": "slide_seg_upload", "guide": "slide_gd_upload"},
+                   "pf": {"guide": "pf_guides"}}
+
+
+def sec_missing(prefix: str, got: dict) -> list:
+    """What SEC did not have, to upload in the boxes below; said until something is uploaded there."""
+    boxes = MISSING_UPLOADS.get(prefix, {})
+    return [text for kind, text in got.get("missing") or [] if kind in boxes and not ss.get(boxes[kind])]
 
 
 def edgar_box(prefix: str, where, look_back: bool = True, title: str = "Pull them from SEC EDGAR") -> dict:
@@ -629,7 +675,7 @@ def edgar_box(prefix: str, where, look_back: bool = True, title: str = "Pull the
         q = st.text_input("Ticker or company name", key=f"{prefix}_edgar_q", placeholder="e.g. XPO")
         if q.strip():
             rows = sec_company_list()
-            hits = sec_facts.find(q, rows)
+            hits = sec_find(q, rows)
             if not hits:
                 st.caption(sec_miss(rows))
             else:
@@ -649,6 +695,8 @@ def edgar_box(prefix: str, where, look_back: bool = True, title: str = "Pull the
                           + (" To get newer filings, pull them again and press Save." if got.get("from_saved") else "")))
         for d in got.get("tenks", []) + got.get("guides", []) + got.get("eightks", []):
             st.markdown(md(f"✓ **{d.name}** ({d.page_count} pages)"))
+        for n in sec_missing(prefix, got):
+            st.warning(md(n))
         for n in got.get("guide_notes", []):
             st.caption(md(n))
         if got.get("cik") and look_back:
@@ -713,10 +761,10 @@ def sec_debt_find(pick: tuple) -> None:
     try:
         found = sec_filings.debt_documents(cik)
     except (sec_filings.SecError, ValueError) as e:
-        ss["bd_sec"] = {"error": str(e)}
+        ss["bd_sec"] = {"error": f"{e} You can also upload the documents below."}
         return
     if found.tenk is None:
-        ss["bd_sec"] = {"error": f"SEC lists no 10-K for {name}, so there is no exhibit index to read."}
+        ss["bd_sec"] = {"error": f"SEC lists no 10-K for {name}, so its agreements can't be listed. Upload them below."}
         return
     ss["bd_sec"] = {"cik": int(cik), "ticker": ticker, "name": name, "list": found, "docs": [], "refs": []}
     sec_remember(pick)
@@ -735,7 +783,7 @@ def sec_debt_pull(refs: list, got: dict) -> None:
             docs.append(sec_filings.fetch_ref(ref, who))
             kept.append(ref)
         except (sec_filings.SecError, docs_engine.DocumentError, ValueError) as e:
-            notes.append(f"Ex. {ref.get('number', ref.get('form', '?'))}: {e}")
+            notes.append(f"Ex. {ref.get('number', ref.get('form', '?'))}: {e} Upload it below.")
     got.update(docs=docs, refs=kept, notes=notes)
 
 
@@ -768,7 +816,7 @@ def sec_debt_box() -> None:
         q = st.text_input("Ticker or company name", key="bd_sec_q", placeholder="e.g. XPO")
         if q.strip():
             rows = sec_company_list()
-            hits = sec_facts.find(q, rows)
+            hits = sec_find(q, rows)
             if not hits:
                 st.caption(sec_miss(rows))
             else:
@@ -787,15 +835,18 @@ def sec_debt_box() -> None:
                 refs.append(sec_filings.ref_filing(found.tenq, got["cik"]))
             debt = [e for e in found.exhibits if e.debt]
             other = [e for e in found.exhibits if not e.debt]
-            if not debt:
-                st.caption("No indenture or credit agreement is listed in the exhibit index.")
+            lost = [what for what, there in (("indenture", any(e.kind == "indenture" and e.linked for e in found.exhibits)),
+                                             ("credit agreement", any(e.kind == "credit" and e.linked for e in found.exhibits)),
+                                             ("10-Q", found.tenq is not None)) if not there]
+            if lost and not ss.get("doc_uploads"):
+                st.warning(f"No {' or '.join(lost)} was found on SEC. If the company has one, upload it below.")
             show_other = bool(other) and st.toggle(f"Also list the other {len(other)} exhibits 4.x and 10.x",
                                                    key="bd_sec_other")
             listed = debt + (other if show_other else [])
             with st.expander(f"The {len(listed)} agreements", expanded=show_other) if len(listed) > 5 else st.container():
                 for e in listed:
                     where = "" if e.source.startswith("10-K") else f" [{e.source}]"
-                    label = e.label() + where + ("" if e.linked else " (no link: download it from SEC)")
+                    label = e.label() + where + ("" if e.linked else " (no link: upload it below)")
                     if st.checkbox(md(label), value=e.debt and e.linked, key=_tick_key(e), disabled=not e.linked,
                                    help=e.description):
                         refs.append(sec_filings.ref_exhibit(e))
@@ -891,6 +942,7 @@ def show_tenk_section(data: bytes, name: str, ups: list, sample: bool):
         who, st_ = got
         st.caption(md(f"Compared with **{who}**'s statements as SEC publishes them."))
         return _tenk_results(data, name, ("SEC", who, tuple(st_.years), len(st_.lines)), sec_history.history(st_, who), st_)
+    again = []
     for rd in readings:
         bad = rd.unverified
         n_st = sum(it.kind in segs.STATEMENT_KINDS for it in rd.items)
@@ -900,16 +952,12 @@ def show_tenk_section(data: bytes, name: str, ups: list, sample: bool):
                      "in the 10-K.")
         if not bad and not ups:
             continue                          # all checked: nothing to say
-        c1, c2 = st.columns([4, 1], vertical_alignment="center")
-        with c1:
-            if bad:
-                note(line, small=True)
-            else:
-                st.caption(rd.document)
+        if bad:
+            note(line, small=True)
         if ups:
             fp = next(d.fingerprint for d in docs if d.name == rd.document)
-            c2.button("Read again", key=f"seg_again_{fp[:12]}", on_click=forget_tenk_reading, args=(fp,),
-                      help="Forget the saved reading of this 10-K and read it again through your AI chat.")
+            again.append((rd.document, f"seg_again_{fp[:12]}", forget_tenk_reading, (fp,)))
+    read_again_list(again)
     if pending and readings:
         note("This uses only the 10-Ks read so far.", small=True)
     h = segs.combine(readings) if readings else None
@@ -1005,12 +1053,20 @@ def keep_statements(tenks: list, sample: bool) -> None:
     if (ss.get("mr_statements") or (None, None, None))[2] == sig:
         return
     who = None
-    if readings and _has_statements(readings):
+    if readings and _both_statements(readings):
         try:
             who = filings_company(docs, readings)
         except Exception:                                # noqa: BLE001  (SEC can't be reached: the export uses its own reading)
             who = None
     ss["mr_statements"] = (who[2], stmts.collect(readings), sig) if who else None
+
+
+def _both_statements(readings) -> bool:
+    """The readings have the income statement and the balance sheet (an AI's file made before 2026-12-27 left out an income
+    statement that goes on to comprehensive income)."""
+    if isinstance(readings, stmts.Statements):
+        return bool(readings.of(stmts.IS) and readings.of(stmts.BS))
+    return all(sum(it.kind == kind and it.checked for rd in readings for it in rd.items) >= 3 for kind in (stmts.IS, stmts.BS))
 
 
 def _has_statements(readings) -> bool:
@@ -1019,7 +1075,8 @@ def _has_statements(readings) -> bool:
 
 
 @st.cache_data(show_spinner=False, ttl=86400, max_entries=20)
-def _hidden_depreciation(cik, _statements):
+def _hidden_depreciation(cik, units: str, shown: tuple, _statements):
+    """units, shown: the statements' own (their D&A lines' last amounts), so a reading in millions is never given SEC's dollars."""
     try:
         return whole_company.embedded_depreciation(cik, _statements)
     except Exception:                                    # noqa: BLE001  (no data: the costs keep their D&A)
@@ -1034,18 +1091,30 @@ def _model_statements(data: bytes):
         return None
 
 
+def _hidden_in(cik, st_) -> dict:
+    if os.environ.get("CREDIT_OFFLINE_RESEARCH"):
+        return {}
+    shown = tuple((x.item, x.values.get(max(x.values))) for x in st_.of(stmts.IS) if x.role == "d_and_a" and x.values)
+    return _hidden_depreciation(cik, st_.units, shown, st_)
+
+
 def whole_history(docs: list, readings: list, one_line: bool = False):
     """(history of the company as one segment, where its numbers are from), or None. The 10-Ks' own statement lines
     first, then the statements SEC publishes, then the model's past years."""
     said = next((r.company for r in readings if r.company), "")
     if _has_statements(readings):
-        h = whole_company.history(stmts.collect(readings), said, one_line=one_line)
+        mine = stmts.collect(readings)
+        try:
+            who = None if os.environ.get("CREDIT_OFFLINE_RESEARCH") else filings_company(list(docs), readings)
+        except Exception:                                # noqa: BLE001  (SEC can't be reached: the costs keep their D&A)
+            who = None
+        h = whole_company.history(mine, said, _hidden_in(who[2], mine) if who else None, one_line)
         if h is not None and any(x.kind == "cost" for x in h.lines):
             return h, "the income statement lines read from your 10-Ks"
     got = published_statements(docs, readings)
     if got is not None:
         who, st_ = got
-        h = whole_company.history(st_, who[1], _hidden_depreciation(who[2], st_), one_line)
+        h = whole_company.history(st_, who[1], _hidden_in(who[2], st_), one_line)
         if h is not None:
             return h, f"{who[1]}'s income statement as SEC publishes it"
     if ss.get("mr_model_data") is not None:
@@ -1053,6 +1122,20 @@ def whole_history(docs: list, readings: list, one_line: bool = False):
         if h is not None:
             return h, "your model's own past years"
     return None
+
+
+READ_AGAIN = "Something missing or wrong? Read a document again"
+
+
+def read_again_list(rows: list) -> None:
+    """One closed dropdown for the documents already read. rows: [(name, button key, what the button does, its arguments)]."""
+    if not rows:
+        return
+    with st.expander(READ_AGAIN):
+        for name, key, do, args in rows:
+            c1, c2 = st.columns([4, 1], vertical_alignment="center")
+            c1.caption(name)
+            c2.button("Read again", key=key, on_click=do, args=args, help="Forgets the AI's saved reply, so you can paste a new one.")
 
 
 def _tenk_results(data: bytes, name: str, key: tuple, h, readings):
@@ -1305,9 +1388,9 @@ def show_statement_section(data: bytes, name: str, got, part: str = "layout") ->
     howto = part == "howto"
     st.subheader("How to project each line" if howto else
                  "Income statement and balance sheet: keep separate or combine")
-    if got is None or not _has_statements(got[2]):       # read without statement lines: the ones SEC publishes
-        pub = published_statements((), got[2] if got else ())
-        got = (None, None, pub[1]) if pub else None
+    if got is None or not _both_statements(got[2]):      # read without one of them: the ones SEC publishes
+        pub = published_statements((), got[2] if got and not isinstance(got[2], stmts.Statements) else ())
+        got = (None, None, pub[1]) if pub else got if got and _has_statements(got[2]) else None
         if pub:
             st.caption(md(f"From {pub[0][1]}'s income statement and balance sheet as SEC publishes them."))
     if got is None:
@@ -1451,6 +1534,27 @@ def adjust_table(adj) -> None:
                 unsafe_allow_html=True)
 
 
+@st.cache_data(show_spinner=False, ttl=86400, max_entries=20)
+def _year_end_release(cik: int, day: str, who: str):
+    """The earnings release of the quarter that ended the 10-K's year (day), or None."""
+    fs = sec_filings.filings(cik, since=day)
+    k = next((f for f in fs if f.form in ("10-K", "10-KT") and abs((dt.date.fromisoformat(f.period or f.filed)
+                                                                   - dt.date.fromisoformat(day)).days) <= 10), None)
+    release = pupdate.results_8k(fs, k) if k else None
+    return pupdate.release_document(cik, release, who) if release else None
+
+
+def year_end_release(k):
+    """The fourth quarter's earnings release from SEC when the 10-K has no table of EBITDA adjustments, or None."""
+    if os.environ.get("CREDIT_OFFLINE_RESEARCH") or not k.date or ebitda_adjust.pages(k):
+        return None
+    try:
+        who = filings_company([k])
+        return _year_end_release(int(who[2]), k.date[:10], who[0] or who[1]) if who else None
+    except Exception:                                    # noqa: BLE001  (SEC can't be reached: the other documents only)
+        return None
+
+
 def keep_adjust_file(tag: str, key: str) -> None:
     """The 10-Q or presentation uploaded for the adjustments, kept apart from its box, which goes away once it is read."""
     ss.setdefault("adj_files", {})[(tag, key)] = ss.get(key)
@@ -1491,7 +1595,7 @@ def adjust_box(tenks: list, guides: list) -> None:
     ups = [u for u in kept.values() if u is not None]
     with st.spinner("Looking for the EBITDA adjustments..."):
         mine = [read_any(u) for u in ups]
-        docs = ebitda_adjust.candidates([k], others + mine)
+        docs = ebitda_adjust.candidates([k], others + mine, year_end_release(k))
     answer, used = adjust_reading(k, docs)
     adj = ebitda_adjust.read(answer, used) if answer is not None else None
     who = None
@@ -1568,11 +1672,11 @@ def verdict_table(vs: list) -> None:
     arrow = "<span class='arw'>▸</span>"
     rows = []
     for v in vs:
-        hover = (("From " + v.source) if v.source else "No guidance from management on this.") + (
-            f" In your model: {v.sheet}." if v.sheet else "") + (f" How the model's number is worked out: {v.how}"
-                                                                 if getattr(v, "how", "") else "")
-        rows.append(f"<tr><td class='lab'>{esc(v.projection)}{tip(arrow, hover)}</td><td>{esc(v.model)}</td>"
-                    f"<td class='wrap'>{esc(v.guidance)}</td><td class='wrap'>{esc(v.what)}</td>"
+        hover = " ".join(([] if v.source else ["No guidance from management on this."]) + (
+            [f"In your model: {v.sheet}."] if v.sheet else []) + (
+            [f"How the model's number is worked out: {v.how}"] if getattr(v, "how", "") else []))
+        rows.append(f"<tr><td class='lab'>{esc(v.projection)}{tip(arrow, hover) if hover else ''}</td><td>{esc(v.model)}</td>"
+                    f"<td class='wrap'>{tip(esc(v.guidance), 'From ' + v.source if v.source else '')}</td><td class='wrap'>{esc(v.what)}</td>"
                     f"<td class='wrap'>{esc(v.fix)}</td></tr>")
     st.markdown(f"<table class='ct findings verdicts'><thead><tr>{head}</tr></thead><tbody>{''.join(rows)}"
                 "</tbody></table>", unsafe_allow_html=True)
@@ -1582,13 +1686,12 @@ def guidance_table(guides: list) -> None:
     """What management said, one row a piece, before there is a model to check it against."""
     if not guides:
         return
-    st.caption("Build or upload a model and each of these is checked against it.")
-    arrow = "<span class='arw'>▸</span>"
+    st.caption("Build or upload a model and each of these is checked against it. Hover over what management says for its source.")
     rows = []
     for g in guides:
         src = " | ".join(f"{s['document']}, p.{s['page']}: \"{s['quote']}\"" for s in g.sources)
-        rows.append(f"<tr><td class='lab'>{esc(g.name)}{tip(arrow, 'From ' + src)}</td><td class='wrap'>{esc(g.segment)}</td>"
-                    f"<td>{esc(g.period_text())}</td><td class='wrap'>{esc(g.range_text())}</td></tr>")
+        rows.append(f"<tr><td class='lab'>{esc(g.name)}</td><td class='wrap'>{esc(g.segment)}</td>"
+                    f"<td>{esc(g.period_text())}</td><td class='wrap'>{tip(esc(g.range_text()), 'From ' + src, right=True)}</td></tr>")
     st.markdown("<table class='ct findings verdicts'><thead><tr><th>What</th><th>Segment</th><th>Period</th><th>Management says</th>"
                 f"</tr></thead><tbody>{''.join(rows)}</tbody></table>", unsafe_allow_html=True)
 
@@ -1604,21 +1707,16 @@ def show_guidance_section(data: bytes, name: str, got, review_res, ups: list, sa
         st.info("No guidance yet" + (": the projections are only compared with the company's past years." if data is not None
                                      else "."))
         sec_pull_here("guide_cmp")
+    again = []
     for d, items in lists:
         bad = [g for g in items if not g.checked]
         if not bad and not ups:
             continue                          # all checked: nothing to say
-        c1, c2 = st.columns([4, 1], vertical_alignment="center")
-        with c1:
-            if bad:
-                note(f"{d.name}: {len(bad)} pieces of guidance left out because their quote or number could not be "
-                     "found.", small=True)
-            else:
-                st.caption(d.name)
+        if bad:
+            note(f"{d.name}: {len(bad)} pieces of guidance left out because their quote or number could not be found.", small=True)
         if ups:
-            c2.button("Read again", key=f"gd_again_{d.fingerprint[:12]}", on_click=guide_engine.forget_reading,
-                      args=(SEG_CACHE, d.fingerprint),
-                      help="Forget the saved reading of this document and read it again through your AI chat.")
+            again.append((d.name, f"gd_again_{d.fingerprint[:12]}", guide_engine.forget_reading, (SEG_CACHE, d.fingerprint)))
+    read_again_list(again)
     if pending and lists:
         note("The verdicts below use only the documents read so far.", small=True)
     guides = guide_engine.combine([items for _, items in lists])
@@ -1855,8 +1953,8 @@ def build_inputs(tenks: list, sample: bool, guide_ups: list, gd_sample: bool, wh
         one = whole_company.one_segment(left_h) and not pending
         whole_company.add_reading(h, left_h)
         better = ("Read the 10-Ks in the first tab to build it segment by segment." if pending or not readings else
-                  "To build it segment by segment, press Read again next to each 10-K in the Model Check and Consolidations "
-                  "tab and paste a new reply." if left and not any(ss.get(f"seg_retry_{d.fingerprint[:12]}") for d in docs) else
+                  "To build it segment by segment, read each 10-K again (the dropdown in the Model Check and Consolidations "
+                  "tab) and paste a new reply." if left and not any(ss.get(f"seg_retry_{d.fingerprint[:12]}") for d in docs) else
                   "The 10-Ks give no revenue by segment.")
         if one:                                         # nothing to read again: the company itself reports one segment
             note(f"{nice_company(h.company) or 'The company'} reports one segment, so this {what} uses its own lines of "

@@ -203,6 +203,22 @@ def _deals_not_read(saved: dict, doc) -> bool:
         and any(_deal_hits(p) for p in doc.pages)
 
 
+INCOME_TITLE = re.compile(r"statements? of (?:consolidated )?(?:operations|income|earnings)|income statements?", re.I)
+ONE_STATEMENT = re.compile(r"^(?:condensed )?(?:consolidated )?(?:condensed )?statements? of (?:consolidated )?(?:(?:operations|income|earnings|\(?loss\)?)[ ,and()a-z]*)?"
+                           r"comprehensive (?:income|loss|\(loss\)|earnings)", re.I)
+
+
+def _one_statement(doc) -> Optional[int]:
+    """The page of an income statement that goes on to comprehensive income in one table (SS&C), or None."""
+    for p in doc.pages:
+        lines = [x.strip() for x in p.text.splitlines()[:6]]
+        if (any(ONE_STATEMENT.match(x) for x in lines) and len(re.findall(r"\d", p.text)) >= 60
+                and re.search(r"^(?:total |net )?(?:revenues?|sales|net sales)\b", p.text, re.I | re.M)
+                and re.search(r"income tax", p.text, re.I)):
+            return p.number
+    return None
+
+
 def relevant_pages(doc) -> dict:
     """{page number: why}: the segment note and the pages after it, revenue by geography or product, and the
     MD&A pages that discuss the segments' numbers."""
@@ -218,6 +234,10 @@ def relevant_pages(doc) -> dict:
                     for x in p.text.splitlines()[:6])
         if title and len(re.findall(r"\d", p.text)) >= 60 and not re.search(r"comprehensive income", head, re.I):
             add(p.number, "income statement or balance sheet")
+    if not any(INCOME_TITLE.search("\n".join(doc.page(n).text.splitlines()[:6])) for n in keep):
+        n = _one_statement(doc)
+        if n:
+            add(n, "income statement or balance sheet")
     for p in doc.pages:
         if NOTE_HEADING.search(p.text):
             for n in range(p.number, p.number + 4):

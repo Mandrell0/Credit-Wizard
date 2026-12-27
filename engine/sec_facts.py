@@ -174,6 +174,29 @@ def _trim(raw: dict, keep) -> dict:
     return {"cik": raw.get("cik"), "entityName": raw.get("entityName"), "facts": facts}
 
 
+def _add_older(raw: dict, cik: int, timeout: float) -> None:
+    """The figures the same company filed under its older number (engine/predecessor.py) join its own, for the years before."""
+    since = (dt.date.today() - dt.timedelta(days=366 * 6)).isoformat()
+    filed = [x.get("filed", "") for tag in ("Assets", "NetIncomeLoss", "ProfitLoss") for xs in
+             ((raw.get("facts", {}).get("us-gaap") or {}).get(tag) or {}).get("units", {}).values() for x in xs]
+    if not filed or min(filed) <= since:
+        return
+    from . import predecessor, sec_filings
+    for b in predecessor.before(cik, sec_filings.reader(sec_filings.CACHE), since):
+        try:
+            req = urllib.request.Request(URL.format(cik=b.cik), headers=agent())
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                old = json.loads(r.read().decode("utf-8"))
+        except Exception:                                      # noqa: BLE001  (the company's own figures still work)
+            continue
+        for ns, tags in old.get("facts", {}).items():
+            for tag, v in tags.items():
+                mine = raw["facts"].setdefault(ns, {}).setdefault(tag, {**v, "units": {}})
+                for unit, xs in (v.get("units") or {}).items():
+                    mine["units"][unit] = xs + mine["units"].get(unit, [])
+        time.sleep(0.15)
+
+
 def load(cik, fetch: bool = True, cache: Path = CACHE, timeout: float = 30.0, keep=None) -> tuple:
     """(Facts or None, message). The saved copy is used when it is from today or SEC can't be reached."""
     if not cik:
@@ -188,6 +211,7 @@ def load(cik, fetch: bool = True, cache: Path = CACHE, timeout: float = 30.0, ke
             req = urllib.request.Request(URL.format(cik=int(cik)), headers=agent())
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 raw = json.loads(r.read().decode("utf-8"))
+            _add_older(raw, int(cik), timeout)
             saved = {"fetched": today, "raw": _trim(raw, keep), "keep": want}
             try:
                 cache_files.write(path, json.dumps(saved))

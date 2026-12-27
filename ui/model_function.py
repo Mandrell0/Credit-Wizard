@@ -256,6 +256,12 @@ def pb_dialog(company: str) -> None:
     done = quest.answered(qs, pb_answers(company))
     st.progress(done["answered"] / max(1, len(qs)),
                 text=f"{done['answered']} of {len(qs)} answered · part {i + 1} of {len(secs)}")
+    left = quest.unfinished(qs, pb_answers(company))
+    if not left:
+        st.success(f"You are finished: all {len(qs)} questions are answered. Press Save and close.")
+    elif i == len(secs) - 1:
+        parts = dict.fromkeys(f"{'Base case' if q.case == quest.BASE else 'Downside'}: {q.section}" for q in left)
+        st.info(md(f"This is the last part. {len(left)} question{'s are' if len(left) != 1 else ' is'} still to answer in {', '.join(parts)}."))
     st.markdown(f"### {'Base case' if case == quest.BASE else 'Downside case'}: {sec}")
     for q in these:
         pb_question(q, company)
@@ -270,7 +276,7 @@ def pb_dialog(company: str) -> None:
                 ans[q.id] = {"pick": quest.DECIDE}
                 ss[f"pbr_{q.id}"] = quest.DECIDE
         st.rerun(scope="fragment")
-    if c4.button("Save and close", key="pb_close"):
+    if c4.button("Save and close", key="pb_close", type="secondary" if left else "primary"):
         pb_save(company)
         st.rerun()
 
@@ -308,8 +314,11 @@ def show_pb_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -> 
                                for sec, v in n["sections"].items()]), hide_index=True, width="stretch")
     st.progress(done["answered"] / max(1, len(allq)),
                 text=f"{done['answered']} answered ({done['decide']} left to Credit Wizard), {done['left']} to go")
+    left = quest.unfinished(allq, ans)
+    if allq and not left:
+        st.success(f"You are finished: all {len(allq)} questions are answered. The builds and the model use your answers.")
     c1, c2, c3 = st.columns([3, 5, 3])
-    if c1.button("Start the questions" if not done["answered"] else "Continue the questions", key="pb_open",
+    if c1.button("Start the questions" if not done["answered"] else "Continue the questions" if left else "Change an answer", key="pb_open",
                  type="primary"):
         pb_dialog(h.company)
     if c2.button("Let Credit Wizard decide everything left", key="pb_all", disabled=not done["left"]):
@@ -528,8 +537,9 @@ def show_cost_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -
                     "build them:")
             sec_pull_here("build_costs")
             return
-        by_company, ltm = True, None
+        by_company = True
         h_segments, (h, source) = h, got
+        ltm = ltm_columns(h, tenks, guide_ups, rsimple, csimple)
         note(f"These 10-Ks give no costs by segment, so this is the whole company's costs, from {source}, on the Revenue "
              "Build's total revenue.")
         a, c = whole_costs(h, a, csimple, case)
@@ -1135,6 +1145,17 @@ def sec_company_list() -> list:
 SEC_DOWN = "SEC EDGAR's company list could not be reached just now, so the company can't be looked up. Try again in a minute."
 
 
+@st.cache_data(ttl=86400, show_spinner="Looking for an older ticker...", max_entries=200)
+def _old_ticker(q: str, _rows: list) -> list:
+    return predecessor.old_ticker(q, _rows, sec_filings.reader(sec_filings.CACHE))
+
+
+def sec_find(q: str, rows: list) -> list:
+    """Companies matching a ticker or name; an older ticker gives the same company under its ticker today."""
+    hits = sec_facts.find(q, rows)
+    return hits if hits or not rows or os.environ.get("CREDIT_OFFLINE_RESEARCH") else _old_ticker(q.strip().upper(), rows)
+
+
 def sec_miss(rows: list, normal: str = "No SEC filer by that ticker or name.") -> str:
     """Why a lookup found nothing: SEC didn't answer (no list at all), or the name really isn't there."""
     return normal if rows else SEC_DOWN
@@ -1266,7 +1287,7 @@ def company_picker(key: str, hint: str = "", label: str = "Company name or ticke
     if not rows:
         st.warning(SEC_DOWN)
         return None
-    found = sec_facts.find(q, rows)
+    found = sec_find(q, rows)
     if not found:
         st.warning(md(f"No US-listed company matches '{q}'. Try its ticker, or its full name as SEC lists it."))
         return None
@@ -1306,6 +1327,8 @@ def sec_pull_here(key: str) -> None:
             st.rerun()
         if got.get("error"):
             st.error(got["error"])
+        for n in sec_missing("mr", got):
+            st.warning(md(n))
 
 
 READ_LIST = [

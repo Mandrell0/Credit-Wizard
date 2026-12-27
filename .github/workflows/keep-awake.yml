@@ -1,0 +1,21 @@
+name: Keep the app awake
+# Streamlit puts an app to sleep after 12 hours without a visitor. This opens it every 4 hours.
+on:
+  schedule:
+    - cron: "23 */4 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: keep-awake
+jobs:
+  visit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install playwright
+      - run: python scripts/keep_awake.py

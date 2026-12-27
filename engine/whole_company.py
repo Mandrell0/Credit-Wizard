@@ -95,6 +95,21 @@ def history(st: Optional[T.Statements], company: str = "", depreciation: Optiona
                      descriptions={NAME: "The company as a whole: its segment numbers were not available."}, whole=True)
 
 
+def quarter_depreciation(cik, year_end: str, quarter_end: str, fetch: bool = True) -> dict:
+    """{year: D&A in dollars} of the cash flow statement for the months since year_end, this year and last; {} when either is
+    not known."""
+    facts, _ = sec_facts.load(cik, fetch=fetch)
+    if facts is None:
+        return {}
+    start, end, out = dt.date.fromisoformat(year_end[:10]) + dt.timedelta(days=1), dt.date.fromisoformat(quarter_end[:10]), {}
+    for back in (0, 1):
+        a, b = (x - dt.timedelta(days=364 * back) for x in (start, end))
+        got = facts.duration(DNA, a.isoformat(), b.isoformat(), slack=12)
+        if got is not None:
+            out[end.year - back] = got.value
+    return out if len(out) == 2 else {}
+
+
 def from_model(source) -> Optional[T.Statements]:
     """The model's own past years, when no filing can be reached. The team types costs as negatives: history() turns them."""
     f, v = R._load(source)

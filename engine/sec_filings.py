@@ -25,13 +25,14 @@ import re
 import time
 import urllib.error
 import urllib.request
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Callable, Optional
 
 from . import cache_files
 from . import documents as D
 from . import keys
+from . import predecessor
 
 CACHE = Path(__file__).resolve().parent.parent / "data" / "sec_filings"
 SUBMISSIONS = "https://data.sec.gov/submissions/CIK{cik:010d}.json"
@@ -67,6 +68,8 @@ class Filing:
     primary: str                  # the main document's file name
     items: str = ""               # 8-K items, e.g. "2.01,9.01"
     description: str = ""
+    cik: int = 0                  # the older registration it was filed under (engine/predecessor.py); 0: the company's own
+    filer: str = ""               # that registration's name
 
     @property
     def accession(self) -> str:
@@ -141,6 +144,21 @@ def _rows(block: dict) -> list:
     return out
 
 
+def reader(cache: Path, download=None) -> Callable:
+    """How engine/predecessor.py reads SEC: through this module's saved copies; None when a page can't be read."""
+    def get(url, path, days):
+        try:
+            return _get(url, cache / path, days, download)
+        except Exception:                                    # noqa: BLE001  (then the company simply has no older self)
+            return None
+    return get
+
+
+def older_names(fs: list) -> list:
+    """The older registrations among these filings, by name."""
+    return list(dict.fromkeys(f.filer for f in fs if f.filer))
+
+
 def filings(cik, forms: tuple = FORMS, since: Optional[str] = None, cache: Optional[Path] = None,
             download: Optional[Callable[[str], bytes]] = None, fresh: bool = False) -> list:
     """The company's filings of these forms, newest first, filed on or after `since` (an ISO date). The newest
@@ -156,6 +174,15 @@ def filings(cik, forms: tuple = FORMS, since: Optional[str] = None, cache: Optio
         if since and oldest and since < oldest and page.get("filingTo", "") >= since:
             more = json.loads(_get(OLDER.format(name=page["name"]), cache / str(cik) / page["name"], None, download))
             found += _rows(more)
+    start = since or years_back(predecessor.YEARS)
+    if any(f in forms for f in predecessor.ANNUAL) and predecessor.is_young(raw, start):
+        for b in predecessor.before(cik, reader(cache, download), start):       # the same company under its older number
+            try:
+                old = filings(b.cik, forms, since, cache, download)
+            except SecError:
+                continue
+            own = {f.acc for f in found}
+            found += [replace(f, cik=f.cik or b.cik, filer=f.filer or b.name) for f in old if f.acc not in own]
     keep = [f for f in found if f.form in forms and f.acc and f.primary and (not since or f.filed >= since)]
     return sorted(keep, key=lambda f: (f.filed, f.acc), reverse=True)
 
@@ -168,6 +195,39 @@ def years_back(years: int, today: Optional[dt.date] = None) -> str:
         return t.replace(year=t.year - years, day=28).isoformat()
 
 
+def _two_years(older: str, latest: str) -> bool:
+    return older[:4] == str(int(latest[:4]) - 2)
+
+
+def missing(name: str, filed: list, docs: list, today: Optional[dt.date] = None) -> list:
+    """[(kind, what)] of the documents a pitch needs that SEC does not have, or that could not be read, so the app can ask for
+    them. filed: core(...) of the company's filings. docs: the documents read from SEC, its earnings release among them."""
+    today, out = today or dt.date.today(), []
+    years = sorted(((d.date or "")[:10] for d in docs if d.doc_type == "10k" and d.date), reverse=True)
+    listed = [f.period or f.filed for f in filed if f.form in ("10-K", "10-KT")]
+    if not years:
+        out.append(("10k", f"No 10-K for {name} could be read from SEC. Upload its latest 10-K and the one from two years before."))
+    else:
+        newest = max(listed + years)
+        if years[0] < newest:
+            out.append(("10k", f"The FY{newest[:4]} 10-K could not be read from SEC. Upload it."))
+        want = int(newest[:4]) - 2
+        if not any(y[:4] == str(want) for y in years):
+            other = [y for y in years if y != newest]
+            out.append(("10k", f"No FY{want} 10-K for {name} was found on SEC" + (f", so the FY{other[0][:4]} one was pulled instead" if other else
+                                                                               ", so there is only one 10-K") + ". Upload it if you have it."))
+    if not any(d.doc_type == "10q" for d in docs):
+        last = max(listed + years, default="")
+        if any(f.form == "10-Q" for f in filed) or not last or (today - dt.date.fromisoformat(last[:10])).days > QUARTER_DUE:
+            out.append(("guide", f"No recent 10-Q for {name} could be read from SEC. Upload the latest one."))
+    if not any(d.doc_type == "earnings" for d in docs):
+        out.append(("guide", f"No earnings release for {name} was found on SEC. Upload the latest one."))
+    return out
+
+
+QUARTER_DUE = 140                  # days after a year end by which the first 10-Q is out (a quarter, and SEC's 45 days)
+
+
 def core(fs: list) -> list:
     """The filings a pitch needs, newest first: the latest 10-K, the 10-K for two fiscal years before it (the two
     give five years of numbers) and the latest 10-Q when it is newer than the 10-K."""
@@ -176,9 +236,8 @@ def core(fs: list) -> list:
     if tenks:
         latest = tenks[0]
         out.append(latest)
-        year = int((latest.period or latest.filed)[:4])
-        older = [f for f in tenks[1:] if (f.period or f.filed)[:4] == str(year - 2)]
-        out += older[:1]
+        older = [f for f in tenks[1:] if _two_years(f.period or f.filed, latest.period or latest.filed)]
+        out += older[:1] or tenks[1:2]                   # none from two years before: the one before gives four years
     qs = [f for f in fs if f.form == "10-Q" and (not out or (f.period or f.filed) > (out[0].period or out[0].filed))]
     out += qs[:1]
     return sorted(out, key=lambda f: f.filed, reverse=True)
@@ -203,7 +262,7 @@ def _typed(cik: int, f: Filing, cache: Path, download) -> list:
     """[(exhibit type, file name)] of a filing's web pages from SEC's own list of it, as printed (EX-99.1, EX-10.2).
     A file's name often does not say what it is (Goodyear's release: "a2026q3earningsrelease.htm")."""
     name = f"{f.accession}-index-headers.html"
-    page = _get(ARCHIVE.format(cik=cik, acc=f.acc, name=name), cache / str(cik) / f.acc / name, None, download)
+    page = _get(ARCHIVE.format(cik=f.cik or cik, acc=f.acc, name=name), cache / str(f.cik or cik) / f.acc / name, None, download)
     return typed_pages(page.decode("utf-8", "ignore"))
 
 
@@ -247,14 +306,14 @@ def fetch_document(cik, f: Filing, company: str = "", cache: Optional[Path] = No
     cik, cache = int(cik), cache or CACHE
     name = _name(company, f)
     kind = TYPES.get(f.form, "other")
-    main = _get(ARCHIVE.format(cik=cik, acc=f.acc, name=f.primary), cache / str(cik) / f.acc / f.primary, None,
+    main = _get(ARCHIVE.format(cik=f.cik or cik, acc=f.acc, name=f.primary), cache / str(f.cik or cik) / f.acc / f.primary, None,
                 download)
     doc = D.read_html(main, name, kind, f.period or f.filed)
     if kind == "8k":
         parts = [doc]
         for ex in _exhibits(cik, f, cache, download):
             try:
-                data = _get(ARCHIVE.format(cik=cik, acc=f.acc, name=ex), cache / str(cik) / f.acc / ex, None, download)
+                data = _get(ARCHIVE.format(cik=f.cik or cik, acc=f.acc, name=ex), cache / str(f.cik or cik) / f.acc / ex, None, download)
                 parts.append(D.read_html(data, name, kind, f.filed))
             except (SecError, D.DocumentError):
                 continue
@@ -397,7 +456,7 @@ def exhibit_index(html_bytes: bytes, cik: int, acc: str, filed: str = "", source
 
 
 def _main(cik: int, f: Filing, cache: Path, download) -> bytes:
-    return _get(ARCHIVE.format(cik=cik, acc=f.acc, name=f.primary), cache / str(cik) / f.acc / f.primary, None,
+    return _get(ARCHIVE.format(cik=f.cik or cik, acc=f.acc, name=f.primary), cache / str(f.cik or cik) / f.acc / f.primary, None,
                 download)
 
 
@@ -512,7 +571,7 @@ def ref_exhibit(ex: Exhibit) -> dict:
 
 
 def ref_filing(f: Filing, cik: int) -> dict:
-    return {"what": "filing", "cik": int(cik), **asdict(f)}
+    return {"what": "filing", **asdict(f), "cik": f.cik or int(cik)}
 
 
 def from_ref(ref: dict):
@@ -520,7 +579,7 @@ def from_ref(ref: dict):
     r = {k: v for k, v in ref.items() if k != "what"}
     if ref.get("what") == "filing":
         cik = int(r.pop("cik", 0))
-        keep = {k: r.get(k, "") for k in Filing.__dataclass_fields__}
+        keep = {k: r.get(k, "") for k in Filing.__dataclass_fields__ if k != "cik"}
         return cik, Filing(**keep)
     keep = {k: r[k] for k in Exhibit.__dataclass_fields__ if k in r}
     keep["cik"] = int(keep.get("cik") or 0)
@@ -568,7 +627,7 @@ def guidance_filings(fs: list) -> tuple:
 
 
 def _exhibit_doc(cik: int, f: Filing, name: str, kind: str, cache: Path, download) -> D.Document:
-    data = _get(ARCHIVE.format(cik=cik, acc=f.acc, name=name), cache / str(cik) / f.acc / name, None, download)
+    data = _get(ARCHIVE.format(cik=f.cik or cik, acc=f.acc, name=name), cache / str(f.cik or cik) / f.acc / name, None, download)
     return D.read_html(data, name, kind, f.filed)
 
 
@@ -615,7 +674,7 @@ def _exhibits_all(cik: int, f: Filing, cache: Path, download) -> list:
     except SecError:
         pass
     try:
-        idx = json.loads(_get(INDEX.format(cik=cik, acc=f.acc), cache / str(cik) / f.acc / "index.json", None,
+        idx = json.loads(_get(INDEX.format(cik=f.cik or cik, acc=f.acc), cache / str(f.cik or cik) / f.acc / "index.json", None,
                               download))
     except (SecError, ValueError):
         return []

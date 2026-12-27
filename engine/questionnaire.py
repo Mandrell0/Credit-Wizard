@@ -1589,6 +1589,14 @@ def answered(qs: list, answers: dict) -> dict:
     return {"answered": n_ans, "decide": n_dec, "left": len(qs) - n_ans}
 
 
+def unfinished(qs: list, answers: dict) -> list:
+    """The questions still to answer: no pick, or "Other" picked and no view of one's own saved yet."""
+    def is_open(q) -> bool:
+        a = answers.get(q.id) or {}
+        return not a.get("pick") or a["pick"] == OTHER and not a.get("values") and not (q.kind == CHOICE and a.get("why"))
+    return [q for q in qs if is_open(q)]
+
+
 def _set(inp, vals: dict, why: str, years: list) -> None:
     for y in years:
         if y in vals:

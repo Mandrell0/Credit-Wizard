@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Optional
 
 from . import cache_files
+from . import predecessor
 from . import statements as T
 from .sec_facts import agent
 
@@ -38,6 +39,7 @@ class Filing:
     acc: str                     # accession number without dashes
     period: str                  # the report date (fiscal year or quarter end)
     filed: str
+    cik: int = 0                 # the older registration it was filed under (engine/predecessor.py); 0: the company's own
 
 
 @dataclass
@@ -80,7 +82,7 @@ def _get(url: str, path: Path, fetch: bool, max_age_days: Optional[int] = None) 
     return text
 
 
-def filings(cik, fetch: bool = True, cache: Path = CACHE) -> list:
+def filings(cik, fetch: bool = True, cache: Path = CACHE, own: bool = False) -> list:
     cik = int(cik)
     text = _get(SUBMISSIONS.format(cik=cik), cache / str(cik) / "submissions.json", fetch, max_age_days=1)
     if not text:
@@ -91,13 +93,19 @@ def filings(cik, fetch: bool = True, cache: Path = CACHE) -> list:
         if form in ("10-K", "10-Q", "10-KT"):
             out.append(Filing(form, r["accessionNumber"][i].replace("-", ""), r["reportDate"][i],
                               r["filingDate"][i]))
-    return out
+    if own:
+        return out
+    get = lambda url, path, days: (t := _get(url, cache / path, fetch, days)) and t.encode("utf-8")       # noqa: E731
+    for b in predecessor.before(cik, get):                                     # the same company under its older number
+        have = {f.acc for f in out}
+        out += [Filing(f.form, f.acc, f.period, f.filed, b.cik) for f in filings(b.cik, fetch, cache, own=True) if f.acc not in have]
+    return sorted(out, key=lambda f: (f.filed, f.acc), reverse=True) if any(f.cik for f in out) else out
 
 
 def _page_names(cik: int, f: Filing, fetch: bool, cache: Path) -> dict:
     """{"IS": file, "BS": file, "CF": file} from the filing's FilingSummary.xml."""
-    text = _get(ARCHIVE.format(cik=cik, acc=f.acc, name="FilingSummary.xml"),
-                cache / str(cik) / f.acc / "FilingSummary.xml", fetch)
+    text = _get(ARCHIVE.format(cik=f.cik or cik, acc=f.acc, name="FilingSummary.xml"),
+                cache / str(f.cik or cik) / f.acc / "FilingSummary.xml", fetch)
     if not text:
         return {}
     reports = []
@@ -306,7 +314,7 @@ def _page(cik: int, f: Filing, kind: str, fetch: bool, cache: Path) -> Optional[
     names = _page_names(cik, f, fetch, cache)
     if kind not in names:
         return None
-    text = _get(ARCHIVE.format(cik=cik, acc=f.acc, name=names[kind]), cache / str(cik) / f.acc / names[kind], fetch)
+    text = _get(ARCHIVE.format(cik=f.cik or cik, acc=f.acc, name=names[kind]), cache / str(f.cik or cik) / f.acc / names[kind], fetch)
     return parse(text) if text else None
 
 
@@ -860,6 +868,21 @@ def _solve(base: list, block: list, end, years: list, out: dict, base_sum: bool 
     return best[0][0]
 
 
+def _wrong_signs(lines: list, signs: dict, other_way) -> None:
+    """A number SEC's data gives as + in one 10-K and - in another (SS&C's 2021 other expense): the sign with which that year adds
+    up to net income. other_way(line, year): whether another 10-K has it with the other sign."""
+    ni = next((x for x in lines if x.role == "subtotal" and re.match(r"net (income|earnings|loss|\(loss\))", x.item, re.I)), None)
+    for ln in lines if ni is not None else []:
+        for y, v in list(ln.values.items()):
+            if ln.role == "subtotal" or y not in ni.values or not v:
+                continue
+            gap = sum(signs.get(x.item, -1) * x.values.get(y, 0.0) for x in lines
+                      if x.role != "subtotal" and x.order < ni.order) - ni.values[y]
+            room = max(500.0, 0.0005 * abs(ni.values[y]))
+            if abs(gap) > room and abs(gap - 2 * signs.get(ln.item, -1) * v) <= room and other_way(ln, y):
+                ln.values[y] = -ln.values[y]
+
+
 def annual(cik, fiscal_ends: list, fetch: bool = True, cache: Path = CACHE) -> Optional[Fetched]:
     """The income statement and balance sheet for the fiscal years ending on fiscal_ends (["YYYY-MM-DD"], oldest
     first: the years the rest of the model uses), from the 10-Ks that show them, newest filing first. Values in
@@ -932,6 +955,17 @@ def annual(cik, fiscal_ends: list, fetch: bool = True, cache: Path = CACHE) -> O
     out = Fetched(st, sources=[f"{f.form} for the year to {f.period} (filed {f.filed})" for f in used])
     out.problems += bare
     signs = _signs(sorted(is_lines, key=lambda x: x.order))
+
+    def other_way(ln, y) -> bool:
+        for f in tens[:6]:
+            p = _page(cik, f, "IS", fetch, cache)
+            for r in p.rows if p is not None else []:
+                if r.tag and r.tag == getattr(ln, "tag", "") and any(
+                        v and year_of(d) == y and m in (12, 13, 52, 53, None) and _close_to(v * p.scale / 1000.0, -ln.values[y])
+                        for v, (m, d) in zip(r.values, p.heads)):
+                    return True
+        return False
+    _wrong_signs(is_lines, signs, other_way)
     for ln in is_lines:
         out.signs[(T.IS, ln.item)] = signs.get(ln.item, -1)
     for ln in bs_lines:

@@ -1638,3 +1638,35 @@ def test_answers_are_shared_only_when_saved_with_the_company():
     assert any("Saved with Answers Co" in str(c.value) for c in one.caption)
     two = session()                                                      # the next person starts from them
     assert (two.session_state["pb_ans"].get("xpo_inc@Answers Co") or {})
+
+
+def test_the_questions_say_when_they_are_finished_and_guidance_shows_its_source():
+    at = _pb_session()
+    finished = lambda: [str(x.value) for x in at.success if "You are finished" in str(x.value)]              # noqa: E731
+    table = next(str(m.value) for m in at.markdown if "Management says</th>" in str(m.value))
+    rows = table.split("<tr>")[2:]
+    assert rows and all("class='tt'>From " in r.split("<td")[4] and "p." in r.split("<td")[4] for r in rows)   # on every number
+    assert not finished()
+    at.button(key="pb_open").click().run()
+    n = 0
+    while not at.button(key="pb_next").disabled:
+        at.button(key="pb_next").click().run()
+        at.button(key="pb_open").click().run()
+        n += 1
+        assert n < 60
+    assert any("This is the last part." in str(x.value) and "still to answer" in str(x.value) for x in at.info)
+    at.button(key="pb_all").click().run()
+    assert not at.exception, at.exception
+    assert len(finished()) == 1 and at.button(key="pb_open").label == "Change an answer"
+    at.button(key="pb_open").click().run()
+    assert any("Press Save and close" in x for x in finished())
+
+
+def test_other_without_a_view_is_not_finished():
+    from types import SimpleNamespace as N
+    from engine import questionnaire as Q
+    qs = [N(id="a", kind="growth"), N(id="b", kind=Q.CHOICE), N(id="c", kind="growth")]
+    ans = {"a": {"pick": Q.OTHER}, "b": {"pick": Q.OTHER, "why": "kept"}, "c": {"pick": Q.DECIDE}}
+    assert [q.id for q in Q.unfinished(qs, ans)] == ["a"]
+    ans["a"]["values"] = {"2027": 0.04}
+    assert Q.unfinished(qs, ans) == []

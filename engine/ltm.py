@@ -43,7 +43,8 @@ Reply with ONE JSON object for this file, in its own code block:
   "items": [
     {{"segment": "a segment name, or "Corporate", or "Total" for the company as a whole",
      "item": "the line's name",
-     "kind": "revenue | revenue_part | cost | profit | other",
+     "kind": "revenue | revenue_part | cost | profit | other | income_statement",
+     "role": "for income_statement lines only: revenue, operating_cost, d_and_a, one_off, interest, other_income, tax, discontinued or subtotal",
      "unit": "e.g. $ millions",
      "values": {{"{y1}": 3711, "{y0}": 3650}},
      "sources": [{{"page": 12, "quote": "the table row copied exactly, with its numbers"}}]}}
@@ -58,6 +59,8 @@ Kinds:
 - cost: each expense the 10-Q reports for a segment, and Corporate's.
 - profit: the segment profit measure, per segment, for Corporate, and the Total.
 - other: depreciation and amortization by segment.
+- income_statement: every line of the consolidated income statement, in order, with segment "Total", including subtotals. Leave out
+  per-share data, share counts and the lines after net income.
 {names}
 Rules:
 - Copy every number exactly as printed, in the document's units. Numbers in brackets, e.g. (16), are negative: -16. A
@@ -111,7 +114,7 @@ def quarter_file(doc, months: int, history=None) -> str:
     if history is not None:
         lines = [x for x in history.lines if _flow(x)]
         if lines:
-            names = ("\nThe 10-K's names, to use for the same lines (leave out those the 10-Q does not give):\n"
+            names = ("\nThe 10-K's names, to use for the same lines, also when the 10-Q has renamed them (leave out those it does not give):\n"
                      + "\n".join(f"- {x.segment} | {x.item} | {x.kind}" for x in lines) + "\n")
     three = "Never use the three-month columns.\n" if months > 3 else ""
     pages = S.relevant_pages(doc)
@@ -119,6 +122,71 @@ def quarter_file(doc, months: int, history=None) -> str:
     return (INSTRUCTIONS.format(months=WORDS[months], end=long_date(doc.date), y1=y1, y0=y1 - 1, names=names, three=three)
             + f"\nDOCUMENT: {doc.name} ({D.TYPE_LABELS.get(doc.doc_type, doc.doc_type)}, {doc.page_count} pages; "
               f"{len(pages)} pages included)\n\n{body}")
+
+
+def _unmatched(theirs: list, ours: list, months: int, last: int, year: int) -> dict:
+    """{id of a 10-K line: the 10-Q's line} for lines renamed since: what is left on both sides, in order, when as many are left and
+    the amounts fit."""
+    if len(theirs) != len(ours):
+        return {}
+    pairs = list(zip(theirs, ours))
+    fits = all(x.values.get(last) and 0.6 <= i.values[year - 1] / x.values[last] / (months / 12) <= 1.5 for x, i in pairs)
+    return {id(x): i for x, i in pairs} if fits else {}
+
+
+def _dollars(units: str) -> float:
+    u = (units or "").lower()
+    return 1e9 if "billion" in u else 1e6 if "million" in u else 1e3 if "thousand" in u or "000" in u else 1.0
+
+
+def company_items(reading, h, months: int, year: int, depreciation: Optional[dict] = None) -> list:
+    """The 10-Q's income statement as items of h, the company read as one segment (whole_company.history). depreciation: {year: D&A}
+    of the same months, in h's units, for a history whose largest cost is without the D&A inside it."""
+    from . import statements as T
+    from . import whole_company as W
+    q = W.history(T.collect([reading]), h.company)
+    if q is None:
+        return []
+    last, inside, scale = h.years[-1], " (without D&A)", _dollars(reading.units) / _dollars(h.units)
+    if scale != 1:                                           # SEC's own statements are in thousands
+        for x in q.lines:
+            x.values = {y: v * scale for y, v in x.values.items()}
+    mine = [x for x in h.lines if x.kind in ("revenue", "revenue_part", "cost", "other") and last in x.values]
+    theirs = [x for x in q.lines if x.kind in ("revenue", "revenue_part", "cost", "other") and all(y in x.values for y in (year, year - 1))]
+    taken = next((x for x in mine if x.item.endswith(inside)), None)
+    known = bool(depreciation) and all(depreciation.get(y) for y in (year, year - 1))
+    if taken is not None and not known:                      # its costs would not mean the same: the revenue only
+        mine = [x for x in mine if x.kind in ("revenue", "revenue_part")]
+    pairs = {}
+    for kind in ("revenue", "revenue_part", "cost", "other"):
+        ours, others = [x for x in mine if x.kind == kind], [x for x in theirs if x.kind == kind]
+        for x in ours:
+            hit = next((i for i in others if S._key(i.item) == S._key(x.item.removesuffix(inside))
+                        and S._key(i.segment) == S._key(x.segment)), None)
+            if hit is not None:
+                pairs[id(x)] = hit
+        used = {id(i) for i in pairs.values()}
+        pairs.update(_unmatched([x for x in ours if id(x) not in pairs], [i for i in others if id(i) not in used], months, last, year))
+    out = []
+    shown = {y: sum(i.values[y] for i in theirs if i.kind == "other") for y in (year, year - 1)}
+    for x in mine:
+        i = pairs.get(id(x))
+        if x.kind == "other" and taken is not None:
+            vals, i = {y: depreciation[y] for y in shown}, None
+        elif i is None:
+            continue
+        else:
+            vals = {y: i.values[y] - (depreciation[y] - shown[y] if x is taken else 0.0) for y in shown}
+        src = [{"page": i.sources[y][1], "quote": i.sources[y][2], "check": D.FOUND} for y in shown if y in i.sources] if i else []
+        out.append(S.Item(x.segment, x.item, x.kind, x.unit, vals, src or [
+            {"page": None, "quote": "depreciation and amortization in the cash flow statement, from SEC's data", "check": D.FOUND}], True,
+            document=reading.document))
+    costs, revenue = [i for i in out if i.kind == "cost"], next((i for i in out if i.kind == "revenue"), None)
+    profit = next((x for x in h.lines if x.kind == "profit" and last in x.values), None)
+    if profit is not None and revenue is not None and costs and len(costs) == sum(x.kind == "cost" for x in mine):      # worked out as the 10-K's is
+        out.append(S.Item(profit.segment, profit.item, "profit", profit.unit, {y: revenue.values[y] - sum(i.values[y] for i in costs) for y in shown},
+                          [{"page": None, "quote": "revenue less the running costs listed here", "check": D.FOUND}], True, document=reading.document))
+    return out
 
 
 def _flow(x) -> bool:
@@ -180,9 +248,9 @@ def _source(x, i, last: int, year: int) -> str:
     def cite(v):
         s = next((s for s in i.sources if s["check"] in (D.FOUND, D.OTHER_PAGE)
                   and {v, abs(v)} & S._numbers(s["quote"])), i.sources[0])
-        return f'{S._fmt(v)} ({i.document}, p.{s["page"]}: "{s["quote"]}")'
+        return f'{S._fmt(v)} ({i.document}{f", p.{s['page']}" if s["page"] else ""}: "{s["quote"]}")'
     doc, page, quote = x.sources[last]
-    return (f'{S._fmt(x.values[last])} ({doc}, p.{page}: "{quote}") + {cite(i.values[year])} − {cite(i.values[year - 1])}')
+    return (f'{S._fmt(x.values[last])} ({doc}{f", p.{page}" if page else ""}: "{quote}") + {cite(i.values[year])} − {cite(i.values[year - 1])}')
 
 
 def _shifted(h, reading, year: int) -> tuple:
@@ -206,10 +274,14 @@ def _shifted(h, reading, year: int) -> tuple:
     return out, sources
 
 
-def columns(h, reading, quarter_end: str, months: int, rsimple: bool = False, csimple: bool = False) -> Optional[Ltm]:
-    """The LTM value of every line of the builds, or None when it can't be worked out."""
+def columns(h, reading, quarter_end: str, months: int, rsimple: bool = False, csimple: bool = False,
+            depreciation: Optional[dict] = None) -> Optional[Ltm]:
+    """The LTM value of every line of the builds, or None when it can't be worked out. depreciation: see company_items."""
     year, last = int(quarter_end[:4]), h.years[-1]
-    if h.whole or problem(reading, h, months, year):
+    if h.whole:
+        reading = copy.copy(reading)
+        reading.items = company_items(reading, h, months, year, depreciation)
+    if problem(reading, h, months, year):
         return None
     day = dt.date.fromisoformat(quarter_end[:10])
     out = Ltm(f"LTM {day.month}/{day.day}/{day:%y}",

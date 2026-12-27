@@ -920,8 +920,8 @@ def _fill_from_annual(interim: Stack, annual: Optional[Stack]) -> None:
 
 def instance(cik: int, f, fetch: bool, cache: Path) -> tuple:
     """(the filing's tagged data file, its label file or ""), or (None, "")."""
-    folder = cache / str(cik) / f.acc
-    idx = ss._get(ss.ARCHIVE.format(cik=cik, acc=f.acc, name="index.json"), folder / "index.json", fetch)
+    folder = cache / str(f.cik or cik) / f.acc
+    idx = ss._get(ss.ARCHIVE.format(cik=f.cik or cik, acc=f.acc, name="index.json"), folder / "index.json", fetch)
     if not idx:
         return None, ""
     try:
@@ -933,11 +933,11 @@ def instance(cik: int, f, fetch: bool, cache: Path) -> tuple:
                                                                         r"MetaLinks", n)), None)
     if not inst:
         return None, ""
-    x = ss._get(ss.ARCHIVE.format(cik=cik, acc=f.acc, name=inst), folder / inst, fetch)
+    x = ss._get(ss.ARCHIVE.format(cik=f.cik or cik, acc=f.acc, name=inst), folder / inst, fetch)
     if not x:
         return None, ""
     lab = next((n for n in names if n.endswith("_lab.xml")), None)
-    labels = ss._get(ss.ARCHIVE.format(cik=cik, acc=f.acc, name=lab), folder / lab, fetch) if lab else None
+    labels = ss._get(ss.ARCHIVE.format(cik=f.cik or cik, acc=f.acc, name=lab), folder / lab, fetch) if lab else None
     return x, labels or ""
 
 

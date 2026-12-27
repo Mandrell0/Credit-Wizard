@@ -107,7 +107,7 @@ def pu_bond_inputs(guess: str | None, pitch_docs: list = ()) -> dict:
     q = st.text_input("Ticker or company name (as SEC lists it)", key="pu_company_q", placeholder="e.g. a ticker")
     if q.strip():
         rows = sec_company_list()
-        hits = sec_facts.find(q, rows)
+        hits = sec_find(q, rows)
         if hits:
             pick = st.selectbox("Company", hits, format_func=lambda r: f"{r[0]}: {r[1]}", key="pu_company_pick")
             out["ticker"], out["name"], out["cik"] = pick[0], pick[1], int(pick[2])
@@ -270,16 +270,18 @@ def pu_pull(got: dict, b: dict, f, release, events: list) -> None:
         got["filing"] = sec_filings.fetch_document(b["cik"], f, who)
         got["filing_label"] = f.label()
     except (sec_filings.SecError, docs_engine.DocumentError) as e:
-        got["problems"].append(f"{f.label()}: {e}")
+        got["problems"].append(f"{f.label()}: {e} Upload it on the left, under 3. The New Quarter.")
     got["release"] = None
-    if release is not None:
+    if release is None:
+        got["problems"].append("No earnings release was found on SEC for this quarter. Upload it on the left, under 3. The New Quarter.")
+    else:
         try:
             got["release"] = pupdate.release_document(b["cik"], release, who)
             if got["release"] is None:
                 got["problems"].append(f"The results 8-K filed {release.filed} has no earnings release "
                                        "attached: add it on the left, under 3. The New Quarter.")
         except (sec_filings.SecError, docs_engine.DocumentError) as e:
-            got["problems"].append(f"The earnings release could not be read ({e}).")
+            got["problems"].append(f"The earnings release could not be read ({e}). Upload it on the left, under 3. The New Quarter.")
     got["events"] = events
     got["event_docs"] = []
     for ev in pupdate.key_events(events):
@@ -335,7 +337,7 @@ def pu_sec(b: dict, quarter: dict = None) -> dict:
     pitch_iso = b["pitch_date"].isoformat()
     opts = pupdate.quarter_options(fs, pitch_iso)
     if not opts:
-        st.warning("SEC lists no 10-Q or 10-K for this company.")
+        st.warning("SEC lists no 10-Q or 10-K for this company. Upload it on the left, under 3. The New Quarter.")
         return got
     best, why = pupdate.quarter_filing(fs, pitch_iso)
     st.caption(md(why))
