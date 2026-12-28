@@ -230,6 +230,15 @@ class AdjustedEbitdaTab:
     issuer_label: str = ""
 
 
+def _printed(lines: dict, key: str, period: str, ours: Optional[float]) -> Optional[float]:
+    """The model's own total when a line of it isn't there (Gap has no receivables line), or, in a year already reported, when
+    our lines don't add up to it."""
+    total = lines.get(key, {}).get(period)
+    if total is None or ours is not None and (period[-1:] == "P" or abs(ours - total) <= 0.01 * abs(total)):
+        return ours
+    return total
+
+
 @dataclass
 class TeamModel:
     path: str
@@ -251,9 +260,10 @@ class TeamModel:
 
     def current_assets(self, period: str) -> Optional[float]:
         """Cash + receivables + inventories + other current assets (+ current derivative assets, if the model has that
-        row). The model has no total row. An empty inventories row is a company without any."""
+        row). An empty inventories row is a company without any. A model the app built has a total row: see _printed."""
         total = self._sum(period, ("cash", "receivables", "other_current_assets"), ("derivative_assets",))
-        return None if total is None else total + (self.lines.get("inventories", {}).get(period) or 0.0)
+        return _printed(self.lines, "total_current_assets", period,
+                             None if total is None else total + (self.lines.get("inventories", {}).get(period) or 0.0))
 
     def current_liabilities(self, period: str) -> Optional[float]:
         """Payables + current debt + accrued / other current liabilities + short-term leases + deferred revenue
@@ -263,7 +273,8 @@ class TeamModel:
                 self.lines.get("long_term_debt", {}).get(period) is not None:
             needed = ("payables", "accrued")               # blank beside long-term debt: none was due (Match Group 2023)
         total = self._sum(period, needed, ("st_lease", "deferred_revenue"))
-        return None if total is None else total + (self.lines.get("revolver", {}).get(period) or 0.0)
+        return _printed(self.lines, "total_current_liabilities", period,
+                             None if total is None else total + (self.lines.get("revolver", {}).get(period) or 0.0))
 
     def _sum(self, period: str, needed: tuple, if_present: tuple) -> Optional[float]:
         """Sum of rows for one period. A needed row with no value -> None. A row in if_present that the
@@ -537,6 +548,8 @@ def load_team_model(source, name: Optional[str] = None, overrides: Optional[dict
         elif key == "inventories" and "other_current_assets" in named and status != CHOSEN:
             row, status = None, MISSING                          # a model built before: they are in other current assets
         label = dict(labels[item.sheet]).get(row, "") if row else ""
+        if key in ("current_debt", "long_term_debt") and status not in (EXACT, CHOSEN) and re.search(r"operating lease", label, re.I):
+            row, status, label = None, MISSING, ""           # rent, not debt (Gap has no debt due within a year)
         if row is None and not item.names:               # only a fleet company's model has it: nothing to report
             lines[key] = {}
             continue
@@ -568,6 +581,11 @@ def load_team_model(source, name: Optional[str] = None, overrides: Optional[dict
         if status == EXACT and key in named:
             lines[key] = {pkey: (item.sign * sum(vals) if (vals := [v for r in named[key] if (v := _num(
                 ws.cell(row=r, column=col).value)) is not None]) else None) for col, pkey in cols.items()}
+
+    for key in ("total_current_assets", "total_current_liabilities"):          # (not in the team's template, so never reported missing)
+        row = next((r for r, t in labels[FMI] if _norm(t) == key.replace("_", " ")), None)
+        if row:
+            lines[key] = {pkey: _num(fmi.cell(row=row, column=col).value) for col, pkey in fmi_cols.items()}
 
     if all(v is None for v in lines["ebitda"].values()):
         raise ModelFormatError(

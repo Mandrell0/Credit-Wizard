@@ -42,7 +42,7 @@ def read(cik, fetch: bool = True) -> Optional[T.Statements]:
     facts, _ = sec_facts.load(cik, fetch=fetch)
     if facts is None:
         return None
-    got = sec_statements.annual(cik, facts.year_ends(5), fetch=fetch)
+    got = sec_statements.annual(cik, [sec_facts.fiscal_end(e) for e in facts.year_ends(5)], fetch=fetch)
     return got.statements if got is not None and got.statements.of(T.IS) and got.statements.of(T.BS) else None
 
 

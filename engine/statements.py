@@ -158,7 +158,9 @@ def collect(readings: list) -> Statements:
     """The statement lines of every reading, the newer filing winning for a year both give."""
     readings = sorted(readings, key=lambda r: max(r.years or [0]), reverse=True)
     lines, problems = [], []
+    newest = next((r.units for r in readings if r.units), "")
     for rd in readings:
+        times = S.to_units("", "", rd.units, "", newest)     # an older 10-K in thousands, the newest in millions
         prev = {IS: 0.0, BS: 0.0}                 # a line only an older filing has goes after the line before it
         for it in rd.items:
             if it.kind not in (IS, BS) or not it.checked:
@@ -169,7 +171,7 @@ def collect(readings: list) -> Statements:
                 ln = next((x for x in lines if x.statement == it.kind and x.role == role_of(name, it.role, it.kind)
                            and x.role != "subtotal" and (shared := [y for y in it.values if y in x.values])
                            and any(it.values[y] for y in shared)
-                           and all(abs(it.values[y] - x.values[y]) < 1e-6 for y in shared)), None)
+                           and all(abs(it.values[y] * times - x.values[y]) < (0.51 if times != 1 else 1e-6) for y in shared)), None)
             if ln is None:
                 after = [x.order for x in lines if x.statement == it.kind and x.order > prev[it.kind]]
                 nxt = min(after) if after else prev[it.kind] + 2
@@ -181,8 +183,9 @@ def collect(readings: list) -> Statements:
                 src = next((s for s in it.sources if s["check"] in ("found", "other page")
                             and (v in S._numbers(s["quote"]) or abs(v) in S._numbers(s["quote"]))),
                            it.sources[0] if it.sources else {"page": None, "quote": ""})
+                v *= times
                 if y in ln.values:
-                    if abs(ln.values[y] - v) > 1e-6:
+                    if abs(ln.values[y] - v) > (0.51 if times != 1 else 1e-6):
                         problems.append(f"{ln.item} for {y} is {ln.values[y]:,.0f} in {ln.sources[y][0]} but "
                                         f"{v:,.0f} in {rd.document}; the newer filing is used.")
                     continue

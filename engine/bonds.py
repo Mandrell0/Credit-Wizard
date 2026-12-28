@@ -76,6 +76,8 @@ def options(terms: dict, cap: Optional[dict]) -> list:
         if inst.get("rate") is None or LEASES.search(inst.get("name") or ""):
             continue                       # a bond has a coupon; leases and "other debt" lines are not bonds
         match = next((b for i, b in enumerate(bonds) if i not in used and _same(b, inst)), None)
+        if match is None and not inst.get("maturity_date"):
+            continue                       # every result depends on when it is due: its indenture has to say
         if match is not None:
             used.add(bonds.index(match))
         doc = ((match or {}).get("source") or {}).get("document", "")
@@ -136,9 +138,10 @@ def apply(terms: dict, cap: Optional[dict], key: Optional[str]) -> BondChoice:
                         f"but the bond covenants shown come from another indenture ({names}). Upload this bond's "
                         "indenture to see its own covenants.")
     if terms["our_bond"].get("maturity_year_only"):
-        warn.append(f"The 10-Q gives only the maturity year for {terms['our_bond']['short_name']}, so year-end "
-                    f"{_year(terms['our_bond'].get('maturity_date'))} is used. The exact date is on the bond's "
-                    "indenture.")
+        due = str(terms["our_bond"].get("maturity_date") or "")
+        month = due[5:7] not in ("", "12")
+        warn.append(f"The 10-Q gives only the maturity {'month' if month else 'year'} for {terms['our_bond']['short_name']}, so "
+                    f"{due[:10] if month else f'year-end {_year(due)}'} is used. The exact date is on the bond's indenture.")
     if opt.instrument is None:
         warn.append(f"{terms['our_bond'].get('name', 'This bond')} is not in the 10-Q debt table, so it is not in "
                     "liquidity, maturities or recovery claims. Check the debt table (under Liquidity).")

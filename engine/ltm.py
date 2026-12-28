@@ -119,6 +119,8 @@ def quarter_file(doc, months: int, history=None) -> str:
     three = "Never use the three-month columns.\n" if months > 3 else ""
     pages = S.relevant_pages(doc)
     body = "".join(f'<page number="{n}">\n{doc.page(n).text.strip()}\n</page>\n' for n in pages)
+    if re.search(r"weeks\s+ended", body, re.I):
+        three += "This company counts weeks: the year-to-date columns are the longer ones (e.g. \"Forty Weeks Ended\").\n"
     return (INSTRUCTIONS.format(months=WORDS[months], end=long_date(doc.date), y1=y1, y0=y1 - 1, names=names, three=three)
             + f"\nDOCUMENT: {doc.name} ({D.TYPE_LABELS.get(doc.doc_type, doc.doc_type)}, {doc.page_count} pages; "
               f"{len(pages)} pages included)\n\n{body}")
@@ -134,9 +136,7 @@ def _unmatched(theirs: list, ours: list, months: int, last: int, year: int) -> d
     return {id(x): i for x, i in pairs} if fits else {}
 
 
-def _dollars(units: str) -> float:
-    u = (units or "").lower()
-    return 1e9 if "billion" in u else 1e6 if "million" in u else 1e3 if "thousand" in u or "000" in u else 1.0
+_dollars = S.dollars
 
 
 def company_items(reading, h, months: int, year: int, depreciation: Optional[dict] = None) -> list:

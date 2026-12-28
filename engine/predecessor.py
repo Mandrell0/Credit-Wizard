@@ -112,7 +112,7 @@ def _one(cik: int, sub: dict, get, today: dt.date) -> Optional[Before]:
             seen.add(c)
             old = _submissions(c, get)
             theirs = _tens(old)
-            if not theirs or not 0 < _gap(theirs[0], first) <= (400 if tens else 550):
+            if not theirs or not 0 <= _gap(theirs[0], first) <= (400 if tens else 550):
                 continue
             named = _core(old.get("name", "")) in told
             same = any(x and x == y for x, y in zip(_where(sub), _where(old)))

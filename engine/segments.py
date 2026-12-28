@@ -19,6 +19,7 @@ from typing import Optional
 
 from . import cache_files
 from . import documents as D
+from .sec_facts import fiscal_end
 
 PROMPT_VERSION = 2              # 2: the income statement and balance sheet are read too
 RULES = 4                       # 2: the pages with sales by product or market are included; 3: volumes and prices in the text;
@@ -27,12 +28,16 @@ KINDS = {"revenue": "Revenue", "revenue_part": "Part of revenue", "cost": "Cost"
          "measure": "Operating measure", "change": "Change in volume or price", "acquired": "Bought business", "other": "Other", "income_statement": "Income statement",
          "balance_sheet": "Balance sheet"}
 STATEMENT_KINDS = ("income_statement", "balance_sheet")
-STATEMENT_TITLE = re.compile(r"consolidated (?:statements? of (?:operations|income|earnings)(?! and comprehensive)|"
-                             r"balance sheets?|statements? of financial position)", re.I)
+_HOW = r"(?:un-?audited|interim|condensed|consolidated)\s+"        # "Condensed Consolidated", in whatever order and place
+STATEMENT_TITLE = re.compile(rf"(?=.*\bconsolidated\b)(?:{_HOW})*(?:statements? of (?:{_HOW})*(?:results of )?(?:operations|income|earnings|loss)"
+                             rf"(?:\s*/?\s*\((?:loss|losses|income|deficit)\))?(?! and comprehensive)|income statements?|results of operations|"
+                             rf"balance sheets?|statements? of (?:{_HOW})*financial (?:position|condition))", re.I)
+_TITLE_REST = re.compile(r"\s*(?:[-–—,]?\s*\(?(?:un-?audited|continued|cont.?d)\)?|\(.*\))*\s*", re.I)
 TOTAL, CORPORATE = "Total", "Corporate"
 
-NOTE_HEADING = re.compile(r"^\s*\d{1,2}\.\s+(?:Segment|Business Segment|Reportable Segment)", re.I | re.M)
-DISAGG = re.compile(r"disaggregat\w* of revenue|revenue disaggregat|revenue by (?:geograph|product|segment)", re.I)
+NOTE_HEADING = re.compile(r"^\s*(?:note\s+)?\(?\d{1,2}(?:\.|\)|:|\s*[-\u2013\u2014])?\s*(?:the company's )?"
+                          r"(?:Segments?\b|(?:Business|Operating|Reportable) Segments?|(?:Disaggregat|Revenues?\b[^\n]{0,30}\bSegment))[^.\n]{0,70}\s*$", re.I | re.M)
+DISAGG = re.compile(r"revenues?,? disaggregated by|disaggregat\w* of revenue|revenue disaggregat|revenue by (?:geograph|product|segment)", re.I)
 # the same table where a company says "sales" instead of "revenue" (AMETEK: "Major Products and Services")
 SALES_SPLIT = re.compile(r"major products and services|disaggregat\w* of (?:net )?sales|(?:net )?sales (?:are |is )?disaggregat|"
                          r"(?:net )?sales by (?:geograph|product|segment|region|end[- ]market|market|categor|major)", re.I)
@@ -203,7 +208,8 @@ def _deals_not_read(saved: dict, doc) -> bool:
         and any(_deal_hits(p) for p in doc.pages)
 
 
-INCOME_TITLE = re.compile(r"statements? of (?:consolidated )?(?:operations|income|earnings)|income statements?", re.I)
+INCOME_TITLE = re.compile(rf"statements? of (?:{_HOW})*(?:results of )?(?:operations|income|earnings|loss)|income statements?", re.I)
+BALANCE_TITLE = re.compile(rf"balance sheets?|statements? of (?:{_HOW})*financial (?:position|condition)", re.I)
 ONE_STATEMENT = re.compile(r"^(?:condensed )?(?:consolidated )?(?:condensed )?statements? of (?:consolidated )?(?:(?:operations|income|earnings|\(?loss\)?)[ ,and()a-z]*)?"
                            r"comprehensive (?:income|loss|\(loss\)|earnings)", re.I)
 
@@ -219,6 +225,25 @@ def _one_statement(doc) -> Optional[int]:
     return None
 
 
+def _statement_like(doc, income: bool) -> Optional[int]:
+    """The page that holds the income statement (or the balance sheet) by its own lines, for a title written another way."""
+    best = None
+    for p in doc.pages:
+        head = "\n".join(p.text.splitlines()[:9])
+        if len(re.findall(r"\d", p.text)) < 100 or re.search(r"cash flows|parent company|table of contents\s*$", head, re.I):
+            continue
+        if income:
+            must = (r"^.{0,40}\b(?:revenues?|sales)\b.*\d", r"^.{0,60}income tax.*\d", r"^.{0,40}\bnet (?:\(?(?:income|loss|earnings)).*\d", r"\bper (?:common )?(?:share|unit)\b|diluted")
+        else:
+            must = (r"^\W*total assets\b.*\d", r"^\W*total (?:current )?liabilities\b.*\d|total liabilities and")
+        if not all(re.search(m, p.text, re.I | re.M) for m in must):
+            continue
+        title = bool((INCOME_TITLE if income else BALANCE_TITLE).search(head)) + bool(re.search(r"^\W*(?:un-?audited |condensed |consolidated )*(?:statement|balance|income)", head, re.I | re.M))
+        if title and (best is None or title > best[0]):
+            best = (title, p.number)
+    return best[1] if best else None
+
+
 def relevant_pages(doc) -> dict:
     """{page number: why}: the segment note and the pages after it, revenue by geography or product, and the
     MD&A pages that discuss the segments' numbers."""
@@ -230,14 +255,23 @@ def relevant_pages(doc) -> dict:
 
     for p in doc.pages:                     # the income statement and balance sheet (not the index that names them)
         head = "\n".join(p.text.splitlines()[:6])
-        title = any((m := STATEMENT_TITLE.match(x.strip())) and re.fullmatch(r"\s*(\(.*\))?\s*", x.strip()[m.end():])
+        title = any((m := STATEMENT_TITLE.match(x.strip())) and _TITLE_REST.fullmatch(x.strip()[m.end():])
                     for x in p.text.splitlines()[:6])
         if title and len(re.findall(r"\d", p.text)) >= 60 and not re.search(r"comprehensive income", head, re.I):
             add(p.number, "income statement or balance sheet")
     if not any(INCOME_TITLE.search("\n".join(doc.page(n).text.splitlines()[:6])) for n in keep):
-        n = _one_statement(doc)
+        n = _one_statement(doc) or _statement_like(doc, True)
         if n:
             add(n, "income statement or balance sheet")
+    if not any(re.search(r"^\W*total assets\b", doc.page(n).text, re.I | re.M) for n in keep):
+        n = _statement_like(doc, False)
+        if n:
+            add(n, "income statement or balance sheet")
+    for n in [n for n in keep if re.search(r"^\W*total assets\b", doc.page(n).text, re.I | re.M)]:      # its other half, on the next page
+        after = doc.page(n + 1)
+        if not re.search(r"total liabilities|total current liabilities", doc.page(n).text, re.I) and after is not None \
+                and re.search(r"total liabilities|total current liabilities", after.text, re.I):
+            add(n + 1, "income statement or balance sheet")
     for p in doc.pages:
         if NOTE_HEADING.search(p.text):
             for n in range(p.number, p.number + 4):
@@ -273,6 +307,10 @@ def reading_file(doc) -> str:
     body = "".join(f'<page number="{n}">\n{doc.page(n).text.strip()}\n</page>\n' for n in pages)
     from . import price_index
     told = INSTRUCTIONS.replace("PRICE_MENU", price_index.menu())
+    if doc.doc_type == "10k" and doc.date and not doc.date_guessed:
+        y = int(fiscal_end(doc.date)[:4])
+        told += (f"\nYears: this 10-K's latest year (it ended {doc.date}) is {y}. Call its years {y}, {y - 1} and {y - 2}, whatever the "
+                 "company calls them.\n")
     return (f"{told}\nDOCUMENT: {doc.name} ({D.TYPE_LABELS.get(doc.doc_type, doc.doc_type)}, "
             f"{doc.page_count} pages; {len(pages)} pages included)\n\n{body}")
 
@@ -450,10 +488,29 @@ def _printed_line(value: float, page: Optional[int], names: list, doc) -> Option
     return None
 
 
+def _own_years(answer: dict, doc) -> dict:
+    """The reply with its years named as the app names them, by the year they end in (January's first days count as the year
+    before): a retailer calls its year to January 2026 "fiscal 2025", and an AI may call one that ended on January 3, 2026 "2026"."""
+    if getattr(doc, "doc_type", "") != "10k" or not re.match(r"\d{4}-0[12]-", doc.date or ""):
+        return answer
+    mine = int(fiscal_end(doc.date)[:4])
+    said = {int(y) for i in answer.get("items") or [] if isinstance(i, dict) for y in (i.get("values") or {}) if re.fullmatch(r"\d{4}", str(y))}
+    if not said or abs(max(said) - mine) != 1:
+        return answer
+    by, only_last = mine - max(said), mine not in said and max(said) > mine
+
+    def name(y):
+        s = str(y)
+        return int(s) + by if re.fullmatch(r"\d{4}", s) and (not only_last or int(s) == max(said)) else y
+    items = [{**i, "values": {str(name(y)): v for y, v in i["values"].items()}} if isinstance(i, dict) and isinstance(i.get("values"), dict) else i
+             for i in answer.get("items") or []]
+    return {**answer, "items": items, "years": [name(y) for y in answer.get("years") or []]}
+
+
 def check_reading(answer: dict, doc) -> Reading:
     """Look every quote up on its page and every number up in its quotes. A year's number passes only if both hold;
     the years that don't are left out."""
-    items = []
+    items, answer = [], _own_years(answer, doc)
     for raw in answer.get("items") or []:
         if not isinstance(raw, dict):
             continue
@@ -588,11 +645,32 @@ def no_segment_revenue(rd) -> list:
     return names
 
 
+def dollars(units: str) -> float:
+    """How many dollars one unit is: "$ in millions" 1,000,000."""
+    u = (units or "").lower()
+    return 1e9 if "billion" in u else 1e6 if "million" in u else 1e3 if "thousand" in u or "000" in u else 1.0
+
+
+_SCALE = re.compile(r"\b(in|of|us|u\.s\.|dollars?|billions?|millions?|thousands?|000s?)\b|[$(),.']", re.I)
+
+
+def to_units(kind: str, unit: str, units: str, line_unit: str, newest: str) -> float:
+    """What a number of an older filing is multiplied by, so it is in the newest one's units (Advance Auto went from thousands to
+    millions). 1 for prices, shares and anything whose units aren't said."""
+    if kind == "measure":
+        if re.search(r"\bper\b|/|%", f"{unit} {line_unit}") or " ".join(_SCALE.sub(" ", unit).split()).lower() != \
+                " ".join(_SCALE.sub(" ", line_unit).split()).lower():
+            return 1.0
+        return dollars(unit) / dollars(line_unit)
+    return dollars(units) / dollars(newest) if units and newest else 1.0
+
+
 def combine(readings: list) -> History:
     """Every checked item from every 10-K, newest filing first: the newer number is kept for a year both give,
     and a difference between the two is listed (companies restate old years when segments change)."""
     readings = sorted(readings, key=lambda r: max(r.years or [0]), reverse=True)
     lines, problems, checks, unverified = [], [], [], []
+    newest = next((r.units for r in readings if r.units), "")
     for rd in readings:
         for it in rd.items:
             if it.kind in STATEMENT_KINDS:            # the statements: engine/statements.py
@@ -609,11 +687,13 @@ def combine(readings: list) -> History:
                 ln = Line(it.segment, it.item, it.kind, it.unit, of=it.of, months=it.months)
                 lines.append(ln)
             src = next((s for s in it.sources if s["check"] in (D.FOUND, D.OTHER_PAGE)), it.sources[0])
+            times = to_units(it.kind, it.unit, rd.units, ln.unit, newest)
             for y, v in it.values.items():
                 quote = next((s for s in it.sources if s["check"] in (D.FOUND, D.OTHER_PAGE)
                               and (v in _numbers(s["quote"]) or abs(v) in _numbers(s["quote"]))), src)
+                v *= times
                 if y in ln.values:
-                    if abs(ln.values[y] - v) > 1e-6:
+                    if abs(ln.values[y] - v) > (0.51 if times != 1 else 1e-6):
                         problems.append(f"{it.segment}: {it.item} for {y} is {_fmt(ln.values[y])} in "
                                         f"{ln.sources[y][0]} but {_fmt(v)} in {rd.document}. The newer filing is "
                                         "used (companies restate old years, e.g. when costs are moved between "

@@ -42,6 +42,9 @@ def formula_for_sic(sic) -> tuple:
     except (TypeError, ValueError):
         return zs.Z_DOUBLE_PRIME, ("no SEC industry code was found, so the general version for non-manufacturers "
                                    "is used")
+    if code == 6798:
+        return None, (f"its industry code {code} is a real estate investment trust (REIT), which Altman's models leave out "
+                      "with the financial companies")
     if 6000 <= code <= 6799:
         return None, (f"its industry code {code} is a bank, insurer or other financial company, which Altman's "
                       "models leave out")

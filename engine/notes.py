@@ -18,14 +18,21 @@ def payout_note(model, cap: CapitalStructure, rp_status: dict, total_net_leverag
     open_years = [k for k in years if rp_status.get(k) == "Available"]
     lev = [total_net_leverage[k] for k in years if total_net_leverage.get(k) is not None]
     max_lev = max(lev) if lev else None
-    pays_div = (cap.buybacks.get("dividend_per_share") or 0) > 0
+    pays_div = (cap.buybacks.get("dividend_per_share") or 0) > 0 or any(model.value("dividends", k) for k in years)
+    buys = any(model.value("buybacks", k) for k in years)            # Iron Mountain's 1.1bn of dividends were called buybacks
+    so_far = cap.buybacks.get("cumulative_program")
+    what = "dividends and buybacks" if pays_div and buys else "dividends" if pays_div else "buybacks"
+    aside = "; ".join(([] if pays_div else ["no dividend is paid"]) +
+                      ([f"{money(so_far)} bought back so far under the program"] if so_far else []))
 
-    s1 = (f"{model.scenario_name}: projected {'dividends and ' if pays_div else ''}buybacks of "
-          f"{money(min(payouts.values()))}-{money(max(payouts.values()))} a year "
-          f"({'no dividend is paid' if not pays_div else 'including dividends'}; "
-          f"{money(cap.buybacks.get('cumulative_program'))} bought back so far under the program) are covered by "
-          f"free cash flow in {len(covered)} of {len(years)} years.")
-    if len(open_years) == len(years):
+    if any(payouts.values()):
+        s1 = (f"{model.scenario_name}: projected {what} of {money(min(payouts.values()))}-{money(max(payouts.values()))} a year "
+              + (f"({aside}) " if aside else "") + f"are covered by free cash flow in {len(covered)} of {len(years)} years.")
+    else:
+        s1 = f"{model.scenario_name}: no dividends or buybacks are projected."
+    if not any(rp_status.get(k) in ("Available", "Not available") for k in years):
+        s2 = "Whether the covenants allow more is not known until the indenture is read."
+    elif len(open_years) == len(years):
         s2 = (f"Total net leverage peaks at {times(max_lev)}, below the unlimited-payments threshold, so the "
               "covenants leave room for more; the real limit is cash, not the indenture.")
     elif open_years:

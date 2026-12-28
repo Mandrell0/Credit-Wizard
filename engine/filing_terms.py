@@ -4,6 +4,7 @@ company being analyzed and never about the sample company. Covenants are not tag
 """
 from __future__ import annotations
 
+import calendar
 import re
 from typing import Optional
 
@@ -21,6 +22,15 @@ def _secured(name: str, loan: bool) -> bool:
     return loan or bool(re.search(r"secured|first lien|second lien", name, re.I))
 
 
+def _due_date(name: str, year: Optional[int]) -> Optional[str]:
+    """The end of the month a bond's name gives (Carnival: "Notes Due June 2027"), else the end of the year."""
+    if not year:
+        return None
+    m = re.search(r"\b(" + "|".join(calendar.month_name[1:]) + rf")\s+{year}\b", name)
+    month = list(calendar.month_name).index(m.group(1)) if m else 12
+    return f"{year}-{month:02d}-{calendar.monthrange(year, month)[1]}"
+
+
 def _slug(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
 
@@ -36,7 +46,7 @@ def capital_structure(company: str, stack, cash: Optional[float] = None, sofr: O
             iid += "_2"
         used.add(iid)
         rate = i.coupon if i.coupon is not None else (sofr + i.spread if sofr is not None and i.spread is not None else None)
-        out.append({"id": iid, "name": i.name, "principal": i.amount, "maturity_date": f"{i.due}-12-31" if i.due else None,
+        out.append({"id": iid, "name": i.name, "principal": i.amount, "maturity_date": _due_date(i.name, i.due),
                     "maturity_year_only": bool(i.due), "rate_type": "floating" if i.floating else "fixed", "rate": rate,
                     "sofr_margin": i.spread, "secured": _secured(i.name, loan),
                     "basket": "credit_facilities" if loan else None, "is_revolver": bool(REVOLVER.search(i.name)),

@@ -32,6 +32,17 @@ def next_large_maturity(cap: CapitalStructure, after: Optional[dt.date] = None) 
     return min(candidates, key=lambda i: i.maturity_date) if candidates else None
 
 
+def none_large(cap: CapitalStructure) -> str:
+    """Why there is no next large maturity, for a company that does have bonds and loans to refinance."""
+    due = [i for i in cap.instruments if i.maturity_date and cap.as_of and i.maturity_date > cap.as_of and not i.is_revolver
+           and (i.maturity_date - cap.as_of).days <= 5 * 366]
+    if not due:
+        return "No large maturity found in the company's debt."
+    top = max(due, key=lambda i: i.principal)
+    return (f"No single maturity is {pct(LARGE_SHARE, 0)} or more of total debt. The largest in the next five years is "
+            f"{top.name}, {money(top.principal)} due {top.maturity_date:%Y}.")
+
+
 @dataclass
 class RefinancingEstimate:
     instrument: Instrument

@@ -715,7 +715,7 @@ def show_payout(s, terms) -> None:
     gen_rp = terms.baskets.get("general_rp")
     bb_src = lambda y: ("Past years: the model's equity roll-forward (share repurchases retired)." if past(y)
                         else "From the model's cash flow statement.")
-    dv_src = lambda y: (f"No dividend is paid ({terms.company} pays no dividend per the 10-Q)."
+    dv_src = lambda y: ("No dividend in the model that year."
                         if y.dividends == 0 and past(y) else "From the model's cash flow statement.")
     debt_hover = lambda y: ("Past years: the change in total debt on the balance sheet. Negative means it "
                             "borrowed more." if past(y) else

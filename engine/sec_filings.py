@@ -33,6 +33,7 @@ from . import cache_files
 from . import documents as D
 from . import keys
 from . import predecessor
+from .sec_facts import fiscal_end
 
 CACHE = Path(__file__).resolve().parent.parent / "data" / "sec_filings"
 SUBMISSIONS = "https://data.sec.gov/submissions/CIK{cik:010d}.json"
@@ -49,8 +50,8 @@ TYPES = {"10-K": "10k", "10-K/A": "10k", "10-KT": "10k", "10-Q": "10q", "10-Q/A"
 # What an 8-K's item numbers mean (SEC Form 8-K): the ones that matter for credit
 ITEMS = {"1.01": "Material agreement", "1.02": "Agreement ended", "1.03": "Bankruptcy", "2.01": "Acquisition or sale",
          "2.02": "Results", "2.03": "New debt", "2.04": "Debt accelerated", "2.05": "Restructuring costs",
-         "2.06": "Impairment", "3.01": "Listing notice", "3.02": "Share sale", "4.01": "Auditor change",
-         "4.02": "Restatement", "5.02": "Officer change", "5.03": "Bylaws", "5.07": "Shareholder vote",
+         "2.06": "Impairment", "3.01": "Listing notice", "3.02": "Share sale", "3.03": "Change to holders' rights", "4.01": "Auditor change",
+         "4.02": "Restatement", "5.01": "Change of control", "5.02": "Officer change", "5.03": "Bylaws", "5.07": "Shareholder vote",
          "7.01": "Reg FD (presentation)", "8.01": "Other event", "9.01": "Exhibits"}
 CREDIT_ITEMS = ("1.01", "1.02", "1.03", "2.01", "2.03", "2.04", "2.05", "2.06", "4.02")
 
@@ -195,6 +196,11 @@ def years_back(years: int, today: Optional[dt.date] = None) -> str:
         return t.replace(year=t.year - years, day=28).isoformat()
 
 
+def _fy(f: Filing) -> str:
+    """The end of the fiscal year a 10-K is for: one in the first days of January belongs to the year before."""
+    return fiscal_end(f.period or f.filed)
+
+
 def _two_years(older: str, latest: str) -> bool:
     return older[:4] == str(int(latest[:4]) - 2)
 
@@ -203,8 +209,8 @@ def missing(name: str, filed: list, docs: list, today: Optional[dt.date] = None)
     """[(kind, what)] of the documents a pitch needs that SEC does not have, or that could not be read, so the app can ask for
     them. filed: core(...) of the company's filings. docs: the documents read from SEC, its earnings release among them."""
     today, out = today or dt.date.today(), []
-    years = sorted(((d.date or "")[:10] for d in docs if d.doc_type == "10k" and d.date), reverse=True)
-    listed = [f.period or f.filed for f in filed if f.form in ("10-K", "10-KT")]
+    years = sorted((fiscal_end(d.date) for d in docs if d.doc_type == "10k" and d.date), reverse=True)
+    listed = [_fy(f) for f in filed if f.form in ("10-K", "10-KT")]
     if not years:
         out.append(("10k", f"No 10-K for {name} could be read from SEC. Upload its latest 10-K and the one from two years before."))
     else:
@@ -236,7 +242,7 @@ def core(fs: list) -> list:
     if tenks:
         latest = tenks[0]
         out.append(latest)
-        older = [f for f in tenks[1:] if _two_years(f.period or f.filed, latest.period or latest.filed)]
+        older = [f for f in tenks[1:] if _two_years(_fy(f), _fy(latest))]
         out += older[:1] or tenks[1:2]                   # none from two years before: the one before gives four years
     qs = [f for f in fs if f.form == "10-Q" and (not out or (f.period or f.filed) > (out[0].period or out[0].filed))]
     out += qs[:1]
@@ -252,7 +258,7 @@ def credit_8ks(fs: list) -> list:
 def _name(company: str, f: Filing) -> str:
     who = company.strip() or "Company"
     if f.form.startswith("10-K"):
-        return f"{who} 10-K FY{(f.period or f.filed)[:4]} (SEC EDGAR)"
+        return f"{who} 10-K FY{_fy(f)[:4]} (SEC EDGAR)"
     if f.form.startswith("10-Q"):
         return f"{who} 10-Q {f.period or f.filed} (SEC EDGAR)"
     return f"{who} 8-K {f.filed} (SEC EDGAR)"
@@ -472,7 +478,7 @@ def debt_documents(cik, cache: Optional[Path] = None, download: Optional[Callabl
     out = DebtList(tenk, tenq)
     if tenk is None:
         return out
-    year = (tenk.period or tenk.filed)[:4]
+    year = _fy(tenk)[:4]
     out.exhibits = exhibit_index(_main(cik, tenk, cache, download), cik, tenk.acc, tenk.filed, f"10-K FY{year}")
     have = {(e.acc, e.file) for e in out.exhibits if e.linked}
     for q in reversed(later):                     # oldest first, so the list reads in the order things happened

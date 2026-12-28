@@ -38,6 +38,7 @@ from openpyxl.comments import Comment
 
 from . import downturn
 from . import ebitda_adjust
+from .sec_facts import fiscal_end
 from openpyxl.styles import Border, Font, Side
 from openpyxl.utils import get_column_letter
 
@@ -466,13 +467,6 @@ def _cols(years: list) -> list:
     return HIST[len(HIST) - len(years):]
 
 
-def fiscal_end(day: str) -> str:
-    """A 52-week year that ends in the first days of January is the year before's (Darling's year to 3 January 2026 is
-    its fiscal 2025; its years to 1 January and 31 December 2022 were both "2022")."""
-    d = dt.date.fromisoformat(day[:10])
-    return dt.date(d.year - 1, 12, 31).isoformat() if d.month == 1 and d.day <= 7 else day
-
-
 def gather(facts, ticker: str = "", segments=None, sofr=None, market=None, today: Optional[dt.date] = None,
            costs=None, outlook=None) -> Build:
     """Everything the template needs, worked out from the company's filings. segments: the app's revenue build
@@ -504,8 +498,8 @@ def gather(facts, ticker: str = "", segments=None, sofr=None, market=None, today
             sources.setdefault(k, {})[col] = s_
     if cols[-1] not in hist.get("revenue", {}):
         raise ValueError(f"SEC EDGAR's data feed has no revenue for {facts.name}'s year to {years[-1]} (foreign "
-                         "companies on IFRS and very small companies often have none), so a model can't be started "
-                         "from it.")
+                         "companies on IFRS and very small companies often have none, and a company that came out of bankruptcy "
+                         "during the year reports it in two parts), so a model can't be started from it.")
     fy_start = (dt.date.fromisoformat(years[-1]) - dt.timedelta(days=364)).isoformat()
     quarter = facts.latest_quarter(years[-1])
     ltm_end = quarter[0] if quarter else years[-1]
@@ -741,13 +735,17 @@ def _segments(b: Build, a) -> None:
 
 def _year_so_far(b: Build) -> Optional[float]:
     """This year's growth from what is already reported: the last twelve months over the last fiscal year is the
-    months reported plus last year's remaining ones. Only from half a year on, and not after a merger-sized jump."""
+    months reported plus last year's remaining ones. Only from half a year on. After a jump of more than 25% only when total
+    assets are the same company's (0.5 to 2 times, sec_statements' own limit for the twelve months): Sunoco's year with Parkland was
+    projected at half of what it had already sold. With a bigger jump the balance sheet can't follow, so nor does revenue."""
     last, now = b.hist["revenue"].get(_cols(b.years)[-1]), b.hist["revenue"].get(LTM)
     if not last or not now or last <= 0:
         return None
     days = (dt.date.fromisoformat(b.ltm_end[:10]) - dt.date.fromisoformat(b.years[-1][:10])).days
     g = now / last - 1
-    return g if 150 <= days <= 300 and abs(g) <= 0.25 else None
+    was, now = b.hist.get("assets", {}).get(_cols(b.years)[-1]), b.hist.get("assets", {}).get(LTM)
+    same = bool(was and now and 0.5 <= now / was <= 2.0) and -0.5 <= g <= 1.5
+    return g if 150 <= days <= 300 and (abs(g) <= 0.25 or same) else None
 
 
 def _fy_average(s, start: str, end: str) -> Optional[float]:

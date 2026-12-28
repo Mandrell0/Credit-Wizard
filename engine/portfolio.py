@@ -587,6 +587,12 @@ def next_period(fs: list, info: "Company") -> tuple:
         rule = _year_end_rule(year_ends)
         yr_end = None
         ago_q = _near(fs, end - dt.timedelta(days=364), days=10)
+        ends_up = sorted(dt.date.fromisoformat(f.period) for f in per)
+        then = next((k for k, d in enumerate(ends_up) if abs((last_end - dt.timedelta(days=364) - d).days) <= 10), None)
+        gap = (ends_up[then + 1] - ends_up[then]).days if then is not None and then + 1 < len(ends_up) else 0
+        if 105 < gap <= 119 or gap == 84:         # quarters of 16 and 12 weeks (Albertsons, Advance Auto Parts)
+            end, ago_q = last_end + dt.timedelta(days=gap), None
+            basis = f"{gap // 7} weeks after the last quarter SEC has, as long as the same quarter a year earlier"
         if ago_q is not None:                     # the same quarter last year: 52 weeks on, or its month end
             ago_end = dt.date.fromisoformat(ago_q.period)
             if is_month_end(ago_end):

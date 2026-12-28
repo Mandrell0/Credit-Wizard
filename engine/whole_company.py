@@ -139,7 +139,7 @@ def embedded_depreciation(cik, st: T.Statements, fetch: bool = True) -> dict:
     shown, out = [x for x in st.of(T.IS) if x.role == "d_and_a"], {}
     k = 1e6 if "million" in st.units.lower() else 1e3 if "thousand" in st.units.lower() else 1.0
     for end in facts.year_ends(5):
-        got, y = facts.annual(DNA, end), int(end[:4])
+        got, y = facts.annual(DNA, end), int(sec_facts.fiscal_end(end)[:4])
         if got is not None:
             left = got.value / k - sum(abs(x.values.get(y) or 0.0) for x in shown)
             if left > 0.05 * got.value / k:

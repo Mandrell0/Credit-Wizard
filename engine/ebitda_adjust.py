@@ -26,7 +26,7 @@ YTD, PRIOR, LTM = "ytd", "ytd_prior", "ltm"
 ROWS = range(7, 17)                       # the tab's ten rows for adjustments
 MAX_PAGES = 8
 KINDS = ("net_income", "interest", "tax", "d_and_a", "ebitda", "adjustment", "adjusted_ebitda")
-ADJ = re.compile(r"adjusted\s+(?:consolidated\s+)?EBITDA\w*", re.I)
+ADJ = re.compile(r"(?:adjusted|normalized|comparable|covenant|recurring)\s+(?:consolidated\s+)?EBITDA\w*|EBITDA\w*,?\s+as\s+(?:defined|adjusted|further adjusted)\b", re.I)
 FROM = re.compile(r"net\s+(?:income|loss|earnings|\(loss\))|(?:income|earnings|loss)[a-z ()]* (?:from|before)|operating\s+(?:income|profit)", re.I)
 STEPS = re.compile(r"interest expense|interest,? net|income tax|provision for|depreciation|restructuring|stock[- ]based|share[- ]based|"
                    r"transaction|integration|impairment", re.I)
@@ -34,7 +34,7 @@ STEPS = re.compile(r"interest expense|interest,? net|income tax|provision for|de
 INSTRUCTIONS = """INSTRUCTIONS FOR THE AI
 
 You are reading pages from a company's filings for a student credit fund. Find the table that goes from net income (or
-operating income) to ADJUSTED EBITDA, and copy its lines. Each page is marked <page number="N"> under its DOCUMENT line.
+operating income) to ADJUSTED EBITDA (some companies call it Normalized EBITDA or EBITDA As Defined), and copy its lines. Each page is marked <page number="N"> under its DOCUMENT line.
 
 Reply with ONE JSON object for this file, in its own code block:
 {

@@ -33,9 +33,18 @@ from . import sec_statements as ss
 
 AMOUNT_TAGS = ("LongTermDebt", "SeniorNotes", "DebtInstrumentCarryingAmount", "LongTermDebtNoncurrent",
                "SecuredDebt", "UnsecuredDebt", "LineOfCredit", "ConvertibleNotesPayable", "LongTermLineOfCredit",
-               "OtherLongTermDebt", "LoansPayable", "SeniorLongTermNotes", "DebtInstrumentFaceAmount")
+               "OtherLongTermDebt", "LoansPayable", "SeniorLongTermNotes",
+               "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities", "LongTermDebtAndCapitalLeaseObligations",
+               "NotesAndLoansPayable", "NotesPayable", "LongTermNotesPayable", "SecuredLongTermDebt", "UnsecuredLongTermDebt",
+               "DebtInstrumentFaceAmount")
+CARRIED = ("NotesPayableFairValueDisclosure", "DebtInstrumentFairValue", "LongTermDebtFairValue")   # with "carrying amount" (Mohawk)
+# a company's own tag for what is still owed (Cinemark: "SeniorSecuredDebtOutstanding", "FaceValueSeniorNotes")
+OWN_AMOUNT = re.compile(r"^LongTermDebtGross\w*$|^(FaceValue|FaceAmount|Principal|Outstanding)\w*(Notes|Debt|Loans?|Borrowings)$|"
+                        r"^\w*(Notes|Debt|Loans?)(Outstanding|FaceValue|PrincipalAmount)$")
+NOT_OWED = re.compile(r"Repa|Proceeds|Payment|Redeem|Redempt|Repurchase|Fee|Discount|Unamorti|Restricted|Weighted|Increase|Decrease|"
+                      r"Issued|Period|Gain|Loss|Converted", re.I)
 FLOATING = re.compile(r"term ([a-z] )?loan|termloan|\bterm ([a-z]\d? )?facility|credit facilities|revolv|credit facility|credit agreement|line of credit|\babl\b|securiti[sz]ation|"
-                      r"asset.based|receivables? facility|commercial paper|tl ?[ab]\b", re.I)
+                      r"asset.based|receivables? facility|(variable|floating) rate .*notes|commercial paper|tl ?[ab]\b", re.I)
 REVOLVER = re.compile(r"revolv|line of credit|\babl\b|asset.based", re.I)
 # members that say what kind of debt, not which instrument
 GENERIC = re.compile(r"^(senior ?notes|notes payable|secured debt|unsecured debt|senior debt obligations|"
@@ -208,6 +217,18 @@ def _due(member: str) -> Optional[int]:
     return int(m.group(1)) if m else None
 
 
+def _note_year(member: str, fiscal_end: str) -> Optional[int]:
+    """The year in a bond's name with no "due" beside it: "2028 Notes", "SeniorNotes2030". Only a later year than the
+    filing's: "2026 Notes" in a 2026 filing may be the year they were sold."""
+    n = in_digits(member)
+    if _NOTE_YEARS.search(n) or FLOATING.search(readable(member)) and not re.search(r"Notes|TermLoan20", n):
+        return None
+    got = {int(y) for y in re.findall(r"(?:Notes?|Debentures?|Bonds?|TermLoan)(20\d\d)(?!\d)", n) +
+           re.findall(r"(?<!\d)(20\d\d)(?:Senior|Unsecured|Secured|Convertible|Exchangeable|Euro|Subordinated)*(?:Notes?|Debentures?|Bonds)", n)}
+    got = {y for y in got if y > int(fiscal_end[:4])}
+    return got.pop() if len(got) == 1 else None
+
+
 def _labels(x: str) -> dict:
     """{member: the 10-K's own names for it} from the filing's label file."""
     out = {}
@@ -312,11 +333,80 @@ def _whole_debt(facts: list, fiscal_end: str) -> list:
                               "DebtLongtermAndShorttermCombinedAmount") and end == fiscal_end and not mem and v})
 
 
+def _carried(facts: list, fiscal_end: str, amounts: dict) -> dict:
+    """{member: $000s} for a filing that gives its bonds' amounts only beside their fair values (Caesars: its revolver was
+    the only line found, $83mm of $11.8bn) or under tags of its own (Cinemark). Used only when the list so far is under
+    half of the debt the filing itself reports, and never past that."""
+    whole = max([v / 1000.0 for tag, end, mem, val in facts for v in [_num(val)] if v and end == fiscal_end and
+                 (OWN_AMOUNT.match(tag) and not NOT_OWED.search(tag) or
+                  tag in ("LongTermDebt", "LongTermDebtFairValue", "DebtInstrumentCarryingAmount", "LongTermDebtNoncurrent", "LongTermDebtAndCapitalLeaseObligations",
+                          "DebtLongtermAndShorttermCombinedAmount")) and
+                 all(re.search(r"CarryingReported", m) for m in mem)] or [0.0])
+    have = sum(max(a, 0.0) for _, a in amounts.values())
+    if have > 0.5 * whole or not whole:
+        return {}
+    for own in (False, True):
+        out = {}
+        for tag, end, mem, val in facts:
+            v = _num(val) if end == fiscal_end else None
+            if not v or v <= 0:
+                continue
+            names = [m.split(":")[-1] for m in mem]
+            carried = any(re.match(r"CarryingReported", n) for n in names)
+            rest = [m for m, n in zip(mem, names) if not re.match(r"CarryingReported", n)]
+            if (own and OWN_AMOUNT.match(tag) and not NOT_OWED.search(tag) and not carried) or \
+                    (not own and carried and tag in AMOUNT_TAGS + CARRIED):
+                ins = _instrument(rest)
+                if ins and ins not in amounts:
+                    out.setdefault(ins, v / 1000.0)
+        if out and 0.5 * whole < have + sum(out.values()) <= 1.15 * whole:
+            return out
+    return {}
+
+
+def _reported(facts: list, fiscal_end: str) -> float:
+    """The debt the filing itself reports at that date ($000s): its own total, or what is due within a year plus the rest."""
+    now = {}
+    for tag, end, mem, val in facts:
+        if end == fiscal_end and not mem and tag in ("LongTermDebtCurrent", "LongTermDebtNoncurrent", "LongTermDebtAndCapitalLeaseObligations",
+                                                       "LongTermDebtAndCapitalLeaseObligationsCurrent") and _num(val):
+            now[tag] = _num(val) / 1000.0
+    parts = max(now.get("LongTermDebtCurrent", 0.0) + now.get("LongTermDebtNoncurrent", 0.0) if "LongTermDebtNoncurrent" in now else 0.0,
+                now.get("LongTermDebtAndCapitalLeaseObligations", 0.0) + now.get("LongTermDebtAndCapitalLeaseObligationsCurrent", 0.0))
+    return max([parts, *_whole_debt(facts, fiscal_end)])
+
+
+def _not_owed(facts: list, fiscal_end: str, amounts: dict) -> None:
+    """Takes out amounts that are only a size: a revolver's limit tagged as its face amount (HCA: $8bn), and bonds since repaid,
+    whose first size is still in a filing that gives what is owed on each of the others (Norwegian Cruise: $4bn of them)."""
+    last = AMOUNT_TAGS.index("DebtInstrumentFaceAmount")
+    face = [k for k, (rank, _) in amounts.items() if rank % 100 == last]
+    limit = {(n.split(":")[-1], _num(val) / 1000.0) for tag, _, mem, val in facts if tag == "LineOfCreditFacilityMaximumBorrowingCapacity"
+             and _num(val) for n in mem}
+    for k in list(amounts):
+        if REVOLVER.search(readable(k)) and amounts[k][1] > 0 and amounts[k][1] % 25000 == 0 and (k in face or (k, amounts[k][1]) in limit):
+            del amounts[k]
+    face = [k for k in face if k in amounts]
+    whole = _reported(facts, fiscal_end)
+    have = sum(max(a, 0.0) for _, a in amounts.values())
+    if whole and have > 1.1 * whole:                 # Occidental: its term loan is tagged with the 15.0bn borrowed and the 1.3bn left
+        for tag, end, mem, val in facts:
+            k, v = _instrument(mem), _num(val)
+            if k in amounts and end == fiscal_end and tag in AMOUNT_TAGS and v and v > 0 and v / 1000.0 < amounts[k][1] and \
+                    any(abs(have - amounts[k][1] + v / 1000.0 - t) <= 0.01 * t for t in _whole_debt(facts, fiscal_end)):
+                amounts[k] = (0, v / 1000.0)
+                return
+    size = sum(amounts[k][1] for k in face)
+    if whole and face and len(amounts) - len(face) >= 5 and have > 1.05 * whole and abs(have - size - whole) < 0.5 * abs(have - whole):
+        for k in face:
+            del amounts[k]
+
+
 def _fill(facts: list, fiscal_end: str, amounts: dict, coupons: dict) -> dict:
     """{member: $000s} the year-end list is missing, taken only when it then adds up to the filing's own total.
     Cleveland-Cliffs dates three bonds' year-end amounts a year early (their coupons are dated right), and its drawn
     bank facility is tagged only "Revolving Credit Facility", a name that usually means a kind of debt."""
-    totals = _whole_debt(facts, fiscal_end)
+    totals = _whole_debt(facts, fiscal_end) or [t for t in [_reported(facts, fiscal_end)] if t]
     have = sum(max(a, 0.0) for _, a in amounts.values())
     if not totals or any(abs(have - t) <= 0.001 * t for t in totals):
         return {}
@@ -327,9 +417,10 @@ def _fill(facts: list, fiscal_end: str, amounts: dict, coupons: dict) -> dict:
             continue
         ins = _instrument(mem)
         if ins is None:
-            g = next((m.split(":")[-1] for m in mem if re.match(r"(RevolvingCreditFacility|LineOfCredit)Member$",
-                                                                 m.split(":")[-1])), None)
-            if g and end == fiscal_end and tag in ("LineOfCredit", "LongTermLineOfCredit", "LongTermDebt",
+            g = next((m.split(":")[-1] for m in mem if re.match(
+                r"(RevolvingCreditFacility|LineOfCredit|SecuredDebt|UnsecuredDebt|SeniorNotes|CommercialPaper)Member$", m.split(":")[-1])),
+                None)
+            if g and end == fiscal_end and tag in ("LineOfCredit", "LongTermLineOfCredit", "LongTermDebt", "NotesAndLoansPayable",
                                                      "DebtInstrumentCarryingAmount"):
                 loose.setdefault(g, set()).add(v / 1000.0)
         elif ins not in amounts and coupons.get(ins, ("",))[0] == fiscal_end:
@@ -346,6 +437,8 @@ def _fill(facts: list, fiscal_end: str, amounts: dict, coupons: dict) -> dict:
     hits = [w for w in combos if any(abs(have + sum(w) - t) <= 1.0 for t in totals)]
     if not hits:                                             # Newell's list leaves out $2mm of "other debt"
         hits = [w for w in combos if any(abs(have + sum(w) - t) <= 0.001 * t for t in totals)]
+    if not hits and have < 0.9 * max(totals) and len(combos) == 1:       # Charles River: its revolver, and $1mm of leases left out
+        hits = [w for w in combos if 0.96 * max(totals) <= have + sum(w) <= 1.01 * max(totals)]
     if len(hits) != 1:                                       # none, or more than one way: don't guess
         return {}
     return {n: v for n, v in zip(names, hits[0]) if v}
@@ -484,6 +577,36 @@ def _table_rows(x: str) -> list:
     return out
 
 
+_FRACTIONS = {"\u215b": .125, "\u00bc": .25, "\u215c": .375, "\u00bd": .5, "\u215d": .625, "\u00be": .75, "\u215e": .875}
+_SAID_DUE = re.compile(r"(?<![\d.])(\d{1,2})(?:(\.\d{1,4})| ?([\u215b\u00bc\u215c\u00bd\u215d\u00be\u215e])| (\d)/(\d))?\s?% (?:[\w\-]+ ){0,6}?"
+                       r"(?:Notes|Debentures|Bonds)[^.;%]{0,30}? due (?:in )?(?:" + _MONTH + r" )?(?:\d{1,2}, ?)?(20\d\d)(?! ?(?:-|to|through|and) ?20)", re.I)
+
+
+def _dues_said(st: Stack, x: str) -> None:
+    """A bond's due year from the debt note's own words, when its data has only the rate (Lamar: "3 3/4% Senior Notes due 2028").
+    Taken only when that rate goes with one year alone."""
+    need = [i for i in st.instruments if i.due is None and i.coupon is not None and not i.floating]
+    if not need:
+        return
+    said = {}
+    for m in re.finditer(r"<[\w-]+:\w*(?:Debt|Notes|Borrowing|Financing)\w*TextBlock\b[^>]*>([^<]*)<", x):
+        text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html.unescape(html.unescape(m.group(1)))))
+        for r in _SAID_DUE.finditer(text):
+            rate = int(r.group(1)) + (float(r.group(2)) if r.group(2) else _FRACTIONS[r.group(3)] if r.group(3) else
+                                      int(r.group(4)) / int(r.group(5)) if r.group(4) and int(r.group(5)) else 0.0)
+            said.setdefault(round(rate, 4), set()).add(int(r.groups()[-1]))
+    for i in need:
+        years = {y for r, ys in said.items() if abs(r / 100 - i.coupon) < 0.00006 for y in ys if not _past(y, st.fiscal_end)}
+        if len(years) == 1 and sum(k.coupon == i.coupon for k in st.instruments) == 1:
+            i.due = years.pop()
+            if not re.search(rf"\b{i.due}\b", i.name):
+                i.name += f" Due {i.due}"
+
+
+def _plain(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
 def _from_table(st: Stack, rows: list) -> None:
     """Due years from the debt table's own maturity column: the name in the data can be older than the loan's terms
     (Avis's "DueAugust2027" term loan now runs to July 2032). A line is matched by its amount and rate, or by its rate
@@ -498,6 +621,8 @@ def _from_table(st: Stack, rows: list) -> None:
         if not hits and i.coupon is not None and not i.floating and \
                 sum(k.coupon == i.coupon for k in st.instruments) == 1:
             hits = [r for r in rows if r.rate is not None and abs(r.rate - i.coupon) < 0.00006]
+        if not hits and i.due is None:                        # by its name (Caesars: "CEI Term Loan B", its amount net of costs)
+            hits = [r for r in rows if not r.fleet and _plain(r.label) == _plain(readable(i.member))]
         if i.due is not None and not i.floating:              # a year already known needs the rate to match as well
             hits = [r for r in hits if r.rate is not None and i.coupon is not None]
         if len({r.due for r in hits}) != 1:
@@ -564,12 +689,50 @@ def _drop_subtotals(st: Stack, facts: list) -> None:
     only, makes the list equal the filing's own total for all its debt. NRG tags "Recourse Debt" 21,337mm and
     "Lightning Debt" 1,715mm next to the 26 bonds and loans in them, which doubled its debt."""
     def bare(i):
-        return i.coupon is None and not i.floating and i.due is None
+        return i.coupon is None and i.due is None and (not i.floating or i.spread is None)
     gone = []
+    named = [i for i in st.instruments if i.coupon is not None and i.due is not None]
+    for i in [i for i in st.instruments if bare(i) and re.search(r"Ranging|Various|Maturing20|Maturity20", in_digits(i.member))
+              and re.search(r"Note", i.member)]:
+        for k in [k for k in st.instruments if k is not i and bare(k) and k.amount > i.amount and re.search(r"Note", k.member)]:
+            if any(abs(i.amount + j.amount - k.amount) <= 0.0005 * k.amount for j in st.instruments if j not in (i, k)):
+                st.instruments.remove(k)             # HCA: all its notes 43.70bn = 43.25bn of notes + 0.45bn of debentures
+                gone.append(k)
+        inside = sum(k.amount for k in named)
+        if 0 < inside < 0.5 * i.amount:              # and the few named bonds are inside that line
+            i.amount -= inside
+            i.name = "Other " + i.name
+            named = []
     for i in [i for i in st.instruments if bare(i)]:         # "Tax exempt bonds" beside each tax-exempt bond
         word = re.sub(r"(Bonds?|Notes?|Debt|Loans?)?(Member)?$", "", i.member).lower()
         parts = [k for k in st.instruments if k is not i and len(word) > 5 and word in k.member.lower()]
         if len(parts) > 1 and abs(sum(k.amount for k in parts) - i.amount) <= 0.005 * i.amount:
+            st.instruments.remove(i)
+            gone.append(i)
+    for i in [i for i in st.instruments if i.coupon is None and i.due is None and not REVOLVER.search(readable(i.member))]:
+        rest, hit = [k for k in st.instruments if k is not i], False      # the lines printed one after another above it:
+        for a in range(len(rest)):                                        # Uniti's "ABS Notes" 839mm is its six ABS notes
+            run = 0.0
+            for b in range(a, len(rest)):
+                if bare(rest[b]):
+                    break
+                run += rest[b].amount
+                if run > 1.001 * i.amount:
+                    break
+                hit = hit or b - a >= 2 and abs(run - i.amount) <= 0.0005 * i.amount
+        if hit:
+            st.instruments.remove(i)
+            gone.append(i)
+    kinds = [i for i in st.instruments if bare(i) and re.search(r"(Fixed|Variable|Floating)Rate\w*Debt|(Debt|Borrowings)\w*(Fixed|Variable|Floating)Rate",
+                                                                i.member)]
+    others = [i for i in st.instruments if i not in kinds]
+    if len(others) > 1 and sum(i.amount for i in others) > 0.6 * sum(i.amount for i in kinds):
+        drop = kinds                                         # Goodyear: all its debt again, split by kind of rate
+    else:                                                    # Royal Caribbean: its two loans are the variable-rate total, and
+        drop = [i for i in kinds if len(others) > 1 and                          # its bonds are only in the fixed-rate one
+                abs(sum(k.amount for k in others) - i.amount) <= 0.002 * i.amount]
+    if drop:
+        for i in drop:
             st.instruments.remove(i)
             gone.append(i)
     whole = sum(i.amount for i in st.instruments)
@@ -605,7 +768,7 @@ def _company_only(st: Stack, facts: list) -> None:
     owned = sum(i.amount for i in known)
     for i in list(st.instruments):
         name = readable(i.member)
-        if bare(i) and (FLEET_MEMBER.search(name) or len(known) > 2 and i.amount > 0.1 * owned):
+        if (bare(i) or re.match(r"HVF", name)) and (FLEET_MEMBER.search(name) or len(known) > 2 and i.amount > 0.1 * owned):
             st.instruments.remove(i)
             st.fleet.append(i)
     if st.fleet:
@@ -780,12 +943,15 @@ def parse(x: str, fiscal_end: str, acc: str = "", labels: str = "") -> Stack:
             if ins not in amounts or rank < amounts[ins][0]:
                 amounts[ins] = (rank, v / 1000.0)
                 parents[ins] = next((n for n in names if n != ins and re.search(r"Securiti[sz]ation|Receivable", n)), "")
+    for ins, v in _carried(facts, fiscal_end, amounts).items():
+        amounts[ins] = (0, v)
     spreads = {k: _newest(v) for k, v in spreads.items()}
     for k, v in plain.items():
         if k:
             spreads.setdefault(k, v)
     rev_spreads = _newest(rev_spreads) or plain.get("", [])
     loan_spreads = _newest(loan_spreads)
+    _not_owed(facts, fiscal_end, amounts)
     filled = _fill(facts, fiscal_end, amounts, coupons)
     amounts.update({k: (0, v) for k, v in filled.items()})
     gone = []
@@ -799,7 +965,7 @@ def parse(x: str, fiscal_end: str, acc: str = "", labels: str = "") -> Stack:
                 continue
             i.due = None                                 # a loan whose old date is still in the file
         if i.due is None:
-            i.due = _label_due(said.get(ins, []), fiscal_end)
+            i.due = _label_due(said.get(ins, []), fiscal_end) or _note_year(ins, fiscal_end)
         own_margin = ins in spreads and FLOATING.search(readable(ins)) and _name_rate(ins) is None
         if ins in coupons and not own_margin:            # a loan's stated rate is today's SOFR + its margin (XPO: 5.19%)
             i.coupon, i.source = coupons[ins][1], "its stated rate"
@@ -821,6 +987,8 @@ def parse(x: str, fiscal_end: str, acc: str = "", labels: str = "") -> Stack:
         st.notes.append("Tagged twice in the 10-K's data, counted once: " + ", ".join(_name(i) for i in dropped) + ".")
     for i in st.instruments:
         i.name = _name(i)
+        if i.member in filled and re.match(r"(SecuredDebt|LineOfCredit)Member$", i.member.split(":")[-1]) and i.coupon is None:
+            i.floating = True                        # (PTC: its term loan is only "Secured Debt", drawn on a line of credit)
         if i.member in filled and i.floating and said.get(i.member):       # "ABL Facility", not a kind of debt
             i.name = re.sub(r"\s*\[Member\]$", "", said[i.member][0]) or i.name
         if i.name == "Term Loan" and parents.get(i.member):
@@ -834,6 +1002,7 @@ def parse(x: str, fiscal_end: str, acc: str = "", labels: str = "") -> Stack:
     _company_only(st, facts)
     _drop_subtotals(st, facts)
     _fill_from_table(st, _table_rows(x))
+    _dues_said(st, x)
     _schedule_dues(st, schedule)
     _raised_coupons(st, facts, x)
     _sale_dates(st, facts, x)
@@ -888,6 +1057,10 @@ def read(cik, fetch: bool = True, cache: Path = ss.CACHE) -> Optional[Stack]:
     interim = _read_one(cik, q, fetch, cache) if q is not None else None
     if interim is None or not interim.instruments:
         return annual
+    bonds = [sum(i.coupon is not None and i.due is not None for i in s.instruments) if s else 0 for s in (interim, annual)]
+    if annual and len(interim.instruments) < len(annual.instruments) and \
+            (interim.total() < 0.6 * annual.total() or not bonds[0] and bonds[1]):
+        return annual                                # Norwegian Cruise's 10-Q names 4 of its 31 bonds and loans
     interim.form, interim.annual = "10-Q", annual
     _fill_from_annual(interim, annual)
     return interim

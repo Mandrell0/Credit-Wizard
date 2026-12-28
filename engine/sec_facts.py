@@ -44,6 +44,13 @@ class Value:
         return f"{self.form} filed {self.filed}, {self.tag} ({period})"
 
 
+def fiscal_end(day: str) -> str:
+    """A 52-week year that ends in the first days of January is the year before's (Darling's year to 3 January 2026 is
+    its fiscal 2025; its years to 1 January and 31 December 2022 were both "2022")."""
+    d = dt.date.fromisoformat(day[:10])
+    return dt.date(d.year - 1, 12, 31).isoformat() if d.month == 1 and d.day <= 7 else day
+
+
 def _days(a: str, b: str) -> int:
     return (dt.date.fromisoformat(b) - dt.date.fromisoformat(a)).days
 

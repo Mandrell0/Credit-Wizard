@@ -393,8 +393,9 @@ def show_refinancing(result) -> None:
                  hover=o.how, cls="total" if o.label == used else "") for o in options], first="New rate",
               col_cls=["", "left wrap"])
     if not r:
-        nxt = next_large_maturity(capital_structure_from_dict(edited_cap, problems=[]))
-        note("No large maturity found in the company's debt." if nxt is None or nxt.rate is not None else
+        now = capital_structure_from_dict(edited_cap, problems=[])
+        nxt = next_large_maturity(now)
+        note(none_large(now) if nxt is None or nxt.rate is not None else
              f"The next large maturity is {nxt.name}, but its interest rate is not in the filings.")
         return
     i = r.instrument

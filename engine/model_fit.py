@@ -44,7 +44,7 @@ from . import statements as T
 
 IN = MB.IN
 from .model_loader import ROW_NAME  # noqa: E402
-from .sec_statements import TOTAL_ASSETS  # noqa: E402
+from .sec_statements import NET_INCOME, TOTAL_ASSETS  # noqa: E402
 PROJ = MB.PROJ
 LTM = MB.LTM
 MONEY, PCT, DAYS = MB.MONEY, MB.PCT, MB.DAYS
@@ -771,8 +771,9 @@ def _fit_is(f: Fitted) -> None:
         if i.role == "d_and_a" and i.kind in ("cogs", "cost", "da"):
             i.way = "ppe_schedule"
             continue
-        if i.kind in ("cogs", "cost") and re.search(r"derivative|hedg|warrant|fair value", i.name, re.I):
-            i.way, i.value = "zero", 0.0
+        if i.kind in ("cogs", "cost") and re.search(r"derivative|hedg|warrant|fair value", i.name, re.I) and \
+                not re.search(r"\bfuel\b|\bpower\b|purchase|\bcosts? of\b|includ|net of", i.name, re.I):     # Alaska: "Aircraft fuel,
+            i.way, i.value = "zero", 0.0                     # including hedging gains and losses" is its fuel
             i.why = ("gains and losses on hedges depend on future oil and gas prices and are mostly not cash yet: "
                      "zero, the usual credit-model treatment")
             continue
@@ -785,7 +786,14 @@ def _fit_is(f: Fitted) -> None:
             now = _cost(f, i, LTM) / ltm_rev if i.ltm is not None and ltm_rev > 0 else None
             if i.key == f.hedge_line and LTM not in f.hedges:
                 now = None                               # the 10-Q doesn't say what the hedges did
-            if len(xs) == 3 and now is not None and abs(now - share) > 0.005 and (
+            size = [rev[c] for c in last3 if rev.get(c)] + ([ltm_rev] if now is not None else [])
+            jump = next((k for k in range(len(size) - 1, 0, -1) if size[k] > 1.6 * size[k - 1]), None)
+            if jump and xs and size[0] > 0:                  # Uniti with Windstream since 2025: the old company's costs say nothing
+                i.value = now if now is not None else xs[-1]
+                i.why = (f"held at its latest share of revenue, {_pct(i.value)}: revenue is {size[jump] / size[jump - 1]:.1f}x "
+                         "what it was a year before (a merger or acquisition), so the older years are another company's")
+                i.trend = True
+            elif len(xs) == 3 and now is not None and abs(now - share) > 0.005 and (
                     xs[0] > xs[1] > xs[2] >= now or xs[0] < xs[1] < xs[2] <= now):
                 step = abs(xs[2] - xs[1])
                 # a fall that had all but stopped and then jumps isn't the trend going on: Newell's costs went 71.1%,
@@ -842,7 +850,7 @@ def _fit_is(f: Fitted) -> None:
                 i.why = (f"held at the average of {len(i.hist)} years ({avg / 1000:,.1f}mm a year): one year can "
                          "be lumpy (pension income, gains)")
                 rest = [x for x in i.hist.values() if x != max(i.hist.values(), key=lambda x: abs(x - mid))]
-                if len(i.hist) >= 4 and abs(avg - mid) > 2 * (max(rest) - min(rest)):
+                if len(i.hist) >= 3 and abs(avg - mid) > 2 * (max(rest) - min(rest)):
                     i.value, i.steady = mid, True        # Match Group's 2021 lawsuit, $441mm, was in every year to come
                     i.why = (f"held at the middle year of {len(i.hist)} ({mid / 1000:,.1f}mm a year): one year is far "
                              "from the others (a lawsuit or a sale, say), so an average would repeat it")
@@ -1013,6 +1021,14 @@ def _buybacks_in_re(f: Fitted) -> bool:
     return bb > 0 and 0.5 <= other / bb <= 1.5
 
 
+def _bought_midyear(f: Fitted) -> float:
+    """The first projected year's growth when it is the rest of a purchase made during the last fiscal year (more than 25%, from
+    the months already reported), else 0."""
+    known = MB._year_so_far(f.b)
+    segs = f.b.segments or []
+    return known if known is not None and known > 0.25 and len(segs) == 1 and abs(segs[0][2][0] - known) < 1e-9 else 0.0
+
+
 def _fit_bs(f: Fitted) -> None:
     rev, costs = _rev(f), _costs(f)
     yrs = _span(f)
@@ -1123,6 +1139,15 @@ def _fit_bs(f: Fitted) -> None:
         if i.way in ("days_sales", "days_inventory", "days_payable") and not i.hist.get(last) and i.value:
             i.value = 0.0                                # a special dividend declared in 2024 and paid since, say
             i.why = f"zero: it is not on the {f.b.last_year} balance sheet any more"
+    jump = _bought_midyear(f)
+    if jump:                                         # Uniti's year-end balances have all of Windstream, its revenue five months of it
+        for i in f.bs_items:
+            if i.way == "grow_revenue" and rev.get(last):
+                i.way, i.value = "pct_revenue", i.hist.get(last, 0.0) / rev[last]
+            if i.way in ("days_sales", "days_inventory", "days_payable", "pct_revenue") and i.value:
+                i.value /= 1 + jump
+                i.why = (f"{f.b.last_year}'s balance against the twelve months to {f.b.ltm_end}: the balance has all of the "
+                         f"business bought during {f.b.last_year}, that year's revenue only part of it")
     tot = sum(x.hist.get(last, 0.0) for x in debt if x.kind == "ncl")
     cur = sum(x.hist.get(last, 0.0) for x in debt if x.kind != "ncl")
     for x in debt:
@@ -1175,16 +1200,17 @@ def _check(f: Fitted) -> None:
     st = f.got.statements
     yr = _yr(f)
     subs = {x.item: x for x in st.lines if x.role == "subtotal"}
-    ni = next((x for x in st.of(T.IS) if x.role == "subtotal" and re.match(r"net (income|earnings|loss)", x.item,
-                                                                          re.I)), None)
+    nets = [x for x in st.of(T.IS) if x.role == "subtotal" and (getattr(x, "tag", "").split("_")[-1] in ("ProfitLoss", "NetIncomeLoss") or
+                                                                  NET_INCOME.match(x.item))]
+    nets = nets or [x for x in st.of(T.IS) if x.role == "subtotal" and re.match(r"net (income|earnings|loss)", x.item, re.I)]
     rev = _rev(f)
     tot = {}
     for i in f.is_items:
         for c, v in i.hist.items():
             tot[c] = tot.get(c, 0.0) + v
-    if ni:
-        bad = [yr[c] for c in f.cols if yr[c] in ni.values and
-               abs(tot.get(c, 0.0) - ni.values[yr[c]]) > max(1500, 0.002 * abs(rev.get(c, 0.0)))]
+    if nets:                                         # not "net income before taxes" (Iron Mountain); before or after minorities
+        bad = [yr[c] for c in f.cols if any(yr[c] in x.values for x in nets) and
+               min(abs(tot.get(c, 0.0) - x.values[yr[c]]) for x in nets if yr[c] in x.values) > max(1500, 0.002 * abs(rev.get(c, 0.0)))]
         f.checks.append((not bad, ("The lines add up to the 10-K's net income in every year." if not bad else
                                    f"The lines don't add up to the 10-K's net income in {', '.join(map(str, bad))}.")))
     ta = next((x for x in subs.values() if TOTAL_ASSETS.match(x.item)), None)
