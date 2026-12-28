@@ -532,7 +532,7 @@ def pu_review(u, m, before, after, b: dict, bond: str, filing_label: str) -> Non
     st.markdown("#### The Quarterly Review")
     logo = st.file_uploader("Company logo for the report (.png or .jpg, optional)", type=["png", "jpg", "jpeg"],
                             key="pu_logo", help="Without one, the report shows an empty box marked Missing info.")
-    header, made = pu_pdf(u, m, before, after, b["name"] or b["ticker"], bond, ss.get("pu_cusip") or "",
+    header, made = pu_pdf(u, m, before, after, nice_company(b["name"], b["ticker"]) or b["ticker"], bond, ss.get("pu_cusip") or "",
                           filing_label, b["calls"], company_logo=logo.getvalue() if logo else None)
     who = re.sub(r"[^A-Za-z0-9]+", "_", b["ticker"] or b["name"] or "company").strip("_")
     c1, c2, c3 = st.columns(3)
@@ -544,7 +544,7 @@ def pu_review(u, m, before, after, b: dict, bond: str, filing_label: str) -> Non
                  content=said, where=c1)
     download("Download PDF", made.pdf, file_name=f"{who}_quarterly_review.pdf", mime="application/pdf",
              key="pu_pdf_dl", width="stretch", what="Quarterly Review", content=said, where=c2)
-    memo = pupdate.memo(u, m, before, after, b["name"] or b["ticker"], bond, filing_label)
+    memo = pupdate.memo(u, m, before, after, nice_company(b["name"], b["ticker"]) or b["ticker"], bond, filing_label)
     download("Download memo", memo, file_name=f"{who}_quarterly_review.txt", mime="text/plain",
              key="pu_memo_dl", width="stretch", what="Quarterly Review memo", where=c3)
     if not made.fits:

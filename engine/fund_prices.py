@@ -38,6 +38,11 @@ SMALL_WORDS = {"inc", "corp", "corporation", "co", "company", "companies", "grou
                "llc", "lp", "the", "sa", "nv", "de", "new", "worldwide", "international", "limited", "and"}
 
 
+# the bonds are another company's name: the subsidiary that sells them
+SELLS_AS = {"norwegian cruise": "NCL Corp", "charter communications": "CCO Holdings", "altice usa": "CSC Holdings",
+            "optimum communications": "CSC Holdings", "lumen technologies": "Level 3 Financing"}
+
+
 @dataclass(frozen=True)
 class Found:
     price: float                   # clean, points
@@ -146,7 +151,9 @@ def find(company: str, coupon: Optional[float], year: Optional[int], day: Option
     rate = f'"{coupon:g}"'
     queries = [f'"{cusip}"'] if len(cusip) == 9 else []
     if words:
-        queries += list(dict.fromkeys([f'"{" ".join(words[:2])}" {rate}', f'"{words[0]}" {rate}', f'"{" ".join(words[:2])}"']))
+        queries += list(dict.fromkeys([f'"{" ".join(words[:2])}" "{coupon:.8f}"',     # as most funds write it: "4" finds
+                                       f'"{" ".join(words[:2])}" {rate}',              # little of a 4% bond (KB Home)
+                                       f'"{words[0]}" {rate}', f'"{" ".join(words[:2])}"']))
     seen, rows = set(), []
 
     def look(q: str, code: str, enough: int) -> None:
@@ -186,4 +193,5 @@ def find(company: str, coupon: Optional[float], year: Optional[int], day: Option
         return None, f"SEC's fund reports could not be searched: {e}"
     except (ValueError, KeyError, TypeError, AttributeError):
         return None, "SEC's fund reports could not be read."
-    return None, none
+    other = SELLS_AS.get(" ".join(words[:2]))
+    return find(other, coupon, year, day, cusip, today, download) if other else (None, none)

@@ -275,6 +275,22 @@ def _own_history(facts) -> dict:
     return downturn.history(rows)
 
 
+def _whole_dna(facts, fy_end: str, fy_start: str, quarter) -> Optional[float]:
+    """The last twelve months' D&A when the 10-Qs show only a part of what the 10-K counts (Organon: $361mm in the
+    10-K; its 10-Qs tag only the depreciation). $000s, or None when no part of a fair size is in both."""
+    def both(tag):
+        a, b = facts.annual(tag, fy_end), facts.ltm(tag, fy_start, fy_end, quarter)
+        return (a.value if a else None, b.value if b else None)
+    dep, am = both(T["depreciation"]), both(T["amortization"])
+    groups = [both([t]) for t in T["dna"]] + [both(T["dna_oil_gas"]), dep, am]
+    groups.append((dep[0] + am[0], dep[1] + am[1]) if None not in dep + am else (None, None))
+    year = max([a for a, _ in groups if a] + [(dep[0] or 0.0) + (am[0] or 0.0)], default=0.0)
+    seen = max(((a, b) for a, b in groups if a and b and b > 0), default=None)
+    if not year or seen is None or seen[0] < 0.3 * year:
+        return None
+    return year * min(max(seen[1] / seen[0], 0.5), 2.0) / 1000.0
+
+
 def _period(facts, fy_end: str, bs_day: str, fy_start: str = "", quarter=None, use_sga: bool = True,
             use_cogs: bool = True) -> tuple:
     """(values, sources) for one column: every template line in $000s with the template's signs. Flows are the
@@ -333,6 +349,10 @@ def _period(facts, fy_end: str, bs_day: str, fy_start: str = "", quarter=None, u
         src["dna"] = " + ".join(src[k] for k in ("depreciation", "amortization") if k in src)
     if oil and oil > v["dna"]:
         v["dna"], src["dna"] = oil, src["dna_oil_gas"]
+    if quarter is not None:
+        whole = _whole_dna(facts, fy_end, fy_start, quarter)
+        if whole and whole > 1.02 * v["dna"]:
+            v["dna"], src["dna"] = whole, "the 10-K's D&A, moved in line with the part of it the 10-Qs show"
     items = {}
     for name, tags in ONE_OFFS:
         got = facts.annual(tags, fy_end) if quarter is None else facts.ltm(tags, fy_start, fy_end, quarter, one_off=True)
@@ -362,6 +382,8 @@ def _period(facts, fy_end: str, bs_day: str, fy_start: str = "", quarter=None, u
     v["tax"] = tax or 0.0
     v["ebit"], v["pretax"] = ebit, pretax
     v["sbc"] = get("sbc") or 0.0
+    if quarter is not None and not v["sbc"] and (fy := facts.annual(T["sbc"], fy_end)) is not None:
+        v["sbc"], src["sbc"] = fy.value / 1000.0, fy.source()        # the 10-Qs leave it out: the year's own (Cliffs, Ball)
     dep = get("depreciation")
     if dep is None:
         am = get("amortization")
@@ -1276,8 +1298,8 @@ def has_segments(b: Build) -> bool:
 def _segment_tab(wb, b: Build, margin_row: Optional[int] = 39) -> None:
     """margin_row: the model's gross margin row. The fitted model's is not the template's row 39, and it has none
     (None) when the 10-K shows no gross profit: the margin then comes from the same cost of sales as the projection's."""
-    def gross(c):                                    # c: the model's column
-        r, cost = b.hist["revenue"].get(c), b.hist.get("cogs", {}).get(c)
+    def gross(c, one=None):                          # c: the model's column; one: the only segment's revenue
+        r, cost = one or b.hist["revenue"].get(c), b.hist.get("cogs", {}).get(c)
         return round(1 + cost / r, 6) if r and cost is not None else 0
     ws = wb["Segment analysis"]
     hist_cols = ["C", "D", "E", "F", "G"]
@@ -1295,7 +1317,8 @@ def _segment_tab(wb, b: Build, margin_row: Optional[int] = 39) -> None:
             for c in used:
                 _put(ws, f"{c}{rr}", round(vals.get(c, 0.0), 3), MONEY, blue=True)
                 ws[f"{c}{pr}"] = f"={c}{rr}*" + (f"'{IN}'!{in_cols[c]}{margin_row}" if margin_row else
-                                                    f"{gross(in_cols[c])}")           # the company's own gross margin
+                                                    
+                                                    f"{gross(in_cols[c], vals.get(c) if len(b.segments) == 1 else None)}")
                 ws[f"{c}{pr}"].number_format = MONEY
             for i, c in enumerate(["H", "I", "J", "K", "L"]):
                 _put(ws, f"{c}{gr}", round(g[i], 5), PCT, blue=True)

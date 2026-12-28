@@ -319,9 +319,86 @@ def _paras_like(text: str, target) -> list:
 
 
 def _write(sh, text: str, placeholder: bool) -> None:
+    before = _lines_high(sh)
     F.write_text(sh, _paras_like(text, sh), F.text_styles(sh))
     if placeholder:
         _grey(sh)
+    if NO_CALL_YET in str(text):                      # the call's banner, before the team has made it
+        _shrink(sh, before, title=True)
+    elif text and not placeholder:
+        _shrink(sh, before)
+
+
+def _size_of(sh, para) -> float:
+    """The points a paragraph is set in: its own, else its box's, else the layout's or master's for a title."""
+    A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+    for r in para.runs:
+        if r.font.size:
+            return r.font.size.pt
+    where = [sh._element]
+    if sh.is_placeholder:
+        kind = sh.placeholder_format.type
+        layout = sh.part.slide_layout
+        for holder in (layout, layout.slide_master):
+            where += [p._element for p in holder.placeholders if p.placeholder_format.type == kind]
+        if str(kind).startswith(("TITLE", "CENTER_TITLE")):
+            where += list(layout.slide_master._element.iter("{http://schemas.openxmlformats.org/presentationml/2006/main}titleStyle"))
+    for el in where:
+        for lvl in el.iter(f"{A}lvl1pPr"):
+            d = lvl.find(f"{A}defRPr")
+            if d is not None and d.get("sz"):
+                return int(d.get("sz")) / 100
+    return 18.0
+
+
+def _lines_high(sh, scale: float = 1.0) -> tuple:
+    """(how high a box's words stand in inches, whether a word is wider than the box), at a scale of their size."""
+    room = max(0.3, F.inches(sh)[2] - 0.2)
+    high, broken = 0.0, False
+    for p in sh.text_frame.paragraphs:
+        size = _size_of(sh, p) * scale
+        line, lines = 0.0, 1
+        for w in p.text.split():
+            wide = old._text_in(w + " ", size)
+            broken = broken or wide > room * 1.08
+            if line and line + wide > room:
+                line, lines = 0.0, lines + 1
+            line += wide
+        high += lines * size * 1.2 / 72
+    return high, broken
+
+
+def _one_line(sh) -> float:
+    """The scale at which a title (a wide, bold typeface) stays on one line."""
+    room = max(0.3, F.inches(sh)[2] - 0.2)
+    wide = max((1.2 * old._text_in(p.text, _size_of(sh, p)) for p in sh.text_frame.paragraphs), default=0.0)
+    return 1.0 if wide <= room else max(0.6, room / wide)
+
+
+def _shrink(sh, before: tuple, title: bool = False) -> None:
+    """Words that don't fit their box are set smaller (PowerPoint's own "shrink text on overflow"): a long answer in a
+    box whose example was a short figure ran over the boxes below it."""
+    room = max(F.inches(sh)[3] - 0.06, before[0])
+    scale = _one_line(sh) if title else 1.0
+    while scale > 0.45:
+        high, broken = _lines_high(sh, scale)
+        if high <= room and not (broken and not before[1]):
+            break
+        scale -= 0.05
+    if scale > 0.97:
+        return
+    body = sh.text_frame._txBody.bodyPr
+    for child in list(body):
+        if child.tag.endswith(("}noAutofit", "}normAutofit", "}spAutoFit")):
+            body.remove(child)
+    from pptx.oxml import parse_xml
+    fit = parse_xml('<a:normAutofit xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+                    f'fontScale="{round(scale * 100) * 1000}"/>')
+    warp = [c for c in body if c.tag.endswith("}prstTxWarp")]
+    if warp:
+        warp[0].addnext(fit)
+    else:
+        body.insert(0, fit)
 
 
 def _placeholder(example: str) -> str:
@@ -345,9 +422,9 @@ def _what_to_write(example: str, fmt: str = "1") -> str:
     lead = m.group(1).strip() if m else ""
     if lead and not (re.search(OLD_NAMES[fmt], lead) or re.search(OWN_NAME[fmt], lead) or re.search(r"\d", lead)
                      or re.search(r"\b[A-Z]{2,5}\b", lead)):
-        return f"[to write: {lead}: ... (the format's box here; no source found)]"
+        return f"[to write: {lead}: ...]"
     words = len(example.split())
-    return f"[to write: about {max(5, round(words, -1) or words)} words, as the format has here (no source found)]"
+    return f"[to write: about {max(5, round(words, -1) or words)} words]"
 
 
 def _set_cell(cell, text: str) -> None:
@@ -438,7 +515,7 @@ def _drop_chart_notes(s, boxes: list) -> None:
 REC_BOX = re.compile(r"\s*(?:Recommendation:\s*)?(BUY|HOLD|SELL)\b", re.I)
 
 
-NO_CALL_YET = "[BUY / HOLD / SELL: pick it on the Slides tab]"
+NO_CALL_YET = "[BUY / HOLD / SELL]"
 
 
 def rec_text(example: str, call: str, fair: str = "", ytw: str = "") -> str:
@@ -450,10 +527,10 @@ def rec_text(example: str, call: str, fair: str = "", ytw: str = "") -> str:
     rest = example[m.end(1):]
     if re.search(r"fair value", rest, re.I):
         rest = "   Fair value" + (" " + fair if fair else ": " + PLACEHOLDER)
-        rest += "   YTW " + (ytw or "[fill in from Bloomberg]")
+        rest += "   YTW " + (ytw or "[fill in]")
     elif not rest.strip():                          # Format 2's "Recommendation: Buy": the yield joins it
         rest = ("   |   Fair value " + (fair or "[fill in]") if fair else "") \
-            + "   |   YTW " + (ytw or "[fill in from Bloomberg]")
+            + "   |   YTW " + (ytw or "[fill in]")
     return example[:m.start(1)] + said + rest
 
 
@@ -816,7 +893,9 @@ def _blank_slide(fmt: str, spec: C.SlideSpec, s, texts: dict, slots: list, verif
             if "\n" in example.strip():                     # a title over a subtitle: each line keeps its look
                 _write(sh, given or f"{title}\n{PLACEHOLDER}", False)
             else:
+                before = _lines_high(sh)
                 W._plain(sh, given or title)
+                _shrink(sh, before, title=F.inches(sh)[3] < 2.1 * _size_of(sh, sh.text_frame.paragraphs[0]) * 1.2 / 72)
         elif role == F.TEXT:
             ex = example.strip()
             if GENERIC_HEADING.match(ex) or (NUMBERING.match(ex) and not (owner == "user" and RATING.match(ex))):

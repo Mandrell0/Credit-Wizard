@@ -35,6 +35,7 @@ MULTIPLES = {
     "Business services": 6.0,
 }
 DEFAULT_MULTIPLE = 5.5
+HOMES_SHARE = 0.5              # a homebuilder's homes and land in a default: half their book value
 
 
 @dataclass
@@ -76,7 +77,7 @@ def estimate(cap, model=None, industry: Optional[str] = None, today: Optional[dt
         if "lease" in i.name.lower():
             leases += i.principal
             continue
-        owed = i.commitment * draw if i.is_revolver else i.principal
+        owed = max((i.commitment or 0.0) * draw, i.principal or 0.0) if i.is_revolver else i.principal
         if i.rate_type == "floating" or (i.rate is None and i.sofr_margin is not None):
             rate = sofr + (i.sofr_margin or 0.0)
         else:
@@ -99,9 +100,15 @@ def estimate(cap, model=None, industry: Optional[str] = None, today: Optional[dt
     if capped:
         ebitda = now
     mult = MULTIPLES.get(industry or "", DEFAULT_MULTIPLE)
+    homes, homes_note = 0.0, ""                       # a homebuilder is worth its homes and land, not a multiple of EBITDA
+    stock, revenue = _ltm(model, "inventories"), _ltm(model, "revenue")
+    if (industry or "").startswith("Homebuilding") and stock and revenue and stock > 0.4 * revenue:
+        homes = max(0.0, HOMES_SHARE * stock - ebitda * mult)
+        homes_note = (f"Homes and land at {HOMES_SHARE:.0%} of their {_money(stock)} book value, counted above what the "
+                      "EBITDA is worth: the app's assumption.") if homes else ""
     a = {"default_year": today.year + YEARS_TO_DEFAULT, "default_scenario": "Estimated by the app (S&P method)",
-         "ebitda_at_emergence": ebitda, "ebitda_multiple": mult, "discrete_asset_value": 0.0,
-         "discrete_asset_note": "", "admin_cost_pct": ADMIN, "priority_claims": leases,
+         "ebitda_at_emergence": ebitda, "ebitda_multiple": mult, "discrete_asset_value": homes,
+         "discrete_asset_note": homes_note, "admin_cost_pct": ADMIN, "priority_claims": leases,
          "revolver_draw_at_default": draw}
     how = {
         "ebitda_at_emergence": f"{_money(ebitda)}: the latest twelve months' EBITDA. Fixed charges at default "
@@ -112,7 +119,7 @@ def estimate(cap, model=None, industry: Optional[str] = None, today: Optional[dt
         "ebitda_multiple": (f"{mult:.1f}x: a typical distressed multiple for {industry}" if industry in MULTIPLES
                             else f"{mult:.1f}x: a middle-of-the-range multiple (industry not known)")
                            + ". A starting point: S&P's own sector table is not public.",
-        "discrete_asset_value": "$0mm: assets S&P values on their own (e.g. property) need judgment; add any here.",
+        "discrete_asset_value": f"{_money(homes)}: {homes_note}" if homes else "$0mm: assets S&P values on their own (e.g. property) need judgment; add any here.",
         "admin_cost_pct": "5%: S&P's standard bankruptcy costs.",
         "priority_claims": f"{_money(leases)}: finance leases in the debt table, paid ahead of lenders.",
         "revolver_draw_at_default": f"{draw:.0%}: S&P's standard for "

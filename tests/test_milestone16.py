@@ -37,7 +37,7 @@ def test_low_points_and_recovery_say_good_or_bad(result, terms, base):
 
 def test_format_2_call_box_gets_the_yield():
     assert deck_full.rec_text("Recommendation: Buy", "Hold", "", "") == \
-        "Recommendation: Hold   |   YTW [fill in from Bloomberg]"
+        "Recommendation: Hold   |   YTW [fill in]"
 
 
 def test_format_2_puts_the_builds_after_its_appendix_divider():

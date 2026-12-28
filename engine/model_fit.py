@@ -275,6 +275,7 @@ def _build(b: MB.Build, got, groups: list, a=None, c=None, stack=None, extra=Non
     _latest_debt(f)
     _notes(f)
     _check(f)
+    _one_segment(f)
     return f
 
 
@@ -393,7 +394,9 @@ def _cash_history(f: Fitted) -> None:
     if LTM in dna and f.got.ltm:
         shown = sum(abs(f.got.ltm.get((T.IS, x.item)) or 0.0) for x in lines)
         if shown > 1.01 * dna[LTM]:
-            dna[LTM] = shown
+            last = f.cols[-1]                        # American: the 10-K's $2.2bn also has its regional airlines', on
+            year = sum(abs(x.values.get(yr[last]) or 0.0) for x in lines)              # no line of their own
+            dna[LTM] = shown * min(max(dna.get(last, 0.0) / year, 1.0), 1.5) if year else shown
     b.hist["dna"] = dna
     if f.got.cf.get("capex") and not any(b.assumptions[k].answered for k in ("capex", "dep_capex")):
         MB.capex_assumptions(b)                          # years the data feed missed are known now
@@ -581,7 +584,7 @@ def _rounding(f: Fitted) -> None:
         return next((x for x in subs if re.match(pat, x.item, re.I)), None)
 
     ta = next((x for x in subs if TOTAL_ASSETS.match(x.item)), None)
-    tle = find(r"total liabilities(,)? (and|&)")
+    tle = find(r"total liabilities(,)? (and|&)|total liabilities, .*(equity|deficit)")
     te = find(r"total (stockholders|shareholders|equity)|total [a-z.,' ]*equity$") or \
         next((x for x in subs if re.search(r"equity$", x.item, re.I) and x is not tle), None)
     yr = _yr(f)
@@ -636,6 +639,9 @@ def _rounding(f: Fitted) -> None:
             next((i for i in filled if i.kind in kinds), None)
         if tgt is None and abs(gap) <= max(5000, 0.001 * abs(tv)):
             tgt = pick(prefer, [r"^other (long|non)", r"^other", r"paid-in|other equity"])
+        if tgt is None and "eq" in kinds and len(kinds) > 1 and abs(gap) <= 0.10 * abs(tv):
+            tgt = pick(("eq",), [r"paid-in|other equity"])   # a line that was zero at the year end (Charles River:
+        #                                                      $323mm of shares bought back since)
         if tgt is not None:
             tgt.ltm = (tgt.ltm or 0.0) + gap
 
@@ -682,6 +688,16 @@ def _is_accum(i) -> bool:
     """The accumulated depreciation line itself, which takes away from assets; not "Property and equipment, net of
     accumulated depreciation" (DaVita), whose capex would otherwise never reach the balance sheet."""
     return bool(ACCUM.search(i.name)) and sum(i.hist.values()) < 0
+
+
+def _one_segment(f: Fitted) -> None:
+    """With no segment build the Segment analysis tab holds the whole company on one line: the income statement's own
+    revenue, not the 10-K's total with its hedge gains inside (Matador, Murphy Oil, Antero Midstream)."""
+    segs = f.b.segments or []
+    if len(segs) != 1 or segs[0][0] != "Total company":
+        return
+    rev, (name, vals, g) = _rev(f), segs[0]
+    f.b.segments = [(name, {c: rev.get(chr(ord(c) + 1)) or v for c, v in vals.items()}, g)]
 
 
 def _rev(f: Fitted) -> dict:
@@ -1795,7 +1811,32 @@ def _other_interest(f: Fitted, ins: list, total: float, sofr, implied=None) -> f
     if not all(held) or paid <= 0 or not 0.6 < held[1] / held[0] < 1.6:
         return 0.0                                           # (a year with a big deal: the average says little)
     gap = paid - rate * sum(held) / 2.0
-    return round(gap, 0) if 0.10 <= gap / paid <= 0.60 else 0.0
+    most = 0.85 if _financing_obligation(f) else 0.60        # Caesars: 1.5bn of its 2.3bn is on the casinos it leases
+    return round(gap, 0) if 0.10 <= gap / paid <= most else 0.0
+
+
+def _property_wear(dep: dict, most: dict, ends: dict, cols: list) -> dict:
+    """The depreciation of property alone. When the reported one is more than all the property there was (most: the
+    year's opening PP&E plus capex) it holds something else: Gen Digital's has $275mm of software amortization, on
+    $71mm of PP&E. Then each year's wear is what the PP&E really lost."""
+    if sum(dep[c] > most[c] for c in cols[-3:] if c in most) < 2:
+        return dep
+    return {c: min(dep[c], max(most[c] - ends[c], 0.0)) if c in most else min(dep[c], ends[c] / 3) for c in cols}
+
+
+def _revolver_size(f: Fitted) -> Optional[float]:
+    """The revolver's size, $000s; None when more is drawn than that (Uniti: two revolvers since its merger, and the
+    filing gives the size of only one)."""
+    from . import debt_stack as DS
+    size = getattr(f.stack, "revolver_size", None)
+    drawn = sum(i.amount for i in getattr(f.stack, "instruments", None) or [] if DS.REVOLVER.search(i.name))
+    return size if size and size >= 0.99 * drawn else None
+
+
+def _financing_obligation(f: Fitted) -> float:
+    """$000s owed on buildings sold and leased back that the balance sheet keeps outside the debt lines."""
+    return sum(i.hist.get(f.cols[-1], 0.0) for i in f.bs_items if i.kind in ("cl", "ncl") and i.tag not in ("debt", "revolver")
+               and re.search(r"financing (obligation|liabilit)|failed sale", i.name, re.I))
 
 
 def _debt_table(f: Fitted, sh: "Sheet", fy: int) -> bool:
@@ -2644,6 +2685,10 @@ def _schedules(f: Fitted, sh: Sheet, X, M: dict) -> None:
         # "Depreciation and amortization" is one line, and most of it isn't wear on the plants (NRG: 284 of 1,406mm):
         # taken whole it used up all the property by 2030
         dep_h = {c: min(dep.get(c) or dep_h[c], dep_h[c]) for c in f.cols}
+    ends = {c: sum(i.hist.get(c, 0.0) for i in ppe) for c in f.cols}
+    most = {c: ends[p] + capex.get(c, 0.0) for p, c in zip(f.cols, f.cols[1:])}
+    if has_int and not f.net_capex:
+        dep_h = _property_wear(dep_h, most, ends, f.cols)
     am_h = {c: dna.get(c, 0.0) - dep_h[c] for c in f.cols}
     # ---- PP&E
     sh.title("PROPERTY, PLANT & EQUIPMENT", note=(
@@ -2689,6 +2734,10 @@ def _schedules(f: Fitted, sh: Sheet, X, M: dict) -> None:
     dc = A["dep_capex"].values[0]
     ratios = [x for x in (dep_h.get(c, 0.0) / capex[c] for c in f.cols[-3:] if capex.get(c)) if x > 0]
     ratio = _median(ratios) if ratios and capex.get(last) and not MB.capex_slowed(b) else (dc if dc is not None else 1.0)
+    faded, spend = False, 5 * (_median([capex[c] for c in f.cols[-3:] if capex.get(c)]) or 0.0)
+    if spend and not f.net_capex and not getattr(A["dep_capex"], "answered", False) and \
+            ends[last] - (ratio - 1.0) * 1.15 * spend < 0.25 * ends[last] and ends[last] > 0:
+        ratio, faded = round(1.0 + 0.5 * ends[last] / (1.15 * spend), 4), True         # PTC: its property went below zero in 2030
     if f.net_capex:                                  # a fleet: depreciation follows the fleet, not the year's buying
         ends = {c: sum(i.hist.get(c, 0.0) for i in ppe) for c in f.cols}
         rates = [dep_h[c] / ends[pc] for pc, c in zip(f.cols, f.cols[1:]) if ends.get(pc)][-3:]
@@ -2712,6 +2761,9 @@ def _schedules(f: Fitted, sh: Sheet, X, M: dict) -> None:
         sh.add("dep_pct", "D&A related to PP&E as a % of capex", fmt=PCT, blue_hist=False,
                hist=lambda c, p: f"=IFERROR(-{X('dep', c)}/{X('capex', c)},0)",
                proj=lambda c, p, n: round(ratio, 5) if n == 0 else f"={p}{{r}}")
+    if faded:
+        f.inputs["dep"] = (ratio, f.inputs["dep"][1] + ". Lowered from its recent share of capex, which would have used up "
+                                                       "all the property within five years")
     rv = _rev(f)
     cx = _median([capex.get(c, 0.0) / rv[c] for c in f.cols[-3:] if rv.get(c) and capex.get(c)])
     slowed = MB.capex_slowed(b)
@@ -2887,7 +2939,7 @@ def _schedules(f: Fitted, sh: Sheet, X, M: dict) -> None:
            proj=lambda c, p, n: f"={X('rn_bop', c)}+{X('rn_ops', c)}+{X('rn_fin', c)}-{X('min_cash', c)}")
     sh.skip()
     sh.add(None, "Commercial paper / Revolver", bold=True, label_only=True)
-    size = getattr(f.stack, "revolver_size", None)
+    size = _revolver_size(f)
     if size:
         sh.specs[-1]["extra"] = [("O{r}", "Revolver Capacity", "General", False)]
     sh.add("rev_beg", "Beginning of period", blue_hist=False, hist=lambda c, p: f"={X('rev_end', p)}" if p else None,
@@ -2930,7 +2982,9 @@ def _schedules(f: Fitted, sh: Sheet, X, M: dict) -> None:
         sh.add("int_other", "Other interest (finance leases, fees)", proj=lambda c, p, n: extra_int if n == 0 else
                f"={p}{{r}}",
                note=(f"New row: {b.last_year}'s interest expense was {extra_int / 1000:,.0f}mm more than the debt in the "
-                     "table below costs at its own rates. That is mostly interest on finance leases and the yearly "
+                     "table below costs at its own rates. That is mostly interest on "
+                     + ("the buildings it sold and leases back (the financing obligations on the balance sheet)"
+                        if _financing_obligation(f) else "finance leases") + " and the yearly "
                      "write-off of debt fees and discounts. It is held flat; type over it if the leases change."))
     sh.skip()
     sofr = b.sofr
@@ -3251,8 +3305,6 @@ def _sum_rows(q: str, c: str, keys: list, R: dict) -> str:
     return "+".join(f"{q}{c}{R[k_]}" for k_ in keys) or "0"
 
 
-FIRST_LIEN = re.compile(r"revolv|term loan|credit (facility|agreement)|\babl\b|first[- ]lien|1st lien|first[- ]priority|"
-                        r"(?<!un)(?<!un-)\bsecured", re.I)
 SECOND_LIEN = re.compile(r"(second|2nd|third|junior)[- ](lien|priority)", re.I)
 
 
@@ -3260,7 +3312,7 @@ def _liens(f: Fitted, LT: str) -> dict:
     """How today's debt ranks, from the debt note's list: {"first", "second": share of the debt lines through that lien,
     "revolver": $000s drawn that the balance sheet keeps in a long-term debt line, "note"}. {} when the list doesn't cover
     the balance sheet's debt."""
-    from . import debt_stack as DS
+    from . import debt_stack as DS, filing_terms
     st = f.stack
     if st is None or not st.instruments:
         return {}
@@ -3276,12 +3328,14 @@ def _liens(f: Fitted, LT: str) -> dict:
     if owed <= 0 or not 0.85 <= rest / owed <= 1.15:
         return {}
     second = sum(i.amount for i in ins if SECOND_LIEN.search(i.name))
-    first = sum(i.amount for i in ins if FIRST_LIEN.search(i.name) and not SECOND_LIEN.search(i.name)) - (drawn if rv_line else 0.0)
+    ranked = list(zip(ins, filing_terms.secured(ins)))
+    first = sum(i.amount for i, sec in ranked if sec and not SECOND_LIEN.search(i.name) and
+                not (rv_line and DS.REVOLVER.search(i.name)))
     return {"first": min(first / rest, 1.0), "second": min((first + second) / rest, 1.0),
             "revolver": drawn if not rv_line and st.fiscal_end[:10] == day else 0.0,
-            "note": (f"First lien: the revolver, term loans and secured notes in the {st.form}'s debt note, by their names: "
+            "note": (f"First lien: the revolver, term loans and secured notes in the {st.form}'s debt note: "
                      f"{first / rest:.0%} of the debt. The projected years keep today's mix. Check the ranking in the bond "
-                     "documents: a term loan can be unsecured, and a note's name doesn't always say it is secured.")}
+                     "documents.")}
 
 
 def _output_tab(wb, f: Fitted, M: dict) -> None:
@@ -3318,7 +3372,7 @@ def _output_tab(wb, f: Fitted, M: dict) -> None:
     lien = _liens(f, LT)
     drawn = lien.get("revolver") or 0.0              # drawn, but inside a long-term debt line on the balance sheet
     ws["C5"] = f"={q}{LT}{R['rv']}" + (f"+{round(drawn, 0)}" if drawn else "")
-    size = getattr(f.stack, "revolver_size", None)
+    size = _revolver_size(f)
     ws["B5"] = f"Revolving Credit Facility (${size / 1000:,.0f} million)" if size else "Revolving Credit Facility"
     LEASE = re.compile(r"(financ\w*|capital) lease", re.I)
     own_line = [i for i in BS if i.kind in ("cl", "ncl") and i.key in R and i.group and

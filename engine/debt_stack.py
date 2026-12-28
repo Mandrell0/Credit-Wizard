@@ -45,7 +45,8 @@ NOT_OWED = re.compile(r"Repa|Proceeds|Payment|Redeem|Redempt|Repurchase|Fee|Disc
                       r"Issued|Period|Gain|Loss|Converted", re.I)
 FLOATING = re.compile(r"term ([a-z] )?loan|termloan|\bterm ([a-z]\d? )?facility|credit facilities|revolv|credit facility|credit agreement|line of credit|\babl\b|securiti[sz]ation|"
                       r"asset.based|receivables? facility|(variable|floating) rate .*notes|commercial paper|tl ?[ab]\b", re.I)
-REVOLVER = re.compile(r"revolv|line of credit|\babl\b|asset.based", re.I)
+REVOLVER = re.compile(r"revolv|line of credit(?!.*(?:fixed|floating).*\bdue\b)|\babl\b|asset.based", re.I)
+#   not Carnival's ship loans: "Line Of Credit Euro Denominated Fixed Due Sep 2037", $10.2bn of them
 # members that say what kind of debt, not which instrument
 GENERIC = re.compile(r"^(senior ?notes|notes payable|secured debt|unsecured debt|senior debt obligations|"
                      r"line of credit|medium term notes|convertible debt|corporate debt securities|debt|"
@@ -81,6 +82,8 @@ class Instrument:
     source: str = ""                  # what was read for the rate
     sold: str = ""                    # the day (or month's end) it was sold, "YYYY-MM-DD", when the filing says
     first_coupon: Optional[float] = None    # the coupon it was sold with, when rating cuts have raised it since
+    secured: Optional[bool] = None    # what the filing says, when the name doesn't (None: it doesn't say)
+    second_lien: bool = False
 
     @property
     def rate_known(self) -> bool:
@@ -96,6 +99,7 @@ class Stack:
     revolver_why: str = ""
     revolver_size: Optional[float] = None            # $000s: the most its (largest) revolver lets the company borrow
     revolvers: dict = field(default_factory=dict)    # {revolver: (date, size)}
+    revolver_secured: Optional[bool] = None          # False when the debt note calls the credit facility unsecured
     revolver_usable: Optional[float] = None          # $000s: drawn + letters of credit + what it says is still available
     leases_in_debt: bool = False                     # the filing says its finance leases are inside its debt lines (XPO)
     term_spread: Optional[float] = None
@@ -176,6 +180,7 @@ def _name(i: "Instrument") -> str:
     n = re.sub(r"(Due|Maturing|Matures|Expires|Expiring)(In)?(?=[A-Z][a-z]|\d)", r"\1", n)
     n = re.sub(r"(Due" + _MONTH[:-1] + r")?)(20\d\d)[\d.]+(?!\d)", r"\1\3", n)     # TransDigm: "Due20294625"
     n = re.sub(r"(Notes|Debentures)\d{3,4}M(?=Due)", r"\1", n)                        # its size, as "2750M"
+    n = re.sub(r"^A20\d\d\d{1,2}\.\d+(?=[A-Z])|^[A-Za-z]+Perent(?=[A-Z])", "", n)      # PBF: "A20309.875SeniorNotes"; Avis's typing slip
     n = re.sub(r"(Notes|Debentures)\d{5}(?=Due)", r"\1", n)                          # Sabre: "Notes11250Due2027"
     n = readable(n)
     n = re.sub(r"\b\d{1,2}(?:\.\d+)?%|(?<![\d.])\d{2,4}(?!\d)(?<!20\d\d)(?=\s|%|$)", " ", n)
@@ -183,6 +188,7 @@ def _name(i: "Instrument") -> str:
     n = re.sub(r"\b(With|And|Bearing|Interest|Rate)\b(?=.*\bDue\b)|(\bBearing\b|\bRate\b|\s)+$", " ", n)
     n = re.sub(r"\bMaturing ?in\b|\bMaturing\b", "Due", n)
     n = re.sub(r"\s+", " ", re.sub(r"(?<!\d)%", " ", n)).strip(" %")
+    n = re.sub(r"\s+(?:At|Of|With|And)$", "", n)          # KB Home: "Senior Notes Due 2027 At" (6.875 percent)
     if i.coupon is not None and not i.floating:
         n = f"{i.coupon * 100:.3f}".rstrip("0").rstrip(".") + "% " + n
     return n
@@ -289,7 +295,7 @@ def _revolver_usable(facts: list, fiscal_end: str) -> Optional[float]:
     return left + (of("LettersOfCreditOutstandingAmount") or 0.0) + max(of("LineOfCredit") or 0.0, of("LongTermLineOfCredit") or 0.0)
 
 
-PLAIN_REVOLVER = re.compile(r"(RevolvingCreditFacility|LineOfCredit|SecuredDebt|UnsecuredDebt)Member$")
+PLAIN_REVOLVER = re.compile(r"^(?:us-gaap:)?(RevolvingCreditFacility|LineOfCredit|SecuredDebt|UnsecuredDebt)Member$")
 
 
 def _revolver_sizes(facts: list, fiscal_end: str) -> dict:
@@ -601,6 +607,67 @@ def _dues_said(st: Stack, x: str) -> None:
             i.due = years.pop()
             if not re.search(rf"\b{i.due}\b", i.name):
                 i.name += f" Due {i.due}"
+
+
+_RANK = re.compile(r"(?<![\d.])(\d{1,2})(?:(\.\d{1,4})| ?([\u215b\u00bc\u215c\u00bd\u215d\u00be\u215e])|[ -](\d)/(\d))?\s?%([^.;%$]{0,110}?)\b(?:Notes|Debentures|Bonds)"
+                   r"([^.;%$]{0,40}?) (?:due|maturing)\b[^.;%$]{0,25}?(20\d\d)", re.I)
+
+
+_BANK = r"(?:revolv\w+|credit (?:facility|agreement)|term loans?)"
+_OPEN_BANK = re.compile(r"\bunsecured,? (?:(?!to\b|the\b|and\b|notes\b)[\w$.,-]+ ){0,5}?" + _BANK, re.I)
+_SECURED_BANK = re.compile(r"(?<!un)(?<!un-)\bsecured,? (?:[\w$.,-]+ ){0,5}?" + _BANK + r"|(?:credit (?:facility|agreement|facilities)|term loans?|"
+                           r"revolver|loans)[^.]{0,120}?(?<!un)\bsecured by|first[- ]lien (?:\w+ ){0,3}(?:term|revolv|credit)|asset[- ]based|"
+                           r"borrowing base|\bABL\b", re.I)
+
+
+def _banks_said(st: Stack, x: str) -> None:
+    """Bank loans are nearly always secured in high yield. Not when the debt note says "unsecured revolving credit facility" and
+    never speaks of a secured one (Mohawk, Murphy Oil); when it mostly does, only the revolver is taken as unsecured (HCA)."""
+    text = " ".join(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html.unescape(html.unescape(m.group(1))))) for m in re.finditer(
+        r"<[\w-]+:\w*(?:Debt|Notes|Borrowing|Financing|Credit)\w*TextBlock\b[^>]*>([^<]*)<", x))
+    open_, shut = len(_OPEN_BANK.findall(text)), len(_SECURED_BANK.findall(text))
+    if not open_ or shut and (open_ < 3 or open_ < shut):
+        return
+    st.revolver_secured = False
+    for i in st.instruments:
+        if i.secured is None and (REVOLVER.search(i.name) or not shut and (i.floating or re.search(r"\bloans?\b|credit (facility|"
+                                                                                                r"agreement)", i.name, re.I))):
+            i.secured = False
+
+
+def _ranks_said(st: Stack, facts: list, x: str) -> None:
+    """Whether each bond is secured, from the filing: the kind of debt tagged beside it, or the debt note's own words. Gray
+    Television's data says "Notes 2029" for its "10.5% senior secured first lien notes due 2029"."""
+    tagged = {}
+    for _, _, mem, _ in facts:
+        kinds = {v.split(":")[-1] for v in mem} & {"SecuredDebtMember", "UnsecuredDebtMember"}
+        if len(kinds) == 1:
+            ins = _instrument([v for v in mem if v.split(":")[-1] not in kinds])
+            if ins:
+                tagged.setdefault(ins, set()).update(kinds)
+    said = {}
+    for m in re.finditer(r"<[\w-]+:\w*(?:Debt|Notes|Borrowing|Financing)\w*TextBlock\b[^>]*>([^<]*)<", x):
+        text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html.unescape(html.unescape(m.group(1)))))
+        for r in _RANK.finditer(text):
+            rate = int(r.group(1)) + (float(r.group(2)) if r.group(2) else _FRACTIONS[r.group(3)] if r.group(3) else
+                                      int(r.group(4)) / int(r.group(5)) if r.group(4) and int(r.group(5)) else 0.0)
+            words = f"{r.group(6)} {r.group(7)}"
+            kind = "un" if re.search(r"\bunsecured\b", words, re.I) else \
+                "second" if re.search(r"\b(second|2nd)[- ](lien|priority)", words, re.I) else \
+                "yes" if re.search(r"\bsecured\b|\bfirst[- ](lien|priority)|\bmortgage\b", words, re.I) else ""
+            if kind:
+                said.setdefault((round(rate, 4), int(r.group(8))), set()).add(kind)
+    for i in st.instruments:
+        kinds = {k for (rate, due), ks in said.items() if i.coupon is not None and due == i.due and
+                 abs(rate / 100 - (i.first_coupon or i.coupon)) < 0.00006 for k in ks}
+        if "un" in kinds and len(kinds) > 1:                 # it says both (an exchange, a guarantee): not settled
+            kinds = set()
+        if kinds:
+            i.secured, i.second_lien = kinds != {"un"}, "second" in kinds
+        elif len(tagged.get(i.member, ())) == 1:
+            i.secured = tagged[i.member] == {"SecuredDebtMember"}
+        if i.second_lien and not re.search(r"second|2nd|2L", i.name, re.I):
+            i.name += " (second lien)"
 
 
 def _plain(name: str) -> str:
@@ -969,6 +1036,8 @@ def parse(x: str, fiscal_end: str, acc: str = "", labels: str = "") -> Stack:
         own_margin = ins in spreads and FLOATING.search(readable(ins)) and _name_rate(ins) is None
         if ins in coupons and not own_margin:            # a loan's stated rate is today's SOFR + its margin (XPO: 5.19%)
             i.coupon, i.source = coupons[ins][1], "its stated rate"
+            if i.coupon <= 0.035 and re.search(r"TermLoan[A-C]?\d?(Facility)?Member$", ins) and not re.search(r"Euro|Yen|Fixed", ins):
+                i.floating, i.spread, i.coupon, i.source = True, i.coupon, None, "its margin over SOFR"    # Caesars' 1.25%
         elif ins in spreads:
             i.floating, i.spread = True, statistics.median(spreads[ins])
             i.source = "its margin over SOFR"
@@ -1014,6 +1083,13 @@ def parse(x: str, fiscal_end: str, acc: str = "", labels: str = "") -> Stack:
                            (f" (its pricing grid runs {lo * 100:.2f}%–{hi * 100:.2f}%: the middle is used)"
                             if hi > lo else ""))
     _parts_of(st)
+    _ranks_said(st, facts, x)
+    _banks_said(st, x)
+    for i in list(st.instruments):                    # KB Home: "Term Loan" $360mm and "Senior Unsecured Term Loan" $359mm
+        if i.name in ("Term Loan", "Term Loans", "Term Loan Facility", "Secured Debt", "Unsecured Debt") and any(
+                k is not i and "term loan" in k.name.lower() and k.name != i.name and k.amount and
+                abs(k.amount - i.amount) <= 0.01 * i.amount for k in st.instruments):
+            st.instruments.remove(i)
     for i in st.instruments:                          # floating loans with no margin of their own
         if i.floating and i.spread is None and re.search(r"Term Loan A\b", i.name) and st.term_spread is None and \
                 st.revolver_spread:
@@ -1083,10 +1159,18 @@ def _fill_from_annual(interim: Stack, annual: Optional[Stack]) -> None:
             k.coupon, k.source, k.name = i.coupon, i.source + ", from the 10-Q", i.name
         if k.first_coupon is not None and i.first_coupon is None and i.coupon == k.first_coupon:
             i.first_coupon, i.coupon, i.source = k.first_coupon, k.coupon, k.source
+        if i.secured is None and k.secured is not None:
+            i.secured, i.second_lien = k.secured, k.second_lien
+            i.name += " (second lien)" if k.second_lien and "second" not in i.name.lower() else ""
         if k.sold and (not i.sold or k.sold < i.sold):
             i.sold = k.sold
     if annual:                                       # NRG's 10-Q gives only the size of a company it bought: 0.6bn, not 4.6bn
         interim.revolver_size = max((v for _, v in {**annual.revolvers, **interim.revolvers}.values()), default=None)
+    if annual and interim.revolver_secured is None:
+        interim.revolver_secured = annual.revolver_secured
+    for i in interim.instruments:
+        if i.secured is None and interim.revolver_secured is False and REVOLVER.search(i.name):
+            i.secured = False
     if annual and interim.revolver_spread is None:
         interim.revolver_spread, interim.revolver_why = annual.revolver_spread, annual.revolver_why
 

@@ -239,6 +239,11 @@ def _printed(lines: dict, key: str, period: str, ours: Optional[float]) -> Optio
     return total
 
 
+def case_kind(name: str) -> str:
+    """'downside' or 'base' for a case's name: CREDIT's own template calls its downside the "Weak case"."""
+    return "downside" if any(w in (name or "").lower() for w in ("downside", "weak", "stress")) else "base"
+
+
 @dataclass
 class TeamModel:
     path: str
@@ -326,8 +331,7 @@ class TeamModel:
     @property
     def scenario_kind(self) -> str:
         """'downside' or 'base' - picks the CREDIT FCCR colour bands."""
-        name = self.scenario_name.lower()
-        return "downside" if any(w in name for w in ("downside", "weak", "stress")) else "base"
+        return case_kind(self.scenario_name)
 
 
 # ----------------------------------------------------------------- helpers

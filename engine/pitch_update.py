@@ -143,8 +143,9 @@ def results_8k(fs: list, filing: S.Filing) -> Optional[S.Filing]:
     lo = (day - dt.timedelta(days=RELEASE_BEFORE)).isoformat()
     hi = (day + dt.timedelta(days=RELEASE_AFTER)).isoformat()
     near = [f for f in fs if f.form.startswith("8-K") and "2.02" in (f.items or "") and lo <= f.filed <= hi]
-    if not near:
-        return None
+    if not near:                                     # Organon, being bought: its quarter's figures under item 7.01
+        return next((f for f in fs if f.form.startswith("8-K") and {"7.01", "9.01"} <= set((f.items or "").split(","))
+                     and f.filed == filing.filed), None)
     return min(near, key=lambda f: abs((dt.date.fromisoformat(f.filed) - day).days))
 
 

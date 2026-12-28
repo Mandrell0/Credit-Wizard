@@ -48,7 +48,7 @@ DEFINITIONS = {
                       "drawn above a set level at a quarter end. While the revolver is lightly used, it is not "
                       "tested at all.",
     "secured_leverage": "Secured leverage: secured debt (often net of cash) ÷ EBITDA. It measures how much debt "
-                        "ranks ahead of unsecured bonds like ours. Lower is safer.",
+                        "ranks ahead of unsecured bonds. Lower is safer.",
     "total_leverage": "Total leverage: total debt (often net of cash) ÷ EBITDA, roughly how many years of earnings "
                       "it would take to repay the debt. Lower is safer.",
     "interest_coverage": "Interest coverage: EBITDA ÷ interest expense, how many times earnings cover the "

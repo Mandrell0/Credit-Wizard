@@ -95,7 +95,7 @@ def agent_is_set() -> bool:
 
 
 # ----------------------------------------------------------------------------------------------- fetching
-def _download(url: str) -> bytes:
+def _download(url: str, again: bool = True) -> bytes:
     req = urllib.request.Request(url, headers={**keys.agent(url), "Accept-Encoding": "identity"})
     try:
         with urllib.request.urlopen(req, timeout=40) as r:
@@ -106,6 +106,9 @@ def _download(url: str) -> bytes:
                            "happening, whoever runs the app should check its SEC_USER_AGENT setting.") from e
         if e.code == 404:
             raise SecError(f"SEC has no such page ({url}).") from e
+        if e.code >= 500 and again:                          # SEC's search is busy now and then: once more
+            time.sleep(1.5)
+            return _download(url, again=False)
         raise SecError(f"SEC answered {e.code} for {url}.") from e
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         raise SecError(f"Could not reach SEC ({getattr(e, 'reason', e)}).") from e

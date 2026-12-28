@@ -123,7 +123,7 @@ CATEGORIES = [
      "it passes a ratio test ('ratio debt'), and also through a list of fixed allowances ('baskets')."),
     ("liens", "Liens (secured debt)", BOND, "12–13",
      "Limits how much debt can be secured on the company's assets. Secured lenders are repaid first from those "
-     "assets in a bankruptcy, so every dollar of secured debt ranks ahead of an unsecured bond like ours."),
+     "assets in a bankruptcy, so every dollar of secured debt ranks ahead of an unsecured bond."),
     ("rp", "Restricted payments and investments", BOND, "4–7",
      "Limits cash leaving the group: dividends, share buybacks, repaying junior debt early, and investments "
      "outside the group. Money that leaves is no longer there to pay us. The company builds up room over time "

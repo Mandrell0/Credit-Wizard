@@ -317,8 +317,13 @@ def capacity_recovery(secs: list) -> Optional[old.Section]:
         today, worst, sp = (_get(rc, s) for s in ("Today", "If it maxes", "S&P published"))
         if today:
             v = _num(today["cells"][0])
-            notes.append(f"**Recovery {today['cells'][0]['text']} today vs ~40% typical for unsecured bonds:** "
-                         + ("close to typical, so more than half would be lost in a default: the call rests on default "
+            secured = any("Our bond is secured" in c for c in rec.commentary)
+            notes.append(f"**Recovery {today['cells'][0]['text']} today" + (":** " if secured else
+                                                                           " vs ~40% typical for unsecured bonds:** ")
+                         + ("our bond is secured, and still would not be paid in full: the call rests on default being "
+                            "unlikely." if secured and v is not None and v < 70 else
+                            "our bond is secured, a solid cushion if things go wrong." if secured else
+                            "close to typical, so more than half would be lost in a default: the call rests on default "
                             "being unlikely." if v is not None and abs(v - 40) < 2 else
                             "in a default we would lose most of our money, so the call rests on default being "
                             "unlikely (coverage, leverage), not on what we get back." if v is not None and v < 40 else
@@ -328,8 +333,8 @@ def capacity_recovery(secs: list) -> Optional[old.Section]:
                 notes.append(f"**If the secured room is used, recovery stays at {worst['cells'][0]['text']}** in our "
                              "estimate.")
             else:
-                notes.append(f"**If the secured room is used, recovery falls to {worst['cells'][0]['text']}:** priming "
-                             "by new secured debt is the main way this bond goes wrong.")
+                notes.append(f"**If the secured room is used, recovery falls to {worst['cells'][0]['text']}:** "
+                             "new secured debt is the main way this bond goes wrong.")
         if sp:
             pv, v = _num(sp["cells"][0]), _num(today["cells"][0]) if today else None
             notes.append(f"S&P's own estimate ({sp['cells'][0]['text']}, {sp['cells'][1]['text']}) "

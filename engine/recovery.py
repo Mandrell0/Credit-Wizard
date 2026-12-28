@@ -13,6 +13,7 @@ Steps (BUILD_PLAN section 9):
 from __future__ import annotations
 
 import datetime as dt
+import re
 from dataclasses import dataclass
 from typing import Optional
 
@@ -148,6 +149,18 @@ class RecoveryResult:
     issue_rating: Optional[str]
     explanation: Explanation
     stale: Optional[str] = None     # set when S&P's report is much older than the debt table
+    bond_secured: bool = False      # our bond shares in the secured claims (Caesars' 7% senior secured notes)
+
+
+def published_for(pub: Optional[dict], secured: bool) -> tuple:
+    """S&P's own (grade, %) for our bond: the first-lien pair when it is secured and S&P's report gave one."""
+    pub = pub or {}
+    if secured and pub.get("first_lien_recovery_grade") not in (None, "", "n.a."):
+        return pub["first_lien_recovery_grade"], pub.get("first_lien_recovery_pct")
+    return pub.get("unsecured_recovery_grade"), pub.get("unsecured_recovery_pct")
+
+
+_JUNIOR = re.compile(r"second|third|junior|subordinated|1\.5|\b2nd\b|\b2L\b", re.I)
 
 
 def _is_lease(i) -> bool:
@@ -155,7 +168,11 @@ def _is_lease(i) -> bool:
 
 
 def run_recovery(cap: CapitalStructure, sp: dict, case: str = "today", extra_secured: float = 0.0,
-                 ebitda_at_default: Optional[float] = None, multiple: Optional[float] = None) -> RecoveryResult:
+                 ebitda_at_default: Optional[float] = None, multiple: Optional[float] = None,
+                 our_bond: Optional[dict] = None) -> RecoveryResult:
+    """our_bond: the bond we hold ({"name", "secured"}); None or not secured: it ranks with the unsecured claims."""
+    ours_secured = bool((our_bond or {}).get("secured"))
+    junior = ours_secured and bool(_JUNIOR.search(str((our_bond or {}).get("name") or "")))
     a = sp["assumptions"]
     ebitda = a["ebitda_at_emergence"] if ebitda_at_default is None else ebitda_at_default
     mult = a["ebitda_multiple"] if multiple is None else multiple
@@ -167,12 +184,15 @@ def run_recovery(cap: CapitalStructure, sp: dict, case: str = "today", extra_sec
     after_priority = max(0.0, net_ev - a["priority_claims"])
 
     draw = a.get("revolver_draw_at_default", 0.85)
-    secured_parts = []
+    secured_parts, second = [], 0.0
     for i in cap.instruments:
         if not i.secured:
             continue
-        amount = (i.commitment or 0.0) * draw if i.is_revolver else (i.principal or 0.0)
-        secured_parts.append((i.name + (f" ({pct(draw, 0)} of {money(i.commitment)} commitment)" if i.is_revolver else ""), amount))
+        line = i.is_revolver and i.commitment          # (a credit line whose size is not given: what is drawn on it)
+        amount = max(i.commitment * draw, i.principal or 0.0) if line else (i.principal or 0.0)
+        secured_parts.append((i.name + (f" ({pct(draw, 0)} of {money(i.commitment)} commitment)"
+                                        if line and amount == i.commitment * draw else ""), amount))
+        second += amount if _JUNIOR.search(i.name) else 0.0
     if extra_secured:
         secured_parts.append(("Extra secured debt the liens test allows (max-secured case)", extra_secured))
     secured = sum(v for _, v in secured_parts)
@@ -184,17 +204,26 @@ def run_recovery(cap: CapitalStructure, sp: dict, case: str = "today", extra_sec
             continue                      # secured: paid above; leases: inside the priority claims
         if i.secured is None:
             unknown.append(i.name)
-        if i.is_revolver:
+        if i.is_revolver and i.commitment:
             unsecured_parts.append((f"{i.name} ({pct(draw, 0)} of {money(i.commitment)} commitment)",
-                                    (i.commitment or 0.0) * draw))
+                                    max(i.commitment * draw, i.principal or 0.0)))
         else:
             unsecured_parts.append((i.name + (" (security not stated: treated as unsecured)"
                                               if i.secured is None else ""), i.principal or 0.0))
     unsecured = sum(v for _, v in unsecured_parts)
     recovery = min(100.0, 100.0 * left / unsecured) if unsecured else 0.0
+    ours_left, ours_claims, ours_what = left, unsecured, "unsecured"
+    if ours_secured and secured:
+        first = secured - second if junior and second else 0.0           # a second lien waits for the first...
+        ours_left, ours_claims = max(0.0, after_priority - first), secured - first
+        ours_what = "second-lien" if first else "secured"
+        if second and not junior:                                         # ...so a first lien doesn't share with it
+            ours_claims, ours_what = secured - second, "first-lien"
+        recovery = min(100.0, 100.0 * ours_left / ours_claims) if ours_claims else 0.0
     raw_grade, _ = sp_grade(recovery)
     pub = sp.get("published") or {}
-    grade, notches, capped_at = capped_grade(raw_grade, pub.get("issuer_rating", ""), bool(a.get("asset_heavy")))
+    grade, notches, capped_at = capped_grade(raw_grade, "" if ours_secured else pub.get("issuer_rating", ""),
+                                             bool(a.get("asset_heavy")))         # (the cap is only for unsecured debt)
     issue_rating = notch_rating(pub.get("issuer_rating", ""), notches)
 
     steps = [
@@ -207,7 +236,8 @@ def run_recovery(cap: CapitalStructure, sp: dict, case: str = "today", extra_sec
         f" = {money(secured)} -> {money(left)} left for unsecured.",
         "Unsecured claims sharing pro rata: " + "; ".join(f"{n} {money(v)}" for n, v in unsecured_parts) +
         f" = {money(unsecured)}.",
-        f"Recovery = {money(left)} / {money(unsecured)} = {recovery:.1f}% (S&P would publish {rounded_for_sp(recovery)}%, "
+        (f"Our bond is secured, so it shares in the {ours_what} claims. " if ours_secured else "") +
+        f"Recovery = {money(ours_left)} / {money(ours_claims)} = {recovery:.1f}% (S&P would publish {rounded_for_sp(recovery)}%, "
         f"rounded down to the nearest 5%) -> S&P grade '{raw_grade}'"
         + (f", capped at '{capped_at}' because S&P caps unsecured debt at '{capped_at}' for an issuer rated "
            f"{pub.get('issuer_rating')} ({CRITERIA}, para. 90, Table 5)" if capped_at else "")
@@ -215,8 +245,9 @@ def run_recovery(cap: CapitalStructure, sp: dict, case: str = "today", extra_sec
     ]
     if pub.get("net_enterprise_value"):
         steps.append(
-            f"S&P's published view ({sp['source']['date']}): unsecured '{pub.get('unsecured_recovery_grade', 'n.a.')}' "
-            f"({pub.get('unsecured_recovery_pct', 'n.a.')}%), net EV {money(pub['net_enterprise_value'])}, first-lien claims "
+            f"S&P's published view ({sp['source']['date']}): {'our bond' if ours_secured else 'unsecured'} "
+            f"'{published_for(pub, ours_secured)[0] or 'n.a.'}' "
+            f"({published_for(pub, ours_secured)[1] if published_for(pub, ours_secured)[1] is not None else 'n.a.'}%), net EV {money(pub['net_enterprise_value'])}, first-lien claims "
             f"{money(pub.get('first_lien_claims'))}. Secured debt is now about {money(cap.secured_debt)} (10-Q); "
             f"this estimate points to about '{grade}'.")
     stale = stale_note(sp, getattr(cap, "as_of", None))
@@ -245,7 +276,8 @@ def run_recovery(cap: CapitalStructure, sp: dict, case: str = "today", extra_sec
     )
     if stale:
         exp.assumptions.insert(0, stale)
-    return RecoveryResult(case, net_ev, secured, unsecured, left, recovery, grade, notches, issue_rating, exp, stale)
+    return RecoveryResult(case, net_ev, secured, unsecured, left, recovery, grade, notches, issue_rating, exp, stale,
+                          ours_secured)
 
 
 # ------------------------------------------------- expected loss and yield

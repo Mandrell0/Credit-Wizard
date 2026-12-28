@@ -30,6 +30,7 @@ from . import credit_story as cstory
 from . import deck_writer as W
 from . import report_pdf as R
 from .commentary import VEHICLE_DEBT
+from .model_loader import case_kind
 from .report_pdf import Chart, SmallTable, Tiles, Section, missing
 
 BUY_FCCR = {"base": 1.50, "downside": 1.25}   # the report's buy test, case by case (as engine/commentary.FCCR_BUY)
@@ -65,6 +66,27 @@ class Results:
         self.tables = list(export.get("tables") or [])
         self.notes = dict(export.get("notes") or {})
         self.charts = dict(export.get("charts") or {})
+        self._one_name_per_case()
+
+    def _one_name_per_case(self) -> None:
+        """The report asks for "Base case" and "Downside case"; the model's own scenario box may say "Weak case"."""
+        names = list(dict.fromkeys(str(t.get("sheet") or "") for t in self.tables))
+        cases = [n for n in names if n.lower().endswith("case") or
+                 any(t.get("sheet") == n and str(t.get("title")).startswith("FCCR (fixed") for t in self.tables)]
+        new = {}
+        for want, kind in (("Base case", "base"), ("Downside case", "downside")):
+            first = next((n for n in cases if case_kind(n) == kind), None)
+            if first and want not in cases:
+                new[first] = want
+        if not new:
+            return
+        self.tables = [dict(t, sheet=new.get(t.get("sheet"), t.get("sheet")),
+                            rows=[dict(r, label=new.get(r.get("label"), r.get("label"))) for r in t.get("rows") or []])
+                       for t in self.tables]
+        for x in (self.notes, self.charts):
+            for k in [k for k in x if k.split(" | ")[0] in new]:
+                head, _, rest = k.partition(" | ")
+                x[new[head] + (" | " + rest if rest else "")] = x.pop(k)
 
     def table(self, title: str, sheet: str = "", column: str = "") -> Optional[dict]:
         for t in self.tables:
@@ -137,15 +159,15 @@ loss). Your job is the short paragraphs that explain the business and the people
 Credit Wizard results (section 1) and the documents (section 2) before writing.
 
 Every paragraph is about one question: does this bond get paid back, and does its price pay enough for the risk?
-Say how each fact links to cash flow, leverage, liquidity or recovery. Be concise: each text is 2 to 3 sentences
-and at most {words} words. Bold the one number that matters with **like this**.
+Say how each fact links to cash flow, leverage, liquidity or recovery. Be concise: each text is 1 to 3 sentences
+and at most {words} words: the report must fit two pages. Bold the one number that matters with **like this**.
 
 {story}
 
 WHAT TO WRITE (one JSON object, format at the end)
 - "company": what the company does, its size and its place in its market.
 - "revenue": where its revenue comes from: segments, regions, customers or contracts, and how steady each is.
-- "thesis": 2 to 4 bullets: why the team's call ({call}) is right, each a reason with its number.
+- "thesis": 2 to 4 bullets: why the team's call ({call}) is right, each a reason with its number, at most 25 words.
 - "industry": the industry's structure, its cycle and what drives it now, and what that means for this credit.
 - "management": who leads the company (names and roles from the documents), their record and how they are paid
   or own shares, if the documents say.
@@ -156,8 +178,8 @@ WHAT TO WRITE (one JSON object, format at the end)
 - "outperforms": where the company is stronger than its peers (margins, leverage, scale, market share), with
   numbers. Peers' numbers only from the Credit Wizard results or the documents.
 - "lags": where it is weaker than its peers or lacks what they have, with numbers.
-- "risks": up to 4, worst first: {{"risk": short name, "text": what it does to the credit, with a number,
-  "likelihood": "Low" / "Medium" / "High", "mitigant": what offsets it}}.
+- "risks": up to 4, worst first: {{"risk": short name, "text": what it does to the credit, with a number (at most 25
+  words), "likelihood": "Low" / "Medium" / "High", "mitigant": what offsets it (at most 15 words)}}.
 
 SOURCES (the rule for every text)
 - Every text with a fact in it carries its own "sources": [{{"document": the document's name exactly as given,
@@ -184,13 +206,13 @@ Reply with ONE JSON object and nothing else:
 }}}}
 """
 TEXTS = ("company", "revenue", "industry", "management", "capital_allocation", "outlook", "outperforms", "lags")
-WORDS = 70
+WORDS = 45             # what two pages hold with every paragraph this long
 
 
 def first_message() -> str:
     return ("Please follow the instructions at the top of the attached file. You are writing the short paragraphs "
             "of a two-page pitch report for a high yield bond. Read the Credit Wizard results and the documents "
-            "first, keep each text to 2 or 3 sentences, and reply with one JSON object only.")
+            "first, keep each text to 1 to 3 sentences, and reply with one JSON object only.")
 
 
 @dataclass
@@ -517,7 +539,9 @@ def sections(export: Optional[dict], facts: Optional[dict] = None, story=None, w
         pk = max(((v, c) for c, v in zip(lev_cols, lev_d) if v is not None and str(c).endswith("P")),
                  default=(None, ""))
         paras.append(f"**Key ratios:** net leverage {_x(lev[last_a])} ({lev_cols[last_a]})"
-                     + (f", peaking at {_x(pk[0])} in {pk[1]} in the downside" if pk[0] is not None else "")
+                     + ("" if pk[0] is None else
+                        f", peaking at {_x(pk[0])} in {pk[1]} in the downside" if pk[0] > (lev[last_a] or 0) else
+                        f", no higher than {_x(pk[0])} ({pk[1]}) ahead in the downside")
                      + (f"; interest coverage {ltm_cov} LTM." if ltm_cov else "."))
         cars = next((x for v in res.notes.values() if isinstance(v, list) for x in v
                      if str(x).startswith(VEHICLE_DEBT)), None)
@@ -528,6 +552,8 @@ def sections(export: Optional[dict], facts: Optional[dict] = None, story=None, w
     p_idx = [k for k, c in enumerate(fcf_cols) if str(c).endswith("P")]
     if p_idx and fcf_d:
         worst = min(p_idx, key=lambda k: (fcf_d[k] if fcf_d[k] is not None else 1e18))
+        if fcf_b[worst] is None or fcf_d[worst] is None or fcf_d[worst] >= fcf_b[worst]:      # its low is no lower than the
+            worst = max(p_idx, key=lambda k: (fcf_b[k] or 0) - (fcf_d[k] or 0))               # base: the widest gap
         gap = sum((fcf_b[k] or 0) - (fcf_d[k] or 0) for k in p_idx)
         paras.append(f"**What a downside looks like:** " + (
                      f"our downside case cuts free cash flow to {_mm(fcf_d[worst])} in {fcf_cols[worst]} (base "
@@ -541,7 +567,7 @@ def sections(export: Optional[dict], facts: Optional[dict] = None, story=None, w
         paras.append(f"**What a downside looks like:** {missing('downside case')}")
     chart = Chart("Our FCCR: base vs. downside", base["cols"] or down["cols"],
                   [(n, v["vals"]) for n, v in (("Base", base), ("Downside", down)) if v["vals"]], fmt="{:.1f}x",
-                  refs=[(BUY_FCCR["base"], f"{BUY_FCCR['base']:.2f}x base floor"),
+                  refs=[(BUY_FCCR["base"], f"{BUY_FCCR['base']:.2f}x floor"),
                         (BUY_FCCR["downside"], f"{BUY_FCCR['downside']:.2f}x downside floor")],
                   kind="bar", height=1.2 * R.inch,
                   note="(EBITDA - capex) / interest expense, CREDIT model.")
@@ -609,11 +635,17 @@ def sections(export: Optional[dict], facts: Optional[dict] = None, story=None, w
     if rec_pct is not None:
         from .recovery import rounded_for_sp
         rounded = rounded_for_sp(rec_pct)
-        paras.append(f"**Recovery:** **{rec_pct:.1f}%** in a default by S&P's method, which S&P would publish as "
-                     f"{rounded}% ({res.cell('Recovery (S&P method)', 'Today', 1)}), "
-                     + ((f"staying at {maxed} even" if number(maxed) is not None and abs(number(maxed) - rec_pct) < 0.05
-                         else f"falling to {maxed}") + " if the company uses all its secured debt room; " if maxed else "")
-                     + "the typical senior unsecured bond recovers about 40%.")
+        said = [f"**Recovery:** **{rec_pct:.1f}%** in a default by S&P's method, which S&P would publish as "
+                f"{rounded}% ({res.cell('Recovery (S&P method)', 'Today', 1)})"]
+        if maxed:
+            same = number(maxed) is not None and abs(number(maxed) - rec_pct) < 0.05
+            said[0] += (f", staying at {maxed} even" if same else f", falling to {maxed}") + \
+                " if the company uses all its secured debt room"
+        ours_secured = any("Our bond is secured" in str(x) for v in res.notes.values()
+                           for x in (v.get("lines", []) if isinstance(v, dict) else v or []))
+        said.append("our bond is secured, so it is paid with the secured lenders" if ours_secured else
+                    "a typical senior unsecured bond recovers about 40%")
+        paras.append("; ".join(said) + ".")
     else:
         paras.append(f"**Recovery:** {missing('recovery')}")
     paras.append(f"**Expected loss:** {el} a year ({pd_} chance of default x {lgd} loss)." if el else

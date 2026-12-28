@@ -267,7 +267,8 @@ def chart_drawing(c: Chart, width: float, look: Look = LOOK, k: float = 1.0) -> 
     h = c.height * k
     d = Drawing(width, h)
     names = [n for n, _ in c.series]
-    legend_rows = _legend_rows(names, width - 30, look) if len(names) > 1 else []
+    refs = {label: v for v, label in c.refs}               # the dashed lines are named beside the series, clear of the bars
+    legend_rows = _legend_rows((names if len(names) > 1 else []) + list(refs), width - 30, look) if len(names) > 1 or refs else []
     legend_h = 10 * len(legend_rows)
     left, right, bottom, top = 30, 6, 14, 6 + legend_h
     pw, ph = width - left - right, h - bottom - top
@@ -334,28 +335,28 @@ def chart_drawing(c: Chart, width: float, look: Look = LOOK, k: float = 1.0) -> 
     for j, (name, vs) in enumerate(lines):
         colour = hexc(pal[(j + len(bars)) % len(pal)])
         pts = [(left + i * slot + slot / 2, y(v)) for i, v in enumerate(vs) if v is not None]
+        under = [any(o is not vs and i < len(o) and o[i] is not None and o[i] > v for _, o in lines)
+                 for i, v in enumerate(vs) if v is not None]      # the lower of two lines has its numbers beneath it
         if len(pts) > 1:
             d.add(PolyLine([p for xy in pts for p in xy], strokeColor=colour, strokeWidth=1.4))
-        for (px, py), v in zip(pts, [v for v in vs if v is not None]):
+        for (px, py), v, low in zip(pts, [v for v in vs if v is not None], under):
             d.add(Circle(px, py, 1.8, fillColor=colour, strokeColor=colour))
             if c.labels:
-                d.add(String(px, py + 3.5, _fmt(c.fmt, v), fontName=look.body_font, fontSize=5.6,
+                d.add(String(px, py - 8 if low else py + 3.5, _fmt(c.fmt, v), fontName=look.body_font, fontSize=5.6,
                              fillColor=colour, textAnchor="middle"))
     for v, label in c.refs:
         d.add(Line(left, y(v), left + pw, y(v), strokeColor=hexc(look.bad), strokeWidth=0.8,
                    strokeDashArray=[3, 2]))
-        lw = stringWidth(label, look.bold_font, 5.8)
-        d.add(Rect(left + 1, y(v) + 1, lw + 3, 7, fillColor=colors.white, strokeColor=None))
-        d.add(String(left + 2.5, y(v) + 2.2, label, fontName=look.bold_font, fontSize=5.8,
-                     fillColor=hexc(look.bad)))
 
     # legend across the top (one or two rows)
     j = 0
     for r, row in enumerate(legend_rows):
         x, yy = left, h - 8 - 10 * r
         for name in row:
-            colour = hexc(pal[j % len(pal)])
-            d.add(Rect(x, yy, 6, 6, fillColor=colour, strokeColor=None))
+            if name in refs:
+                d.add(Line(x - 1, yy + 3, x + 7, yy + 3, strokeColor=hexc(look.bad), strokeWidth=0.8, strokeDashArray=[3, 2]))
+            else:
+                d.add(Rect(x, yy, 6, 6, fillColor=hexc(pal[j % len(pal)]), strokeColor=None))
             d.add(String(x + 8, yy + 0.5, name, fontName=look.body_font, fontSize=6.2, fillColor=hexc(look.ink)))
             x += 14 + stringWidth(name, look.body_font, 6.2)
             j += 1
@@ -547,8 +548,8 @@ def _first_page(header: Header, look: Look):
         if len(lines) == 1:
             canv.drawCentredString(W / 2, top - 0.42 * inch, lines[0])
         else:
-            canv.drawCentredString(W / 2, top - 0.3 * inch, lines[0])
-            canv.drawCentredString(W / 2, top - 0.3 * inch - size * 1.1, lines[1])
+            canv.drawCentredString(W / 2, top - 0.22 * inch, lines[0])             # (clear of the line below them)
+            canv.drawCentredString(W / 2, top - 0.22 * inch - size * 1.1, lines[1])
         if header.subtitle:
             canv.setFillColor(hexc(look.ink))
             canv.setFont(look.body_font, 9)

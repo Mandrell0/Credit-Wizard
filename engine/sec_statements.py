@@ -186,6 +186,7 @@ def parse(text: str) -> Optional[Page]:
             periods += [int(m.group(1)) if m else None] * int(span or 1)
         dates = [_date(x) for x in re.findall(r"<th class=\"th\"[^>]*>(.*?)</th>", heads_rows[1], re.S)]
         heads = list(zip(periods + [None] * (len(dates) - len(periods)), dates))
+        heads = _same_span(heads)
     else:
         heads = [(None, _date(x[1])) for x in first]
     rows = []
@@ -1388,6 +1389,18 @@ def _quarter_name(fiscal_end: str, period: str) -> str:
     q = max(1, min(3, round(_months(fiscal_end, period) / 3)))
     return f"Q{q} 10-Q for fiscal {int(fiscal_end[:4]) + 1 if fiscal_end[5:7] != '12' else period[:4]} " \
            f"(quarter to {period})"
+
+
+def _same_span(heads: list) -> list:
+    """Gray Television's 10-Q heads its nine months "3 Months Ended", like the quarter beside it, so two columns have
+    the same head and last year's nine months stand alone: the second one takes their length."""
+    for k, h in enumerate(heads):
+        if h[0] and h in heads[:k]:
+            alone = [m for j, (m, d) in enumerate(heads) if m and m > h[0] and d != h[1] and
+                     not any(m == m2 and d2 == h[1] for m2, d2 in heads)]
+            if len(set(alone)) == 1:
+                return heads[:k] + [(alone[0], h[1])] + heads[k + 1:]
+    return heads
 
 
 def ltm_check(cik, fetch: bool = True, cache: Path = CACHE) -> Optional[LtmPlan]:

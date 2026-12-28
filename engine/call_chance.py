@@ -101,5 +101,5 @@ def call_notice(coupon: float, year: int, docs: list) -> Optional[tuple]:
         for page in doc.pages:
             for s in re.split(r"(?<=[.;])\s+(?=[A-Z(])", re.sub(r"\s+", " ", page.text or "")):
                 if len(s) < 900 and str(year) in s and bond.search(s) and _SAYS.search(s) and not _BOILERPLATE.search(s):
-                    return s.strip(), doc.name, page.number
+                    return re.sub(r"^\([^)]*\),?\s*", "", s.strip()), doc.name, page.number      # (not "(the "Issuer")")
     return None

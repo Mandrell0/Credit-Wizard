@@ -213,3 +213,16 @@ def test_the_downside_is_judged_against_1_25x_and_the_base_against_1_50x():
     assert P.BUY_FCCR == {"base": 1.50, "downside": 1.25}
     from engine import commentary
     assert P.BUY_FCCR == commentary.FCCR_BUY                # the same floors as every other tab
+
+
+def test_a_reply_at_every_word_limit_still_fits_two_pages(export, story):
+    """The AI is told how long each text may be: with all of them that long the report must keep its two pages."""
+    from engine import credit_story as C
+    line = "Revenue grew **4%** in 2025 as pricing held while volumes slipped, so free cash flow still covered interest and " \
+           "lenders keep a cushion if demand weakens further next year. "
+    words = lambda n: " ".join((line * 5).split()[:n]) + "."
+    pt = lambda n: C.Point(text=words(n))
+    w = P.Writing({k: pt(P.WORDS) for k in P.TEXTS}, [pt(25) for _ in range(4)],
+                  [P.ReportRisk(r, pt(25), "Medium", words(15)) for r in ("Refinancing", "Demand", "Payouts", "Competition")])
+    made = P.build(export, FACTS, story, w, P.Team("A. Analyst", "Trucking", "XPO, Inc.", "7.125% Senior Notes due 2031", "Buy", "Ba1"))
+    assert made.fits and made.pages == 2

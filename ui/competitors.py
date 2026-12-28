@@ -195,7 +195,7 @@ def published_recovery(sp: dict) -> tuple | None:
     """(recovery %, where it comes from) for S&P's published recovery on our bond: the % typed in, else the middle
     of the grade's band; None when neither is entered."""
     pub = (sp or {}).get("published", {})
-    p, grade = pub.get("unsecured_recovery_pct"), pub.get("unsecured_recovery_grade")
+    grade, p = rec.published_for(pub, bool((base_terms.get("our_bond") or {}).get("secured")))
     if p is not None:
         return float(p), f"S&P's published recovery for our bond ({float(p):.0f}%, grade '{grade}')"
     mid = rec.grade_mid(grade) if grade not in (None, "", "n.a.") else None

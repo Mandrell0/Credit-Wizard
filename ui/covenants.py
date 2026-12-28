@@ -18,6 +18,7 @@ def show_covenants(result, terms, choice) -> None:
     section("Covenants, by category", [])
     if not terms.covenants and not terms.handbook_terms and not terms.other_terms:
         st.info(md(f"{terms.company}'s covenants appear here once its indenture and credit agreement are read (first tab)."))
+        show_scenario_tables(terms, choice, result, ["fccr"])
         return
     EXPORT["sheet"], EXPORT["title"] = "Covenant terms", "Key findings"
     findings = K.key_findings(cats)

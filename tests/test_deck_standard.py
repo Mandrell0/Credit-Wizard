@@ -111,6 +111,6 @@ def test_the_full_presentation_follows_the_xpo_order_with_the_fair_value():
     assert "Liquidity" not in titles and "Key Covenants" not in titles      # their slides moved
     assert "Fair Price and Bond Terms" not in titles             # folded into the Executive Summary
     ex = slides[titles.index("Executive Summary")]
-    assert any("BUY   Fair value 101.34 vs 101.10 today   YTW [fill in from Bloomberg]" in t for t in ex[0])
+    assert any("BUY   Fair value 101.34 vs 101.10 today   YTW [fill in]" in t for t in ex[0])
     terms = {r[0]: r[1] for r in ex[1] if len(r) > 1}
     assert terms["Dirty Price / Clean Price"] == "103.47 / 101.10" and terms["Mod. duration (to worst)"] == "1.52"

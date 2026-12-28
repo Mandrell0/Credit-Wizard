@@ -265,7 +265,7 @@ def _limit(s) -> int:
         return max(30, n + 12)
     if s.kind == "cell":
         return max(14, int(n * 1.3))
-    return max(40, int(n * 1.15))
+    return max(14, int(n * 1.5)) if n <= 12 else max(40, int(n * 1.15))     # a figure in a small tile stays short
 
 
 def _table_id(slot_id: str) -> tuple:

@@ -301,8 +301,8 @@ def show_fccr(s, terms, p, choice) -> None:
     ks = s.periods
     bond_cov = calc.bond_coverage_covenant(terms)
     limit = f"{bond_cov.limit:.2f}x" if bond_cov else "its limit"
-    section("FCCR (fixed charge coverage)", [s.fccr[k]["indenture"].explanation for k in ks],
-            intro=f"Below {limit} on the indenture's version, {terms.company} cannot borrow more under it. It is not a default.")
+    section("FCCR (fixed charge coverage)", [s.fccr[k]["indenture" if bond_cov else "credit"].explanation for k in ks],
+            intro="" if not bond_cov else f"Below {limit} on the indenture's version, {terms.company} cannot borrow more under it. It is not a default.")
     if cm.vehicle_debt(s):
         note(cm.vehicle_debt(s), small=True)
     key = f"{p}_fccr"
@@ -330,6 +330,8 @@ def show_fccr(s, terms, p, choice) -> None:
         R("Indenture FCCR", ind_cells, f"EBITDA ÷ fixed charges · using {SHORT[choice]}",
           f"{SHORT[choice]} ÷ fixed charges (interest expense). This is the bond's own test for borrowing more."),
     ]
+    if not bond_cov:                                 # the bond's own version waits for its indenture
+        rows.pop()
     table(ks, rows)
     comment(cm.fccr(s, result, terms, bond_cov))
     shock_caption(bp, mode)
@@ -488,6 +490,11 @@ def capacity_hovers(q, b, terms, cap_, rate) -> dict:
 
 def show_capacity(s, terms, p, result, choice) -> None:
     ks = s.periods
+    if not terms.covenants and all(s.capacity[k] is None or s.capacity[k].value is None for k in ks):
+        section("New debt capacity", [])
+        st.info(md(f"How much more {terms.company} could borrow appears here once its indenture and credit agreement "
+                   "are read (first tab)."))
+        return
     key = f"{p}_cap"
     bp, mode = shock_values(key)
     section("New debt capacity", [s.capacity[k].explanation for k in ks], estimate=True,
@@ -733,10 +740,12 @@ def show_payout(s, terms) -> None:
                                    f"Free cash flow {money(y.free_cash_flow)} − payouts {money(y.total)}")
                                  for y in rows], "Free cash flow − payouts",
           "Negative means the payouts need cash on hand or new borrowing."),
-        R("Debt paid down", [C(money(y.debt_repaid), flags.RED if (y.debt_repaid or 0) < 0 else "",
+        R("Debt paid down", [C(money(y.debt_repaid), flags.RED if (y.debt_repaid or 0) < -500 else "",
                             debt_hover(y)) for y in rows],
           "(negative = new borrowing)", "How much debt the company paid down in the year. Paying down debt lowers "
           "leverage and helps bondholders."),
+        R("Total net leverage", [C(times(y.total_net_leverage), "", "(Total debt − cash) ÷ EBITDA") for y in rows],
+          "(Total debt − cash) ÷ EBITDA") if not rp else
         R("Total net leverage: unlimited payouts allowed?",
           [C(times(y.total_net_leverage), y.rp_status if y.rp_status in PALETTE else flags.NA,
              f"Total net leverage {times(y.total_net_leverage)}; unlimited payouts are allowed while it is at or "
@@ -1179,16 +1188,21 @@ def show_recovery(result, sp, terms) -> None:
     for r in s.recovery:
         today = r.case == "today"
         explain = (f"Today's debt. Value after costs {money(r.net_ev)}; secured claims {money(r.secured_claims)}; "
-                   f"{money(r.left_for_unsecured)} is left for {money(r.unsecured_claims)} of unsecured claims."
+                   + ("our bond is one of them, so it shares in the value first."
+                      if r.bond_secured else
+                      f"{money(r.left_for_unsecured)} is left for {money(r.unsecured_claims)} of unsecured claims.")
                    if today else
                    f"Assumes {terms.company} first borrows all the extra secured debt the liens test allows "
-                   f"({money(r.secured_claims - s.recovery[0].secured_claims)}). That debt is repaid before us, "
-                   f"so less is left for us. Secured claims {money(r.secured_claims)}; "
-                   f"{money(r.left_for_unsecured)} left for unsecured.")
+                   f"({money(r.secured_claims - s.recovery[0].secured_claims)}). "
+                   + (f"That debt ranks beside us, so the same value is shared by more. Secured claims "
+                      f"{money(r.secured_claims)}." if r.bond_secured else
+                      f"That debt is repaid before us, so less is left for us. Secured claims {money(r.secured_claims)}; "
+                      f"{money(r.left_for_unsecured)} left for unsecured."))
         explain += f" S&P would publish {rec.rounded_for_sp(r.recovery_pct)}% (it rounds down to the nearest 5%)."
         items.append(card("Today" if today else "If it maxes out secured debt", f"{r.recovery_pct:.1f}%",
-                          f"S&P grade '{r.grade}' → issue rating {r.issue_rating or 'n.a.'}", "plain", explain))
-    grade, sp_pct = pub.get("unsecured_recovery_grade"), pub.get("unsecured_recovery_pct")
+                          f"S&P grade '{r.grade}'" + (f" → issue rating {r.issue_rating}" if r.issue_rating and
+                                                                      r.issue_rating.lower() != "n.a." else ""), "plain", explain))
+    grade, sp_pct = rec.published_for(pub, bool(s.recovery and s.recovery[0].bond_secured))
     if grade in (None, "", "n.a."):
         pass                                       # nothing entered: nothing to show
     else:

@@ -12,6 +12,7 @@ import re
 from typing import Optional
 
 from . import slides as old
+from .model_loader import case_kind
 
 LTM = "LTM"
 
@@ -19,7 +20,10 @@ LTM = "LTM"
 # ------------------------------------------------------------------------------------------------ reading the tables
 
 def _sec(secs: list, start: str, sheet: str = "") -> Optional[old.Section]:
-    return next((s for s in secs if s.title.startswith(start) and (not sheet or s.key.startswith(sheet))), None)
+    """sheet: "Base" or "Downside", whatever the model calls its cases ("Weak case")."""
+    hits = [s for s in secs if s.title.startswith(start)]
+    return next((s for s in hits if not sheet or s.key.startswith(sheet)),
+                next((s for s in hits if sheet == "Downside" and case_kind(s.key.split(" | ")[0]) == "downside"), None))
 
 
 def _tables(sec) -> list:
@@ -271,9 +275,10 @@ def _coverage(sec) -> str:
     cases = _worst(mine) if mine else []
     if not cases:
         return ""
-    base = cases[0][1]
-    down = next((t for n, t in cases if n == "downside"), "")
+    base = next((t for n, t in cases if case_kind(n) == "base"), "")
+    down = next((t for n, t in cases if case_kind(n) == "downside"), "")
     bv, dv = _num(base), _num(down)
+    low_b = f" (Base low {base})" if base else ""              # (only the downside model loaded: no Base low)
     low = min((v for v in (bv, dv) if v is not None), default=None)
     if low is None:
         return ""
@@ -286,13 +291,13 @@ def _coverage(sec) -> str:
                 f"done.{short}")
     if dv >= 1.25 and (bv is None or bv >= 1.5):
         return (f"**Good for us: interest is safe even in a recession.** Our FCCR's low is {down} in the "
-                f"Downside, {dv - 1.25:.2f}x above CREDIT's 1.25x hurdle (Base low {base}).")
+                f"Downside, {dv - 1.25:.2f}x above CREDIT's 1.25x hurdle{low_b}.")
     if dv < 1.25 and bv is not None and bv < 1.5:
         return (f"**A risk for us: coverage misses CREDIT's hurdle in both cases.** Our FCCR's low is {base} in the "
                 f"Base (a BUY needs 1.50x) and {down} in the Downside (1.25x).{short}")
     if dv < 1.25:
         return (f"**A risk for us: coverage falls short in a recession.** Our FCCR's low is {down} in the Downside, "
-                f"{1.25 - dv:.2f}x under CREDIT's 1.25x hurdle (Base low {base}).{short}")
+                f"{1.25 - dv:.2f}x under CREDIT's 1.25x hurdle{low_b}.{short}")
     return (f"**A risk for us: coverage misses the base case hurdle.** Our FCCR's low is {base} in the Base, under "
             f"the 1.50x a BUY needs (Downside low {down}, hurdle 1.25x).{short}")
 

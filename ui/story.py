@@ -424,7 +424,8 @@ def deck_facts(terms: dict, cap: dict, ytw: float | None) -> dict:
         out["fair_clean"] = f.fair_clean
         out["fair_value"] = f"{f.fair_clean:.2f} vs {f.clean_price:.2f} today"
     if ss.get("saved_issuer_rating"):
-        out["ratings"] = f"S&P {ss['saved_issuer_rating']}"
+        if str(ss["saved_issuer_rating"]).lower() not in ("n.a.", "na", "none", "nr"):
+            out["ratings"] = f"S&P {ss['saved_issuer_rating']}"
     return {k: v for k, v in out.items() if v not in (None, "")}
 
 

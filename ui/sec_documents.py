@@ -133,7 +133,8 @@ def nice_company(name: str, ticker: str = "") -> str:
     """'NRG ENERGY, INC.' as SEC lists it -> 'NRG Energy, Inc.'"""
     if not name.isupper():
         return name
-    return " ".join(w if w.strip(",.") == ticker else w.title() for w in name.split())
+    return " ".join(w if w.strip(",.") == ticker or (k == 0 and re.fullmatch(r"[A-Z]{2}", w)) else w.title()
+                    for k, w in enumerate(name.split()))                  # ("KB HOME" -> "KB Home")
 
 
 def ai_message(message: str, files: int = 1) -> None:

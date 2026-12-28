@@ -594,7 +594,7 @@ def _is_cards(t: dict) -> bool:
     return not t.get("first") and t.get("columns") == ["Value", "Note"]
 
 
-_NUM = re.compile(r"^\(?(-?)\$?([\d,]*\.?\d+)\)?\s*(x|%|mm|bn|bp)?$")
+_NUM = re.compile(r"^\(?\+?(-?)\$?([\d,]*\.?\d+)\)?\s*(x|%|mm|bn|bp)?$")
 
 
 def _number(text: str) -> Optional[float]:

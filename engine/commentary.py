@@ -684,6 +684,17 @@ def recovery(result, sp: dict, history: Optional[dict] = None) -> list:
     today = rec[0]
     trouble = _distress(result)
     left = today.net_ev is not None and today.secured_claims is not None and today.net_ev <= today.secured_claims
+    if getattr(today, "bond_secured", False):
+        short = today.recovery_pct < 99.95
+        out = [f"Our bond is secured: it shares the {money(today.net_ev)} post-cost value with the other secured claims "
+               f"({money(today.secured_claims)}), " + ("which is more than they can all be paid from." if short else
+                                                       "which covers them in full."),
+               f"Estimated recovery {today.recovery_pct:.1f}% (S&P grade '{today.grade}'); the ~40% usually quoted is for "
+               "unsecured bonds, and secured ones should do better: " + (
+                   "a good fallback if things go wrong." if today.recovery_pct >= 70 else
+                   "some protection, but we would still lose part of our money." if today.recovery_pct >= UNSECURED_NORM
+                   else "a weak fallback for a secured bond, so the call rests on default being unlikely.")]
+        return _recovery_rest(out, rec, sp, history)
     out = [f"Our bond ranks with the unsecured claims: secured claims ({money(today.secured_claims)}) are paid first from a "
            f"{money(today.net_ev)} post-cost value, " + ("which leaves nothing for us." if left else
            "so every dollar of new secured debt comes out of our recovery.")]
@@ -695,20 +706,25 @@ def recovery(result, sp: dict, history: Optional[dict] = None) -> list:
                                       else "a weak fallback, and " + trouble + ": the price has to pay for a likely loss."
                                       if trouble else
                                       "a weak fallback, so the call rests on default being unlikely."))
+    return _recovery_rest(out, rec, sp, history)
+
+
+def _recovery_rest(out: list, rec: list, sp: dict, history: Optional[dict]) -> list:
+    """The bullets that hold for any bond: more secured debt, S&P's own grade, the issue rating."""
+    from .recovery import published_for
+    today = rec[0]
     if len(rec) > 1:
         worst = rec[-1]
         verb = "stays at" if abs(worst.recovery_pct - today.recovery_pct) < 0.05 else "falls to"
         out.append(f"If the company first adds all the secured debt the liens test allows, recovery {verb} "
                    f"{worst.recovery_pct:.1f}% (grade '{worst.grade}').")
     pub = (sp or {}).get("published") or {}
-    g = pub.get("unsecured_recovery_grade")
+    g, p = published_for(pub, getattr(today, "bond_secured", False))
     stale = getattr(today, "stale", None)
     if stale:                     # one bullet: the warning and why S&P's old grade is no check on the estimate
-        p = pub.get("unsecured_recovery_pct")
         out.append(stale + (f" Its grade '{g}'" + (f" ({p:.0f}%)" if p is not None else "")
                             + " is no check on today's estimate." if g not in (None, "", "n.a.") else ""))
     elif g not in (None, "", "n.a."):
-        p = pub.get("unsecured_recovery_pct")
         out.append(f"S&P publishes grade '{g}'" + (f" ({p:.0f}%)" if p is not None else "")
                    + (", in line with our estimate." if g == today.grade else
                       f", vs. our '{today.grade}'; debt may have changed since its report."))

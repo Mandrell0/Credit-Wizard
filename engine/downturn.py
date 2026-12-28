@@ -125,12 +125,16 @@ def worst(hist: dict) -> Optional[Downturn]:
 
 def weak_steps(d: Downturn, base_growth: list) -> dict:
     """{"rev", "margin"}: the change from the Base case in each projected year (margin: points lost). The downturn starts
-    in the second projected year, as in CREDIT's XPO downside."""
+    in the second projected year, as in CREDIT's XPO downside. Revenue is never above the Base case's: Gray Television's
+    worst three years had an election year, up 11%, in the middle."""
     n = len(base_growth)
     rev, lost = [0.0] * n, [0.0] * n
+    base = own = weak = 1.0                              # revenue against the first projected year's
     for k, (g, s) in enumerate(zip(d.growth, d.lost), start=1):
         if k < n:
-            rev[k] = round(g * d.scale - base_growth[k], 6)
+            base, own, before = base * (1 + base_growth[k]), own * (1 + g * d.scale), weak
+            weak = min(own, base)
+            rev[k] = round(weak / before - 1 - base_growth[k], 6)
             lost[k] = round(d.loss * s, 6)
     for k, s in enumerate(AFTER, start=len(d.growth) + 1):
         if k < n:

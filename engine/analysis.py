@@ -16,7 +16,7 @@ from .ebitda import BASIS_LABELS, CREDIT, ISSUER, REPORTED, SUGGESTED, build_com
 from .explain import Explanation, money, pct, times
 from .model_loader import TeamModel, extend_to_year, load_team_model
 from .notes import payout_note, payout_table, tiered_notes
-from .recovery import expected_loss, run_recovery
+from .recovery import expected_loss, published_for, run_recovery
 from .refinancing import FIXED_OVER_FLOATING_PREMIUM, new_debt_rates, refinancing_estimate
 from .sensitivity import FLOATING, rate_shock
 from .terms import CapitalStructure, CovenantTerms
@@ -163,11 +163,12 @@ def analyze_scenario(model: TeamModel, terms: CovenantTerms, cap: CapitalStructu
     ltm = next((k for k in ["LTM"] + actual[::-1] if res.capacity.get(k) and res.capacity[k].secured is not None),
                periods[0])                            # (a blank LTM would read as no room at all)
     extra_secured = (res.capacity[ltm].secured if res.capacity.get(ltm) else 0.0) or 0.0
+    known = any(c is not None and c.secured is not None for c in res.capacity.values())
     res.recovery = _attempt(P, "Recovery (S&P method)", lambda: [
-        run_recovery(cap, sp, "today", 0.0, opts.recovery_ebitda, opts.recovery_multiple),
+        run_recovery(cap, sp, "today", 0.0, opts.recovery_ebitda, opts.recovery_multiple, terms.our_bond)] + ([
         run_recovery(cap, sp, "issuer maxes out secured debt capacity", extra_secured,
-                     opts.recovery_ebitda, opts.recovery_multiple),
-    ], [])
+                     opts.recovery_ebitda, opts.recovery_multiple, terms.our_bond),
+    ] if known else []), [])                         # (covenants not read: how much more it could secure is not known)
 
     if opts.default_prob is not None and res.recovery:
         coupon = terms.our_bond.get("coupon") or 0.0
@@ -182,6 +183,10 @@ def analyze_scenario(model: TeamModel, terms: CovenantTerms, cap: CapitalStructu
         for m in res.permissions.get(k) or []:
             if m.label.lower().startswith("unlimited restricted payments"):
                 rp_status[k], tnl[k] = m.color, m.value
+        pd = res.pdata.get(k)
+        e = pd.ebitda.get(res.bases.get(k, CREDIT)) if pd else None
+        if tnl.get(k) is None and e and e > 0 and pd.total_debt is not None:     # the ratio needs no document
+            tnl[k] = (pd.total_debt - (pd.cash or 0.0)) / e
     res.payout_note = _attempt(P, "Dividends and buybacks note", lambda: payout_note(model, cap, rp_status, tnl))
     res.payout_rows = _attempt(P, "Dividends and buybacks", lambda: payout_table(model, rp_status, tnl, cap), [])
     res.zscores = _attempt(P, "Altman Z-score", lambda: {f: z_scores(model, periods, f)
@@ -306,7 +311,7 @@ def analyze(models_or_paths: list, terms: CovenantTerms, cap: CapitalStructure, 
             "ltm_total_net_leverage": rp.display.split(" ")[0] if rp else "n.a.",
             "rp_limit": times(rp_cov.limit) if rp_cov else "n.a.",
             "secured_debt": money(cap.secured_debt),
-            "sp_recovery_grade": (sp.get("published") or {}).get("unsecured_recovery_grade") or "n.a.",
+            "sp_recovery_grade": published_for(sp.get("published"), bool(terms.our_bond.get("secured")))[0] or "n.a.",
             "general_debt_basket": money(terms.baskets["general_debt"].size(ltm_ebitda)) if "general_debt" in terms.baskets else "n.a.",
             "general_rp_basket": money(terms.baskets["general_rp"].size(ltm_ebitda)) if "general_rp" in terms.baskets else "n.a.",
             "jv_basket": money(terms.baskets["jv_unrestricted_investments"].size(ltm_ebitda))

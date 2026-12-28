@@ -482,7 +482,8 @@ def _tiles(m: Made, slide, tiles: list, x: float, y: float, w: float) -> float:
             _plain(sh, text or "")
             pt = _run_size(sh, 12.0)
             most = 1 if key == "value" or (key == "label" and "box" in k) else max(2, int((th - 0.64) / 0.15))
-            while pt > 7.5 and _lines_needed(text or "", tw - 0.1, pt) > most:
+            while pt > 7.5 and (_lines_needed(text or "", tw - 0.1, pt) > most or
+                                key == "value" and old._text_in(text or "", pt) * 1.2 > tw - 0.2):
                 pt -= 0.5
             _sizes(sh._element, pt)
             _place(sh._element, tx, y + dy, tw, h)
@@ -905,11 +906,26 @@ def paste_box(slide, x: float, y: float, w: float, h: float, text: str, font: st
     return sh
 
 
+def _name_size(company: str, width: float, start: float) -> tuple:
+    """(size, lines) for the company's name on the cover: no word broken in two, and two lines at most."""
+    pt = start
+    while pt > 20:
+        wide = [old._text_in(w + " ", pt) * 1.2 for w in company.split()]
+        lines, used = 1, 0.0
+        for w in wide:
+            lines, used = (lines + 1, w) if used and used + w > width else (lines, used + w)
+        if max(wide, default=0) <= width and lines <= 2:
+            break
+        pt -= 2
+    return pt, lines
+
+
 def _title_slide(m: Made, company: str, bond: str, when: str) -> None:
     s = F.duplicate_slide(m.prs, m.src[m.kit.title_slide - 1])
     m.page += 1
     m.slides.append(s)
     by_text = {sh.shape_id: F.text_of(sh) for sh in s.shapes}
+    names, bottom = None, 0.0
     for sh in list(s.shapes):
         t = by_text[sh.shape_id]
         if t.startswith("Recommendation"):
@@ -927,11 +943,20 @@ def _title_slide(m: Made, company: str, bond: str, when: str) -> None:
                 if runs:
                     rpr = runs[0].find(A + "rPr")
                     if rpr is not None:
-                        rpr.set("sz", "3600")
+                        rpr.set("sz", str(int(_name_size(company, F.inches(sh)[2] - 0.2, 36) [0] * 100)))
                         rpr.set("b", "1")
                         _colour_runs(runs[0], "861F41")
+            width = F.inches(sh)[2] - 0.2
+            pt, lines = _name_size(company, width, 44 if m.kit.fmt == "1" else 36)
+            if m.kit.fmt == "1":
+                for r in sh.text_frame.paragraphs[0].runs:
+                    r.font.size = Pt(pt)
+            bottom = F.inches(sh)[1] + 0.1 + lines * pt * 1.2 / 72 + _lines_needed(bond, width, 21) * 0.32
         elif sh.has_text_frame and len(t.split("\n")) >= 3 and not t.startswith("VT"):
             F.write_text(sh, [F.Para([F.Run("[Team member names]")], 0)], F.text_styles(sh))
+            names = sh
+    if names is not None and bottom:                          # under the name and the bond, however long they are
+        names.top = max(names.top, int((bottom + 0.05) * 914400))
     # the old company's logo: an empty box to paste the new one
     for sh in list(s.shapes):
         if sh.shape_type == 13 and F.role(sh) == F.PICTURE:
