@@ -1256,7 +1256,7 @@ def test_the_downside_and_simple_switches_change_both_builds():
     at.toggle(key="simple_cost").set_value(True).run()
     at.toggle(key="simple_rev").set_value(True).run()
     assert not at.exception, at.exception
-    assert "Other costs (smaller items)" in " ".join(str(m.value) for m in at.tabs[5].markdown)
+    assert "Operating costs" in " ".join(str(m.value) for m in at.tabs[5].markdown)          # several lines in one
     assert "Pounds per day" in " ".join(str(m.value) for m in at.tabs[4].markdown)
     at.toggle(key="down_cost").set_value(False).run()
     assert at.session_state["down_rev"] is False
@@ -1314,30 +1314,17 @@ def test_fred_adds_the_rating_index_spread_and_todays_sofr():
     assert "67% of the way" not in caps and not [n for n in at.number_input if n.key == "px_notch_oas"]
 
 
-def test_fred_checks_the_builds_against_industry_demand_and_wages():
+def test_fred_checks_the_cost_build_against_wages_and_the_revenue_build_has_no_demand_check():
     at = run_app()
     at.radio(key="function").set_value("Build and Improve the Model").run()
     at.checkbox(key="seg_sample").check().run()
     assert not at.exception, at.exception
     rev = " ".join(str(m.value) for m in at.tabs[4].markdown)
-    assert "#### Industry demand check (FRED)" in rev and "Industry: truck tonnage" in rev
-    assert "2009: -8.6%" in rev and "The downside case's weakest year is" in rev
+    assert "Total revenue" in rev and "Industry demand" not in rev and "truck tonnage" not in rev
+    assert not [s for s in at.selectbox if s.key == "demand_industry"]
     cost = " ".join(str(m.value) for m in at.tabs[5].markdown)
     assert "#### Wage inflation check (FRED)" in cost and "Industry: hourly pay, Transportation" in cost
     assert "North American LTL: wage inflation" in cost
-
-
-def test_oil_and_gas_demand_check_adds_oil_and_gas_prices():
-    at = run_app()
-    at.radio(key="function").set_value("Build and Improve the Model").run()
-    at.checkbox(key="seg_sample").check().run()
-    at.selectbox(key="demand_industry").set_value("Oil and gas").run()
-    assert not at.exception, at.exception
-    rev = " ".join(str(m.value) for m in at.tabs[4].markdown)
-    assert "WTI crude oil price" in rev and "Henry Hub natural gas price" in rev
-    assert "2015" in rev and "together moved revenue by about -44%" in rev
-    caps = " ".join(str(c.value) for c in at.tabs[4].caption)
-    assert "DCOILWTICO" in caps
 
 
 def test_wrds_sections_hidden_and_free_forecasts_shown(tmp_path, monkeypatch):
@@ -1465,7 +1452,7 @@ def test_full_model_export_builds_the_template_for_any_company(tmp_path, monkeyp
     assert "fiscal years 2021-2025" in text and "2026-09-30" in text
     assert "add up to the 10-K's net income in every year" in text and "net income 316mm vs. the 10-K" in text
     assert "Salaries, wages and employee benefits" in text and "Worth checking against the documents" in text
-    assert any("What to read first (0 of 5 read)" in e.label for e in at.expander)
+    assert not any("What to read first" in e.label for e in at.expander)
     assert "fitted to the company" not in text and "Numbers: SEC EDGAR" not in " ".join(str(c.value) for c in at.caption)
     assert any("Industry: **Transportation**" in str(c.value) and "TRUCKD11" in str(c.value) for c in at.caption)
     assert not [w for w in at.warning if "No share price" not in str(w.value)]     # the fitted model, not the template
@@ -1670,3 +1657,23 @@ def test_other_without_a_view_is_not_finished():
     assert [q.id for q in Q.unfinished(qs, ans)] == ["a"]
     ans["a"]["values"] = {"2027": 0.04}
     assert Q.unfinished(qs, ans) == []
+
+
+def test_the_export_takes_the_segments_when_only_the_company_gives_its_costs(monkeypatch, fresh_cache):
+    """Revenue by segment, costs for the whole company only: the Full Model Export still gets every segment's revenue, and the costs."""
+    from engine import segments
+    real = segments.check_reading
+
+    def no_segment_costs(answer, doc):
+        r = real(answer, doc)
+        r.items = [i for i in r.items if i.kind in segments.STATEMENT_KINDS or i.kind.startswith("revenue") or i.kind == "measure"]
+        return r
+    monkeypatch.setattr(segments, "check_reading", no_segment_costs)
+    at = run_app()
+    at.radio(key="function").set_value("Build and Improve the Model").run()
+    at.checkbox(key="seg_sample").check().run()
+    assert not at.exception, at.exception
+    a, c = at.session_state["export_rev_build"], at.session_state["export_cost_build"]
+    assert len(a.segments) == 2 and len(c.segments) == 1
+    assert all(c.segments[0].revenue[y] == pytest.approx(a.total[y]) for y in a.projected)
+    assert all(v is not None for v in c.total("Adjusted EBITDA").values())

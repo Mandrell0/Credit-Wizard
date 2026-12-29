@@ -22,7 +22,7 @@ def first(h, seg=0, **k):
 def test_bought_growth_is_taken_out():
     plain, i0 = first(buses())
     s, i = first(buses(ln("Bus", "Acquisitions", "change", {2025: 6.0, 2024: 5.0}, "%")))
-    assert i.values[2026] < i0.values[2026] - 0.02 and "without acquisitions" in i.why and "2024-2025" in i.why
+    assert B._cagr({y: i.own[y] for y in (2023, 2024, 2025)}) < B._cagr({y: i0.history[y] for y in (2023, 2024, 2025)}) - 0.02 and "without acquisitions" in i.why and "2024-2025" in i.why
     assert i.history == i0.history and s.revenue[2025] == plain.revenue[2025]
     row = next(r for r in s.rows if r.name == B.WITHOUT_DEALS)
     assert row.values[2025] == pytest.approx(1377125 / 1242885 - 1 - 0.06) and "10-K" in row.source and 2026 not in row.values

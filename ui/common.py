@@ -80,6 +80,8 @@ from engine import ebitda_adjust, extra_docs, file_names, price_index, web_drive
 from engine import segments as segs
 from engine import model_compare as mcompare
 from engine import guidance as guide_engine
+from engine import reading_gaps
+from engine import history_check
 from engine import statements as stmts
 from engine import line_help
 from engine import segment_build as sbuild
@@ -92,7 +94,6 @@ from engine import deck_standard
 from engine import build_excel
 from engine import rates as rates_engine
 from engine import fred
-from engine import eia
 from engine import market
 from engine import sec_statements as secst
 from engine import model_fit
@@ -495,7 +496,7 @@ table.ct.fit td.src {max-width:150px}
 .ct.build tr.total td {font-weight:700; border-top:2px solid rgba(128,128,128,.45)}
 .ct.build tr.sub td {font-weight:600}
 .ct.build tr.growth td {font-size:.85em; opacity:.7; font-style:italic}
-.ct.build tr.calc td.lab {padding-left:16px}
+.ct.build tr.drv td.lab {padding-left:30px; font-size:.9em; font-style:italic; font-weight:400}
 .ct.build .nt {display:block; font-size:.74rem; opacity:.78}
 </style>
 """

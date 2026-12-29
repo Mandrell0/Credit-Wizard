@@ -43,7 +43,7 @@ def test_costs_that_share_a_name_with_a_revenue_line_are_kept():
     assert next(x for x in st.lines if x.item == "Customer support").values[2026] == 2287
 
 
-def test_the_simple_version_has_a_price_and_two_to_six_lines():
+def test_the_simple_version_has_a_price_and_combined_costs():
     h, w, a, c = built(reading(), True)
     s = a.segments[0]
     assert W.one_segment(h) and s.method == "volume x price"
@@ -51,7 +51,7 @@ def test_the_simple_version_has_a_price_and_two_to_six_lines():
     assert len([r for r in s.rows if r.name == "Price index"]) == 1
     assert abs(a.total[2026] - 5246) < 1e-6 and all(a.total[y] for y in a.projected)
     costs = [ln.item for ln, _ in c.segments[0].lines]
-    assert len(costs) == 6 and costs[-1] == "Other costs (smaller items)"
+    assert costs == ["Operating costs", "Overhead"]
     assert abs(sum(c.segments[0].costs[k][2026] for k in costs) - 3425) < 1e-6
     price = s.inputs[0]                                                    # the one price moves every line
     before = dict(a.total)

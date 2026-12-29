@@ -39,12 +39,14 @@ def test_each_cost_is_projected_the_xpo_way():
     assert abs(ins.values[2026] - (102 / 4671 + 80 / 4899 + 111 / 4832) / 3) < 1e-9
     # actual years are the 10-K's; the reported EBITDA is kept
     assert row(ltl, "Adjusted EBITDA").values[2025] == 1142 and ltl.ebitda[2021] == 826
-    assert row(ltl, "Salaries, wages and employee benefits").values[2025] == 2520
+    assert row(ltl, "Salaries, wages and employee benefits").values[2025] == -2520          # a cost is shown as a negative
+    assert row(ltl, "Gains on sales of property and equipment").values[2025] > 0            # and a gain as a positive
+    assert row(ltl, "Total costs").values[2025] < 0
     assert "p." in row(ltl, "Adjusted EBITDA").source
     # costs + EBITDA + the small adjustment give the revenue in projected years
     for s in c.segments[:2]:
         for y in c.projected:
-            other = next((r.values[y] for r in s.rows if r.name == "Other adjustments"), 0.0)
+            other = -next((r.values[y] for r in s.rows if r.name == "Other adjustments"), 0.0)
             assert abs(sum(v[y] for v in s.costs.values()) + s.ebitda[y] + other - s.revenue[y]) < 1e-6
 
 
@@ -134,16 +136,20 @@ def test_the_downside_is_a_recession_with_sticky_costs():
     assert [met for *_, met, _ in C.check(cd, gd)] == [True, False, False]
 
 
-def test_the_simple_cost_build_folds_the_small_lines():
+def test_the_simple_cost_build_combines_lines_and_loses_none():
     gd = xpo_guides()
     h = xpo_history()
     a = B.build(h, gd)
     c = C.build(h, a, gd, simple=True)
     ltl = seg(c, "North American LTL")
-    assert [ln.item for ln, _ in ltl.lines] == ["Salaries, wages and employee benefits", "Purchased transportation",
-                                                "Fuel, operating expenses and supplies", "Other costs (smaller items)"]
-    folded = ltl.lines[-1][0]
-    assert folded.values[2025] == 67 + 111 - 6 + 0 - 9 and "Insurance and claims" in folded.parts
+    assert [ln.item for ln, _ in ltl.lines] == ["Salaries, wages and employee benefits", "Operating costs", "Insurance and claims",
+                                                "Gains, pension and other"]
+    full = C.build(h, a, gd)
+    assert sorted(p for ln, _ in ltl.lines for p in C._parts(ln)) == sorted(ln.item for ln, _ in seg(full, "North American LTL").lines)
+    for x, y in ((c, full), (C.downside(c, B.downside(a)), C.downside(full, B.downside(a)))):
+        for s, t in zip(x.segments, y.segments):                                    # every year's costs and EBITDA are the same
+            assert s.ebitda.keys() == t.ebitda.keys() and all(abs(s.ebitda[n] - t.ebitda[n]) < 1e-6 for n in s.ebitda)
+            assert all(abs(sum(v.get(n, 0) for v in s.costs.values()) - sum(v.get(n, 0) for v in t.costs.values())) < 1e-6 for n in x.years)
     assert [ln.item for ln, _ in seg(c, "Corporate").lines] == ["Corporate costs"]
     assert seg(c, "Corporate").ebitda[2026] == -16
     assert all(met for *_, met, _ in c.checks)

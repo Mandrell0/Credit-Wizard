@@ -67,14 +67,16 @@ def test_a_reading_made_without_that_page_is_offered_again(tmp_path):
 
 
 def test_the_revenue_build_uses_the_product_split_of_several():
-    s = B.build(history()).segments[0]
-    assert [i.name for i in s.inputs] == ["Instruments", "Aerospace"]
+    a = B.build(history())                                    # one reported segment: each of its product lines gets a build
+    assert [s.name for s in a.segments] == ["Instruments", "Aerospace"] and a.joined.name == "EIG"
+    assert a.total == a.joined.revenue and a.total[2025] == 4919
     named = [S.Line(x.segment, x.item.replace("Revenue:", "Revenue by product:") if "Instr" in x.item or "Aero" in x.item
                     else x.item, x.kind, x.unit, x.values, x.sources) for x in history().lines]
     h = history()
     h.lines = named
-    assert [i.name for i in B.build(h).segments[0].inputs] == ["Instruments", "Aerospace"]
-    assert B.build(h, simple=True).segments[0].how.startswith("Simple version")
+    assert [s.name for s in B.build(h).segments] == ["Instruments", "Aerospace"]
+    a = B.build(h)
+    assert [s.name for s in C.build(h, a).segments] == ["EIG", "Corporate"]                    # its costs are given once
 
 
 def test_operating_income_becomes_ebitda_with_the_d_and_a_added_back_once():

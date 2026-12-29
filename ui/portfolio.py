@@ -22,7 +22,7 @@ POSITION_FUNCTION = "Monitor a Position"
 POSITION_CAPTION = "Track the portfolio's returns, spreads and news."
 QUARTERLY_TAB = "Quarterly Review"
 PORTFOLIO_TABS = ["Manage the Portfolio", "Where Can We Improve", "Schedule of Quarterly Releases", QUARTERLY_TAB,
-                  "New 8-Ks", "Email Alerts"]
+                  "New 8-Ks"]
 # Chart colours: a colourblind-safe set, checked for contrast and for telling neighbours apart in both the light and
 # the dark theme (each theme gets its own shade of the same eight hues). Used in this order, never cycled; a line
 # beyond the eighth isn't drawn in a new colour (the charts here have at most eight).
@@ -1159,9 +1159,10 @@ def pf_schedule_fetch(companies: dict) -> None:
     ss["pf_schedule_at"] = (dt.datetime.now(dt.timezone.utc), tuple(sorted(companies)))
 
 
-def pf_schedule(positions: list) -> None:
+def pf_schedule(positions: list) -> list:
+    """The table of dates and its calendar file; returns the rows shown."""
     if not positions:
-        return
+        return []
     companies = {}
     for p in positions:
         companies.setdefault(p.ticker or p.company, p)
@@ -1177,7 +1178,7 @@ def pf_schedule(positions: list) -> None:
     elif stale and pf_schedule_auto():
         pf_schedule_fetch(companies)
     if not ss.get("pf_schedule"):
-        return
+        return []
     rows, problems = ss["pf_schedule"]
     at = ss.get("pf_schedule_at")
     if at:
@@ -1192,7 +1193,7 @@ def pf_schedule(positions: list) -> None:
     if ss.get("pf_schedule_av"):
         st.caption(md(f"No Alpha Vantage expected dates this time: {ss['pf_schedule_av']}"))
     if not rows:
-        return
+        return []
     rows = sorted(rows, key=lambda r: (r.earnings.day or dt.date.max))
 
     def shown(d):
@@ -1213,6 +1214,15 @@ def pf_schedule(positions: list) -> None:
                     "The day results come out. The earnings call is almost always the same day.",
                     "The day the full report is filed with the SEC, often the same day as the earnings release or a few days later. "
                     "The release is a summary; the 10-Q (each quarter) or 10-K (each year) has the complete financials and debt notes.", ""])
+    download("Add the dates to your calendar (.ics)", pf.calendar_ics(rows), file_name="credit_releases.ics",
+             mime="text/calendar", key="pf_ics",
+             help="Opens in Outlook, Google Calendar or Apple Calendar. Estimated and expected dates say so "
+                  "in their title.",
+             what="calendar", content=rows)
+    return rows
+
+
+def pf_schedule_sources(rows: list) -> None:
     links = ss.get("pf_schedule_links") or {}
     lines = []
     for r in rows:
@@ -1227,11 +1237,6 @@ def pf_schedule(positions: list) -> None:
     if lines:
         st.markdown("**Sources**  \n" + "\n".join(lines))
         st.caption("Company sites are the address in each company's own SEC record.")
-    download("Add the dates to your calendar (.ics)", pf.calendar_ics(rows), file_name="credit_releases.ics",
-             mime="text/calendar", key="pf_ics",
-             help="Opens in Outlook, Google Calendar or Apple Calendar. Estimated and expected dates say so "
-                  "in their title.",
-             what="calendar", content=rows)
 
 
 # ----------------------------------------------------------------------------------------------- Quarterly Review
@@ -1268,13 +1273,12 @@ def show_portfolio_function() -> None:
         else:
             st.info("Upload the holdings sheet on the left first, or tick the example portfolio.")
     with tabs[2]:
-        if positions:
-            pf_schedule(positions)
-        else:
+        rows = pf_schedule(positions)
+        if not positions:
             st.info("Upload the holdings sheet on the left first, or tick the example portfolio.")
+        pf_alerts(positions)
+        pf_schedule_sources(rows)
     with tabs[3]:
         pf_quarterly(positions, pitch, quarter)
     with tabs[4]:
         pf_8ks(positions)
-    with tabs[5]:
-        pf_alerts(positions)

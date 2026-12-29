@@ -180,7 +180,8 @@ def test_lines_are_indented_under_their_totals(xpo):
     assert level("Cash from operating activities") == 0
 
 
-def test_sofr_follows_the_feds_projections_and_the_debt_its_own_rates(xpo):
+def test_sofr_follows_the_feds_projections_and_the_debt_its_own_rates(xpo, monkeypatch):
+    monkeypatch.setattr(mf, "_no_debt_table", lambda *a: set())               # the list the typical format's rates are worked out from
     b = xpo.b
     assert all(c in b.sofr for c in mb.PROJ) and len({round(b.sofr[c], 4) for c in mb.PROJ}) > 1
     assert "FEDTARMD" in b.sofr_why and "FEDTARMDLR" in b.sofr_why
@@ -389,8 +390,8 @@ def test_debt_margin_and_cash_answers_typed_in_words(key, text, want):
 
 
 def test_december_2026_template_days_keep_balances_smooth(xpo):
-    """The balance rows use the template's average-balance formula; the average days are worked out from year-end days,
-    so receivables end every year at the days typed in (no jump up one year and down the next)."""
+    """One days schedule, on the year-end balance: receivables end every year at the days typed in (no jump up one year and
+    down the next)."""
     from engine import model_values as mv
     data = mv.calculate(mf.workbook(xpo))
     raw = openpyxl.load_workbook(io.BytesIO(mf.workbook(xpo)))["Financial model input"]
@@ -400,12 +401,70 @@ def test_december_2026_template_days_keep_balances_smooth(xpo):
         row.setdefault(str(ws.cell(r, 3).value or "").strip(), r)
     ar = next(i for i in xpo.bs_items if i.way == "days_sales")
     bal = row[ar.name]
-    end = next(r for k, r in row.items() if k.startswith("Trade A/R") and k.endswith("at year end"))
-    avg = next(r for k, r in row.items() if k.startswith("Trade A/R") and not k.endswith("at year end"))
+    days = [r for k, r in row.items() if k.startswith("Trade A/R")]
+    assert len(days) == 1 and not any("at year end" in k for k in row)
+    end = days[0]
     rev = next(row[k] for k in ("Total revenue", "Revenue", "Revenues", "Net sales") if k in row)
-    assert raw[f"I{bal}"].value.startswith("=2*I") and "-N(H" in raw[f"I{bal}"].value
-    for p, c in zip("HIJKL", "IJKLM"):
+    assert raw[f"I{bal}"].value == f"=I{end}*I{rev}/365"
+    for c in "HIJKLM":
         assert ws[f"{c}{bal}"].value == pytest.approx(ws[f"{c}{end}"].value * ws[f"{c}{rev}"].value / 365, rel=1e-6)
-        mean = (ws[f"{p}{bal}"].value + ws[f"{c}{bal}"].value) / 2
-        assert ws[f"{c}{avg}"].value == pytest.approx(365 * mean / ws[f"{c}{rev}"].value, rel=1e-6)
     assert ws[f"I{row['Total repurchases']}"].value >= 0 >= ws[f"I{row['Share repurchases']}"].value
+
+
+def test_cash_flow_runs_from_the_most_liquid_line_to_the_least(xpo):
+    """Current assets first, a thin line, current liabilities, then the long-term lines; no line that is zero in every year."""
+    ws = openpyxl.load_workbook(io.BytesIO(mf.workbook(xpo)))["Financial model input"]
+    names = {r: str(ws.cell(r, 3).value or "").strip() for r in range(1, ws.max_row + 1)}
+    top = next(r for r, n in names.items() if n.startswith("Changes in operating assets"))
+    end = next(r for r, n in names.items() if n == "Cash from operating activities")
+    by_name = {i.name: i for i in xpo.bs_items}
+    lines = [(r, by_name[names[r]]) for r in range(top + 1, end) if names[r] in by_name]
+    order = [mf._liquid(i) for _, i in lines]
+    assert order == sorted(order) and {0, 1} <= {g for g, _ in order} and lines[0][1].role == "receivables"
+    last = [r for r, i in lines if mf._liquid(i)[0] == 0][-1]
+    assert [r for r, _ in lines if ws.cell(r, 9).border.bottom.style] == [last]                 # the divider
+    assert xpo.removed and not set(xpo.removed) & {"Net income", "Balance check"}
+
+
+def _by_name(raw: bytes) -> tuple:
+    ws = openpyxl.load_workbook(io.BytesIO(raw), data_only=True)["Financial model input"]
+    rows = {}
+    for r in range(1, ws.max_row + 1):
+        rows.setdefault(str(ws.cell(r, 3).value or "").strip(), []).append(r)
+    return ws, rows
+
+
+def test_the_typical_format_has_no_debt_table_and_keeps_its_rates(xpo, monkeypatch):
+    """The company's bonds and loans are listed only with Credit Wizard's schedules; the rates and what falls due are the same."""
+    from engine import model_values as mv
+    plain = mv.calculate(mf.workbook(xpo, 2033))
+    monkeypatch.setattr(mf, "_no_debt_table", lambda *a: set())
+    listed = mv.calculate(mf.workbook(xpo, 2033))
+    (a, ra), (b, rb) = _by_name(plain), _by_name(listed)
+    assert "DEBT IN THE COMPANY'S DEBT NOTE" in rb and "DEBT IN THE COMPANY'S DEBT NOTE" not in ra
+    assert not any(k.startswith(("Instrument (at", "Refinancing yield on debt", "Debt in the table")) for k in ra)
+    for name in ("Weighted average interest rate", "Interest expense", "Current portion of LT debt", "Net income", "Cash and cash equivalents"):
+        for x, y in zip(ra.get(name, []), rb.get(name, [])):
+            for c in "HIJKLMNOP":
+                p, q = a[f"{c}{x}"].value, b[f"{c}{y}"].value
+                if isinstance(p, (int, float)) and isinstance(q, (int, float)):
+                    assert p == pytest.approx(q, rel=2e-3, abs=60), (name, c)
+    monkeypatch.undo()
+    assert any(k == "DEBT IN THE COMPANY'S DEBT NOTE" for k in _by_name(mf.workbook(xpo, None, True))[1])
+
+
+def test_first_lien_leverage_of_past_years_comes_from_their_own_10ks(xpo, monkeypatch):
+    from copy import copy
+    from engine import debt_stack as DS
+    f = copy(xpo)
+    days = [str(d)[:10] for d in f.b.years[-3:]]
+    old = copy(f.stack.annual or f.stack)
+    old.instruments = [copy(i) for i in old.instruments]
+    debt = sum(i.hist[f.cols[-2]] for i in f.bs_items if i.tag == "debt")
+    old.instruments[0].amount += debt - old.total()                                             # that year's list adds up
+    monkeypatch.setattr(DS, "past", lambda st, want: {days[1]: old} if days[1] in want else {})
+    got = mf._liens(f, mf.LTM)
+    assert set(got["past"]) == set(f.cols[-3:]) and all(0 <= x[0] <= x[1] <= 1 for x in got["past"].values())
+    assert got["past"][f.cols[-3]] == got["past"][f.cols[-2]] and f"except {days[0][:4]}" in got["note"]       # its list isn't there
+    ws = openpyxl.load_workbook(io.BytesIO(mf.workbook(f)))["Output"]
+    assert all(str(ws[f"{c}{r}"].value).startswith("=IFERROR(") for c in "CDEFGHIJK" for r in (35, 36))

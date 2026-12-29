@@ -121,6 +121,19 @@ def test_the_second_reading_adds_and_corrects_but_never_takes_an_unproven_number
     assert K.merge(FIRST, {"items": []}, doc())[1:] == ([], [], [])
 
 
+def test_undoing_a_check_brings_back_a_corrected_number():
+    wrong = item("EIG", "Selling expense", "cost", "Cost of sales 2,919 2,728 2,819", 2919, 2728, 2819)
+    first = {**FIRST, "items": FIRST["items"][:3] + [wrong] + FIRST["items"][4:]}
+    replies = [{"kind": "cost", "reply": {"items": [FIRST["items"][3]]}}, {"kind": "revenue", "reply": {"items": PARTS}}]
+    now = first
+    for r in replies:
+        now = K.merge(now, r["reply"], doc())[0]
+    saved = {"first": first, "seconds": replies, "answer": now}
+    back, rest = K.undo(saved, "cost", doc())
+    assert back["items"] == first["items"] + PARTS and rest == replies[1:]
+    assert K.undo({**saved, "seconds": rest}, "revenue", doc()) == (first, [])
+
+
 def test_a_reply_that_found_nothing_is_accepted():
     assert K.parse('```json\n{"items": [], "not_found": ["volumes"]}\n```', "Co 2025 10-K")["items"] == []
     with pytest.raises(S.ReplyError):
@@ -152,5 +165,16 @@ def test_the_dropdown_opens_itself_and_the_reply_repairs_both_builds(tmp_path, m
     tables = " ".join(str(m.value) for m in at.markdown if "ct build" in str(m.value))
     assert "Instruments" in tables and "1,712" in tables                                    # EBITDA: 1,447 + 265
     assert not any("Check this build" in str(w.value) for w in at.warning)
+    # the second check of one build is undone, the other build's stays
+    def saved():
+        return S.load_reading(tmp_path, doc().fingerprint)
+    names = lambda: {i["item"] for i in saved()["answer"]["items"]}                          # noqa: E731
+    at.button(key="bc_undo_revenue").click().run()
+    assert not at.exception, at.exception
+    assert not any(n.startswith("Revenue by product") for n in names()) and DA["item"] in names()
+    assert any("The original revenue build is back" in str(x.value) for x in at.success)
+    assert box("revenue").value == "Yes" and not [b for b in at.button if b.key == "bc_undo_revenue"]
+    at.button(key="bc_undo_cost").click().run()
+    assert not at.exception and saved()["answer"] == FIRST and "seconds" not in saved()
     box("cost").select("No, check it again").run()                                           # asked for by hand
     assert [t for t in at.text_area if t.key.startswith("bc_paste_cost")]

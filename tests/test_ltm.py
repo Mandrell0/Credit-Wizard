@@ -63,13 +63,13 @@ def test_the_file_asks_for_the_year_to_date_columns_and_the_10ks_names():
 def test_every_line_is_the_year_plus_this_years_months_less_last_years():
     r, v = ltm(), ltm().values
     assert r.label == "LTM 9/30/26" and not r.notes and not r.cost_notes
-    assert v[("EIG", "Instruments")] == 3464 + 2877 - 2463 and v[("All", "Total revenue")] == 4919 + 4028 - 3550
+    assert v[("Instruments", "Instruments revenue")] == 3464 + 2877 - 2463 and v[("All", "Total revenue")] == 4919 + 4028 - 3550
     revenue, cogs = 4919 + 4028 - 3550, 2919 + 2410 - 2106
-    assert v[("EIG", "Cost of sales")] == cogs and abs(v[("EIG", "Cost of sales, % of revenue")] - cogs / revenue) < 1e-9
+    assert v[("EIG", "Cost of sales")] == -cogs and abs(v[("EIG", "Cost of sales, % of revenue")] - cogs / revenue) < 1e-9
     eig = (1447 + 1150 - 1051) + (265 + 217 - 194)                                          # D&A added back
     corp = -(116 + 92 - 83) + (6 + 5 - 4)
     assert v[("EIG", "Adjusted EBITDA")] == eig and v[("All", "Adjusted EBITDA")] == eig + corp
-    assert "p.2" in r.sources[("EIG", "Instruments")] and "2,877" in r.sources[("EIG", "Instruments")]
+    assert "p.2" in r.sources[("Instruments", "Instruments revenue")] and "2,877" in r.sources[("Instruments", "Instruments revenue")]
     assert not any("Growth" in k[1] for k in v)
 
 
@@ -110,6 +110,6 @@ def test_the_excel_has_the_column_between_the_years_and_the_projections():
     assert [ws.cell(5, k).value for k in range(4, 7)] == ["2025A", "LTM 9/30/26", "2026E"]
     col = {ws.cell(r, 1).value: ws.cell(r, 5).value for r in range(6, ws.max_row + 1)}
     assert col["Total revenue"] == 5397 and col["Total adjusted EBITDA"] == ltm().values[("All", "Adjusted EBITDA")]
-    first = next(r for r in range(6, 30) if with_["EIG"].cell(r, 1).value == "Instruments")
-    assert with_["EIG"].cell(first, 6).value.startswith(f"=D{first}*")                     # 2026 still grows from 2025
+    first = next(r for r in range(6, 30) if with_["Instruments"].cell(r, 1).value == "Instruments revenue")
+    assert with_["Instruments"].cell(first, 6).value.startswith(f"=D{first}*")                     # 2026 still grows from 2025
     assert without["Summary"].cell(5, 5).value == "2026E"

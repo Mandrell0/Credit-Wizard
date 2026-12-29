@@ -558,7 +558,9 @@ def load_team_model(source, name: Optional[str] = None, overrides: Optional[dict
             lines[key] = {}
             continue
         read.append(ReadLine(key, item.title, item.sheet, item.need, status, row, label))
-        if row is None and named and key == "current_debt":      # a model the app built, for a company with none
+        if named and key not in named and key in ("current_debt", "buybacks", "dividends", "ebitda_addbacks", "sbc") and status != CHOSEN \
+                and (row is None or key != "current_debt"):      # a model the app built, for a company with none
+            read[-1] = ReadLine(key, item.title, item.sheet, item.need, EXACT, None, "none: zero in every year")
             lines[key] = {pkey: 0.0 for pkey in cols.values()}
             continue
         if row is None:

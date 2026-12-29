@@ -765,10 +765,13 @@ def _add_up(h: History) -> None:
 
 # ------------------------------------------------------------------------------------------------ saving
 
-def save_reading(folder: Path, fingerprint: str, answer: dict, reader: str = "", checked: list = None) -> None:
-    """checked: the builds ("revenue", "cost") this reading was checked a second time for (engine/build_check.py)."""
+def save_reading(folder: Path, fingerprint: str, answer: dict, reader: str = "", checked: list = None, first: dict = None,
+                 seconds: list = None) -> None:
+    """checked: the builds ("revenue", "cost") this reading was checked a second time for (engine/build_check.py). first and
+    seconds: the reading before those checks, and what each check replied, so a check can be undone."""
+    undo = {"first": first, "seconds": seconds} if seconds else {}
     cache_files.write(Path(folder) / f"{fingerprint}.json", json.dumps(
-        {"prompt_version": PROMPT_VERSION, "rules": RULES, "reader": reader, "checked": checked or [], "answer": answer}, indent=1))
+        {"prompt_version": PROMPT_VERSION, "rules": RULES, "reader": reader, "checked": checked or [], "answer": answer, **undo}, indent=1))
 
 
 def load_reading(folder: Path, fingerprint: str) -> Optional[dict]:

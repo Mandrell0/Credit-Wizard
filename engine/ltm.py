@@ -289,7 +289,8 @@ def columns(h, reading, quarter_end: str, months: int, rsimple: bool = False, cs
     s_, src = _shifted(h, reading, year)
     if not B.buildable(s_) or not any(x.kind == "revenue" and x.segment != S.TOTAL and last in x.values for x in s_.lines):
         return None
-    a, base = B.build(s_, simple=rsimple), B.build(h, simple=rsimple)
+    base = B.build(h, simple=rsimple)
+    a = B.build(s_, simple=rsimple)
     missing = [s.name for s in base.segments if last in s.revenue and last not in next(
         (t.revenue for t in a.segments if t.name == s.name), {})]
     v = out.values
@@ -305,7 +306,13 @@ def columns(h, reading, quarter_end: str, months: int, rsimple: bool = False, cs
         if last in s.revenue:
             take(s.name, s.rows)
             v[("All", f"{s.name} revenue")] = s.revenue[last]
-    if missing:
+    if a.joined is not None:
+        take(a.joined.name, a.joined.rows)
+    if missing and base.joined is not None and a.joined is None and last in a.total:      # the 10-Q has the total, not its lines
+        out.notes.append(f"The 10-Q does not split revenue into {' and '.join(missing)}, so only the total has an LTM.")
+        missing = []
+        v[("All", "Total revenue")] = a.total[last]
+    elif missing:
         out.notes.append(f"The 10-Q gives no revenue for {', '.join(missing)}, so the company's total has no LTM.")
     else:
         v[("All", "Total revenue")] = a.total[last]
@@ -318,6 +325,9 @@ def columns(h, reading, quarter_end: str, months: int, rsimple: bool = False, cs
             names = {f"{seg} revenue"} if seg != S.TOTAL else set()
             if seg != S.TOTAL:
                 out.sources[("All", f"{seg} revenue")] = text
+        line = B._piece_name(S.Line(seg, item, "", ""))
+        if a.joined is not None and ("All", f"{line} revenue") in v:       # a line of revenue with a build of its own
+            out.sources[("All", f"{line} revenue")] = out.sources[(line, f"{line} revenue")] = text
         for n in names:
             if (seg, n) in v:
                 out.sources[(seg, n)] = text
@@ -347,7 +357,10 @@ def _costs(out: Ltm, h, s_, base, a, last: int, simple: bool, take, missing: boo
     for item in dict.fromkeys(k for s in now.segments for k in s.costs):
         got = now.total(item).get(last)
         if got is not None:
-            v[("All", item)] = got
+            shown, share = C.shown_sign(item, {last: got}, {})
+            v[("All", item)] = shown[last]
+            if v.get(("All", "Total revenue")):
+                v[("All", f"{item}, % of revenue")] = share[last] / v[("All", "Total revenue")]
     ebitda = now.total("Adjusted EBITDA").get(last)
     if ebitda is not None and full.total("Adjusted EBITDA").get(last) is not None:
         v[("All", "Adjusted EBITDA")] = ebitda

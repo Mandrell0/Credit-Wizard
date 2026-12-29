@@ -708,7 +708,7 @@ def _segments(b: Build, a) -> None:
             vals = {}
             for c, end in zip(seg_cols, b.years):
                 y = int(end[:4])
-                if r.get(y) is None:
+                if r.get(y) is None and y == b.last_year:
                     ok = False
                 vals[c] = (r.get(y) or 0.0) * k
             g = []
@@ -717,14 +717,14 @@ def _segments(b: Build, a) -> None:
                 prev = r.get(y - 1)
                 g.append((r.get(y) / prev - 1) if r.get(y) is not None and prev else 0.0)
             out.append((name, vals, g))
-        totals_ok = all(abs(sum(v[c] for _, v, _ in out) - rev.get(hc, 0.0)) <= 0.02 * abs(rev.get(hc, 1.0))
-                        for c, hc in zip(seg_cols, _cols(b.years)) if hc in rev)
+        c, hc = seg_cols[len(b.years) - 1], _cols(b.years)[-1]             # the year the projections start from
+        totals_ok = hc not in rev or abs(sum(v[c] for _, v, _ in out) - rev[hc]) <= 0.02 * abs(rev[hc])
         if ok and totals_ok:
             b.segments = out
             b.segment_why = ("each segment grows as in the app's Revenue build (volume × price where the 10-K gives "
                              "them, otherwise growth, with management's guidance where it was read)")
             return
-        b.notes.append("The Revenue build's segments don't add up to this company's 10-K revenue in every year (or the "
+        b.notes.append("The Revenue build's segments don't add up to this company's 10-K revenue in the last year (or the "
                        "build was made for another company), so the Segment analysis tab uses the whole company on "
                        "one line.")
     cols = _cols(b.years)

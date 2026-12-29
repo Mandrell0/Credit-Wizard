@@ -7,10 +7,11 @@ from streamlit.testing.v1 import AppTest
 
 from engine import saved_docs as V
 from engine import segments as S
-from test_build_check import DA, FIRST, PARTS, doc
+from test_build_check import DA, FIRST, PARTS, doc, item
 
 APP = str(Path(__file__).resolve().parent.parent / "app.py")
 FULL = {**FIRST, "items": FIRST["items"] + PARTS + [DA]}
+LOST = {**FULL, "items": FULL["items"][:2] + [item("EIG", "Cost of sales", "cost", "not in the 10-K", 9919, 9728, 9819)] + FULL["items"][3:]}
 
 
 @pytest.fixture
@@ -64,9 +65,9 @@ def test_a_reply_is_kept_without_save_and_returns_with_the_ticker(place):
     assert not asked(again) and again.selectbox(key="saved_company").value == company
 
 
-def saved_as(place, company, cik):
+def saved_as(place, company, cik, reading=FULL):
     """Saved earlier by hand under this name."""
-    S.save_reading(place / "seg", doc().fingerprint, FULL)
+    S.save_reading(place / "seg", doc().fingerprint, reading)
     pull(cik, "", company)
     restart(place)
 
@@ -118,9 +119,16 @@ def test_an_uploaded_model_is_never_saved_by_itself(place):
     assert set(kinds) == {V.SEC_KIND, V.READINGS}
 
 
+def test_a_complete_reading_is_not_offered_again(place):
+    saved_as(place, "SM Energy", 893538)
+    at = pull()
+    assert not asked(at) and not [b for b in at.button if (b.key or "").startswith("seg_again_")]
+    assert not [e for e in at.expander if e.label.startswith("Important information is missing")]
+
+
 def test_read_again_asks_for_the_reply_again_and_keeps_the_new_one(place):
     """Also in a later visit, where the reading was already in the app's folder: the saved old one must not come back."""
-    saved_as(place, "SM Energy", 893538)
+    saved_as(place, "SM Energy", 893538, LOST)
     pull()                                                               # the old reading is in the folder now
     at = pull()
     assert not asked(at)
@@ -136,3 +144,18 @@ def test_read_again_asks_for_the_reply_again_and_keeps_the_new_one(place):
     again = pull()
     kept = S.load_reading(place / "seg", doc().fingerprint)
     assert not asked(again) and kept["answer"]["document"] == "read again"
+
+
+def test_a_second_check_can_be_undone_in_a_later_visit_and_stays_undone(place):
+    S.save_reading(place / "seg", doc().fingerprint, FULL, checked=["revenue"], first=FIRST,
+                   seconds=[{"kind": "revenue", "reply": {"items": PARTS + [DA]}}])
+    pull()
+    restart(place)
+    at = pull()
+    at.button(key="bc_undo_revenue").click().run()
+    at.run()
+    assert not at.exception, at.exception
+    restart(place)
+    at = pull()
+    assert S.load_reading(place / "seg", doc().fingerprint)["answer"] == FIRST
+    assert not at.exception and not [b for b in at.button if b.key == "bc_undo_revenue"]

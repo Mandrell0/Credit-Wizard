@@ -202,7 +202,7 @@ def _what(f: Filing) -> str:
     return kinds if f.form in kinds else f"{kinds} ({f.form})"
 
 
-STOP = "To change or stop these emails: Credit Wizard, Monitor a Position, Email Alerts."
+STOP = "To change or stop these emails: Credit Wizard, Monitor a Position, Schedule of Quarterly Releases."
 
 
 def letter(found: list) -> tuple:

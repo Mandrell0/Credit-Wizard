@@ -18,6 +18,8 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
+from .segment_build import is_driver, shown
+
 INPUT_FILL = PatternFill("solid", fgColor="DDEBF7")          # light blue: change these
 HEAD_FILL = PatternFill("solid", fgColor="861F41")           # CREDIT maroon
 TOTAL_FILL = PatternFill("solid", fgColor="F2F2F2")
@@ -31,20 +33,17 @@ BAND_TOP = Border(top=Side(style="medium", color="861F41"))
 
 
 def _level(row) -> int:
-    """How far a line is indented: totals at the left, the lines that make them up one step in, and the
-    percentages and rates that drive those lines one step further."""
+    """0: a total; 1: a line that makes it up; 2: a percent or rate behind a line, indented under it."""
     if row.kind in ("total", "sub"):
         return 0
     if row.f and row.f[0] == "ref":                  # the segment's revenue at the top of its cost build
         return 0
-    if row.kind == "growth" or row.unit == "%" or (row.f and row.f[0] in ("growth", "div", "or", "staffed_gap")):
-        return 2
-    return 1
+    return 2 if is_driver(row) else 1
 
 
 def _label(ws, r: int, text: str, level: int = 0, bold: bool = False, italic: bool = False):
     c = ws.cell(r, 1, text)
-    c.alignment = Alignment(indent=level * 2)
+    c.alignment = Alignment(indent=2 if level == 2 else 0)
     c.font = Font(bold=bold, italic=italic)
     return c
 FIRST_ROW = 6                                                 # the year headings are on row 5
@@ -85,7 +84,7 @@ class _Book:
 
 
 def _number_format(row, money: str) -> str:
-    if row.unit == "%" or (row.f and row.f[0] in ("growth", "div", "or", "staffed_gap")):
+    if row.unit == "%" or (row.f and row.f[0] in ("growth", "div", "share", "or", "staffed_gap")):
         return "0.0%"
     vals = [abs(v) for v in row.values.values() if isinstance(v, (int, float))]
     if row.unit == money or (vals and min(vals) >= 100):
@@ -118,6 +117,8 @@ def _formula(b: _Book, row, y, here: str, r: int) -> Optional[str]:
         _, rate, index, follow = f
         g = f"{b.ref(index, y, here)}/{b.ref(index, y - 1, here)}"
         return f"={prev}*(1+{b.ref(rate, y, here)})*" + (f"(1+{b.ref(follow, y, here)}*({g}-1))" if follow else f"{g}")
+    if kind == "nmul":
+        return f"=-{b.ref(f[1], y, here)}*{b.ref(f[2], y, here)}"
     if kind == "mul":
         return f"={b.ref(f[1], y, here)}*{b.ref(f[2], y, here)}"
     if kind == "sum":
@@ -134,9 +135,9 @@ def _formula(b: _Book, row, y, here: str, r: int) -> Optional[str]:
         return f"={b.col(y)}{staffed}/{b.col(y)}{vol}-1"
     if kind == "ebitda":
         _, rev, total, other_row, other_how = f
-        out = (b.ref(rev, y, here) if rev else "0") + f"-{b.ref(total, y, here)}"
+        out = (b.ref(rev, y, here) + "+" if rev else "") + b.ref(total, y, here)          # the costs are negative
         if other_row:
-            out += f"-{b.ref(other_row, y, here)}"
+            out += f"+{b.ref(other_row, y, here)}"
         elif other_how and other_how[0] == "times":
             out += f"-{b.ref(other_how[1], y, here)}*{other_how[2]!r}"
         elif other_how:
@@ -152,10 +153,12 @@ def _all_years_formula(b: _Book, row, y, here: str) -> Optional[str]:
     if kind == "growth":
         return f"={b.ref(f[1], y, here)}/{b.ref(f[1], y - 1, here)}-1" \
             if f[1].values.get(y - 1) and f[1].values.get(y) is not None else None
-    if kind == "div" and not f[2].values.get(y):          # e.g. a segment that has ended: no revenue to divide by
+    if kind in ("div", "share") and not f[2].values.get(y):          # e.g. a segment that has ended: no revenue to divide by
         return None
     if kind == "or" and not f[3].values.get(y):
         return None
+    if kind == "share":
+        return f"=-{b.ref(f[1], y, here)}/{b.ref(f[2], y, here)}"
     if kind == "div":
         return f"={b.ref(f[1], y, here)}/{b.ref(f[2], y, here)}"
     if kind == "or":
@@ -176,31 +179,10 @@ def _volume_specs(rows: list) -> list:
     return out
 
 
-def _drivers_below(rows: list) -> list:
-    """The builds list a line's drivers (its % of revenue, wage inflation...) just before it; in the sheet each
-    driver goes just below the line it drives, indented under it."""
-    out, pending = [], []
-    for row in rows:
-        lv = _level(row)
-        if lv == 2 and row.kind != "growth" and not (row.f and row.f[0] == "growth"):
-            pending.append(row)
-            continue
-        if lv == 0:
-            out += pending
-            pending = []
-            out.append(row)
-            continue
-        out.append(row)
-        if lv == 1:
-            out += pending
-            pending = []
-    return out + pending
-
-
 def _lay_out(b: _Book, title: str, rows: list, start: int = FIRST_ROW) -> list:
     """Give every row (and each growth-rate row under a growing input) its Excel row; return the plan of lines."""
     plan, r = [], start
-    for row in _drivers_below(rows):
+    for row in shown(rows):
         b.at[id(row)] = (title, r)
         plan.append(("row", row, r))
         r += 1
@@ -526,9 +508,16 @@ def one_sheet(ws, a, c=None, company: str = "") -> dict:
             if kind == "section":
                 ws.cell(row, 1).font = Font(bold=True, size=12, color="861F41", underline="single")
     out["col"] = {y: b.col(y) for y in years}
-    out["items"] = {}                                        # {cost item: [its row in each segment's cost build]}
+    out["revs"] = [(row.name, row.values, b.at[id(row)][1]) for s in a.segments for row in s.rows
+                   if row.unit == a.units and id(row) in b.at]                         # each line of revenue the build has
+    out["item_rows"] = {}                                    # {(segment, cost item): its row}
     for s in (c.segments if c else []):
         for row in s.rows:
             if row.name in s.costs and id(row) in b.at:
+                out["item_rows"][(s.name, row.name)] = b.at[id(row)][1]
+    out["items"] = {}                                        # {cost item: [its row in each segment's cost build]}
+    for s in (c.segments if c else []):
+        for row in s.rows:
+            if (row.name in s.costs or row.name == "Other adjustments") and id(row) in b.at:
                 out["items"].setdefault(row.name, []).append(b.at[id(row)][1])
     return out

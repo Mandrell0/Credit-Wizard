@@ -121,7 +121,7 @@ def cost_findings(h, a, c, readings: list, ltm=None) -> list:
             out.append(Finding("No costs by segment were found, though 10-Ks since 2024 must give them."))
         return out
     have = {s.name for s in c.segments}
-    none = [s.name for s in a.segments if s.name not in have and s.revenue.get(last)]
+    none = [s.name for s in a.segments if s.name not in have and s.revenue.get(last) and a.joined is None]
     if none:
         out.append(Finding(f"No costs were found for {', '.join(none)}."))
     late = False
@@ -248,6 +248,15 @@ def parse(text: str, name: str) -> dict:
         if got:
             return got[0]
         raise
+
+
+def undo(saved: dict, kind: str, doc) -> tuple:
+    """(the reading as it was before this build's second checks, the other build's checks still in it): the first reading with
+    the other build's replies merged in again."""
+    answer, rest = saved["first"], [s for s in saved["seconds"] if s["kind"] != kind]
+    for s in rest:
+        answer = merge(answer, s["reply"], doc)[0]
+    return answer, rest
 
 
 def merge(answer: dict, more: dict, doc) -> tuple:

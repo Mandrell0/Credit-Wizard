@@ -267,8 +267,8 @@ def _src(g) -> str:
 
 RESEARCH = {
     "volume": "The 10-K's results discussion (MD&A) for why volumes moved; the last two earnings calls for what "
-              "management sees now (tonnage, shipments, production, units); the industry's demand series in the "
-              "Revenue build tab; peers' calls for the same trend.",
+              "management sees now (tonnage, shipments, production, units); the industry's demand data on "
+              "FRED; peers' calls for the same trend.",
     "price": "Earnings calls and the investor presentation for pricing (contract renewals, yield, realized price); "
              "the 10-K's MD&A for past price moves; inflation and the industry's price series; whether the company "
              "has pricing power against competitors.",
@@ -596,7 +596,7 @@ def _pts(v: float) -> str:
 
 
 def _level_options(i, years: list, kind: str) -> list:
-    hist = {y: v for y, v in i.history.items() if v is not None}
+    hist = {y: v for y, v in i.history.items() if v is not None and (not i.usual or y in i.usual)}
     if not hist:
         return [], {}
     ys = sorted(hist)

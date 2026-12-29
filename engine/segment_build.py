@@ -31,6 +31,8 @@ GROWTH, LEVEL = "growth", "level"           # an input is a yearly growth rate, 
 MAX_SPREAD = 0.03                           # a factor that moves less than this (spread / average) counts as steady
 RECESSION = (0.75, 1.25, 0.4)               # downside years 2-4: shares of the worst year in the 10-Ks (trough harsher)
 PRICE_RECESSION = (0.5, 0.25, 0.5)          # downside price growth: shares of its slowest year in the 10-Ks
+JUMP = 1.5                                 # a year that moved more than this much (up or down) is not a usual year
+FASTEST, STEEPEST = 0.12, -0.15            # growth above the first or below the second does not go on for five years
 LONG_RUN = 0.03                              # about long-run nominal GDP growth, as in engine/model_build.py
 MIN_FALL = -0.01                            # a volume that never fell in the 10-Ks still falls 1% in a recession
 PRICE_WORDS = re.compile(r"\$|price|revenue per|yield|per hundredweight|per cwt|per unit|per barrel|per boe|"
@@ -44,6 +46,9 @@ NOT_A_COUNT = re.compile(r"average|weight|per shipment|per unit|size|length", re
 REPORTED, WORKED_OUT, FROM_WEB, ESTIMATED = "Reported", "Worked out", "From the web", "Estimated"
 NOT_VOLUME = re.compile(r"average|weight|per shipment|size|length|employee|headcount|capacity|square f|acres|backlog|market share|"
                         r"percent|%|\bdays\b|utiliz|\bage\b|electric|dealer|location|facilit|plants?\b|\$|margin|ratio|rate\b", re.I)
+SOLD_BY_DAY = re.compile(r"\b(passenger|guest|patient|resident|rental|transaction|capacity)\s+(cruise\s+)?days\b", re.I)     # days that are sold
+A_SHARE = re.compile(r"^(revenue|sales)\b.*\b(attributable|from|to)\b|\bshare of (revenue|sales)\b|% of (revenue|sales)", re.I)
+FILLED = re.compile(r"occupancy|load factor|utili[sz]ation", re.I)            # a % that does multiply to a volume
 BIG_PIECE = 0.10                            # a piece under this share of its segment may stay on the price index
 PRICE_START, VOLUME_START = (-0.03, 0.06), (-0.05, 0.08)      # a trend steeper than this can't go on: held inside it
 PRICE_LONG_RUN, VOLUME_LONG_RUN = 0.02, 0.01                  # together LONG_RUN
@@ -71,6 +76,7 @@ class Input:
     reasons: dict = field(default_factory=dict)   # {projected year: why this year's number}
     follows: str = ""                        # the key of the input this one copies (a business bought this year)
     own: dict = field(default_factory=dict)  # the history without acquisitions, when the 10-Ks say what they added
+    usual: list = field(default_factory=list)    # a share's years that are a guide to the next (usual_years); [] = all
     lift: dict = field(default_factory=dict) # {year: extra growth on top of that input}: its first full year
 
     def label(self) -> str:
@@ -121,6 +127,9 @@ class Analysis:
     # deals from Projection building (engine/events.py): {segment: [(label, {year: revenue added (+) or removed (-)},
     # EBITDA margin of that revenue or None for the segment's own)]}
     deals: dict = field(default_factory=dict)
+    # the reported segment whose lines of revenue are the segments above (or the whole company, when only its costs are
+    # known): the Cost build works from it, as the 10-K gives its costs once for all of them
+    joined: Optional[Segment] = None
 
     @property
     def years(self) -> list:
@@ -163,6 +172,8 @@ def fmt(i: Input, v: float) -> str:
         return ""
     if i.mode == GROWTH or i.pct:
         return pct_text(v)
+    if cost_amount(i) and v:
+        v = -v
     return f"{v:,.1f}" + (f" {i.unit}" if i.unit else "")
 
 
@@ -180,6 +191,11 @@ def _years(ys: list) -> str:
             runs.append([y])
     said = [_span(r) for r in runs]
     return " and ".join([", ".join(said[:-1]), said[-1]] if len(said) > 1 else said)
+
+
+def cost_amount(i) -> bool:
+    """A dollar amount in the Cost build: kept as a positive cost, shown and typed as a negative one."""
+    return i.key.startswith("cost|") and not i.pct and i.mode == LEVEL
 
 
 def explain(i: Input, edits: dict = None) -> list:
@@ -213,6 +229,22 @@ def _set_reasons(inputs: list, years: list) -> None:
 
 
 # ------------------------------------------------------------------------------------------------ helpers
+
+def usual_years(vals: dict) -> list:
+    """The years up to the newest one that are a guide to the next: back to the last time the number moved by more than half in
+    one year (a pandemic, a big purchase). Norwegian Cruise Line's 2021 and 2022 say nothing about 2026."""
+    ys = sorted(y for y, v in vals.items() if v and v > 0)
+    out = ys[-1:]
+    while out and out[0] - 1 in ys and 1 / JUMP <= vals[out[0]] / vals[out[0] - 1] <= JUMP:
+        out.insert(0, out[0] - 1)
+    return out
+
+
+def _left_out(vals: dict, used: list) -> str:
+    """" 2021-2022 are left out: ..." when usual_years drops years, else ""."""
+    gone = [y for y in sorted(vals) if vals[y] and y < min(used, default=0)]
+    return f" {_span(gone)} {'is' if len(gone) == 1 else 'are'} left out: revenue moved by more than half in a year." if gone else ""
+
 
 def _cagr(vals: dict) -> Optional[float]:
     ys = sorted(y for y, v in vals.items() if v)
@@ -401,9 +433,9 @@ def _trend(vals: dict, now: int, span: tuple, long_run: float, years_out: list, 
             seen = re.search(r"growth of (\S+) a year", full)
             return got, why.replace(" a year", f" a year without acquisitions ({seen.group(1)} with them; they are taken out of "
                                                f"{_years(changed)})", 1) if seen else why
-    ys = [now]
-    while ys[0] - 1 in vals and len(ys) < 4:
-        ys.insert(0, ys[0] - 1)
+    ys = usual_years({y: v for y, v in vals.items() if y <= now})[-4:]
+    if not ys or ys[-1] != now:
+        ys = [now]
     seen = (vals[now] / vals[ys[0]]) ** (1 / (now - ys[0])) - 1 if len(ys) > 1 else long_run
     start, n = min(max(seen, span[0]), span[1]), max(1, len(years_out) - 1)
     why = (f"Starts at the {ys[0]}-{now} growth of {_pct(seen)} a year" if len(ys) > 1 else f"Starts at {_pct(seen)}") + (
@@ -572,7 +604,7 @@ def _found(lines: list, goes, target: dict, now: int, units: str) -> Optional[tu
         if _is_price(x):
             if "%" not in x.unit and _believable({y: target[y] / v for y, v in vals.items()}):
                 prices.append((x, vals))
-        elif not NOT_VOLUME.search(x.item + " " + x.unit) and _believable({y: target[y] / v for y, v in vals.items()}):
+        elif not NOT_VOLUME.search("" if SOLD_BY_DAY.search(x.item) else x.item + " " + x.unit) and _believable({y: target[y] / v for y, v in vals.items()}):
             counts.append((x, vals))
     if counts:                                   # the longest history; then the largest count (all buses, not one kind)
         x, vals = max(counts, key=lambda t: (len([y for y in t[1] if not t[0].basis or y in t[0].sources]), t[1][now] * _scale(t[0].item + " " + t[0].unit)))
@@ -673,7 +705,8 @@ def _plan_segment(h, seg: str, years_out: list, simple: bool = False) -> Segment
     parts = [x for x in lines if x.kind == "revenue_part"]
     measures = [x for x in lines if x.kind == "measure"]
     prices = [x for x in measures if _is_price(x)]
-    vols = [x for x in measures if not _is_price(x)]
+    vols = [x for x in measures if not _is_price(x) and not (("%" in x.unit or "percent" in x.unit.lower() or A_SHARE.search(x.item))
+                                                             and not FILLED.search(x.item))]     # a share of sales isn't a volume
     revenue = dict(rev.values) if rev else {}
     now = years_out[0] - 1
     if revenue and now not in revenue:                  # sold, closed or merged into another: nothing to grow from
@@ -829,15 +862,27 @@ def _part_groups(parts: list, revenue: dict) -> list:
 
 
 def _grow_input(seg, x, name=None, units="", share: dict = None) -> Input:
-    g = _cagr(x.values)
-    why = f"Its average growth {min(x.values)}-{max(x.values)} in the 10-Ks: {_pct(g or 0)} a year."
-    clean, changed = _without_deals({y: v for y, v in x.values.items() if v}, share or {})
+    used = usual_years(x.values)
+    past = {y: x.values[y] for y in used} if len(used) > 1 else x.values
+    g = _cagr(past)
+    why = f"Its average growth {min(past)}-{max(past)} in the 10-Ks: {_pct(g or 0)} a year." + (_left_out(x.values, used) if past is not x.values else "")
+    clean, changed = _without_deals({y: v for y, v in past.items() if v}, share or {})
     if changed and _cagr(clean) is not None:
-        why = (f"Its average growth {min(x.values)}-{max(x.values)} in the 10-Ks without acquisitions: {_pct(_cagr(clean))} a year "
+        why = (f"Its average growth {min(past)}-{max(past)} in the 10-Ks without acquisitions: {_pct(_cagr(clean))} a year "
                f"({_pct(g or 0)} with them; they are taken out of {_years(changed)}).")
         g = _cagr(clean)
     return Input(f"{seg}|{x.item}", seg, name or x.item, units or x.unit, GROWTH, dict(x.values),
                  {}, why, _src(x), own=clean if changed else {}), (g or 0.0)
+
+
+def _steps(i: Input, g: float, years_out: list) -> dict:
+    """The average growth in every year, as long as a company can keep it up: faster growth starts at the most and eases to the
+    long-run rate, a steeper fall slows to none."""
+    if STEEPEST <= g <= FASTEST:
+        return {y: g for y in years_out}
+    start, end, n = (FASTEST, LONG_RUN, max(1, len(years_out) - 1)) if g > 0 else (STEEPEST, 0.0, max(1, len(years_out) - 1))
+    i.why += f" That can't go on for {len(years_out)} years, so it starts at {_pct(start, 0)} and eases to {_pct(end, 0)} by {years_out[-1]}."
+    return {y: start + (end - start) * k / n for k, y in enumerate(years_out)}
 
 
 def _volume_price(h, seg, name, rev, v, p, factors, target, sp, vols, years_out, simple=False) -> tuple:
@@ -850,7 +895,7 @@ def _volume_price(h, seg, name, rev, v, p, factors, target, sp, vols, years_out,
     inputs, vol_keys = [], []
     for x in ((chain[0], chain[1]) if chain else (v,)):
         i, g = _grow_input(seg, x, share=bought_growth(h, seg, name).share if not inputs else None)
-        i.values = {y: g for y in years_out}
+        i.values = _steps(i, g, years_out)
         inputs.append(i)
         vol_keys.append(i.key)
     avg_f = sum(fvals.values()) / len(fvals)
@@ -864,7 +909,7 @@ def _volume_price(h, seg, name, rev, v, p, factors, target, sp, vols, years_out,
                         f"÷ ({v.item.lower()} × {p.item.lower()}). Held at its {min(fvals)}-{max(fvals)} average "
                         f"({avg_f:,.1f}).", "", worked_out=True, pct=pct))
     i, g = _grow_input(seg, p)
-    i.values = {y: g for y in years_out}
+    i.values = _steps(i, g, years_out)
     inputs.append(i)
     skey = None
     if sp is not None:
@@ -947,7 +992,85 @@ def compute(a: Analysis, edits: dict = None) -> Analysis:
         for y in a.projected:
             a.other[y] = sum(s.revenue.get(y, 0) for s in a.segments) * a.other_share / (1 - a.other_share)
     a.total = {y: sum(s.revenue.get(y, 0.0) for s in a.segments) + a.other.get(y, 0.0) for y in a.years}
+    if a.joined is not None:
+        join(a, a.joined.name)
     return a
+
+
+def join(a: Analysis, name: str) -> Segment:
+    """One segment holding all of the company's revenue, for costs that are given once for all of it."""
+    if a.joined is None:
+        a.joined = Segment(name, "sum", "The lines of revenue added up.", [], plan={"pieces": []})
+    s = a.joined
+    parts = [r for x in a.segments for r in x.rows if r.name == f"{x.name} revenue"]
+    exact = len(parts) == len(a.segments) and all(abs(v or 0) <= 0.5 for v in a.other.values())
+    s.revenue = dict(a.total)
+    s.rows = [Row(f"{name} revenue", a.units, s.revenue, "calc", f=("sum", parts) if exact else ("input",))]
+    s.deal_share = None
+    return s
+
+
+def cost_segments(a: Analysis) -> dict:
+    """{name: segment} the costs can belong to."""
+    out = {s.name: s for s in a.segments}
+    if a.joined is not None:
+        out[a.joined.name] = a.joined
+    return out
+
+
+LINES_MOST = 6
+
+
+def by_line(h) -> tuple:
+    """(the history with a segment for each line of revenue, the segment they come from) when the company reports one segment and
+    its 10-Ks split that segment's revenue by product or type (Norwegian Cruise Line: passenger tickets, and onboard); else (h, "")."""
+    segs = [x for x in (h.segments or []) if S._key(x) not in ("total", "corporate")]
+    if len(segs) != 1 or getattr(h, "whole", False):
+        return h, ""
+    seg = segs[0]
+    mine = [x for x in h.lines if x.segment == seg]
+    rev = next((x for x in mine if x.kind == "revenue" and x.values), None)
+    if rev is None:
+        return h, ""
+    now = max(rev.values)
+    parts = [x for x in mine if x.kind == "revenue_part" and not SURCHARGE.search(x.item)]
+    group = next((g for g in _part_groups(parts, rev.values) if _split_rank(g) == 0 and 2 <= len(g) <= LINES_MOST and all(
+        x.values.get(now, 0) > 0 and x.values.get(now - 1, 0) > 0 for x in g) and all(
+        abs(sum(x.values[y] for x in g) - rev.values[y]) <= 0.5 * len(g) + 1e-6 for y in rev.values if all(y in x.values for x in g))), None)
+    if group is None:
+        return h, ""
+    names = {_piece_name(x): x for x in group}
+    if len(names) < len(group):
+        return h, ""
+    ahead = list(range(now + 1, now + 6))
+    pieces = _plan_segment(h, seg, ahead).plan["pieces"]
+    if len(pieces) > 1 and any(pc["type"] == "vxp" and pc.get("basis") != ESTIMATED for pc in pieces):                         # each line already has its own volume and price (oil, gas)
+        return h, ""
+    whole = _driver(h, seg, seg, rev, ahead, False)
+    vol = whole[1][0]["v"] if whole else next((pc["v"] for pc in pieces if pc["type"] == "vxp" and pc.get("basis") != ESTIMATED), None)
+    units = [m for m in h.lines if vol is not None and m.kind == "measure" and (m.item, m.basis) == (vol.item, vol.basis)]     # the whole segment's volume (cruise days): each line sells it
+    out = copy.copy(h)
+    out.segments = list(names) + [x for x in h.segments if x != seg]
+    lines = []
+    for name, x in names.items():
+        lines.append(S.Line(name, "Revenue", "revenue", x.unit, dict(x.values), dict(x.sources)))
+        for m in units:
+            m = copy.copy(m)
+            m.segment, m.of = name, ""
+            lines.append(m)
+        for m in h.lines:                            # its own volumes and prices come along
+            if m.kind in ("measure", "change", "acquired") and S._key(m.segment) in (S._key(seg), "total") and S._key(m.of) == S._key(name):
+                m = copy.copy(m)
+                m.segment, m.of = name, ""
+                lines.append(m)
+    out.lines = lines + [x for x in h.lines if x.segment != seg and not (x.kind in ("measure", "change", "acquired") and x.segment == "Total")]
+    if getattr(h, "price_index", None):
+        out.price_index = dict(h.price_index)
+        for name in names:
+            got = h.price_index.get((S._key(seg), S._key(name))) or h.price_index.get((S._key(seg), ""))
+            if got is not None:
+                out.price_index[(S._key(name), "")] = got
+    return out, seg
 
 
 def _deal_rows(a: Analysis, s: Segment, total: dict) -> dict:
@@ -1049,6 +1172,37 @@ def _vxp_rows(a, s, pc, chained, by, single, how) -> tuple:
     rows.append(Row(own, a.units, rev, "total" if single else "sub", source=_src(pc["rev"]),
                     f=("sum", [base_row, rows[-1]])))
     return rows, rev
+
+
+def is_driver(row: Row) -> bool:
+    """A percent or rate behind a line (its % of revenue, its growth): shown indented under it."""
+    return row.kind not in ("total", "sub") and not (row.f and row.f[0] == "ref") and (
+        row.kind == "growth" or row.unit == "%" or bool(row.f and row.f[0] in ("growth", "div", "share", "or", "staffed_gap")))
+
+
+def shown(rows: list) -> list:
+    """The rows as shown: compute() lists a line's drivers just before it, and each goes just below the line it drives. A result
+    (growth, a margin, the operating ratio) already follows its line."""
+    out, pending = [], []
+    for row in rows:
+        if row.name.endswith(", % of revenue"):          # first, right under its line
+            pending.insert(0, row)
+        elif is_driver(row) and row.kind != "growth" and not (row.f and row.f[0] in ("growth", "or")) and not row.name.endswith("margin"):
+            pending.append(row)
+        elif is_driver(row):
+            out.append(row)
+        elif row.kind in ("total", "sub"):
+            out += pending + [row]
+            pending = []
+        else:
+            out += [row] + pending
+            pending = []
+    return out + pending
+
+
+def share_row(name: str, values: dict, revenue: dict, f: tuple = None) -> Row:
+    """A line as a percent of revenue."""
+    return Row(f"{name}, % of revenue", "%", {y: v / revenue[y] for y, v in values.items() if v is not None and revenue.get(y)}, "calc", f=f)
 
 
 # ------------------------------------------------------------------------------------------------ guidance
@@ -1165,7 +1319,9 @@ def _ease(i, projected: list) -> None:
     """The whole company on one line: its last three years' growth (a year of purchases can't go on: held between -5%
     and 12%), easing in even steps to the long-run rate, as the exported model does."""
     past = i.own or i.history
-    ys = sorted(y for y, v in past.items() if v)[-4:]
+    ys = usual_years(past)[-4:]
+    if len(ys) < 2:                                       # the newest year is the odd one: all there is
+        ys = sorted(y for y, v in past.items() if v)[-4:]
     if len(ys) < 2 or past[ys[0]] <= 0 or past[ys[-1]] <= 0:
         return
     seen = (past[ys[-1]] / past[ys[0]]) ** (1 / (ys[-1] - ys[0])) - 1
@@ -1185,6 +1341,7 @@ def build(h, guides: list = None, n_years: int = 5, simple: bool = False) -> Ana
     """The app's starting segment analysis from the 10-K history (and management's guidance, when read)."""
     if not buildable(h):
         raise ValueError("The 10-Ks give no checked segment revenue to build from.")
+    h, whole_seg = by_line(h)
     newest = max(y for x in _with_revenue(h) for y in x.values)       # a later year with only the total can't be split
     actual = [y for y in sorted(h.years) if y <= newest]
     last = actual[-1]
@@ -1195,7 +1352,9 @@ def build(h, guides: list = None, n_years: int = 5, simple: bool = False) -> Ana
         s.plan["bought"] = bought_growth(h, s.name)
         for i in s.inputs:
             if not i.values:                      # a growth input: its average growth in every projected year
-                i.values = {y: _cagr(i.own or i.history) or 0.0 for y in projected}
+                past = i.own or i.history
+                used = usual_years(past)
+                i.values = _steps(i, _cagr({y: past[y] for y in used} if len(used) > 1 else past) or 0.0, projected)
             if getattr(h, "whole", False) and i.mode == GROWTH and s.method == "growth":
                 _ease(i, projected)
         _set_reasons(s.inputs, projected)
@@ -1216,8 +1375,13 @@ def build(h, guides: list = None, n_years: int = 5, simple: bool = False) -> Ana
                        "of the segments' revenue.")
         if not small:
             a.other_share = share
-    for s in a.segments:
+    if whole_seg:
+        s = join(a, whole_seg)                    # guidance for the whole segment moves all of its lines
+        s.inputs, s.plan["pieces"] = [i for x in a.segments for i in x.inputs], [pc for x in a.segments for pc in x.plan["pieces"]]
         _apply_guidance(a, s, guides)
+        s.inputs, s.plan["pieces"] = [], []
+    for s in a.segments:
+        _apply_guidance(a, s, [g for g in guides or [] if not whole_seg or S._key(g.segment or "Total") == S._key(s.name)])
     return compute(a)
 
 

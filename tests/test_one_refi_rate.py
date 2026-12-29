@@ -61,6 +61,7 @@ def test_an_s_and_p_rating_rebuilds_the_model(monkeypatch, tmp_path):
     from streamlit.testing.v1 import AppTest
     from test_app import APP, _offline_xpo, all_text
     _offline_xpo(tmp_path, monkeypatch)
+    monkeypatch.setattr(F, "_no_debt_table", lambda *a: set())               # the list of bonds shows the rate itself
 
     def in_file(at):
         ws = openpyxl.load_workbook(io.BytesIO(at.session_state["bond_built"][2]))["Financial model input"]

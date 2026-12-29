@@ -286,10 +286,24 @@ def check_second_reply(d, kind: str) -> None:
         ss[f"bc_err_{tag}"] = (e.problems, e.message)
         return
     ss.pop(f"bc_err_{tag}", None)
-    segs.save_reading(SEG_CACHE, d.fingerprint, answer, ai_used(), sorted({*(saved.get("checked") or []), kind}))
+    seconds = (saved.get("seconds") or []) + ([{"kind": kind, "reply": more}] if added or fixed else [])
+    segs.save_reading(SEG_CACHE, d.fingerprint, answer, ai_used(), sorted({*(saved.get("checked") or []), kind}),
+                      saved.get("first") or saved.get("answer") or {"items": []}, seconds)
+    ss.pop(f"bc_undone_{kind}", None)
     told = [f"{word} {', '.join(names)}" for word, names in (("added", added), ("corrected", fixed),
                                                             ("left out (not found in the 10-K)", failed)) if names]
     ss.setdefault(f"bc_told_{kind}", {})[d.name] = "; ".join(told) or "nothing more was found"
+
+
+def undo_second_check(kind: str, docs: list, choice: str) -> None:
+    """The build as it was before its second check. The 10-Ks still count as checked, so the box doesn't open again by itself."""
+    for d in docs:
+        saved = segs.load_reading(SEG_CACHE, d.fingerprint) or {}
+        if any(s["kind"] == kind for s in saved.get("seconds") or []):
+            answer, rest = build_check.undo(saved, kind, d)
+            segs.save_reading(SEG_CACHE, d.fingerprint, answer, saved.get("reader", ""), saved.get("checked"), saved["first"], rest)
+    ss.pop(f"bc_told_{kind}", None)
+    ss[choice], ss[f"bc_undone_{kind}"] = LOOKS_RIGHT, tuple(d.fingerprint for d in docs)
 
 
 def second_check(kind: str, findings: list, h, tenks: list) -> None:
@@ -314,6 +328,12 @@ def second_check(kind: str, findings: list, h, tenks: list) -> None:
     told = {n: t for n, t in (ss.get(f"bc_told_{kind}") or {}).items() if n in {d.name for d in docs}}
     for n, t in told.items():
         st.success(md(f"**{n}**, read again: {t}."))
+    changed = [d for d in docs if any(s["kind"] == kind for s in saved[d.fingerprint].get("seconds") or [])]
+    if changed:
+        st.button("Go back to the original build", key=f"bc_undo_{kind}", on_click=undo_second_check, args=(kind, docs, f"bc_choice_{state}"),
+                  help=f"Takes out what the second check changed in the {kind} build.")
+    elif ss.get(f"bc_undone_{kind}") == tuple(d.fingerprint for d in docs):
+        st.success(f"The original {kind} build is back.")
     if ss[pick] == LOOKS_RIGHT:
         return
     todo = left or docs                       # all read again already: the user may ask once more
@@ -955,9 +975,10 @@ def show_tenk_section(data: bytes, name: str, ups: list, sample: bool):
             continue                          # all checked: nothing to say
         if bad:
             note(line, small=True)
-        if ups:
+        why = reading_gaps.tenk(rd) if ups else ""
+        if why:
             fp = next(d.fingerprint for d in docs if d.name == rd.document)
-            again.append((rd.document, f"seg_again_{fp[:12]}", forget_tenk_reading, (fp,)))
+            again.append((rd.document, why, f"seg_again_{fp[:12]}", forget_tenk_reading, (fp,)))
     read_again_list(again)
     if pending and readings:
         note("This uses only the 10-Ks read so far.", small=True)
@@ -1125,17 +1146,18 @@ def whole_history(docs: list, readings: list, one_line: bool = False):
     return None
 
 
-READ_AGAIN = "Something missing or wrong? Read a document again"
+READ_AGAIN = "Important information is missing: read a document again"
 
 
 def read_again_list(rows: list) -> None:
-    """One closed dropdown for the documents already read. rows: [(name, button key, what the button does, its arguments)]."""
+    """One closed dropdown for the documents whose reading lost enough to make the model less accurate (engine/reading_gaps.py).
+    rows: [(name, what is missing, button key, what the button does, its arguments)]."""
     if not rows:
         return
     with st.expander(READ_AGAIN):
-        for name, key, do, args in rows:
+        for name, why, key, do, args in rows:
             c1, c2 = st.columns([4, 1], vertical_alignment="center")
-            c1.caption(name)
+            c1.caption(md(f"{name}: {why}."))
             c2.button("Read again", key=key, on_click=do, args=args, help="Forgets the AI's saved reply, so you can paste a new one.")
 
 
@@ -1715,8 +1737,9 @@ def show_guidance_section(data: bytes, name: str, got, review_res, ups: list, sa
             continue                          # all checked: nothing to say
         if bad:
             note(f"{d.name}: {len(bad)} pieces of guidance left out because their quote or number could not be found.", small=True)
-        if ups:
-            again.append((d.name, f"gd_again_{d.fingerprint[:12]}", guide_engine.forget_reading, (SEG_CACHE, d.fingerprint)))
+        why = reading_gaps.guidance(items) if ups else ""
+        if why:
+            again.append((d.name, why, f"gd_again_{d.fingerprint[:12]}", guide_engine.forget_reading, (SEG_CACHE, d.fingerprint)))
     read_again_list(again)
     if pending and lists:
         note("The verdicts below use only the documents read so far.", small=True)
@@ -1754,8 +1777,8 @@ NO_GUIDANCE = "No guidance read yet, so the starting projections follow history 
 SIMPLE_REV = ("Simple version: still volume × price, with fewer inputs: one volume per segment (e.g. pounds per day "
               "instead of shipments per day × weight per shipment); a segment built from pieces with no volumes (e.g. "
               "countries) has one price and a volume for each of its two to six main lines.")
-SIMPLE_COST = ("Simple version: at most six lines of cost for each segment, with the smallest added into one "
-               "\"Other costs (smaller items)\" line, and corporate is one line.")
+SIMPLE_COST = ("Simple version: lines of a kind are combined (payroll, operating costs, overhead, gains) and projected with "
+               "one number each. The totals and EBITDA are the same as in the detailed version.")
 
 
 @st.cache_data(show_spinner=False)
@@ -1785,12 +1808,15 @@ def segment_analysis(key: tuple, _history, _guides, simple: bool = False, case: 
 
 def cost_analysis(key: tuple, _history, _guides, rsimple: bool = False, csimple: bool = False, case: str = "base"):
     """The Cost build's starting projections, on the Revenue build of the same case (answers included)."""
+    if csimple:                                       # made from the detailed build, with its answers
+        return cbuild.simplify(cost_analysis(key, _history, _guides, rsimple, False, case),
+                               segment_analysis(key, _history, _guides, rsimple, case))
     pb = pb_context(key, _history, _guides)
     if pb is None:
-        return _cost_raw(key, _history, _guides, rsimple, csimple, case)
+        return _cost_raw(key, _history, _guides, rsimple, case)
     qs, ans, eff = pb
     a = segment_analysis(key, _history, _guides, rsimple, "base")
-    c = cbuild.build(_history, a, _guides, simple=csimple)
+    c = cbuild.build(_history, a, _guides)
     quest.apply_costs(c, qs, ans)
     if eff is not None:
         events_engine.apply_builds(a, c, eff)
@@ -1805,10 +1831,10 @@ def cost_analysis(key: tuple, _history, _guides, rsimple: bool = False, csimple:
 
 
 @st.cache_data(show_spinner=False)
-def _cost_raw(key: tuple, _history, _guides, rsimple: bool = False, csimple: bool = False, case: str = "base"):
+def _cost_raw(key: tuple, _history, _guides, rsimple: bool = False, case: str = "base"):
     """key: the readings used. The app's starting cost build, on the starting revenue build of the same case."""
     a = sbuild.build(_history, _guides, simple=rsimple)
-    c = cbuild.build(_history, a, _guides, simple=csimple)
+    c = cbuild.build(_history, a, _guides)
     return cbuild.downside(c, sbuild.downside(a)) if case == "downside" else c
 
 
@@ -1862,7 +1888,7 @@ def build_table(a, s, edits: dict, ltm=None) -> None:
         f"<th class='proj'>{y}E</th>" for y in a.projected)
     by = {i.key: i for i in s.inputs}
     rows = []
-    for r in s.rows:
+    for r in sbuild.shown(s.rows):
         i = by.get(r.input_key)
         seg = "" if s.name == "All" else s.name
         made = " · ".join(x[0].upper() + x[1:] for x in (r.note, r.basis) if x)       # volume × price, estimated: in the hover only
@@ -1878,14 +1904,28 @@ def build_table(a, s, edits: dict, ltm=None) -> None:
         for y in a.projected:
             chg = " chg" if i and y in edits.get(i.key, {}) else ""
             cells += f"<td class='proj{chg}'>{_fmt(r.values.get(y), r.unit, r.kind, a.units)}</td>"
-        rows.append(f"<tr class='{r.kind}'><td class='lab'>{name}<span class='small'>{unit}</span></td>"
+        rows.append(f"<tr class='{r.kind}{' drv' if sbuild.is_driver(r) else ''}'><td class='lab'>{name}<span class='small'>{unit}</span></td>"
                     f"{cells}</tr>")
     st.markdown(f"<table class='ct build'><thead><tr>{head}</tr></thead><tbody>{''.join(rows)}</tbody></table>",
                 unsafe_allow_html=True)
 
 
+def show_history_check(slot, breaks: list) -> None:
+    """The build against the company's own past, above it: what no reason explains is a warning."""
+    odd, fine = history_check.summary(breaks)
+    with slot.container():
+        if odd:
+            st.warning(md("**Far from its past years, with no reason found:**\n\n" + "\n".join(f"- {x}" for x in odd)))
+        else:
+            st.success("Checked against its past years: the projections follow the trend" + (", or there is a reason not to." if fine else "."))
+        if fine:
+            st.caption(md("Different for a reason: " + " ".join(fine)))
+
+
 def _show(i, v: float) -> float:
-    """An input as typed in the table: growth and shares in %, levels as they are."""
+    """An input as typed in the table: growth and shares in %, levels as they are (a cost is negative)."""
+    if sbuild.cost_amount(i):
+        return round(-v, 2) if v else 0.0
     return round(v * 100, 2) if (i.mode == sbuild.GROWTH or i.pct) else round(v, 2)
 
 
@@ -1915,7 +1955,7 @@ def segment_editor(a, s, prefix: str = "") -> dict:
                 continue
             if math.isnan(typed) or abs(typed - _show(i, i.values[y])) < 1e-9:
                 continue
-            edits.setdefault(i.key, {})[y] = typed / 100 if (i.mode == sbuild.GROWTH or i.pct) else typed
+            edits.setdefault(i.key, {})[y] = typed / 100 if (i.mode == sbuild.GROWTH or i.pct) else -typed if sbuild.cost_amount(i) else typed
     return edits
 
 
@@ -1955,7 +1995,7 @@ def build_inputs(tenks: list, sample: bool, guide_ups: list, gd_sample: bool, wh
         whole_company.add_reading(h, left_h)
         better = ("Read the 10-Ks in the first tab to build it segment by segment." if pending or not readings else
                   "To build it segment by segment, read each 10-K again (the dropdown in the Model Check and Consolidations "
-                  "tab) and paste a new reply." if left and not any(ss.get(f"seg_retry_{d.fingerprint[:12]}") for d in docs) else
+                  "tab) and paste a new reply." if any(map(reading_gaps.tenk, readings)) and not any(ss.get(f"seg_retry_{d.fingerprint[:12]}") for d in docs) else
                   "The 10-Ks give no revenue by segment.")
         if one:                                         # nothing to read again: the company itself reports one segment
             note(f"{nice_company(h.company) or 'The company'} reports one segment, so this {what} uses its own lines of "
@@ -1993,111 +2033,3 @@ def fred_series(ids: tuple, day: str) -> dict:
 
 def fred_bp(pct_value: float) -> str:
     return f"{pct_value * 100:,.0f}bp"            # FRED gives spreads in percent
-
-
-def _growth(d: dict) -> dict:
-    return {y: d[y] / d[y - 1] - 1 for y in d if y - 1 in d and d[y - 1] and d[y] is not None}
-
-
-@st.cache_data(ttl=6 * 3600, show_spinner=False)
-def eia_series(day: str) -> tuple:
-    return eia.load(today=dt.date.fromisoformat(day))
-
-
-def eia_outlook(a) -> None:
-    """EIA's forecasts for oil and gas prices and US production, next to the build's revenue growth."""
-    o, msg = eia_series(dt.date.today().isoformat())
-    st.markdown("**EIA's forecast (Short-Term Energy Outlook)**")
-    if o is None:
-        note(msg, small=True)
-        return
-    today = dt.date.today()
-    years = [today.year - 1] + o.forecast_years(today)
-    short = {"dollars per barrel": "$ a barrel", "dollars per million Btu": "$ per million BTU",
-             "million barrels per day": "million barrels a day", "billion cubic feet per day": "bn cubic feet a day"}
-    head = "| | " + " | ".join(f"{y}{'' if y < today.year else 'E'}" for y in years) + " |"
-    lines = [head, "|---|" + "---:|" * len(years)]
-    for sid, name in eia.SERIES.items():
-        v = o.values.get(sid, {})
-        unit = short.get(o.units.get(sid, ""), o.units.get(sid, ""))
-        lines.append(f"| {name} ({unit}) | " + " | ".join(f"{v[y]:,.2f}" if y in v else "n.a." for y in years)
-                     + " |")
-    st.markdown("\n".join(lines))
-    rev = _growth(a.total)
-    wti = o.values.get("WTIPUUS", {})
-    nxt = [y for y in o.forecast_years(today) if y > today.year]
-    if nxt and wti.get(nxt[0]) and wti.get(nxt[0] - 1):
-        y = nxt[0]
-        g = wti[y] / wti[y - 1] - 1
-        st.markdown(md(f"EIA expects the oil price to change by **{g * 100:+.1f}%** in {y}"
-                       + (f"; the build's revenue growth for {y}E is **{rev[y] * 100:+.1f}%**." if y in rev else ".")
-                       + " Compare the model's price deck with EIA's prices."))
-    st.caption(md((msg + " " if msg else "") + "This year's figure is partly actual, partly forecast. Source: "
-                  + o.source()))
-
-
-def industry_demand(company: str, a, down) -> None:
-    """The industry's demand on FRED next to the revenue build: growth year by year, and how far it fell in 2009
-    and 2020 against the downside case's weakest year."""
-    st.markdown("#### Industry demand check (FRED)")
-    found = dh.lookup_sic(company)
-    sic_industry = dh.industry_of_sic(found["sic"]) if found else None
-    options = list(fred.DEMAND)
-    start = options.index(sic_industry) if sic_industry in options else 0
-    industry = st.selectbox(
-        "Industry", options, index=start, key="demand_industry",
-        help=(f"From the company's SIC code on SEC EDGAR: {found['sic']} ({found['sic_name']})"
-              + ("" if sic_industry in options else f", in {sic_industry}, which has no single demand series on "
-                 "FRED") + ". Change it if another fits better.") if found else
-             "The company's SIC code could not be found on SEC EDGAR, so pick its industry.")
-    sid, what = fred.DEMAND[industry]
-    prices = fred.PRICES.get(industry, [])
-    got = fred_series((sid,) + tuple(p for p, _ in prices), dt.date.today().isoformat())
-    s = got.get(sid)
-    if not s or not s.obs:
-        note("The industry series could not be fetched from FRED and there is no saved copy.", small=True)
-        return
-    prices = [(got[p], name) for p, name in prices if got.get(p) and got[p].obs]
-    ind, rev = s.growth(), _growth(a.total)
-    last = s.last12_growth()
-    st.caption(md(f"**{what}** against the company's total revenue growth in the build above. Calendar years "
-                  "for the industry, fiscal years for the company."
-                  + (f" Latest 12 months (to {last[0][:7]}): **{last[1] * 100:+.1f}%** on the 12 before."
-                     if last and last[1] is not None else "")))
-    rows = [sbuild.Row(f"Industry: {what}", "%", {y: g for y, g in ind.items() if y in a.years}, "growth")]
-    rows += [sbuild.Row(f"{name.split(' (')[0]}", "%", {y: g for y, g in ps.growth().items() if y in a.years},
-                        "growth") for ps, name in prices]
-    rows.append(sbuild.Row(f"{company} revenue growth", "%", rev, "growth"))
-    build_table(a, sbuild.Segment("Industry", "", "", [], rows=rows), {})
-    for ps, name in prices:
-        day, v = ps.latest()
-        avg = ps.annual()
-        yr = max(avg) if avg else None
-        st.caption(md(f"**{name}**: {v:,.2f} on {day}" + (f"; {yr} average {avg[yr]:,.2f}" if yr else "")
-                      + ". Check the model's price assumptions against these. " + ", ".join(
-                          f"{y}: {g * 100:+.0f}%" for y, g in fred.downturn_falls(ps, industry).items())
-                      + " in past downturns (yearly average)."))
-    if industry == "Oil and gas":
-        eia_outlook(a)
-    falls = fred.downturn_falls(s, industry)
-    dg = {y: g for y, g in _growth(down.total).items() if y in down.projected}
-    worst = min(dg.items(), key=lambda kv: kv[1]) if dg else None
-    parts = [f"{y}: {g * 100:+.1f}%" for y, g in falls.items()]
-    text = (f"In past downturns the industry's demand changed by {', '.join(parts)} (yearly average)." if parts
-            else "The series does not go back to 2009 or 2020.")
-    if worst:
-        # revenue = volume x price: where prices lead, the deepest fall is volume and price together
-        lows = [(g, "the industry's worst downturn year") for g in falls.values()]
-        if prices:
-            pf = fred.downturn_falls(prices[0][0], industry)
-            lows += [((1 + falls.get(y, 0.0)) * (1 + g) - 1,
-                      f"{y}, when {what} and the {prices[0][1].split(' (')[0]} together moved revenue by "
-                      f"about {((1 + falls.get(y, 0.0)) * (1 + g) - 1) * 100:+.0f}%") for y, g in pf.items()]
-        deepest = min(lows, key=lambda x: x[0]) if lows else None
-        text += (f" The downside case's weakest year is {worst[0]}E at **{worst[1] * 100:+.1f}%** revenue growth"
-                 + ("" if deepest is None else
-                    (f", a milder drop than {deepest[1]}." if worst[1] > deepest[0] else
-                     f", at least as deep as {deepest[1]}.")))
-    st.markdown(md(text))
-    st.caption(md("Source: "
-                  + "; ".join(x.source() for x in [s] + [ps for ps, _ in prices])))

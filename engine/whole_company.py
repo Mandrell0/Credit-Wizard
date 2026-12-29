@@ -84,9 +84,19 @@ def history(st: Optional[T.Statements], company: str = "", depreciation: Optiona
                 dna_[y] = dna_.get(y, 0.0) + inside[y]
             big.item += " (without D&A)"
     out += costs
+    income = next((x for x in lines if x.role == "subtotal" and OPERATING.search(x.item) and x.values), None)
+
+    def whole(y):
+        """Whether the year's costs are all here: every line has a number, or (a line was renamed, or is new) those that have one
+        lead to the reported operating income."""
+        if all(y in x.values for x in costs):
+            return True
+        left = top[y] - sum(x.values.get(y, 0.0) for x in costs) - dna_.get(y, 0.0)
+        return income is not None and y in income.values and abs(left - income.values[y]) <= 0.02 * abs(top[y])
+
     if costs:
         out.append(S.Line(NAME, "Adjusted EBITDA", "profit", st.units,
-                          {y: top[y] - sum(x.values[y] for x in costs) for y in years if all(y in x.values for x in costs)},
+                          {y: top[y] - sum(x.values.get(y, 0.0) for x in costs) for y in years if whole(y)},
                           {y: _source(st, y, costs + costs, "revenue less the running costs listed here") for y in years}))
     if dna_:
         out.append(S.Line(NAME, "Depreciation and amortization", "other", st.units, dna_,

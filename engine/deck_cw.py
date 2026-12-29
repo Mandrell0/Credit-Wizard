@@ -1035,10 +1035,10 @@ def _build_table(a, rows: list, title: str, sheet: str) -> dict:
     from . import segment_build as sb
     cols = [str(y) for y in a.actual] + [f"{y}E" for y in a.projected]
     out = []
-    for r in rows:
+    for r in sb.shown(rows):
         cells = [{"text": sb.cell_text(r.values.get(y), r.unit, r.kind, a.units), "color": "", "under": ""}
                  for y in a.actual + a.projected]
-        out.append({"label": r.name + sb.unit_label(r, a.units), "formula": "",
+        out.append({"label": ("\u2003" if sb.is_driver(r) else "") + r.name + sb.unit_label(r, a.units), "formula": "",
                     "cls": "total" if r.kind == "total" else "", "cells": cells})
     return {"sheet": sheet, "title": title, "first": f"({a.units})" if a.units else "", "columns": cols,
             "rows": out}
@@ -1108,7 +1108,7 @@ def segment_sections(rev, cost=None, rev_edits: Optional[dict] = None, cost_edit
                      case: str = "base") -> list:
     """The Revenue build and Cost build as slide sections (slides.Section): one per segment, and the whole company.
     rev and cost are computed builds (segment_build.Analysis, cost_build.Costs)."""
-    from . import segment_build as sb
+    from . import cost_build as cb, segment_build as sb
     rev_edits, cost_edits = rev_edits or {}, cost_edits or {}
     tag = "" if case == "base" else " (downside)"
     sheet = "Revenue build" + tag
@@ -1134,7 +1134,10 @@ def segment_sections(rev, cost=None, rev_edits: Optional[dict] = None, cost_edit
     items = list(dict.fromkeys(k for s in cost.segments for k in s.costs))
     ebitda = cost.total("Adjusted EBITDA")
     rows = [sb.Row("Total revenue", cost.units, rev.total, "calc")]
-    rows += [sb.Row(item, cost.units, cost.total(item), "calc") for item in items]
+    for item in items:
+        vals = cost.total(item)
+        vals, share = cb.shown_sign(item, vals, rev.total)
+        rows += [sb.share_row(item, share, rev.total), sb.Row(item, cost.units, vals, "calc")]
     rows.append(sb.Row("Adjusted EBITDA", cost.units, ebitda, "total"))
     rows.append(sb.Row("Adjusted EBITDA margin", "%", {y: ebitda[y] / rev.total[y] for y in ebitda
                                                        if rev.total.get(y)}, "calc"))
@@ -1223,7 +1226,7 @@ def segment_analysis(rev, cost=None, rev_edits: Optional[dict] = None, upto: int
     by_cost = {c.name: c for c in (cost.segments if cost else [])}
     tables = []
     for side, s in zip(("left", "right"), segs):
-        rows = list(s.rows)
+        rows = sb.shown(s.rows)
         c = by_cost.get(s.name)
         if c and c.ebitda:
             rows.append(sb.Row("Adjusted EBITDA", rev.units, c.ebitda, "total"))
@@ -1235,7 +1238,7 @@ def segment_analysis(rev, cost=None, rev_edits: Optional[dict] = None, upto: int
                 continue
             cells = [{"text": sb.cell_text(r.values.get(y), r.unit, r.kind, rev.units), "color": "", "under": ""}
                      for y in years]
-            out.append({"label": r.name + sb.unit_label(r, rev.units), "formula": "",
+            out.append({"label": ("\u2003" if sb.is_driver(r) else "") + r.name + sb.unit_label(r, rev.units), "formula": "",
                         "cls": "total" if r.kind == "total" else "", "cells": cells})
         notes = [f"**How it is built:** {_first_sentence(s.how, 200)}"]
         notes += [e for e in (_expect(i, upto, (rev_edits or {})) for i in s.inputs[:5]) if e]

@@ -108,6 +108,7 @@ class Stack:
     form: str = "10-K"
     stepped: float = 0.0              # $000s of notes whose coupon rises when the credit rating is cut
     annual: object = None             # a 10-Q's list also keeps the 10-K's Stack
+    where: tuple = ()                 # (cik, fetch, cache): where it was read from, for past()
 
     def total(self, keep=lambda i: True) -> float:
         return sum(i.amount for i in self.instruments if keep(i))
@@ -1129,6 +1130,8 @@ def read(cik, fetch: bool = True, cache: Path = ss.CACHE) -> Optional[Stack]:
     if k is None:
         return None
     annual = _read_one(cik, k, fetch, cache)
+    if annual is not None:
+        annual.where = (cik, fetch, cache)
     q = next((x for x in all_ if x.form == "10-Q" and x.period > k.period), None)
     interim = _read_one(cik, q, fetch, cache) if q is not None else None
     if interim is None or not interim.instruments:
@@ -1137,9 +1140,26 @@ def read(cik, fetch: bool = True, cache: Path = ss.CACHE) -> Optional[Stack]:
     if annual and len(interim.instruments) < len(annual.instruments) and \
             (interim.total() < 0.6 * annual.total() or not bonds[0] and bonds[1]):
         return annual                                # Norwegian Cruise's 10-Q names 4 of its 31 bonds and loans
-    interim.form, interim.annual = "10-Q", annual
+    interim.form, interim.annual, interim.where = "10-Q", annual, (cik, fetch, cache)
     _fill_from_annual(interim, annual)
     return interim
+
+
+def past(st: Stack, days: list) -> dict:
+    """{fiscal year end: that year's own 10-K debt list} for the days asked for; a year that can't be read is left out."""
+    if not st.where:
+        return {}
+    cik, fetch, cache = st.where
+    out = {}
+    try:
+        for k in ss.filings(cik, fetch, cache):
+            if k.form in ("10-K", "10-KT") and k.period[:10] in days and k.period[:10] not in out:
+                got = _read_one(cik, k, fetch, cache)
+                if got is not None and got.instruments:
+                    out[k.period[:10]] = got
+    except Exception:                                # noqa: BLE001  (SEC did not answer: those years keep "n.a.")
+        pass
+    return out
 
 
 def _fill_from_annual(interim: Stack, annual: Optional[Stack]) -> None:

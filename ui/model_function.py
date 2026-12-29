@@ -62,8 +62,8 @@ def pb_core(key: tuple, h, guides: list, lists: list = None) -> tuple:
         return got[0], got[1]
     a = _segment_raw(key, h, guides, False, "base")
     da = _segment_raw(key, h, guides, False, "downside")
-    c = _cost_raw(key, h, guides, False, False, "base")
-    dc = _cost_raw(key, h, guides, False, False, "downside")
+    c = _cost_raw(key, h, guides, False, "base")
+    dc = _cost_raw(key, h, guides, False, "downside")
     evs = []
     if lists:
         evs = events_engine.attach_questions(events_engine.find([d for d, _ in lists], [x.name for x in a.segments]), a)
@@ -128,6 +128,9 @@ def pb_weak(key, h, guides, b, qs, ans) -> dict:
     base_c = ss.get("export_cost_build")
     if base_c is not None:
         dc = cost_analysis(key, h, guides, False, False, "downside")
+        if not dc.segments:                          # its costs are for the whole company: no downside of their own here
+            out.update(quest.weak_case(b, qs, ans))
+            return out
         cbuild.compute(dc, da, ss.get("cost_edits_downside_00", {}))
 
         def m(c, a, y):
@@ -281,6 +284,10 @@ def pb_dialog(company: str) -> None:
         st.rerun()
 
 
+READ_LIST = ["The latest 10-K", "The latest 10-Q", "The latest investor presentation", "The latest earnings call transcript",
+             "An industry report (VT library, for example IBISWorld)"]
+
+
 def show_pb_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -> None:
     st.subheader(PB_TAB)
     got = build_inputs(tenks, sample, guide_ups, gd_sample, "questionnaire")
@@ -291,7 +298,7 @@ def show_pb_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -> 
     st.caption(tab_links("Your answers set the numbers in the Revenue Build tab, the Cost Build tab and the Full Model Export tab."),
                unsafe_allow_html=True)
     qs, evs = pb_core(key, h, guides, lists)
-    a0, c0 = _segment_raw(key, h, guides, False, "base"), _cost_raw(key, h, guides, False, False, "base")
+    a0, c0 = _segment_raw(key, h, guides, False, "base"), _cost_raw(key, h, guides, False, "base")
     with st.container(border=True):
         with st.expander("The reading list"):
             st.markdown(md("\n".join(f"- {x}" for x in READ_LIST)))
@@ -377,6 +384,7 @@ def show_segment_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool
                    "first tab. " + " ".join(a.notes))
     else:
         st.caption(NO_GUIDANCE + " " + " ".join(a.notes))
+    past_slot = st.empty()
     prefix = f"rev{case[0]}{int(simple)}"
     edits = {}
     for s in a.segments:
@@ -401,12 +409,12 @@ def show_segment_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool
                 build_table(a, s, edits, ltm)
             why_numbers(s, e, case)
     sbuild.compute(a, edits)
+    if case == "base":
+        show_history_check(past_slot, history_check.revenue(a, edits))
     ss[f"rev_edits_{case}_{int(simple)}"] = edits      # the Cost build tab works from the revenue as changed here
     if case == "base":
         ss.pop("export_cost_build", None)              # set again by the Cost build tab, from this same revenue
         ss["export_rev_build"] = a                     # the Full model export's Segment analysis tab uses it
-        if h.whole and not edits and not guides:       # nothing the export's own, more detailed lines don't have
-            ss.pop("export_rev_build")
     st.markdown("#### All segments")
     tot = [sbuild.Row(s.name + " revenue", a.units, s.revenue, "calc") for s in a.segments]
     if any(abs(v or 0) > 1e-9 for v in a.other.values()):
@@ -420,12 +428,6 @@ def show_segment_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool
         tot.append(sbuild.Row("Base case total revenue", a.units, base.total, "calc", note="for comparison"))
     build_table(a, sbuild.Segment("All", "", "", [], rows=tot), {}, ltm)
     revenue_chart(a)
-    if case == "downside":
-        down = a
-    else:
-        down = segment_analysis(key, h, guides, simple, "downside")
-        sbuild.compute(down, ss.get(f"rev_edits_downside_{int(simple)}", {}))
-    industry_demand(h.company, a, down)
     excel_download(a, None, h.company, "revenue_build", "rev_xlsx", ltm)
 
 
@@ -523,7 +525,9 @@ def show_cost_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -
     a = segment_analysis(key, h, guides, rsimple, case)
     rev_edits = ss.get(f"rev_edits_{case}_{int(rsimple)}", {})
     sbuild.compute(a, rev_edits)
-    c = cost_analysis(key, h, guides, rsimple, csimple, case)
+    c = cost_analysis(key, h, guides, rsimple, False, case)
+    if csimple:                                       # on the revenue as changed in its tab
+        c = cbuild.simplify(cbuild.compute(c, a), a)
     ltm = ltm_columns(h, tenks, guide_ups, rsimple, csimple)
     readings, _, docs = tenk_readings(tenks, sample)
     base = segment_analysis(key, h, guides, False, "base")
@@ -542,6 +546,7 @@ def show_cost_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -
         ltm = ltm_columns(h, tenks, guide_ups, rsimple, csimple)
         note(f"These 10-Ks give no costs by segment, so this is the whole company's costs, from {source}, on the Revenue "
              "Build's total revenue.")
+        a_segments = a
         a, c = whole_costs(h, a, csimple, case)
         guides = []
     st.caption(BLUE_INPUTS)
@@ -553,9 +558,8 @@ def show_cost_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -
         st.caption((f"Management's guidance used: {len(lists)} document{'s' if len(lists) != 1 else ''} read in the "
                     "first tab. " + " ".join(c.notes)) if guides else
                    NO_GUIDANCE)
-    st.caption(tab_links(f"Revenue: the {'simple' if rsimple else 'detailed'} {case} case from the Revenue build tab"
-                         + (", as you changed it." if rev_edits else ".")), unsafe_allow_html=True)
     ltm_notes(ltm, costs=True)
+    past_slot = st.empty()
     prefix = f"cost{case[0]}{int(rsimple)}{int(csimple)}"
     edits = {}
     for s in c.segments:
@@ -580,14 +584,22 @@ def show_cost_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -
                 build_table(c, s, edits, ltm)
             why_numbers(s, e, case)
     cbuild.compute(c, a, edits)
+    if case == "base":
+        show_history_check(past_slot, history_check.costs(c, a, edits, ltm, rev_edits))
     ss[f"cost_edits_{case}_{int(rsimple)}{int(csimple)}"] = edits
-    if not by_company and case == "base" and (not h.whole or guides or edits or rev_edits):    # both builds replace Segment analysis
-        ss["export_rev_build"], ss["export_cost_build"] = a, c
+    if case == "base":                                 # the Full model export projects with both builds
+        if by_company:                                 # its revenue by segment, its costs once for all of them
+            sbuild.join(a_segments, c.segments[0].name).plan["volumes"] = cbuild.company_volumes(a_segments)
+            ss["export_rev_build"], ss["export_cost_build"] = a_segments, cbuild.compute(copy.deepcopy(c), a_segments, edits)
+        else:
+            ss["export_rev_build"], ss["export_cost_build"] = a, c
     wage_check(h.company, c)
     st.markdown("#### All segments")
     items = list(dict.fromkeys(k for s in c.segments for k in s.costs))
     tot = [sbuild.Row("Total revenue", c.units, a.total, "calc", note="from the Revenue build tab")]
-    tot += [sbuild.Row(item, c.units, c.total(item), "calc", source=c.source(item)) for item in items]
+    for item in items:                                 # each cost, then its % of revenue
+        vals, share = cbuild.shown_sign(item, c.total(item), a.total)
+        tot += [sbuild.share_row(item, share, a.total), sbuild.Row(item, c.units, vals, "calc", source=c.source(item))]
     ebitda = c.total("Adjusted EBITDA")
     tot.append(sbuild.Row("Adjusted EBITDA", c.units, ebitda, "total", source=c.source("Adjusted EBITDA")))
     tot.append(sbuild.Row("Adjusted EBITDA margin", "%", {y: ebitda[y] / a.total[y] for y in ebitda
@@ -1331,24 +1343,8 @@ def sec_pull_here(key: str) -> None:
             st.warning(md(n))
 
 
-READ_LIST = [
-    "The latest 10-K",
-    "The latest 10-Q",
-    "The latest investor presentation",
-    "The latest earnings call transcript",
-    "An industry report (VT library, for example IBISWorld)",
-]
-
-def reading_lists() -> None:
-    st.markdown("**Recommended: build the model yourself.** Use this one as a starting point and a check.")
-    done = sum(bool(ss.get(f"rd_{i}")) for i in range(len(READ_LIST)))
-    with st.expander(f"What to read first ({done} of {len(READ_LIST)} read)"):
-        for i, t in enumerate(READ_LIST):
-            st.checkbox(md(t), key=f"rd_{i}")
-
-
 def industry_reading(cik) -> None:
-    """The company's industry and the FRED demand series for it, under the reading list."""
+    """The company's industry and the FRED demand series for it."""
     try:
         ind = deck_premake.industry_of(cik)
     except Exception:                                # noqa: BLE001  (SEC unreachable)
@@ -1491,13 +1487,17 @@ def model_inputs(company: str, to_year, bond: str, schedules: bool) -> str:
     edits = {k: v for k, v in sorted(ss.items(), key=lambda x: str(x[0]))
              if str(k).startswith(("rev_edits_", "cost_edits_")) and v} if mine else {}
     answers = {k: v for k, v in pb_answers(ctx[1].company).items() if v} if mine else {}
+    if mine:                                         # what the builds give now: any change there makes the file old
+        builds = [ss.get("export_rev_build"), ss.get("export_cost_build")]
+        edits["builds"] = [sorted((y, round(v, 1)) for y, v in x.items() if v is not None) for x in (
+            builds[0].total if builds[0] is not None else {}, builds[1].total("Adjusted EBITDA") if builds[1] is not None else {})]
     return redownload.signature((to_year, bond, schedules, edits, ctx[2] if mine else [], answers,
                                  refi_given_for(company), (ss.get("mr_adjust") or (None, None, ""))[2]))
 
 
 def show_export_tab(hint: str = "") -> None:
     st.subheader(EXPORT_TAB)
-    reading_lists()
+    st.markdown("**Recommended: build the model yourself.** Use this one as a starting point and a check.")
     pick = company_picker("mx", hint)
     if pick is None:
         return

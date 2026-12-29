@@ -188,8 +188,9 @@ def test_a_segment_that_never_fell_is_not_offered_a_worst_year_but_old_answers_s
 def test_growth_that_cannot_last_is_flagged_and_an_easing_path_offered():
     a, qs = _segment_questions(_hist(["New basin"], [("New basin", "Revenue", "revenue", (None, 200, 800))]))
     q = qs["rev|base|New basin|Revenue"]
-    ease = q.option("ease")
-    assert "can't last" in q.note and list(ease.values.values())[0] == 0.12 and list(ease.values.values())[-1] == 0.03
+    now = next(i for i in a.segments[0].inputs if i.mode == B.GROWTH)               # the app's own path eases by itself
+    assert now.values[2026] == 0.12 and round(now.values[2030], 6) == 0.03 and "can't last" not in q.note
+    assert q.option("ease") is None                                                  # it would be the same as the app's
     assert q.band[1] <= 0.5
 
 

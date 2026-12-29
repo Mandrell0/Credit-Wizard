@@ -1,4 +1,4 @@
-"""Credit Wizard screens: the portfolio function's Email Alerts tab. A person types their email, confirms it with a code sent to
+"""Credit Wizard screens: the Email Alerts box under the Schedule of Quarterly Releases. A person types their email, confirms it with a code sent to
 it, and picks the industries and documents they want. The engine is engine/filing_alerts.py; the emails go out from a scheduled
 check (.github/workflows/filing-alerts.yml), so they arrive with the app closed.
 
@@ -10,7 +10,6 @@ import time
 
 from engine import filing_alerts as falerts
 
-ALERTS_TAB = "Email Alerts"
 CODE_MINUTES = 15
 CODE_TRIES = 5
 CODES_AN_HOUR = 5              # to one address; and across everyone ten times that, so the app can't be used to flood people
@@ -175,7 +174,7 @@ def alerts_choices(positions: list) -> None:
 
 
 def pf_alerts(positions: list) -> None:
-    """The Email Alerts tab."""
+    """Email Alerts, under the release dates."""
     st.markdown("### Email Alerts")
     if not falerts.can_send():
         st.info("Email alerts are not switched on yet: the app needs an email account to send from.")
