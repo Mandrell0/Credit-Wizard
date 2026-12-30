@@ -10,6 +10,7 @@ import time
 
 from engine import filing_alerts as falerts
 
+ALERTS_EXAMPLE, ALERTS_OWN = "example portfolio", "holdings sheet"
 CODE_MINUTES = 15
 CODE_TRIES = 5
 CODES_AN_HOUR = 5              # to one address; and across everyone ten times that, so the app can't be used to flood people
@@ -82,29 +83,53 @@ def alerts_companies(positions: list) -> tuple:
     return list(rows.values()), list(dict.fromkeys(missing))
 
 
-def alerts_follow(positions: list) -> None:
+def alerts_follow(positions: list, name: str) -> None:
+    """Changes the companies for everyone who gets alerts: the owner only (checked here too, not just by hiding the buttons)."""
     ss.pop("al_done", None)
     ss.pop("al_problem", None)
+    if not falerts.is_owner(ss.get("al_who", "")):
+        ss["al_problem"] = "Only the owner can change the portfolio."
+        return
     try:
         rows, missing = alerts_companies(positions)
         if not rows:
             raise sec_filings.SecError("None of these companies was found on SEC EDGAR.")
-        falerts.follow(saved_store(), rows)
+        falerts.follow(saved_store(), rows, name=name)
     except Exception as e:                                   # noqa: BLE001  (see saved_store)
         ss["al_problem"] = str(e)
         return
     ss.pop("al_state", None)
-    ss["al_done"] = f"Alerts now follow these {len(rows)} companies." + (f" Not found on SEC EDGAR: {', '.join(missing)}." if missing else "")
+    ss["al_done"] = f"Alerts now follow the {name}: {len(rows)} companies." + (f" Not found on SEC EDGAR: {', '.join(missing)}." if missing else "")
 
 
-def alerts_save(positions: list, first: bool) -> None:
-    """Keeps the choices; the first person's portfolio becomes the list of companies followed."""
+def alerts_follow_example() -> None:
+    alerts_follow(pf.read_sheet(pf.example_sheet(), pf.EXAMPLE_SHEET.name)[0], ALERTS_EXAMPLE)
+
+
+def alerts_test(followed: list) -> None:
+    """One email to the owner with the latest filing of a few companies. It does not count as sent."""
     ss.pop("al_done", None)
     ss.pop("al_problem", None)
-    if first:
-        alerts_follow(positions)
-        if ss.get("al_problem"):
-            return
+    who = ss.get("al_who", "")
+    if not falerts.is_owner(who):
+        ss["al_problem"] = "Only the owner can send a test."
+        return
+    found = falerts.newest(followed)
+    if not found:
+        ss["al_problem"] = "SEC gave no filings just now. Try again in a minute."
+        return
+    subject, text, body = falerts.letter(found)
+    try:
+        falerts.send(who, f"Test: {subject}", text, body)
+    except falerts.AlertError as e:
+        ss["al_problem"] = str(e)
+        return
+    ss["al_done"] = f"Test email sent to {who}."
+
+
+def alerts_save() -> None:
+    ss.pop("al_done", None)
+    ss.pop("al_problem", None)
     try:
         falerts.save_person(saved_store(), falerts.Person(ss["al_who"], list(ss.get("al_industries") or []), list(ss.get("al_documents") or [])))
     except Exception as e:                                   # noqa: BLE001
@@ -146,8 +171,8 @@ def alerts_choices(positions: list) -> None:
     try:
         if "al_state" not in ss:                             # read once, not at every click
             store = saved_store()
-            ss["al_state"] = falerts.load_person(store, ss["al_who"]), falerts.companies(store)
-        mine, followed = ss["al_state"]
+            ss["al_state"] = falerts.load_person(store, ss["al_who"]), falerts.companies(store), falerts.source(store)
+        mine, followed, source = ss["al_state"]
     except Exception as e:                                   # noqa: BLE001
         st.error(md(f"Your alerts could not be read: {e}"))
         return
@@ -157,8 +182,7 @@ def alerts_choices(positions: list) -> None:
     c1.multiselect("Industries", falerts.INDUSTRIES, key="al_industries", placeholder="Any industry")
     c2.multiselect("Documents", falerts.DOCUMENTS, key="al_documents", placeholder="Any document")
     c1, c2, c3 = st.columns(3)
-    c1.button("Save my alerts", key="al_save", type="primary", on_click=alerts_save, args=(positions, not followed), width="stretch",
-              disabled=not followed and not positions, help=None if followed or positions else "Open a portfolio on the left first.")
+    c1.button("Save my alerts", key="al_save", type="primary", on_click=alerts_save, width="stretch")
     if mine:
         c2.button("Stop my alerts", key="al_stop", on_click=alerts_stop, width="stretch")
     c3.button("Use another email", key="al_leave", on_click=alerts_leave, width="stretch")
@@ -168,9 +192,25 @@ def alerts_choices(positions: list) -> None:
                 got = sorted(c["company"] for c in followed if c.get("industry", "") == name)
                 if got:
                     st.markdown(md(f"**{name or 'Sent only with Any industry'}:** {', '.join(got)}"))
-            if positions:
-                st.button("Follow the portfolio open now instead", key="al_follow", on_click=alerts_follow, args=(positions,),
-                          help="Changes the companies for everyone who gets alerts.")
+    else:
+        st.caption("The portfolio to follow has not been chosen yet. Emails start once it is.")
+    if falerts.is_owner(ss["al_who"]):
+        alerts_owner(positions, followed, source)
+
+
+def alerts_owner(positions: list, followed: list, source: dict) -> None:
+    """The owner's box: which portfolio everyone's alerts follow, and a test email. Nobody else sees it."""
+    with st.container(border=True):
+        now = f"{source.get('name') or 'chosen earlier'} ({len(followed)} companies)" if followed else "none yet"
+        st.markdown(md(f"**Portfolio the alerts follow:** {now}"))
+        st.caption("Only you see this box. A change applies to everyone who gets alerts.")
+        own = bool(positions) and not ss.get("pf_using_example")
+        c1, c2, c3 = st.columns(3)
+        c1.button("Use the example", key="al_example", on_click=alerts_follow_example, width="stretch",
+                  disabled=source.get("name") == ALERTS_EXAMPLE and bool(followed))
+        c2.button("Use my holdings", key="al_follow", on_click=alerts_follow, args=(positions, ALERTS_OWN), width="stretch",
+                  disabled=not own, help=None if own else "Upload your holdings sheet on the left first.")
+        c3.button("Send me a test email", key="al_test", on_click=alerts_test, args=(followed,), width="stretch", disabled=not followed)
 
 
 def pf_alerts(positions: list) -> None:

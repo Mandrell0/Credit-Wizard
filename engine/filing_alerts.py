@@ -5,6 +5,8 @@
     due(person, filings, companies, sent) -> the filings this person has not been told about
     letter(filings)                       -> (subject, plain text, HTML) of one email
     send(to, subject, text, html)         -> sends it from the ALERT_EMAIL account
+    is_owner(email)                       -> True for the one person who chooses the portfolio (the ALERT_OWNER setting)
+    newest(companies)                     -> their latest filings, for the owner's test email
     run(store)                            -> one check: SEC for every company, then one email a person (scripts/send_alerts.py)
 
 Kept in the private saved-documents folder, never in this public repository: one small file a person, the companies followed,
@@ -28,7 +30,7 @@ from . import keys, saved_docs
 
 FOLDER = "Filing alerts"
 KIND = saved_docs.READINGS                 # never listed as a saved company
-COMPANIES, SENT = "companies.json", "sent.json"
+COMPANIES, SENT, SOURCE = "companies.json", "sent.json", "portfolio.json"
 INDUSTRIES = ["Industrials", "Energy", "Healthcare", "Consumer", "TMT"]
 _INDUSTRY = [("Healthcare", r"health|pharma|hospital|medical|biotech|life science"),
              ("Energy", r"energy|oil|gas|midstream|pipeline|utilit|power|drill"),
@@ -153,11 +155,24 @@ def companies(store) -> list:
     return _json(store, COMPANIES, [])
 
 
-def follow(store, rows: list, now: Optional[dt.datetime] = None) -> None:
+def is_owner(email: str) -> bool:
+    """Only the address in the ALERT_OWNER setting chooses the portfolio. Not set: nobody does. The address is kept out of the code,
+    which is public."""
+    owner = clean_email(keys.secret("ALERT_OWNER"))
+    return bool(owner) and owner == clean_email(email)
+
+
+def source(store) -> dict:
+    """{"name", "when"} of the portfolio followed now, or {}."""
+    return _json(store, SOURCE, {})
+
+
+def follow(store, rows: list, now: Optional[dt.datetime] = None, name: str = "") -> None:
     """The companies to follow: [{"company", "ticker", "cik", "industry"}]. No position sizes are kept. One followed already
     keeps its start; a new one starts now."""
     before = {c["cik"]: c.get("added", "") for c in companies(store)}
     _save(store, COMPANIES, [{**r, "added": before.get(r["cik"]) or now_text(now)} for r in rows])
+    _save(store, SOURCE, {"name": name, "when": now_text(now)})
 
 
 # ------------------------------------------------------------------------------------------------ SEC
@@ -176,6 +191,20 @@ def filings(company: dict, since: str, get: Callable[[str], bytes] = _get) -> li
         if filed >= since and kinds_of(form, items):
             folder = f"https://www.sec.gov/Archives/edgar/data/{int(company['cik'])}/{acc.replace('-', '')}/"
             out.append(Filing(company["company"], int(company["cik"]), acc, form, items, filed, accepted, folder + (main or "")))
+    return out
+
+
+def newest(followed: list, most: int = 5, now: Optional[dt.datetime] = None, get: Callable[[str], bytes] = _get, pause: float = 0.15) -> list:
+    """The latest filing of the first few companies, for a test email."""
+    since, out = ((now or dt.datetime.now(dt.timezone.utc)) - dt.timedelta(days=200)).date().isoformat(), []
+    for c in followed:
+        if len(out) >= most:
+            break
+        try:
+            out += sorted(filings(c, since, get), key=lambda f: f.accepted, reverse=True)[:1]
+        except Exception:                                    # noqa: BLE001  (one company SEC can't give never stops the rest)
+            pass
+        time.sleep(pause)
     return out
 
 

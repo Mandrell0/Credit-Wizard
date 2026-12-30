@@ -126,6 +126,57 @@ def test_the_log_names_nobody(tmp_path, monkeypatch, capsys):
     assert "emails: 1" in text and "@" not in text and "XPO" not in text
 
 
+def _signed_in(who, monkeypatch, tmp_path, owner="me@vt.edu"):
+    """The app with this person's address confirmed by its code, and the emails sent."""
+    monkeypatch.setenv("CREDIT_SAVED_DIR", str(tmp_path))
+    mails, real = [], F.keys.secret
+    monkeypatch.setattr(F, "can_send", lambda: True)
+    monkeypatch.setattr(F, "send", lambda to, subject, text, body="": mails.append((to, subject)))
+    monkeypatch.setattr(F.keys, "secret", lambda name: owner if name == "ALERT_OWNER" else real(name))
+    from engine import sec_facts
+    monkeypatch.setattr(sec_facts, "match", lambda ticker, company, names: (ticker or company, company, sum(map(ord, company))))
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.session_state["function"] = "Monitor a Position"
+    at.run()
+    next(x for x in at.text_input if x.key == "al_email").input(who)
+    next(x for x in at.button if x.key == "al_ask").click().run()
+    next(x for x in at.text_input if x.key == "al_typed").input(mails[0][1][:6])
+    next(x for x in at.button if x.key == "al_confirm").click().run()
+    assert not at.exception, at.exception
+    return at, mails
+
+
+def test_the_owner_chooses_the_portfolio_and_tests_it(tmp_path, monkeypatch):
+    at, mails = _signed_in("Me@Vt.edu", monkeypatch, tmp_path)
+    s, button = saved_docs.LocalStore(tmp_path), lambda key: next(x for x in at.button if x.key == key)
+    assert button("al_test").disabled and button("al_follow").disabled                      # nothing chosen, no sheet open
+    button("al_example").click().run()
+    assert not at.exception and len(F.companies(s)) >= 15 and F.source(s)["name"] == "example portfolio"
+    monkeypatch.setattr(F, "newest", lambda followed: [F.Filing("XPO", 1, "1", "10-Q", "", "2026-11-01", "", "https://x")])
+    button("al_test").click().run()
+    assert mails[-1] == ("me@vt.edu", "Test: XPO: Quarterly report (10-Q)")
+    at.session_state["pf_sheet_given"] = (b"Company,Ticker,CUSIP,Coupon,Maturity,Par held,Purchase price,Purchase date,Price now\n"
+                                          b"\"XPO, Inc.\",XPO,98379JAA3,7.125,2031-06-01,100000,100,2026-01-05,101\n", "ours.csv")
+    at.run()
+    button("al_follow").click().run()
+    assert not at.exception and [c["company"] for c in F.companies(s)] == ["XPO, Inc."] and F.source(s)["name"] == "holdings sheet"
+
+
+@pytest.mark.parametrize("owner", ["me@vt.edu", ""])
+def test_nobody_else_sees_or_uses_the_owners_box(tmp_path, monkeypatch, owner):
+    at, mails = _signed_in("other@vt.edu", monkeypatch, tmp_path, owner)
+    assert not {"al_example", "al_follow", "al_test"} & {b.key for b in at.button}
+    assert not any("Only you see this box" in str(c.value) for c in at.caption)
+    next(x for x in at.button if x.key == "al_save").click().run()                          # they still sign up
+    assert not at.exception and F.load_person(saved_docs.LocalStore(tmp_path), "other@vt.edu") and not F.companies(saved_docs.LocalStore(tmp_path))
+    assert not F.is_owner("") and not F.is_owner("other@vt.edu")
+
+
+def test_the_test_email_has_the_latest_filing_of_each_company(tmp_path):
+    got = F.newest(F.companies(store(tmp_path)), 5, NOW, lambda url: XPO if "0000000001" in url else THC, 0)
+    assert [(f.company, f.acc) for f in got] == [("XPO", "1-26-3"), ("Tenet", "2-26-1")]
+
+
 def test_signing_up_on_screen(tmp_path, monkeypatch):
     monkeypatch.setenv("CREDIT_SAVED_DIR", str(tmp_path))
     mails = []
