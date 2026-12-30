@@ -34,6 +34,22 @@ def test_a_company_built_as_a_whole_is_searched_for_and_its_name_is_understood()
     assert in_use and not left and not W.gaps(h, a)
 
 
+@pytest.mark.parametrize("pieces, lines", [(False, [""]), (True, ["Cloud", "Support"])])
+def test_revenue_grown_at_one_rate_is_searched_for_too(pieces, lines):
+    """No volume, no price and no price index: the line has only its growth (this stopped the page with KeyError 'rev')."""
+    h = history(pieces)
+    h.price_index = {}
+    for x in h.lines:
+        x.item = "Net sales" if x.kind == "revenue" else x.item
+    a = B.build(h)
+    assert {pc["type"] for s in a.segments for pc in s.plan["pieces"]} == {"growth"}
+    got = W.gaps(h, a)
+    assert [p for _, p, _, _ in got] == lines and all(share > 0.1 for _, _, share, _ in got)
+    assert "2025: " in W.search_file(h, got)
+    in_use, left, _ = use(found({"2025": 1100, "2024": 1050}, "1,100 units and 1,050 units", of=lines[0]), h)
+    assert in_use and not left
+
+
 @pytest.mark.parametrize("values", [{"2025": 1100}, {"2024": 1050}, {"2023": 1000, "2024": 1050}])
 def test_a_missing_year_does_not_throw_the_number_away(values):
     in_use, left, a = use(found(values, "1,100 units, 1,050 units, 1,000 units"), history(False))

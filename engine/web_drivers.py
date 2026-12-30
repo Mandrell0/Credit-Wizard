@@ -73,10 +73,11 @@ def gaps(h, a) -> list:
     whole = a.total.get(now) or sum(s.revenue.get(now) or 0 for s in a.segments)
     for s in a.segments:
         for pc in s.plan.get("pieces") or []:
-            v = pc["rev"].values.get(now) or 0
+            ln = pc.get("rev") or pc["line"]                  # a line grown at one rate has no volume x price, only its revenue
+            v = ln.values.get(now) or 0
             if pc.get("basis") not in ((B.ESTIMATED,) if pc["type"] == "vxp" else (None,)) or not whole or v / whole < BIG:
                 continue
-            piece = "" if pc["name"] == s.name or S._key(pc["name"]) == "revenue" else pc["name"]
+            piece = "" if pc["name"] == s.name or ln.kind == "revenue" else pc["name"]
             out.append((s.name, piece, v / whole, pc["p"].sources.get(now, ("",))[0] if pc["type"] == "vxp" else ""))
     return out
 
