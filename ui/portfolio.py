@@ -41,27 +41,19 @@ PF_QUARTER_HELP = ("The earnings call transcript, the investor presentation and 
 PF_EXAMPLE_HELP = ("To try the function. Four real public 144A bonds rated B to BBB in each of Industrials, Energy, "
                    "Healthcare, Consumer and TMT, with their CUSIPs and S&P ratings as publicly shown in late 2026. "
                    "Bought on different dates through 2026. Prices come from FINRA's trades where the app can get "
-                   "them; the rest follow made-up example prices. Ignored when you upload your own sheet.")
-PF_EXAMPLE_NOTE = ("Example: real bonds, coupons, maturities, CUSIPs and ratings; made-up positions ($100,000 each, "
-                   "bought on different dates through 2026) and made-up expected loss, FCCR and leverage. Ratings "
-                   "change: check them before relying on one.")
+                   "them; the rest follow made-up example prices. The position sizes ($100,000 each), expected loss, FCCR and "
+                   "leverage are made up. Ignored when you upload your own sheet.")
 MADE_UP_MARK = "†"
 MADE_UP_NOTE = (f"{MADE_UP_MARK} Example price, made up (not a real trade): FINRA had no trades for this bond here. "
                 "Only the example portfolio ever gets made-up prices; your own holdings never do.")
 
-PF_CREDIT_HELP = ("Optional. Each company's CREDIT underwriting model (.xlsx: the Output tab's FCCR and Debt / "
-                  "Adj. EBITDA, last twelve months) or pitch deck (.pptx or .pdf: its FCCR, net leverage and expected "
-                  "loss). Used only for the figures the holdings sheet leaves empty. Name each file after the company "
-                  "or its ticker (e.g. XPO_model.xlsx) so the app knows which holding it is for. The pitch deck and "
-                  "report in 2. Your Pitch are read too.")
 PF_CREDIT_COLUMNS = ("Add them to the holdings sheet as **Expected loss (% of par)** (1.2, 1.2% or 120 bp; a "
                      "decimal like 0.012 only if the header says decimal or the Excel cell is a percent), **FCCR (x)** "
                      "and **Leverage (x)** (2.8 or 2.8x, as the team defines them).")
-PF_SHEET_NEEDS = ("**One row per bond, with:**\n"
-                  "- **Needed:** Company, CUSIP, Coupon, Maturity, Par held, Purchase price, Purchase date, Price now\n"
-                  "- **Past prices:** one column per date, headed with the date (e.g. 2026-11-30)\n"
-                  "- **Good to have:** Ticker, Bond, Rating, Industry, Analyst, Call schedule, Confirmed earnings date, "
-                  "Expected loss, FCCR, Leverage")
+PF_SHEET_HELP = ("One row per bond.\n\n**Needed:** Company, CUSIP, Coupon, Maturity, Par held, Purchase price, Purchase date, Price now.\n\n"
+                 "**Past prices:** one column per date, headed with the date (e.g. 2026-11-30).\n\n**Good to have:** Ticker, Bond, Rating, Industry, "
+                 "Analyst, Call schedule, Confirmed earnings date, Expected loss, FCCR, Leverage.\n\n**Bonds already sold:** their own row, with "
+                 "Sale date and Sale price.")
 PF_NOT_GIVEN = "Not given"
 PF_CREDIT_TOGGLE = "Show expected loss, FCCR and leverage ▸"
 PF_CREDIT_TOGGLE_HELP = "Adds three columns to the right of the table, from the holdings sheet or each company's model or deck."
@@ -85,13 +77,11 @@ KEY_NOTES = {
 def pf_holdings() -> list:
     """The holdings sheet upload (kept in the session): [Position]. Drawn in the left column."""
     up = st.file_uploader("Upload the holdings sheet (.csv or .xlsx)", type=["csv", "xlsx"], key="pf_sheet", on_change=tr_unpick,
-                          help="One row per bond. Headers with similar words (Issuer, Face amount, Cost...) work too.")
-    st.markdown(PF_SHEET_NEEDS)
+                          help=PF_SHEET_HELP)
     st.download_button("Download the template", pf.template_csv(), file_name="credit_holdings_template.csv",
                        mime="text/csv", key="pf_template", width="stretch")
-    st.file_uploader("Optional: each company's model or pitch deck, for FCCR, leverage and expected loss "
-                     "(.xlsx, .pptx, .pdf)", type=["xlsx", "pptx", "pdf"], accept_multiple_files=True,
-                     key="pf_credit_files", help=PF_CREDIT_HELP)
+    st.download_button("Download the example sheet", pf.example_sheet(), file_name="credit_example_holdings.csv",
+                       mime="text/csv", key="pf_example_dl", width="stretch")
     given = up is not None or bool(ss.get("pf_sheet_given"))
     st.checkbox("Use the example high yield portfolio (20 public 144A bonds)", key="pf_example", disabled=given, on_change=tr_unpick,
                 help=PF_EXAMPLE_HELP)
@@ -107,7 +97,6 @@ def pf_holdings() -> list:
     if loaded is not None:                               # a saved portfolio picked on the left
         ss["pf_positions"], ss["pf_points"], ss["pf_problems"] = loaded.positions, loaded.points, []
         ss["pf_sheet_seen"], ss["pf_using_example"], ss["tr_saved"] = ("saved",), loaded.example, loaded.trades
-        st.caption(md(PF_EXAMPLE_NOTE if loaded.example else f"Using the saved {ss['saved_portfolio']}, prices up to {max((pt.day for pt in loaded.points), default=loaded.day)}."))
     elif up is not None:
         data = up.getvalue()
         seen = (up.name, docs_engine.fingerprint(data))    # its contents: an edited sheet can keep its name and size
@@ -122,10 +111,6 @@ def pf_holdings() -> list:
         read(pf.example_sheet(), pf.EXAMPLE_SHEET.name)
         ss["pf_sheet_seen"] = None
         ss["pf_using_example"], ss["pf_base_id"] = True, ("example",)
-        st.caption(PF_EXAMPLE_NOTE)
-        st.download_button("Download the example sheet", pf.example_sheet(),
-                           file_name="credit_example_holdings.csv", mime="text/csv", key="pf_example_dl",
-                           width="stretch")
     elif ss.get("pf_sheet_seen") in (None, ("saved",)):  # the example was ticked off, or no saved portfolio any more: clear its bonds
         ss["pf_base_id"] = ss["pf_sheet_seen"] = None
         ss["pf_positions"], ss["pf_problems"], ss["pf_points"] = [], [], []
@@ -141,7 +126,7 @@ def pf_price_points(positions: list) -> list:
     for pt in pts:
         newest[pt.cusip[:8]] = max(pt.day, newest.get(pt.cusip[:8], ""))
     pts += [bond_math.PricePoint(today, p.price, p.cusip, None, pf.SHEET) for p in positions
-            if p.price is not None and newest.get(p.cusip[:8], today) < today]
+            if p.price is not None and not p.sold_date and newest.get(p.cusip[:8], today) < today]
     if finra.enabled() and positions and not ss.get("pf_using_example"):     # the example asks FINRA by itself
         if st.button("Get a year of trades from FINRA for every CUSIP", key="pf_finra"):
             got, notes = [], []
@@ -165,13 +150,13 @@ def pf_credit_read(data: bytes, name: str):
     return pf_credit.read_file(data, name)
 
 
-def pf_credit_fill(positions: list, slot) -> list:
-    """Each holding's expected loss, FCCR and leverage: the sheet's, then the uploaded models' and decks' (the ones
-    in 1. Your Holdings, then the pitch deck and report in 2. Your Pitch). Notes go in `slot`, under the holdings."""
+def pf_credit_fill(positions: list) -> list:
+    """Each holding's expected loss, FCCR and leverage: the sheet's, then the pitch deck's and report's
+    (Quarterly Review tab, which also shows the notes)."""
+    ss["pf_credit_notes"] = []
     if ss.get("pf_using_example"):
         positions = pf_credit.mark_example(positions)
-    files = list(ss.get("pf_credit_files") or [])
-    files += [u for u in (ss.get("pu_deck"), ss.get("pu_report")) if u is not None]
+    files = [u for u in (ss.get("pu_deck"), ss.get("pu_report")) if u is not None]
     files += list(ss.get("pf_credit_given") or [])                 # tests: [(bytes, name)]
     if not files or not positions:
         return positions
@@ -179,10 +164,7 @@ def pf_credit_fill(positions: list, slot) -> list:
     for f in files:
         data, name = (f if isinstance(f, tuple) else (f.getvalue(), f.name))
         reads.append(pf_credit_read(data, name))
-    positions, notes = pf_credit.fill(positions, reads)
-    with slot:
-        for n in notes:
-            st.caption(md(n))
+    positions, ss["pf_credit_notes"] = pf_credit.fill(positions, reads)
     return positions
 
 
@@ -211,11 +193,10 @@ def pf_example_prices(positions: list, points: list) -> tuple:
         for c, rows in got.items():
             real.setdefault(c.upper()[:8], rows)
     e = pf_ex.build(positions, real)
-    other = [pt for pt in points if not pt.cusip or pt.cusip.upper()[:8] not in e.sources]
     n_real, n_made = len(e.real), len(e.made_up)
-    st.caption(md(f"Example prices: **{n_real}** bond{'s' if n_real != 1 else ''} from real trades (FINRA), "
-                  f"**{n_made}** on a made-up example path ({MADE_UP_MARK} in the table)."
-                  + ("" if finra.enabled() else " FINRA keys aren't set here, so every price is made up.")))
+    ss["pf_example_note"] = (f"Example: real bonds, made-up position sizes and credit figures. Prices: **{n_real}** bond{'s' if n_real != 1 else ''} from real "
+                             f"trades (FINRA), **{n_made}** on a made-up example path ({MADE_UP_MARK}).")
+    other = [pt for pt in points if not pt.cusip or pt.cusip.upper()[:8] not in e.sources]
     return e.positions, other + e.points, e.sources
 
 
@@ -241,7 +222,7 @@ def pf_key_note(name: str) -> None:
 
 
 def pf_pitch_uploads() -> list:
-    """2. Your Pitch: the team's pitch deck (.pptx) and pitch report (.pdf), read. A saved company's pitch fills in
+    """Your Pitch, in the Quarterly Review tab: the team's pitch deck (.pptx) and pitch report (.pdf), read. A saved company's pitch fills in
     when nothing is uploaded."""
     deck_up = st.file_uploader("Upload your pitch deck (.pptx)", type=["pptx"], key="pu_deck")
     rep_up = st.file_uploader("Upload your pitch report (.pdf)", type=["pdf"], key="pu_report")
@@ -314,28 +295,25 @@ def pf_quarter_uploads() -> dict:
 
 
 def pf_sidebar() -> tuple:
-    """The left column, laid out as in the other two functions: numbered uploads, then Saved Companies.
-    Returns (positions, price points, pitch documents), after the changes made in the app (ui/trades.py)."""
+    """The left column: the holdings, then what was saved. Returns (positions, price points), after the changes made in the app (ui/trades.py)."""
     prepare_saved()
     with st.sidebar:
-        st.header("1. Your Holdings")
+        st.header("Your Holdings")
         positions = pf_holdings()
-        credit_slot = st.container()
         points = pf_price_points(positions)
         ss["pf_sources"], raw = {}, positions
         if ss.get("pf_using_example") and positions:
             positions, points, ss["pf_sources"] = pf_example_prices(positions, points)
-        st.header("2. Your Pitch")
-        pitch = pf_pitch_uploads()
         example = bool(ss.get("pf_using_example"))
         ss["pf_base"] = {"positions": raw, "points": list(ss.get("pf_points") or []) if example else points, "example": example} if raw else None
-        positions = pf_credit_fill(positions, credit_slot)
+        gone = [p for p in positions if p.sold_date]
+        positions = pf_credit_fill([p for p in positions if not p.sold_date]) + gone
         if raw and not example:
             ss["pf_base"]["positions"] = positions               # with the figures read from the models and decks
         positions, points = tr_apply(positions, points)
         tr_saved_box()
         saved_companies_box()
-    return positions, points, pitch
+    return positions, points
 
 
 # ----------------------------------------------------------------------------------------------- charts
@@ -343,8 +321,9 @@ def pf_sidebar() -> tuple:
 CHART_HELP = {
     "returns": (
         "What $100 in the portfolio grew to, beside the same $100 in the benchmark and in Treasury bills.",
-        "**What it shows:** the time-weighted return, the standard way to measure a fund. Each week's return is the change "
-        "in the bonds held that week (price plus accrued interest plus coupons received), and the weeks are chained.\n\n"
+        "**What it shows:** the time-weighted return, the standard way to measure a fund. Each day's return is the change "
+        "in the bonds held that day (price plus accrued interest plus coupons received), and the days are chained. A bond counts "
+        "from the day it was bought to the day it was sold, so a time frame only includes what was held during it.\n\n"
         "**How to read it:** 104 means the portfolio grew 4%, coupons included. Buying a new bond does not move the "
         "line.\n\n**Treasury bills:** the risk-free return: 3-month bills (FRED's DGS3MO yield), bought again as they "
         "mature. The gap above that line is what the fund earned for taking credit risk.\n\n"
@@ -354,7 +333,7 @@ CHART_HELP = {
         "The funds' lines include their monthly payouts. Every line starts at 100 on the first day of the time "
         "frame that all of them cover. If the portfolio's line sits above the benchmark, the fund's picks beat "
         "simply owning the market; below it, the market did better.\n\n"
-        "**The time frame:** pick 3M to 5Y, Max or your own dates. The lines restart at 100 on the first day "
+        "**The time frame:** pick 3M to 5Y, YTD, Max or your own dates. The lines restart at 100 on the first day "
         "shown, so the chart compares returns over just that stretch."),
     "by_industry": (
         "The same return, split by industry: each line is only our bonds in that industry, in %.",
@@ -563,6 +542,8 @@ def pf_bond_table(valued: list, perfs: list) -> None:
                       "not the call prices, and the bond trades above par, so its yield to worst may be lower than "
                       "shown. Add the prices from the indenture to the *Call schedule* column."))
     st.caption(md(f"**Annualized:** {perf.ANNUALIZE_NOTE} ‡ marks bonds held under {perf.SHORT_DAYS} days."))
+    if ss.get("pf_using_example") and ss.get("pf_example_note"):         # said by the table, not in the left column
+        st.caption(md(ss["pf_example_note"]))
     if any(v.price_source == pf_ex.MADE_UP for v in valued):
         st.caption(md(MADE_UP_NOTE))
     if more:
@@ -596,7 +577,7 @@ def pf_headline(s, perfs: list, div, valued: list = ()) -> None:
     c = st.columns(5)
     c[0].metric("Market value", _money(s.market_value), help="Clean price plus accrued interest, times par held.")
     c[1].metric("Total return since purchase", _pct(total),
-                help="Weighted by what each bond cost: price change, coupons received and accrued interest.")
+                help="The bonds held now, weighted by what each cost: price change, coupons received and accrued interest.")
     c[2].metric("Average yield to worst", _pct(s.ytw, False),
                 help="Weighted by market value." + (
                     f" {_pct(life, False)} with each bond priced to a call today counted to its next call or maturity "
@@ -679,6 +660,23 @@ def pf_against_rating(valued: list, perfs: list, bills) -> None:
         st.caption("Total returns since purchase, not annualized. Each bond's index is the one for its rating today.")
 
 
+def pf_overall(since, o) -> None:
+    """Since the very first buy: the return and the dollars, on what is held and what was sold."""
+    if since is not None:
+        st.markdown(md(f"**Overall, since the first buy on {since.start}:** {_pct(since.ret)}, {_money(o.made)} made with coupons"
+                       + (f" ({_money(o.held)} on bonds held, {_money(o.sold)} on bonds sold)." if o.sales else ".")))
+    if o.sales:
+        with st.expander(f"Bonds Sold ({len(o.sales)})"):
+            rows = []
+            for p, b in zip([p for p in ss.get("pf_sold") or [] if p.sold_date], o.sales):
+                rows.append(R(p.label, [
+                    C(_money(p.par)), C(f"{p.purchase_price:.2f}" if p.purchase_price is not None else "n.a.", under=str(p.purchase_date or "")),
+                    C(f"{p.sold_price:.2f}" if p.sold_price is not None else "n.a.", under=str(p.sold_date)),
+                    C(_pct(b.total_return), "green" if (b.total_return or 0) > 0 else "red" if (b.total_return or 0) < 0 else ""),
+                    C(_money(b.total_return * b.cost / 100 if b.total_return is not None and b.cost else None))]))
+            table(["Face value", "Bought at", "Sold at", "Total return", "Made or lost"], rows, first="Bond", look="fit", slide=False)
+
+
 def pf_performance(valued: list, perfs: list, positions: list, points: list) -> None:
     best, worst = perf.best_worst(perfs)
     total, yearly = perf.portfolio_total(perfs)
@@ -688,7 +686,9 @@ def pf_performance(valued: list, perfs: list, positions: list, points: list) -> 
         c1.success(md(f"**Best performing:** {best.label}, {_pct(val)}"))
         val = worst.total_return if worst.total_return is not None else worst.price_change
         (c2.error if (val or 0) < 0 else c2.warning)(md(f"**Worst performing:** {worst.label}, {_pct(val)}"))
-    hist = perf.growth_lines(positions + list(ss.get("pf_sold") or []), points)
+    sold = list(ss.get("pf_sold") or [])
+    ever = positions + sold
+    hist = perf.growth_lines(ever, points)
     growth = perf.periods(hist.get("Portfolio") or [])
     since = next((g for g in growth if g.name == "Since the first purchase"), None)
     if since is not None and since.annualized is not None:
@@ -712,6 +712,7 @@ def pf_performance(valued: list, perfs: list, positions: list, points: list) -> 
         st.caption("Add past prices to the holdings sheet (one column per date) to draw the returns over time. Until then, "
                    "the returns above run from each purchase to today.")
     else:
+        pf_overall(since, perf.overall(perfs, sold))
         choice, start, end = pf_timeframe("pf_returns")
         first = hist["Portfolio"][0][0]
         full = {"Portfolio": perf.as_return(hist["Portfolio"])}
@@ -719,28 +720,35 @@ def pf_performance(valued: list, perfs: list, positions: list, points: list) -> 
             line = perf.rebased(series.obs, first) if series is not None else []
             if line:
                 full[name] = line
-        lines = pf_tf.clip_lines(full, start, end)
-        if lines:                                        # every line starts at 100 on the first day they all have
-            common = max(v[0][0] for v in lines.values())
-            lines = {k: pf_tf.reindex(pf_tf.clip(v, common, end)) for k, v in lines.items()}
-            lines = {k: v for k, v in lines.items() if v}
+        lines = {k: pf_tf.reindex(v) for k, v in pf_tf.window(full, start, end).items()}     # all from 100 on the same day
         others = [k for k in lines if k != "Portfolio"]
-        if others and "Portfolio" in lines:
+        if "Portfolio" in lines:
             mine = lines["Portfolio"]
+            n, gone = perf.held_during(ever, mine[0][0], mine[-1][0])
+            st.caption(md(f"**{_pct(mine[-1][1] - 100)}** from {mine[0][0]} to {mine[-1][0]}, on the {n} bond{'s' if n != 1 else ''} held in that time"
+                          + (f" ({gone} sold since)." if gone else ".")))
+        if others and "Portfolio" in lines:
             said = [f"{'ahead of' if (gap := mine[-1][1] - lines[k][-1][1]) >= 0 else 'behind'} "
                     f"{'the ' if k == bench_name else ''}{k} by {abs(gap):.1f} points" for k in others]
-            st.caption(md(f"From {mine[0][0]} to {mine[-1][0]}: the portfolio is {' and '.join(said)}."))
+            st.caption(md(f"The portfolio is {' and '.join(said)}."))
         if lines:
             pf_line(lines, "Value (start = 100)", bold="Portfolio")
         else:
             st.caption("No data in this time frame: pick a longer one.")
+        missing = perf.left_out(ever, points)
+        if missing:
+            st.caption(md(f"Not in the returns over time, for lack of a CUSIP, a price or the purchase: {', '.join(missing)}."))
+        have = {pt.cusip.upper()[:8] for pt in points if pt.cusip}
+        jump = list(dict.fromkeys(p.label for p in sold if p.sold_price and (p.cusip or "").upper()[:8] not in have))
+        if jump:
+            st.caption(md(f"No prices between buying and selling, so the price change counts on the day of the sale: {', '.join(jump)}."))
         pf_explain("returns")
         inds = [k for k in hist if k != "Portfolio"]
         if inds:
             st.markdown("#### Returns by Industry (Our Bonds)")
             choice, start, end = pf_timeframe("pf_by_industry")
             full = {k: hist[k] for k in inds}
-            lines = {k: pf_tf.rezero(v) for k, v in pf_tf.clip_lines(full, start, end).items()}
+            lines = {k: pf_tf.rezero(v) for k, v in ((k, pf_tf.window({k: x}, start, end).get(k)) for k, x in full.items()) if v}
             if lines:
                 pf_line(lines, "Cumulative return in the time frame (%)")
             else:
@@ -1255,9 +1263,13 @@ def pf_schedule_sources(rows: list) -> None:
 # ----------------------------------------------------------------------------------------------- Quarterly Review
 
 
-def pf_quarterly(positions: list, pitch: list) -> None:
+def pf_quarterly(positions: list) -> None:
     """The Quarterly Review tab: one bond's report (ui/pitch_update.py)."""
     st.markdown("### Build One Bond's Quarterly Review")
+    with st.expander("Your Pitch: upload the deck and report", expanded=True):
+        pitch = pf_pitch_uploads()
+        for n in ss.get("pf_credit_notes") or []:
+            st.caption(md(n))
     with st.expander("The New Quarter: pull it from SEC EDGAR or upload it"):
         quarter = pf_quarter_uploads()
     show_pitch_update(positions, pitch, quarter)
@@ -1265,7 +1277,7 @@ def pf_quarterly(positions: list, pitch: list) -> None:
 
 # ----------------------------------------------------------------------------------------------- the function
 def show_portfolio_function() -> None:
-    positions, points, pitch = pf_sidebar()
+    positions, points = pf_sidebar()
     if not positions:                                       # the holdings sheet comes first
         ss.pop("pf_now_prices", None)
         yellow_first_tab("main_tabs")
@@ -1275,15 +1287,16 @@ def show_portfolio_function() -> None:
     with st.container(key="tab_script"):
         st.iframe(TAB_SCRIPT, height=1)
     if first is not None:
-        first.info("Upload the holdings sheet on the left, or tick the example portfolio.")
+        first.info("Upload the holdings sheet on the left, tick the example portfolio or open a saved one.")
     with tabs[0]:
         if positions:
             pf_manage(positions, points)
-        elif ss.get("tr_new") or ss.get("tr_saved"):
+        elif ss.get("pf_sold"):
             tr_bar([])
             st.info("Every bond is sold.")
+            pf_performance([], [], [], points)
         else:
-            st.info("Upload the holdings sheet on the left, or tick the example portfolio.")
+            st.info("Upload the holdings sheet on the left, tick the example portfolio or open a saved one.")
     with tabs[1]:
         if positions:
             pf_improve(positions, points)
@@ -1296,6 +1309,6 @@ def show_portfolio_function() -> None:
         pf_alerts(positions)
         pf_schedule_sources(rows)
     with tabs[3]:
-        pf_quarterly(positions, pitch)
+        pf_quarterly(positions)
     with tabs[4]:
         pf_8ks(positions)

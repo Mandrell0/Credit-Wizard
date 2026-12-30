@@ -28,6 +28,7 @@ from . import cache_files
 from . import fred
 from . import keys
 from . import portfolio as P
+from . import timeframe
 
 # ICE BofA indexes on FRED (free key: FRED_API_KEY). Total return indexes are the benchmarks; option-adjusted spreads
 # and effective yields are by rating tranche. FRED publishes about the last 3 years of ICE BofA data.
@@ -132,47 +133,64 @@ class Period:
         return self.days < SHORT_DAYS
 
 
-def growth_line(positions: list, points: list, today: Optional[dt.date] = None, step_days: int = 7) -> list:
-    """[(date, cumulative %)]: the portfolio's time-weighted return, the standard way to measure a fund's growth.
-    Each week's return is the change in value of the bonds held over that week (price, accrued interest and coupons
-    received that week), so buying a new bond adds to the portfolio without counting as growth; the weeks are then
-    chained: (1 + r1) x (1 + r2) x ... - 1. Coupons from earlier weeks are left out of both ends of a week, as if put
-    back into the portfolio: a total return index does the same, so the two can be compared. A lot that was sold (sold_date)
-    counts up to the day it was sold, at its sale price."""
+def _usable(positions: list, prices: dict, today: dt.date) -> list:
+    """The lots the returns over time can count: bought on a known day at a known price, with prices since (by CUSIP) or a sale."""
+    return [p for p in positions if p.purchase_date and p.purchase_date <= today and p.par and p.purchase_price and p.coupon is not None
+            and p.maturity and ((p.cusip and p.cusip.upper()[:8] in prices) or (p.sold_date and p.sold_price))
+            and (p.sold_date is None or p.sold_date >= p.purchase_date)]
+
+
+def left_out(positions: list, points: list, today: Optional[dt.date] = None) -> list:
+    """The bonds growth_line can't count, by name."""
+    ok = {id(p) for p in _usable(positions, _by_cusip(points), today or dt.date.today())}
+    return list(dict.fromkeys(p.label for p in positions if id(p) not in ok and p.par))
+
+
+def growth_line(positions: list, points: list, today: Optional[dt.date] = None) -> list:
+    """[(date, cumulative %)], one a day: the portfolio's time-weighted return, the standard way to measure a fund's growth.
+    Each day's return is the change in value of the bonds held over that day (price, accrued interest and coupons received),
+    so money put in or taken out is not growth; the days are then chained: (1 + r1) x (1 + r2) x ... - 1. Coupons already
+    received are left out of both ends of a day, as if put back into the portfolio: a total return index does the same, so the
+    two can be compared. A lot counts from the day it was bought, at its purchase price, to the day it was sold (sold_date), at
+    its sale price: any stretch of the line holds only what was held during it."""
     today = today or dt.date.today()
     prices = _by_cusip(points)
-    usable = [p for p in positions if p.cusip and p.cusip.upper()[:8] in prices and p.purchase_date and p.par
-              and p.purchase_price and p.coupon is not None and p.maturity]
+    usable = _usable(positions, prices, today)
     if not usable:
         return []
-    start = min(p.purchase_date for p in usable)
-    days, d = [], start
-    while d < today:
-        days.append(d)
-        d += dt.timedelta(days=step_days)
-    ends = [p.sold_date for p in usable if p.sold_date]
-    last = max(ends) if len(ends) == len(usable) else today                 # everything sold: the line stops there
-    days = sorted({x for x in days + ends + [last] if x <= last})
-
-    def worth(p, day):
-        if day <= p.purchase_date:
-            return p.par * (p.purchase_price + bm.accrued(p.coupon, p.maturity, bm.settlement(p.purchase_date))) / 100
-        px = _price_on(prices[p.cusip.upper()[:8]], day.isoformat()) or p.purchase_price
-        if p.sold_date and day >= p.sold_date and p.sold_price:
-            px = p.sold_price
-        s0, s1 = bm.settlement(p.purchase_date), bm.settlement(day)
-        return p.par * (px + bm.accrued(p.coupon, p.maturity, s1) + coupons_between(p, s0, s1)) / 100
-
-    line, level = [(days[0], 0.0)], 1.0
-    for a, b in zip(days, days[1:]):
-        # a bond bought during the week joins from the next week, at its market value then
-        held = [p for p in usable if p.purchase_date <= a and p.maturity > b and (p.sold_date is None or b <= p.sold_date)]
-        before = sum(p.par * coupons_between(p, bm.settlement(p.purchase_date), bm.settlement(a)) / 100 for p in held)
-        v0 = sum(worth(p, a) for p in held) - before
-        v1 = sum(worth(p, b) for p in held) - before
-        if v0 > 0:
-            level *= v1 / v0
-        line.append((b, (level - 1) * 100))
+    first = min(p.purchase_date for p in usable)
+    last = min(today, max(p.sold_date or today for p in usable))            # everything sold: the line stops there
+    n = (last - first).days
+    if n <= 0:
+        return [(first, 0.0)]
+    days = [first + dt.timedelta(days=i) for i in range(n + 1)]
+    settle = [bm.settlement(d) for d in days]
+    before, after = [0.0] * (n + 1), [0.0] * (n + 1)                          # by day: the value it began and ended with
+    for p in usable:
+        i0 = (p.purchase_date - first).days
+        i1 = min(n, (min(p.sold_date or last, p.maturity - dt.timedelta(days=1)) - first).days)
+        series = [x for x in prices.get((p.cusip or "").upper()[:8], []) if x.day >= p.purchase_date.isoformat()]
+        prev, coupons = bm.coupon_dates(p.maturity, settle[i0])
+        each, px, k, got, worth = p.coupon / bm.FREQ, p.purchase_price, 0, 0.0, None
+        for i in range(i0, i1 + 1):
+            if i > i0:
+                while k < len(series) and series[k].day <= days[i].isoformat():
+                    px, k = series[k].price, k + 1
+            if p.sold_price and days[i] == p.sold_date:
+                px = p.sold_price
+            new = 0.0
+            while coupons and coupons[0] <= settle[i]:
+                prev, new = coupons.pop(0), new + each
+            now = px + each * bm._d360(prev, settle[i]) / (360 / bm.FREQ)
+            if worth is not None:
+                before[i] += p.par * worth / 100
+                after[i] += p.par * (now + new) / 100
+            worth = now
+    line, level = [(first, 0.0)], 1.0
+    for i in range(1, n + 1):
+        if before[i] > 0:
+            level *= after[i] / before[i]
+        line.append((days[i], (level - 1) * 100))
     return line
 
 
@@ -183,6 +201,32 @@ def growth_lines(positions: list, points: list, today: Optional[dt.date] = None)
         groups.setdefault(p.industry or "Not given", []).append(p)
     lines = {k: growth_line(v, points, today) for k, v in groups.items()}
     return {k: v for k, v in lines.items() if len(v) > 1}
+
+
+@dataclass
+class Overall:
+    held: float                        # $ made on the bonds held now, coupons included
+    sold: float                        # $ made on what was sold, coupons included
+    sales: list                        # [BondPerf] of each lot sold, over the days it was held
+
+    @property
+    def made(self) -> float:
+        return self.held + self.sold
+
+
+def overall(perfs: list, sold: list) -> Overall:
+    """The $ made since the first buy: price change, coupons received and accrued interest, on the bonds held and those sold."""
+    sales = [bond_return(p, p.sold_price, p.sold_date) for p in sold if p.sold_date]
+    money = lambda rows: sum(b.total_return * b.cost / 100 for b in rows if b.total_return is not None and b.cost)      # noqa: E731
+    return Overall(money(perfs), money(sales), sales)
+
+
+def held_during(positions: list, start: dt.date, end: dt.date) -> tuple:
+    """(bonds held at any time in the stretch, how many of them were sold in it). A bond bought twice is one bond."""
+    name = lambda p: (p.cusip or "").upper()[:8] or p.label               # noqa: E731
+    mine = [p for p in positions if p.purchase_date and p.purchase_date < end and (p.sold_date is None or p.sold_date > start)
+            and (p.maturity is None or p.maturity > start)]
+    return len({name(p) for p in mine}), len({name(p) for p in mine if p.sold_date and p.sold_date <= end})
 
 
 # ------------------------------------------------------------------------- against an index and Treasury bills
@@ -262,9 +306,9 @@ def periods(line: list, today: Optional[dt.date] = None) -> list:
         return best
 
     out = []
-    for name, start in (("Last 3 months", today - dt.timedelta(days=91)),
-                        ("Last 6 months", today - dt.timedelta(days=182)),
-                        ("Year to date", dt.date(today.year, 1, 1)),
+    for name, start in (("Last 3 months", timeframe.start_of("3M", today)),
+                        ("Last 6 months", timeframe.start_of("6M", today)),
+                        ("Year to date", timeframe.start_of("YTD", today)),
                         ("Since the first purchase", first)):
         if start < first:
             continue

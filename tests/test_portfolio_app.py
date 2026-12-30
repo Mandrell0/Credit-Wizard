@@ -118,7 +118,7 @@ def test_every_line_chart_has_a_time_frame(monkeypatch):
     keys = {r.key for r in at.radio}
     for k in ("pf_returns_tf", "pf_by_industry_tf", "pf_bond_view_tf"):
         assert k in keys, k
-    assert at.radio(key="pf_returns_tf").options == ["3M", "6M", "1Y", "3Y", "5Y", "Max", "Custom"]
+    assert at.radio(key="pf_returns_tf").options == ["3M", "6M", "YTD", "1Y", "3Y", "5Y", "Max", "Custom"]
     at.radio(key="pf_returns_tf").set_value("3M").run()
     at.radio(key="pf_bond_view_tf").set_value("5Y").run()
     assert not at.exception, at.exception
@@ -143,7 +143,7 @@ def test_a_fund_benchmark_stands_in_for_the_loan_index(monkeypatch):
     at.selectbox(key="pf_benchmark").set_value(name).run()
     assert not at.exception, at.exception
     text = page(at)
-    assert "A stand-in" in text and "the portfolio is" in text
+    assert "A stand-in" in text and "The portfolio is" in text
 
 
 def test_when_sec_does_not_answer_the_schedule_says_so_once(monkeypatch):

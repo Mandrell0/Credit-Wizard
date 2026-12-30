@@ -204,7 +204,7 @@ def test_the_apps_save_and_load_buttons_round_trip_through_github(github, monkey
     assert not at.exception, at.exception
     assert any("Connected to the team's private GitHub folder" in str(c.value) for c in at.sidebar.caption)
     assert not at.sidebar.error, [e.value for e in at.sidebar.error]
-    at.sidebar.file_uploader(key="pu_deck").set_value(("Acme pitch.pptx", _deck_bytes(), pptx)).run()
+    at.file_uploader(key="pu_deck").set_value(("Acme pitch.pptx", _deck_bytes(), pptx)).run()
     at.sidebar.text_input(key="save_as").set_value("Acme Round Trip").run()
     at.sidebar.button(key="save_uploads").click().run()
     assert not at.exception, at.exception
@@ -217,4 +217,5 @@ def test_the_apps_save_and_load_buttons_round_trip_through_github(github, monkey
     again.sidebar.selectbox(key="saved_company").set_value("Acme Round Trip").run()
     assert not again.exception, again.exception
     side = "\n".join(str(c.value) for c in again.sidebar.caption)
+    side = "\n".join(str(c.value) for c in list(again.caption) + list(again.markdown))
     assert "Using the saved Acme pitch.pptx" in side and "✓ Acme pitch.pptx" in side

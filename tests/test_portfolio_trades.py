@@ -24,7 +24,6 @@ def test_a_sell_takes_the_oldest_purchase_first():
     now, sold = T.apply([A, B, A2], [T.Trade("sell", TODAY, T.key_of(A), 120000, 104)])
     assert [(p.company, p.par) for p in now] == [("Beta", 100000), ("Acme", 30000)]
     assert [(p.par, p.sold_price, p.purchase_price) for p in sold] == [(100000, 104, 100.0), (20000, 104, 102.0)]
-    assert T.gain(sold) == pytest.approx(4400)
     assert [p.company for p in T.apply([A, B], [T.Trade("sell", TODAY, T.key_of(A), 9e9, 104)])[0]] == ["Beta"]
     assert A.par == 100000                                                              # the holdings themselves never change
 
@@ -150,7 +149,7 @@ def test_buy_sell_save_and_discard_on_screen(monkeypatch, tmp_path):
 
     _form(at, "buy")
     at.session_state["tr_open"] = True
-    at.selectbox(key="tr_in_bond").set_value("A bond we don't hold yet").run()
+    at.selectbox(key="tr_in_bond").set_value("A bond not in the portfolio").run()
     assert at.button(key="tr_go").disabled
     for kind, key, v in (("text_input", "tr_in_company", "Gamma"), ("text_input", "tr_in_cusip", "22222CCC3"), ("number_input", "tr_in_coupon", 8.0),
                          ("date_input", "tr_in_maturity", D(2032, 1, 1)), ("number_input", "tr_in_price", 99.5), ("number_input", "tr_in_pct", 10.0)):
@@ -185,7 +184,6 @@ def test_a_saved_portfolio_opens_from_the_left(monkeypatch, tmp_path):
     assert _value(at) == was                                                                    # the example, unchanged
     again = AppTest.from_file(APP, default_timeout=120)                                         # another visit
     again.session_state["function"] = "Monitor a Position"
-    again.session_state["al_who"] = ME
     again.run()
     again.sidebar.selectbox(key="saved_portfolio").set_value("Fund").run()
     assert not again.exception and _value(again) == changed
@@ -202,13 +200,13 @@ def test_selling_everything_can_be_undone(monkeypatch, tmp_path):
     assert not at.exception and at.metric
 
 
-def test_who_may_open_saved_portfolios(monkeypatch):
+def test_who_may_save_portfolios(monkeypatch):
     got = {"ALERT_OWNER": "Owner@x.org", "PORTFOLIO_EMAILS": "a@x.org; B@x.org,\nc@x.org nonsense"}
     monkeypatch.setattr(T.keys, "secret", lambda n: got.get(n, ""))
-    assert T.approved() == {"owner@x.org", "a@x.org", "b@x.org", "c@x.org"} and T.may_open("OWNER@x.org")
-    assert not T.may_open("") and not T.may_open("d@x.org") and not T.may_open("nonsense")
+    assert T.approved() == {"owner@x.org", "a@x.org", "b@x.org", "c@x.org"} and T.may_save("OWNER@x.org")
+    assert not T.may_save("") and not T.may_save("d@x.org") and not T.may_save("nonsense")
     got.clear()
-    assert not T.approved() and not T.may_open("a@x.org") and not T.may_open("")
+    assert not T.approved() and not T.may_save("a@x.org") and not T.may_save("")
 
 
 def _put(tmp_path):
@@ -216,26 +214,24 @@ def _put(tmp_path):
 
 
 @pytest.mark.parametrize("who, approved", [("", ME), ("other@example.com", ME), (ME, "")])
-def test_nobody_else_sees_opens_or_saves_a_portfolio(monkeypatch, tmp_path, who, approved):
+def test_anyone_can_open_a_saved_portfolio_but_not_save_one(monkeypatch, tmp_path, who, approved):
     _put(tmp_path)
-    at = _open(monkeypatch, tmp_path, who, approved)
-    everything = lambda: "\n".join(str(getattr(x, "value", "")) + str(getattr(x, "options", "")) for x in at.main) + str(at.sidebar)      # noqa: E731
-    assert "Real Fund" not in everything() and not [s for s in at.selectbox if s.key == "saved_portfolio"]
-    at.session_state["saved_portfolio"] = "Real Fund"                       # even with the name known
-    at.run()
-    assert not at.exception and "00000AAA" not in at.session_state["pf_now_prices"]
-    at.session_state["saved_portfolio_next"] = "Real Fund"
-    at.run()
-    assert not at.exception and "00000AAA" not in at.session_state["pf_now_prices"]
-    at.session_state["tr_new"] = [T.Trade("sell", dt.date.today(), T.key_of(at.session_state["pf_positions"][0]), 1000, 100, "x")]
+    before = saved_docs.LocalStore(tmp_path).read(T.FOLDER, saved_docs.READINGS, "Real Fund.json")
+    at = _open(monkeypatch, tmp_path, who, approved)                                            # the example: no code either
+    at.sidebar.selectbox(key="saved_portfolio").set_value("Real Fund").run()
+    assert not at.exception and list(at.session_state["pf_now_prices"]) == ["00000AAA"]
+    assert any("Prices up to 2026-" in str(c.value) for c in at.sidebar.caption)
+    at.session_state["tr_new"] = [T.Trade("sell", dt.date.today(), T.key_of(A), 1000, 100, "x")]     # trying a trade is free too
     at.run()
     at.button(key="tr_save").click().run()
     assert not at.exception and not [b for b in at.button if b.key in ("tr_save_go", "tr_save_left")]
+    assert any("🔒" in str(c.value) for c in at.sidebar.caption)
+    assert saved_docs.LocalStore(tmp_path).read(T.FOLDER, saved_docs.READINGS, "Real Fund.json") == before
+    assert saved_docs.LocalStore(tmp_path).names(T.FOLDER, saved_docs.READINGS) == ["Real Fund.json"]
 
 
-def test_the_code_unlocks_them_and_signing_out_locks_them(monkeypatch, tmp_path):
+def test_the_code_unlocks_saving_and_signing_out_locks_it(monkeypatch, tmp_path):
     from engine import filing_alerts as FA
-    _put(tmp_path)
     mails = []
     monkeypatch.setattr(FA, "send", lambda to, subject, text, body="": mails.append((to, subject)))
     at = _open(monkeypatch, tmp_path, who="")
@@ -244,12 +240,35 @@ def test_the_code_unlocks_them_and_signing_out_locks_them(monkeypatch, tmp_path)
     assert mails[0][0] == ME and "al_typed" not in {t.key for t in at.text_input}                  # asked once, where they are
     at.sidebar.text_input(key="trs_typed").set_value("12")
     at.sidebar.button(key="trs_confirm").click().run()
-    assert any("not the code" in w.value for w in at.sidebar.warning) and not [s for s in at.selectbox if s.key == "saved_portfolio"]
+    assert any("not the code" in w.value for w in at.sidebar.warning) and "tr_save_left" not in {b.key for b in at.button}
     at.sidebar.text_input(key="trs_typed").set_value(mails[0][1][:6])
     at.sidebar.button(key="trs_confirm").click().run()
-    at.sidebar.selectbox(key="saved_portfolio").set_value("Real Fund").run()
-    assert not at.exception and list(at.session_state["pf_now_prices"]) == ["00000AAA"]
-    at.session_state["pf_example"] = False
+    at.sidebar.text_input(key="tr_name_left").set_value("Fund").run()
+    at.sidebar.button(key="tr_save_left").click().run()
+    assert not at.exception and saved_docs.LocalStore(tmp_path).names(T.FOLDER, saved_docs.READINGS) == ["Fund.json"]
     at.sidebar.button(key="trs_out").click().run()
-    assert not at.exception and not at.session_state["pf_positions"] and not at.metric                # what was open closes too
-    assert not at.session_state["pf_points"] and at.sidebar.text_input(key="trs_email")
+    assert not at.exception and "tr_save_left" not in {b.key for b in at.button} and at.sidebar.text_input(key="trs_email")
+    assert at.sidebar.selectbox(key="saved_portfolio").value == "Fund" and at.metric                    # still open to look at
+
+
+def test_a_past_sale_changes_the_overall_return_on_screen(monkeypatch, tmp_path):
+    at = _open(monkeypatch, tmp_path)
+    page = lambda: "\n".join(str(m.value) for m in list(at.markdown) + list(at.caption))        # noqa: E731
+    assert "Overall, since the first buy on 2026-01-14:" in page() and "on bonds sold" not in page()
+    assert "3 bonds held in that time" in page() and "YTD" in at.radio(key="pf_returns_tf").options
+    _form(at, "sell")
+    day = dt.date.today() - dt.timedelta(days=60)
+    at.session_state["tr_open"] = True
+    at.date_input(key="tr_in_day").set_value(day).run()
+    assert not at.exception and at.session_state["tr_in_price"]                                  # the price on that day
+    at.session_state["tr_open"] = True
+    at.number_input(key="tr_in_pct").set_value(100.0).run()
+    at.session_state["tr_open"] = True
+    at.button(key="tr_go").click().run()
+    assert not at.exception, at.exception
+    assert f"on {day}" in page() and "on bonds sold" in page() and "(1 sold since)" in page()
+    assert [p.sold_date for p in at.session_state["pf_sold"]] == [day] and any("Bonds Sold (1)" in e.label for e in at.expander)
+    at.session_state["pf_returns_tf"] = "Custom"
+    at.session_state["pf_returns_from"] = day
+    at.run()
+    assert not at.exception and "2 bonds held in that time" in page()                              # sold before the stretch: not in it

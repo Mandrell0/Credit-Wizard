@@ -39,6 +39,7 @@ COLUMNS = ["Company", "Ticker", "CUSIP", "Bond", "Coupon (%)", "Maturity", "Par 
 EXAMPLE = ["Example Co.", "EXMP", "123456AB7", "6.500% Senior Notes due 2030", "6.5", "2030-06-15", "250000",
            "99.25", "2026-10-15", "", "BB", "Industrials", "First Last", "2027 103.250%; 2028 101.625%; 2029 100%",
            "", "1.2%", "2.8x", "3.4x"]
+SOLD_COLUMNS = ["Sale date", "Sale price"]          # optional: a bond sold already, kept for the past returns
 # which header words fill which field (first match wins)
 HEADS = {"company": ("company", "issuer", "name"), "ticker": ("ticker", "symbol"), "cusip": ("cusip",),
          "bond": ("bond", "security", "description", "issue"), "coupon": ("coupon", "cpn"),
@@ -47,6 +48,8 @@ HEADS = {"company": ("company", "issuer", "name"), "ticker": ("ticker", "symbol"
          "purchase_price": ("purchase price", "cost", "price paid", "buy price", "purchase px", "price at purchase",
                             "entry price"),
          "purchase_date": ("purchase date", "bought", "trade date", "date bought", "date acquired", "acquired"),
+         "sold_date": ("sale date", "sold date", "sell date", "date sold", "sold on"),
+         "sold_price": ("sale price", "sold price", "sell price", "price sold", "sold at", "exit price"),
          "price": ("price now", "current price", "market price", "last price", "px", "mark price", "bid price",
                    "latest price", "price today", "today's price"),
          "rating": ("rating", "s&p", "moody", "fitch", "rtg"), "industry": ("industry", "sector"),
@@ -189,7 +192,7 @@ def _map(heads: list) -> dict:
     """{field: column index} from the header row."""
     low = [str(h or "").strip().lower() for h in heads]
     out, used = {}, set()
-    for fld in ("expected_loss", "fccr", "leverage", "purchase_price", "purchase_date", "price", "confirmed",
+    for fld in ("expected_loss", "fccr", "leverage", "sold_date", "sold_price", "purchase_price", "purchase_date", "price", "confirmed",
                 "company", "ticker", "cusip", "coupon", "maturity", "par", "rating", "industry", "analyst", "calls",
                 "bond"):
         for i, h in enumerate(low):
@@ -311,7 +314,8 @@ def read_sheet(raw: bytes, name: str = "holdings.csv") -> tuple:
                      str(get("bond") or "").strip(), _num(get("coupon")), _date(get("maturity")), _num(get("par")),
                      _num(get("purchase_price")), _date(get("purchase_date")), _num(get("price")),
                      _rating_text(get("rating")), str(get("industry") or "").strip(),
-                     str(get("analyst") or "").strip(), _call_text(get("calls")), _date(get("confirmed")))
+                     str(get("analyst") or "").strip(), _call_text(get("calls")), _date(get("confirmed")),
+                     sold_date=_date(get("sold_date")), sold_price=_num(get("sold_price")))
         if re.match(r"(grand |sub-?|portfolio )?totals?\b|sum$|average|weighted", company, re.I) and p.coupon is None \
                 and p.maturity is None and not p.cusip:
             continue                                             # the sheet's own total row, not a bond
@@ -323,7 +327,8 @@ def read_sheet(raw: bytes, name: str = "holdings.csv") -> tuple:
         if p.coupon is not None and 0 < p.coupon < 0.25:         # 0.065 written for 6.5%
             p.coupon = round(p.coupon * 100, 6)
         for fld, what in (("coupon", "coupon"), ("maturity", "maturity"), ("par", "par held"), ("price", "price"),
-                          ("purchase_price", "purchase price"), ("purchase_date", "purchase date")):
+                          ("purchase_price", "purchase price"), ("purchase_date", "purchase date"),
+                          ("sold_date", "sale date"), ("sold_price", "sale price")):
             written = str(get(fld) if get(fld) is not None else "").strip()
             if getattr(p, fld) is None and written and written.lower() not in ("-", "n/a", "na", "n.a.", "none"):
                 problems.append(f"Row {n} ({company}): couldn't read the {what} \"{written}\", so it is left out.")
@@ -331,6 +336,11 @@ def read_sheet(raw: bytes, name: str = "holdings.csv") -> tuple:
         if missing:
             problems.append(f"Row {n} ({company}): no {', '.join(missing)}, so its value and yield can't be worked "
                             "out.")
+        if p.sold_price is not None and p.sold_date is None:
+            problems.append(f"Row {n} ({company}): a sale price but no sale date, so it counts as still held.")
+            p.sold_price = None
+        elif p.sold_date is not None and (p.sold_price is None or p.purchase_price is None or p.purchase_date is None or p.sold_date < p.purchase_date):
+            problems.append(f"Row {n} ({company}): sold, but its return needs a purchase date and price, and a later sale date and price.")
         el_head = str(rows[head_at][cols["expected_loss"]]) if "expected_loss" in cols else ""
         for fld, read in (("expected_loss", lambda v: _loss(v, el_head)),
                           ("fccr", _times), ("leverage", _times)):
@@ -382,8 +392,8 @@ def template_csv(today: Optional[dt.date] = None) -> bytes:
         first = first.replace(day=1)
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(COLUMNS + [d.isoformat() for d in days])
-    w.writerow(EXAMPLE + ["98.75", "99.50", "100.25"])
+    w.writerow(COLUMNS + SOLD_COLUMNS + [d.isoformat() for d in days])
+    w.writerow(EXAMPLE + ["", ""] + ["98.75", "99.50", "100.25"])
     return buf.getvalue().encode("utf-8")
 
 

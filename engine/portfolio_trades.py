@@ -4,7 +4,7 @@
     prices(points, trades)       -> the price points, with a new bond's trade price as its first price
     share(par, per_100, value)   -> a buy's share of the portfolio after it, in %
     par_for(pct, per_100, value) -> the face value that gives that share
-    approved() / may_open(email) -> who can open and save them
+    approved() / may_save(email) -> who can save them (anyone can open them)
     pack(...) / unpack(data)     -> a saved portfolio as a file, and back
 
 Each purchase keeps its own line (its own date and price), so returns stay right. What was sold stays in the past returns up
@@ -52,17 +52,24 @@ def key_of(p: P.Position) -> str:
     return c or "|".join(str(x or "").strip().lower() for x in (p.company, p.bond, p.coupon, p.maturity))
 
 
-def held(positions: list, key: str) -> float:
-    return sum(p.par or 0.0 for p in positions if key_of(p) == key)
+def owned(p: P.Position, day: dt.date) -> bool:
+    return p.purchase_date is None or p.purchase_date <= day
+
+
+def price_on(points: list, key: str, day: dt.date, within: int = 10) -> Optional[float]:
+    """The bond's last known price on a past day, at most `within` days old, or None."""
+    got = [pt for pt in points if pt.cusip and pt.cusip.upper()[:8] == key and (day - dt.timedelta(days=within)).isoformat() <= pt.day <= day.isoformat()]
+    return max(got, key=lambda pt: pt.day).price if got else None
 
 
 def apply(positions: list, trades: list) -> tuple:
-    """(the lots held after every trade, the lots sold). A sell of more than is held sells what is held."""
-    now, sold = list(positions), []
+    """(the lots held after every trade, the lots sold, the sheet's sold rows first). A sell of more than was held that day
+    sells what was held."""
+    now, sold = [p for p in positions if not p.sold_date], [p for p in positions if p.sold_date]
     for t in trades:
         if t.side == "sell":
             left, out = t.par, []
-            order = sorted((i for i, p in enumerate(now) if key_of(p) == t.key and p.par), key=lambda i: now[i].purchase_date or dt.date.min)
+            order = sorted((i for i, p in enumerate(now) if key_of(p) == t.key and p.par and owned(p, t.day)), key=lambda i: now[i].purchase_date or dt.date.min)
             take = {}
             for i in order:
                 take[i] = min(left, now[i].par)
@@ -120,21 +127,16 @@ def step(par: float) -> float:
     return round(par / LOT) * LOT or round(par, 2)
 
 
-def gain(sold: list) -> float:
-    """$ made or lost on price by the lots sold (coupons not counted)."""
-    return sum(p.par * (p.sold_price - p.purchase_price) / 100 for p in sold if p.purchase_price is not None and p.sold_price is not None)
-
-
 # ------------------------------------------------------------------------------------------------ saved portfolios
 
 def approved() -> set:
-    """The addresses that may open saved portfolios: the ALERT_OWNER and PORTFOLIO_EMAILS settings (the second can hold several).
+    """The addresses that may save portfolios: the ALERT_OWNER and PORTFOLIO_EMAILS settings (the second can hold several).
     Neither set: nobody. They are kept out of the code, which is public."""
     typed = re.split(r"[,;\s]+", f"{keys.secret('ALERT_OWNER')} {keys.secret('PORTFOLIO_EMAILS')}")
     return {e for e in map(filing_alerts.clean_email, typed) if e}
 
 
-def may_open(email: str) -> bool:
+def may_save(email: str) -> bool:
     return bool(email) and filing_alerts.clean_email(email) in approved()
 
 

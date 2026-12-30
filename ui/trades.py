@@ -7,7 +7,7 @@ from __future__ import annotations
 from engine import portfolio_trades as pt_trades
 
 NO_PORTFOLIO = "None"
-TR_NEW = "A bond we don't hold yet"
+TR_NEW = "A bond not in the portfolio"
 
 
 # ------------------------------------------------------------------------------------------------ the changes
@@ -17,14 +17,16 @@ def tr_apply(positions: list, points: list) -> tuple:
         ss["tr_base"], ss["tr_new"] = ss.get("pf_base_id"), []
     trades = list(ss.get("tr_saved") or []) + list(ss.get("tr_new") or [])
     now, ss["pf_sold"] = pt_trades.apply(positions, trades)
-    return now, pt_trades.prices(points, trades)
+    ss["tr_points"] = pt_trades.prices(points, trades)
+    return now, ss["tr_points"]
 
 
-def tr_groups(valued: list) -> dict:
-    """{bond's key: {"label", "par", "price", "p"}} of the bonds held, each once however many times it was bought."""
+def tr_groups(valued: list, day=None) -> dict:
+    """{bond's key: {"label", "par", "price", "p"}} of the bonds held, each once however many times it was bought. day: only what
+    was bought by then."""
     out = {}
     for v in valued:
-        if not v.p.par:
+        if not v.p.par or (day and not pt_trades.owned(v.p, day)):
             continue
         g = out.setdefault(pt_trades.key_of(v.p), {"label": v.p.label, "par": 0.0, "price": v.price, "p": v.p})
         g["par"] += v.p.par
@@ -50,7 +52,8 @@ def tr_bar(valued: list) -> None:
             tr_pick_side("")
             tr_dialog(valued)
     for t in new:
-        st.caption(md(f"{'Bought' if t.side == 'buy' else 'Sold'} **{t.label}**: {_money(t.par)} face value at {t.price:g}"))
+        st.caption(md(f"{'Bought' if t.side == 'buy' else 'Sold'} **{t.label}**: {_money(t.par)} face value at {t.price:g}"
+                      + ("" if t.day == dt.date.today() else f" on {t.day}")))
     if ss.pop("tr_open", None):                                  # tests: every click there runs the whole page, which closes a pop-up
         tr_dialog(valued)
 
@@ -73,11 +76,15 @@ def tr_pick_side(side: str) -> None:
     ss["tr_side"] = side
 
 
+def _tr_day() -> dt.date:
+    return ss.get("tr_in_day") or dt.date.today()
+
+
 def _tr_per_100() -> float:
     b = ss["tr_basis"]
     cpn, mat = (ss.get("tr_in_coupon"), ss.get("tr_in_maturity")) if b["new"] else (b["coupon"], b["maturity"])
     price = ss.get("tr_in_price")
-    return price + pt_trades.accrued(cpn, mat) if price else 0.0
+    return price + pt_trades.accrued(cpn, mat, _tr_day()) if price else 0.0
 
 
 def _tr_from_par() -> None:
@@ -97,7 +104,10 @@ def _tr_from_pct() -> None:
 
 
 def _tr_other_bond(prices: dict) -> None:
-    ss["tr_in_par"], ss["tr_in_pct"], ss["tr_in_price"] = 0.0, 0.0, prices.get(ss.get("tr_in_bond"))
+    """Another bond or another day: its price then (today's, or the last one known on a past day), and the amount starts again."""
+    key, day = ss.get("tr_in_bond"), _tr_day()
+    ss["tr_in_par"], ss["tr_in_pct"] = 0.0, 0.0
+    ss["tr_in_price"] = prices.get(key) if day >= dt.date.today() else pt_trades.price_on(ss.get("tr_points") or [], key, day)
 
 
 def tr_form(side: str, valued: list) -> None:
@@ -113,6 +123,12 @@ def tr_form(side: str, valued: list) -> None:
         _tr_other_bond(prices)
     pick = st.selectbox("Bond", names, key="tr_in_bond", format_func=lambda k: groups[k]["label"] if k in groups else k,
                         on_change=_tr_other_bond, args=(prices,))
+    ss.setdefault("tr_in_day", dt.date.today())
+    st.date_input("Trade date", key="tr_in_day", min_value=dt.date(2000, 1, 1), max_value=dt.date.today(), on_change=_tr_other_bond, args=(prices,))
+    if side == "sell":
+        groups = {**groups, pick: tr_groups(valued, _tr_day()).get(pick) or {**groups[pick], "par": 0.0}}
+        if not groups[pick]["par"]:
+            st.caption("We did not hold it yet on that day.")
     g, new = groups.get(pick), pick == TR_NEW
     ss["tr_basis"] = {"side": side, "new": new, "held": g["par"] if g else 0.0, "value": sum(v.market_value or 0.0 for v in valued),
                       "coupon": g["p"].coupon if g else None, "maturity": g["p"].maturity if g else None,
@@ -142,7 +158,7 @@ def tr_form(side: str, valued: list) -> None:
             pick, label = (pt_trades.key_of(old["p"]), old["label"]) if old else (pt_trades.key_of(bond), bond.label)
         else:
             label = g["label"]
-        ss["tr_new"] = list(ss.get("tr_new") or []) + [pt_trades.Trade(side, dt.date.today(), pick, par, price, label, bond)]
+        ss["tr_new"] = list(ss.get("tr_new") or []) + [pt_trades.Trade(side, _tr_day(), pick, par, price, label, bond)]
         st.rerun()
 
 
@@ -153,7 +169,7 @@ def _tr_new_bond() -> tuple:
     ticker = b.text_input("Ticker", key="tr_in_ticker").strip().upper()
     coupon = a.number_input("Coupon (%)", min_value=0.0, max_value=25.0, value=None, step=0.125, format="%.3f", key="tr_in_coupon",
                             on_change=_tr_from_par)
-    maturity = b.date_input("Maturity", value=None, min_value=dt.date.today() + dt.timedelta(days=7), max_value=dt.date(2100, 12, 31),
+    maturity = b.date_input("Maturity", value=None, min_value=_tr_day() + dt.timedelta(days=7), max_value=dt.date(2100, 12, 31),
                             key="tr_in_maturity", on_change=_tr_from_par)
     cusip = a.text_input("CUSIP", key="tr_in_cusip", help="Without it, the returns over time leave this bond out.").strip().upper()
     rating = b.text_input("Rating", key="tr_in_rating", placeholder="e.g. BB").strip().upper()
@@ -184,29 +200,27 @@ def _tr_at() -> tuple:
 
 
 def tr_allowed() -> bool:
-    """Saved portfolios show the fund's positions and the app is public: only an approved address, confirmed by its code."""
-    return pt_trades.may_open(ss.get("al_who", ""))
+    """Anyone can open a saved portfolio; saving one takes an approved address, confirmed by its code."""
+    return pt_trades.may_save(ss.get("al_who", ""))
 
 
 def tr_lock(at: str) -> bool:
-    """True when this person may open and save portfolios; else the sign-in, or why it is locked."""
+    """True when this person may save portfolios; else the sign-in, or why saving is locked."""
     if tr_allowed():
         return True
     if not (falerts.can_send() and pt_trades.approved()):
-        st.caption("🔒 Locked until the app's secrets say who may open them (ALERT_OWNER, PORTFOLIO_EMAILS) and can email codes "
+        st.caption("🔒 Saving is locked until the app's secrets say who may save (ALERT_OWNER, PORTFOLIO_EMAILS) and can email codes "
                    "(ALERT_EMAIL, ALERT_PASSWORD).")
     elif ss.get("al_who"):
-        st.caption(md(f"🔒 {ss['al_who']} is not approved for saved portfolios."))
+        st.caption(md(f"🔒 {ss['al_who']} is not approved to save portfolios."))
         st.button("Use another email", key=f"{at}_leave", on_click=alerts_leave)
     else:
-        st.caption("🔒 For approved emails only.")
+        st.caption("🔒 Approved emails only.")
         alerts_sign_in(at, narrow=True)
     return False
 
 
 def tr_saved_names() -> list:
-    if not tr_allowed():
-        return []
     try:
         return _tr_names(*_tr_at())
     except Exception:                     # noqa: BLE001  (see saved_store): Saved Companies says what is wrong
@@ -215,9 +229,6 @@ def tr_saved_names() -> list:
 
 def tr_load():
     """The saved portfolio picked on the left, or None."""
-    if not tr_allowed():
-        ss["saved_portfolio"] = NO_PORTFOLIO
-        return None
     if ss.get("saved_portfolio_next"):                       # saved a moment ago: picked by itself
         ss["saved_portfolio"] = ss.pop("saved_portfolio_next")
     name = ss.get("saved_portfolio")
@@ -229,6 +240,7 @@ def tr_load():
     except Exception as e:                # noqa: BLE001  (see saved_store)
         st.warning(md(f"The saved portfolio {name} could not be opened ({type(e).__name__})."))
         return None
+    ss["tr_prices_to"] = max((pt.day for pt in got.points), default=got.day)
     ss["pf_base_id"] = ("saved", name, docs_engine.fingerprint(data))
     return got
 
@@ -287,15 +299,17 @@ def tr_save_dialog() -> None:
 
 
 def tr_saved_box() -> None:
-    """Left column: pick a saved portfolio, or save the one open."""
+    """Left column: open a saved portfolio (anyone), or save the one on screen (approved addresses)."""
     st.header("Saved Portfolios")
-    if not tr_lock("trs"):
-        return
     names = [NO_PORTFOLIO] + tr_saved_names()
     if ss.get("saved_portfolio") not in names:
         ss["saved_portfolio"] = NO_PORTFOLIO
     st.selectbox("Load a saved portfolio", names, key="saved_portfolio")
+    if ss["saved_portfolio"] != NO_PORTFOLIO:
+        st.caption(f"Prices up to {ss.get('tr_prices_to', '')}.")
     with st.expander("Save this portfolio for next time"):
+        if not tr_lock("trs"):
+            return
         name = _tr_name_box("tr_name_left")
         if st.button("Save", key="tr_save_left", type="primary"):
             problem = tr_save(name)
@@ -303,5 +317,5 @@ def tr_saved_box() -> None:
                 st.error(md(problem))
             else:
                 st.rerun()
-        st.caption(f"Saved {saved_store().where}. Only approved emails can open it.")
-    st.button("Sign out", key="trs_out", on_click=alerts_leave)
+        st.caption(f"Saved {saved_store().where}. Anyone using the app can open it.")
+        st.button("Sign out", key="trs_out", on_click=alerts_leave)

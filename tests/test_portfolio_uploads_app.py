@@ -54,12 +54,14 @@ def test_the_left_column_has_the_numbered_upload_sections(monkeypatch):
     at = _open(monkeypatch)
     assert not at.exception, at.exception
     heads = [str(h.value) for h in at.sidebar.get("header")]
-    assert heads == ["1. Your Holdings", "2. Your Pitch", "Saved Portfolios", "Saved Companies"], heads
+    assert heads == ["Your Holdings", "Saved Portfolios", "Saved Companies"], heads
     keys = {u.key for u in at.sidebar.get("file_uploader")}
-    assert {"pf_sheet", "pu_deck", "pu_report"} <= keys and "pf_guides" not in keys, keys
+    assert keys == {"pf_sheet"}, keys                                 # one upload, and no words around it
+    assert at.file_uploader(key="pu_deck") and at.file_uploader(key="pu_report")                 # the pitch: in the Quarterly Review tab
     assert at.file_uploader(key="pf_guides")                       # the new quarter: in the Quarterly Review tab only
     assert not {u.key for u in at.get("file_uploader")} & {"pf_prices", "holdings_prices", "pu_price_file"}      # prices: in the sheet
-    assert any("Price now" in str(m.value) and "one column per date" in str(m.value) for m in at.sidebar.markdown)
+    assert not any("Price now" in str(m.value) for m in at.sidebar.markdown) and "Example:" not in _sidebar_text(at)
+    assert {"pf_template", "pf_example_dl"} <= {d.proto.id.split("-")[-1] for d in at.sidebar.get("download_button")}
     assert at.checkbox(key="pf_pshow")                   # paste the text instead, as in the other functions
     # the holdings still feed every tab: the main table is drawn from the sheet uploaded on the left
     assert "00000AAA1" in "\n".join(str(m.value) for m in at.markdown)
@@ -74,7 +76,7 @@ def test_uploads_on_the_left_feed_the_quarterly_report(monkeypatch):
         return real(*a, **k)
     monkeypatch.setattr(U, "reading_file", spy)
     at = _open(monkeypatch)
-    at.sidebar.file_uploader(key="pu_deck").set_value(("XPO pitch.pptx", _deck_bytes(), PPTX)).run()
+    at.file_uploader(key="pu_deck").set_value(("XPO pitch.pptx", _deck_bytes(), PPTX)).run()
     at.file_uploader(key="pf_guides").set_value(("Acme 10-Q Q3 2026.pdf", _tenq_pdf(),
                                                           "application/pdf")).run()
     at.checkbox(key="pf_pshow").check().run()
@@ -82,10 +84,8 @@ def test_uploads_on_the_left_feed_the_quarterly_report(monkeypatch):
     at.text_area(key="pf_ptext").set_value(TRANSCRIPT).run()
     at.button(key="pf_padd").click().run()
     assert not at.exception, at.exception
-    side = _sidebar_text(at)
-    assert "XPO pitch.pptx" in side
     page = "\n".join(str(c.value) for c in at.caption)
-    assert "Acme 10-Q Q3 2026.pdf (10-Q" in page and "(transcript" in page
+    assert "XPO pitch.pptx" in page and "Acme 10-Q Q3 2026.pdf (10-Q" in page and "(transcript" in page
     at.selectbox(key="pu_holding").set_value(0).run()
     at.button(key="pu_fill").click().run()
     at.date_input(key="pu_pitch_date").set_value(dt.date(2026, 6, 15)).run()
@@ -104,7 +104,7 @@ def test_uploads_on_the_left_feed_the_quarterly_report(monkeypatch):
 
 def test_the_pitch_saves_under_the_company_and_loads_next_time(monkeypatch):
     at = _open(monkeypatch)
-    at.sidebar.file_uploader(key="pu_deck").set_value(("Acme pitch.pptx", _deck_bytes(), PPTX)).run()
+    at.file_uploader(key="pu_deck").set_value(("Acme pitch.pptx", _deck_bytes(), PPTX)).run()
     at.sidebar.text_input(key="save_as").set_value("Acme Uploads Test").run()
     at.sidebar.button(key="save_uploads").click().run()
     assert not at.exception, at.exception
@@ -114,7 +114,7 @@ def test_the_pitch_saves_under_the_company_and_loads_next_time(monkeypatch):
     again = _open(monkeypatch)
     again.sidebar.selectbox(key="saved_company").set_value("Acme Uploads Test").run()
     assert not again.exception, again.exception
-    side = _sidebar_text(again)
+    side = "\n".join(str(c.value) for c in again.caption)
     assert "Using the saved Acme pitch.pptx" in side and "✓ Acme pitch.pptx" in side
 
 
@@ -148,7 +148,7 @@ def test_the_new_quarter_is_pulled_from_sec_on_the_left(monkeypatch, tmp_path):
     assert any("XPO 10-Q 2026-09-30" in str(m.value) for m in at.markdown)
     assert not [t for t in at.text_area if str(t.key).startswith("pf_lb_reply_")]
     assert at.text_input(key="pu_company_q").value == "XPO"                    # the bond's company fills in
-    at.sidebar.file_uploader(key="pu_deck").set_value(("XPO pitch.pptx", _deck_bytes(), PPTX)).run()
+    at.file_uploader(key="pu_deck").set_value(("XPO pitch.pptx", _deck_bytes(), PPTX)).run()
     at.number_input(key="pu_coupon").set_value(7.125).run()
     at.number_input(key="pu_year").set_value(2031).run()
     at.number_input(key="pu_pitch_price").set_value(101.0).run()

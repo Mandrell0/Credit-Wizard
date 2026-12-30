@@ -9,11 +9,11 @@ D = dt.date
 
 def test_presets_max_and_custom():
     assert T.bounds("1Y", TODAY) == (D(2025, 12, 20), TODAY)
-    assert T.bounds("5Y", TODAY)[0] == TODAY - dt.timedelta(days=1827)
+    assert T.bounds("5Y", TODAY)[0] == dt.date(TODAY.year - 5, TODAY.month, TODAY.day)
     assert T.bounds("Max", TODAY) == (None, TODAY)
     assert T.bounds("Custom", TODAY, (D(2026, 6, 1), D(2026, 1, 1))) == (D(2026, 1, 1), D(2026, 6, 1))
     assert T.bounds("Custom", TODAY, (D(2026, 1, 1), None)) == (D(2026, 1, 1), TODAY)
-    assert T.OPTIONS == ["3M", "6M", "1Y", "3Y", "5Y", "Max", "Custom"]
+    assert T.OPTIONS == ["3M", "6M", "YTD", "1Y", "3Y", "5Y", "Max", "Custom"]
 
 
 def test_clip_reindex_and_rezero():

@@ -67,13 +67,13 @@ def pu_fill_from_holding(p) -> None:
 
 
 def pu_pitch_documents(holdings: list, pitch_docs: list) -> list:
-    """Step 1: the team's own pitch deck and report, uploaded in the left column (2. Your Pitch)."""
+    """Step 1: the team's own pitch deck and report, uploaded in the tab's Your Pitch box."""
     st.markdown("**Step 1. Your pitch**")
     if pitch_docs:
         st.markdown("\n".join(md(f"- ✓ **{d.name}** ({d.page_count} "
                                   f"{'slides' if d.doc_type == 'pitch_deck' else 'pages'})") for d in pitch_docs))
     else:
-        st.info("Upload your pitch deck (.pptx) and pitch report (.pdf) on the left, under 2. Your Pitch.")
+        st.info("Upload your pitch deck (.pptx) and pitch report (.pdf) under Your Pitch above.")
     if holdings:
         labels = {i: h.label for i, h in enumerate(holdings)}
         pick = st.selectbox("Fill in from the holdings sheet (optional)", [None] + list(labels), key="pu_holding",
@@ -400,7 +400,7 @@ def pu_ai(pitch_docs: list, b: dict, mk, got: dict, transcript, quarter: dict = 
     if filing is not None and got.get("filing") is None:
         st.caption(md(f"Using the {filing.name} {'uploaded' if quarter.get('filings') else 'pulled'} above as the new quarter's filing (Step 3 gets SEC's "
                       "copy and the 8-Ks since the pitch)."))
-    missing = [w for w, ok in (("your pitch deck or report (on the left)", pitch_docs),
+    missing = [w for w, ok in (("your pitch deck or report (above)", pitch_docs),
                                ("the price at the pitch and the bond's terms (Step 2)", mk),
                                ("the new quarter's filing (Step 3, or a 10-Q or 10-K above)", filing))
                if not ok]
@@ -576,7 +576,7 @@ def pu_word(header, made):
 
 
 def show_pitch_update(holdings: list = (), pitch_docs: list = (), quarter: dict = None) -> None:
-    """The tab. pitch_docs and quarter come from the left column (ui/portfolio.py: 2. Your Pitch) and the tab's The New
+    """The tab. pitch_docs and quarter come from the tab's boxes (ui/portfolio.py: Your Pitch, The New
     Quarter)."""
     quarter = quarter or {}
     pitch_docs = pu_pitch_documents(list(holdings), list(pitch_docs or []))
