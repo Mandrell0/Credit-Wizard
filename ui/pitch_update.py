@@ -47,7 +47,7 @@ def pu_filings(cik: int, since: str) -> list:
 def pu_fill_from_holding(p) -> None:
     """Fill the boxes from a holding in the sheet: company, bond, coupon, maturity, calls, CUSIP, and the purchase
     date and price as the pitch's (change them if the pitch came earlier)."""
-    ss["pu_company_q"] = ss["pf_edgar_q"] = p.ticker or p.company      # the SEC box on the left too
+    ss["pu_company_q"] = ss["pf_edgar_q"] = p.ticker or p.company      # the tab's SEC box too
     ss["pu_security"] = pupdate.security_of(p.bond)
     ss["pu_coupon"] = p.coupon
     ss["pu_year"] = p.maturity.year if p.maturity else None
@@ -270,18 +270,18 @@ def pu_pull(got: dict, b: dict, f, release, events: list) -> None:
         got["filing"] = sec_filings.fetch_document(b["cik"], f, who)
         got["filing_label"] = f.label()
     except (sec_filings.SecError, docs_engine.DocumentError) as e:
-        got["problems"].append(f"{f.label()}: {e} Upload it on the left, under 3. The New Quarter.")
+        got["problems"].append(f"{f.label()}: {e} Upload it under The New Quarter above.")
     got["release"] = None
     if release is None:
-        got["problems"].append("No earnings release was found on SEC for this quarter. Upload it on the left, under 3. The New Quarter.")
+        got["problems"].append("No earnings release was found on SEC for this quarter. Upload it under The New Quarter above.")
     else:
         try:
             got["release"] = pupdate.release_document(b["cik"], release, who)
             if got["release"] is None:
                 got["problems"].append(f"The results 8-K filed {release.filed} has no earnings release "
-                                       "attached: add it on the left, under 3. The New Quarter.")
+                                       "attached: add it under The New Quarter above.")
         except (sec_filings.SecError, docs_engine.DocumentError) as e:
-            got["problems"].append(f"The earnings release could not be read ({e}). Upload it on the left, under 3. The New Quarter.")
+            got["problems"].append(f"The earnings release could not be read ({e}). Upload it under The New Quarter above.")
     got["events"] = events
     got["event_docs"] = []
     for ev in pupdate.key_events(events):
@@ -324,7 +324,7 @@ def pu_sec(b: dict, quarter: dict = None) -> dict:
         return got
     left, pulled = pu_left(quarter or {}, b), (quarter or {}).get("sec") or {}
     if pulled and not left:
-        st.warning(md(f"The filings pulled on the left are {pulled.get('name') or pulled.get('ticker')}'s, so they are "
+        st.warning(md(f"The filings pulled above are {pulled.get('name') or pulled.get('ticker')}'s, so they are "
                       "not used here."))
     if got.get("cik") != b["cik"] or got.get("pitch_date") != b["pitch_date"].isoformat():
         got.clear()
@@ -337,7 +337,7 @@ def pu_sec(b: dict, quarter: dict = None) -> dict:
     pitch_iso = b["pitch_date"].isoformat()
     opts = pupdate.quarter_options(fs, pitch_iso)
     if not opts:
-        st.warning("SEC lists no 10-Q or 10-K for this company. Upload it on the left, under 3. The New Quarter.")
+        st.warning("SEC lists no 10-Q or 10-K for this company. Upload it under The New Quarter above.")
         return got
     best, why = pupdate.quarter_filing(fs, pitch_iso)
     st.caption(md(why))
@@ -374,7 +374,7 @@ def pu_transcript(quarter: dict):
     if t is not None:
         st.markdown(md(f"✓ **{t.name}** ({t.page_count} {'parts' if t.reader == docs_engine.PASTED else 'pages'})"))
     else:
-        st.caption("Add it on the left, or turn web search on in your AI.")
+        st.caption("Add it under The New Quarter above, or turn web search on in your AI.")
     if extra:
         st.caption(md("Also read with them: " + ", ".join(d.name for d in extra) + "."))
     return t, extra
@@ -398,11 +398,11 @@ def pu_ai(pitch_docs: list, b: dict, mk, got: dict, transcript, quarter: dict = 
     st.markdown("**Step 5. What changed**")
     filing, filing_label = pu_filing(got, quarter or {})
     if filing is not None and got.get("filing") is None:
-        st.caption(md(f"Using the {filing.name} {'uploaded' if quarter.get('filings') else 'pulled'} on the left as the new quarter's filing (Step 3 gets SEC's "
+        st.caption(md(f"Using the {filing.name} {'uploaded' if quarter.get('filings') else 'pulled'} above as the new quarter's filing (Step 3 gets SEC's "
                       "copy and the 8-Ks since the pitch)."))
     missing = [w for w, ok in (("your pitch deck or report (on the left)", pitch_docs),
                                ("the price at the pitch and the bond's terms (Step 2)", mk),
-                               ("the new quarter's filing (Step 3, or a 10-Q or 10-K on the left)", filing))
+                               ("the new quarter's filing (Step 3, or a 10-Q or 10-K above)", filing))
                if not ok]
     if missing:
         st.caption(md("Still needed: " + "; ".join(missing) + "."))
@@ -576,7 +576,7 @@ def pu_word(header, made):
 
 
 def show_pitch_update(holdings: list = (), pitch_docs: list = (), quarter: dict = None) -> None:
-    """The tab. pitch_docs and quarter come from the left column (ui/portfolio.py: 2. Your Pitch, 3. The New
+    """The tab. pitch_docs and quarter come from the left column (ui/portfolio.py: 2. Your Pitch) and the tab's The New
     Quarter)."""
     quarter = quarter or {}
     pitch_docs = pu_pitch_documents(list(holdings), list(pitch_docs or []))

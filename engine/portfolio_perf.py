@@ -137,7 +137,8 @@ def growth_line(positions: list, points: list, today: Optional[dt.date] = None, 
     Each week's return is the change in value of the bonds held over that week (price, accrued interest and coupons
     received that week), so buying a new bond adds to the portfolio without counting as growth; the weeks are then
     chained: (1 + r1) x (1 + r2) x ... - 1. Coupons from earlier weeks are left out of both ends of a week, as if put
-    back into the portfolio: a total return index does the same, so the two can be compared."""
+    back into the portfolio: a total return index does the same, so the two can be compared. A lot that was sold (sold_date)
+    counts up to the day it was sold, at its sale price."""
     today = today or dt.date.today()
     prices = _by_cusip(points)
     usable = [p for p in positions if p.cusip and p.cusip.upper()[:8] in prices and p.purchase_date and p.par
@@ -149,19 +150,23 @@ def growth_line(positions: list, points: list, today: Optional[dt.date] = None, 
     while d < today:
         days.append(d)
         d += dt.timedelta(days=step_days)
-    days.append(today)
+    ends = [p.sold_date for p in usable if p.sold_date]
+    last = max(ends) if len(ends) == len(usable) else today                 # everything sold: the line stops there
+    days = sorted({x for x in days + ends + [last] if x <= last})
 
     def worth(p, day):
         if day <= p.purchase_date:
             return p.par * (p.purchase_price + bm.accrued(p.coupon, p.maturity, bm.settlement(p.purchase_date))) / 100
         px = _price_on(prices[p.cusip.upper()[:8]], day.isoformat()) or p.purchase_price
+        if p.sold_date and day >= p.sold_date and p.sold_price:
+            px = p.sold_price
         s0, s1 = bm.settlement(p.purchase_date), bm.settlement(day)
         return p.par * (px + bm.accrued(p.coupon, p.maturity, s1) + coupons_between(p, s0, s1)) / 100
 
     line, level = [(days[0], 0.0)], 1.0
     for a, b in zip(days, days[1:]):
         # a bond bought during the week joins from the next week, at its market value then
-        held = [p for p in usable if p.purchase_date <= a and p.maturity > b]
+        held = [p for p in usable if p.purchase_date <= a and p.maturity > b and (p.sold_date is None or b <= p.sold_date)]
         before = sum(p.par * coupons_between(p, bm.settlement(p.purchase_date), bm.settlement(a)) / 100 for p in held)
         v0 = sum(worth(p, a) for p in held) - before
         v1 = sum(worth(p, b) for p in held) - before

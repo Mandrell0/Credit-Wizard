@@ -84,7 +84,7 @@ KEY_NOTES = {
 # ----------------------------------------------------------------------------------------------- inputs
 def pf_holdings() -> list:
     """The holdings sheet upload (kept in the session): [Position]. Drawn in the left column."""
-    up = st.file_uploader("Upload the holdings sheet (.csv or .xlsx)", type=["csv", "xlsx"], key="pf_sheet",
+    up = st.file_uploader("Upload the holdings sheet (.csv or .xlsx)", type=["csv", "xlsx"], key="pf_sheet", on_change=tr_unpick,
                           help="One row per bond. Headers with similar words (Issuer, Face amount, Cost...) work too.")
     st.markdown(PF_SHEET_NEEDS)
     st.download_button("Download the template", pf.template_csv(), file_name="credit_holdings_template.csv",
@@ -93,32 +93,41 @@ def pf_holdings() -> list:
                      "(.xlsx, .pptx, .pdf)", type=["xlsx", "pptx", "pdf"], accept_multiple_files=True,
                      key="pf_credit_files", help=PF_CREDIT_HELP)
     given = up is not None or bool(ss.get("pf_sheet_given"))
-    st.checkbox("Use the example high yield portfolio (20 public 144A bonds)", key="pf_example", disabled=given,
+    st.checkbox("Use the example high yield portfolio (20 public 144A bonds)", key="pf_example", disabled=given, on_change=tr_unpick,
                 help=PF_EXAMPLE_HELP)
     ss["pf_using_example"] = False
+    ss["tr_saved"] = []
+    loaded = tr_load()
 
     def read(data: bytes, name: str) -> None:
         ss["pf_positions"], problems = pf.read_sheet(data, name)
         ss["pf_points"], more = pf.sheet_prices(data, name)
         ss["pf_problems"] = problems + more
 
-    if up is not None:
+    if loaded is not None:                               # a saved portfolio picked on the left
+        ss["pf_positions"], ss["pf_points"], ss["pf_problems"] = loaded.positions, loaded.points, []
+        ss["pf_sheet_seen"], ss["pf_using_example"], ss["tr_saved"] = ("saved",), loaded.example, loaded.trades
+        st.caption(md(PF_EXAMPLE_NOTE if loaded.example else f"Using the saved {ss['saved_portfolio']}, prices up to {max((pt.day for pt in loaded.points), default=loaded.day)}."))
+    elif up is not None:
         data = up.getvalue()
         seen = (up.name, docs_engine.fingerprint(data))    # its contents: an edited sheet can keep its name and size
         if ss.get("pf_sheet_seen") != seen:
             ss["pf_sheet_seen"] = seen
             read(data, up.name)
+        ss["pf_base_id"] = ("sheet", seen)
     elif ss.get("pf_sheet_given"):                       # tests: (bytes, name)
         read(*ss["pf_sheet_given"])
+        ss["pf_base_id"] = ("sheet", docs_engine.fingerprint(ss["pf_sheet_given"][0]))
     elif ss.get("pf_example"):
         read(pf.example_sheet(), pf.EXAMPLE_SHEET.name)
         ss["pf_sheet_seen"] = None
-        ss["pf_using_example"] = True
+        ss["pf_using_example"], ss["pf_base_id"] = True, ("example",)
         st.caption(PF_EXAMPLE_NOTE)
         st.download_button("Download the example sheet", pf.example_sheet(),
                            file_name="credit_example_holdings.csv", mime="text/csv", key="pf_example_dl",
                            width="stretch")
-    elif ss.get("pf_sheet_seen") is None:                # the example was ticked off: clear its bonds
+    elif ss.get("pf_sheet_seen") in (None, ("saved",)):  # the example was ticked off, or no saved portfolio any more: clear its bonds
+        ss["pf_base_id"] = ss["pf_sheet_seen"] = None
         ss["pf_positions"], ss["pf_problems"], ss["pf_points"] = [], [], []
     for p in ss.get("pf_problems") or []:
         st.caption(md(f"⚠ {p}"))
@@ -280,7 +289,7 @@ def pf_sort_quarter(docs: list) -> dict:
 
 
 def pf_quarter_uploads() -> dict:
-    """3. The New Quarter: pulled from SEC EDGAR (the other functions' box and pull), and the transcript, presentation
+    """The new quarter's documents, in the Quarterly Review tab: pulled from SEC EDGAR (the other functions' box and pull), and the transcript, presentation
     and 10-Q/10-K uploaded or pasted (their guidance box, saved as the same kind). "sec": what was pulled."""
     pulled = edgar_box("pf", st, look_back=False, title="Pull the new quarter from SEC EDGAR")
     ups = st.file_uploader("Or upload the earnings call transcript, investor presentation and 10-Q or 10-K (.pdf)",
@@ -300,30 +309,33 @@ def pf_quarter_uploads() -> dict:
     for d in docs:
         what = "transcript" if d is got["transcript"] else names.get(d.doc_type, "other")
         st.caption(md(f"✓ {d.name} ({what}, {d.page_count} pages)"))
-    st.caption("The most recent quarter: the report compares it with your pitch.")
     got["sec"] = pulled if pulled.get("cik") else {}
     return got
 
 
 def pf_sidebar() -> tuple:
     """The left column, laid out as in the other two functions: numbered uploads, then Saved Companies.
-    Returns (positions, price points, pitch documents, the new quarter's documents)."""
+    Returns (positions, price points, pitch documents), after the changes made in the app (ui/trades.py)."""
     prepare_saved()
     with st.sidebar:
         st.header("1. Your Holdings")
         positions = pf_holdings()
         credit_slot = st.container()
         points = pf_price_points(positions)
-        ss["pf_sources"] = {}
+        ss["pf_sources"], raw = {}, positions
         if ss.get("pf_using_example") and positions:
             positions, points, ss["pf_sources"] = pf_example_prices(positions, points)
         st.header("2. Your Pitch")
         pitch = pf_pitch_uploads()
-        st.header("3. The New Quarter")
-        quarter = pf_quarter_uploads()
-        saved_companies_box()
+        example = bool(ss.get("pf_using_example"))
+        ss["pf_base"] = {"positions": raw, "points": list(ss.get("pf_points") or []) if example else points, "example": example} if raw else None
         positions = pf_credit_fill(positions, credit_slot)
-    return positions, points, pitch, quarter
+        if raw and not example:
+            ss["pf_base"]["positions"] = positions               # with the figures read from the models and decks
+        positions, points = tr_apply(positions, points)
+        tr_saved_box()
+        saved_companies_box()
+    return positions, points, pitch
 
 
 # ----------------------------------------------------------------------------------------------- charts
@@ -676,7 +688,7 @@ def pf_performance(valued: list, perfs: list, positions: list, points: list) -> 
         c1.success(md(f"**Best performing:** {best.label}, {_pct(val)}"))
         val = worst.total_return if worst.total_return is not None else worst.price_change
         (c2.error if (val or 0) < 0 else c2.warning)(md(f"**Worst performing:** {worst.label}, {_pct(val)}"))
-    hist = perf.growth_lines(positions, points)
+    hist = perf.growth_lines(positions + list(ss.get("pf_sold") or []), points)
     growth = perf.periods(hist.get("Portfolio") or [])
     since = next((g for g in growth if g.name == "Since the first purchase"), None)
     if since is not None and since.annualized is not None:
@@ -991,6 +1003,7 @@ def pf_what_if(positions: list, prices: dict) -> None:
 def pf_manage(positions: list, points: list) -> None:
     prices = pf_latest(points)
     valued = pf.value(positions, prices, sources=ss.get("pf_sources"))
+    tr_bar(valued)
     ss["pf_now_prices"] = {v.p.cusip[:8]: (v.price, v.price_source) for v in valued     # for the Quarterly Review
                            if v.p.cusip and v.price is not None and not v.price_source.startswith("purchase")}
     perfs = perf.performance(valued)
@@ -1242,16 +1255,17 @@ def pf_schedule_sources(rows: list) -> None:
 # ----------------------------------------------------------------------------------------------- Quarterly Review
 
 
-def pf_quarterly(positions: list, pitch: list, quarter: dict) -> None:
+def pf_quarterly(positions: list, pitch: list) -> None:
     """The Quarterly Review tab: one bond's report (ui/pitch_update.py)."""
     st.markdown("### Build One Bond's Quarterly Review")
-    st.caption("Pull the new quarter from SEC EDGAR on the left, under The New Quarter.")
+    with st.expander("The New Quarter: pull it from SEC EDGAR or upload it"):
+        quarter = pf_quarter_uploads()
     show_pitch_update(positions, pitch, quarter)
 
 
 # ----------------------------------------------------------------------------------------------- the function
 def show_portfolio_function() -> None:
-    positions, points, pitch, quarter = pf_sidebar()
+    positions, points, pitch = pf_sidebar()
     if not positions:                                       # the holdings sheet comes first
         ss.pop("pf_now_prices", None)
         yellow_first_tab("main_tabs")
@@ -1265,6 +1279,9 @@ def show_portfolio_function() -> None:
     with tabs[0]:
         if positions:
             pf_manage(positions, points)
+        elif ss.get("tr_new") or ss.get("tr_saved"):
+            tr_bar([])
+            st.info("Every bond is sold.")
         else:
             st.info("Upload the holdings sheet on the left, or tick the example portfolio.")
     with tabs[1]:
@@ -1279,6 +1296,6 @@ def show_portfolio_function() -> None:
         pf_alerts(positions)
         pf_schedule_sources(rows)
     with tabs[3]:
-        pf_quarterly(positions, pitch, quarter)
+        pf_quarterly(positions, pitch)
     with tabs[4]:
         pf_8ks(positions)

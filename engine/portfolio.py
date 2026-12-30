@@ -86,6 +86,8 @@ class Position:
     # the team's credit figures, each with where it came from: {"expected_loss" | "fccr" | "leverage": Figure}.
     # Expected loss in % of par, FCCR and leverage as multiples (x). Read, never calculated (engine/portfolio_credit)
     credit: dict = field(default_factory=dict)
+    sold_date: Optional[dt.date] = None     # a lot sold in the app (engine/portfolio_trades): kept for the past returns only
+    sold_price: Optional[float] = None
 
     @property
     def label(self) -> str:
@@ -1035,7 +1037,8 @@ def summary(valued: list) -> Summary:
             flags.append(f"{v.p.label} is rated {v.p.rating}, outside the fund's B to BBB range.")
         if v.price_source.startswith("purchase"):
             flags.append(f"{v.p.label} has no price now: valued at its purchase price.")
-    missing = [f"{v.p.label}: {v.problem}" for v in valued if v.problem]
+    missing = list(dict.fromkeys(f"{v.p.label}: {v.problem}" for v in valued if v.problem))
+    flags = list(dict.fromkeys(flags))                       # a bond bought twice is said once
     return Summary(len(valued), total, sum(v.p.par or 0.0 for v in valued), sum(v.gain or 0.0 for v in valued),
                    _weighted([(v.ytw, v.market_value) for v in mv]), _weighted([(v.ytm, v.market_value) for v in mv]),
                    _weighted([(v.duration, v.market_value) for v in mv]),

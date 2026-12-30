@@ -31,7 +31,7 @@ def alerts_code(email: str) -> str:
     code = f"{_secrets.randbelow(10 ** 6):06d}"
     log.append((now, email))
     try:
-        falerts.send(email, f"{code} is your Credit Wizard code", f"Your code for Email Alerts is {code}. It works for {CODE_MINUTES} minutes.\n\n"
+        falerts.send(email, f"{code} is your Credit Wizard code", f"Your Credit Wizard code is {code}. It works for {CODE_MINUTES} minutes.\n\n"
                                                                  "If you did not ask for it, ignore this email.\n")
     except falerts.AlertError as e:
         return str(e)
@@ -39,22 +39,23 @@ def alerts_code(email: str) -> str:
     return ""
 
 
-def alerts_ask() -> None:
+def alerts_ask(at: str = "al") -> None:
     ss.pop("al_problem", None)
     ss.pop("al_done", None)
-    email = falerts.clean_email(ss.get("al_email", ""))
+    ss["al_where"] = at
+    email = falerts.clean_email(ss.get(f"{at}_email", ""))
     problem = alerts_code(email) if email else "That is not an email address."
     if problem:
         ss["al_problem"] = problem
 
 
-def alerts_confirm() -> None:
+def alerts_confirm(at: str = "al") -> None:
     ss.pop("al_problem", None)
     got = ss.get("al_code") or {}
     if not got or time.time() > got["until"] or got["tries"] >= CODE_TRIES:
         ss.pop("al_code", None)
         ss["al_problem"] = "That code no longer works. Ask for a new one."
-    elif not _secrets.compare_digest(re.sub(r"\D", "", ss.get("al_typed", "")), got["code"]):
+    elif not _secrets.compare_digest(re.sub(r"\D", "", ss.get(f"{at}_typed", "")), got["code"]):
         got["tries"] += 1
         ss["al_problem"] = "That is not the code."
     else:
@@ -65,7 +66,7 @@ def alerts_confirm() -> None:
 
 
 def alerts_leave() -> None:
-    for k in ("al_who", "al_state", "al_code", "al_problem", "al_done", "al_industries", "al_documents"):
+    for k in ("al_who", "al_where", "al_state", "al_code", "al_problem", "al_done", "al_industries", "al_documents"):
         ss.pop(k, None)
 
 
@@ -150,18 +151,29 @@ def alerts_stop() -> None:
     ss["al_done"] = f"Stopped. {who} gets no more emails."
 
 
-def alerts_messages() -> None:
+def alerts_messages(at: str = "al") -> None:
+    if ss.get("al_where", "al") != at:                       # said where the person is signing in, not in every box
+        return
     if ss.get("al_problem"):
         st.warning(md(ss["al_problem"]))
     if ss.get("al_done"):
         st.success(md(ss["al_done"]))
 
 
-def alerts_sign_in() -> None:
+def alerts_sign_in(at: str = "al", narrow: bool = False) -> None:
+    """An email and the code sent to it. Also the lock of the saved portfolios (ui/trades.py): `at` names the box, narrow stacks it."""
+    if narrow:
+        st.text_input("Your email", key=f"{at}_email", placeholder="name@example.com")
+        st.button("Email me a code", key=f"{at}_ask", type="primary", on_click=alerts_ask, args=(at,), width="stretch")
+        if ss.get("al_code") and ss.get("al_where") == at:
+            st.text_input("The code in that email", key=f"{at}_typed", max_chars=12)
+            st.button("Confirm", key=f"{at}_confirm", type="primary", on_click=alerts_confirm, args=(at,), width="stretch")
+        alerts_messages(at)
+        return
     c1, c2 = st.columns([3, 1], vertical_alignment="bottom")
     c1.text_input("Your email", key="al_email", placeholder="name@example.com")
     c2.button("Email me a code", key="al_ask", type="primary", on_click=alerts_ask, width="stretch")
-    if ss.get("al_code"):
+    if ss.get("al_code") and ss.get("al_where", "al") == at:
         c1, c2 = st.columns([3, 1], vertical_alignment="bottom")
         c1.text_input("The code in that email", key="al_typed", max_chars=12)
         c2.button("Confirm", key="al_confirm", type="primary", on_click=alerts_confirm, width="stretch")
