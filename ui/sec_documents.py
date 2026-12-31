@@ -1822,10 +1822,56 @@ SIMPLE_COST = ("Simple version: lines of a kind are combined (payroll, operating
                "one number each. The totals and EBITDA are the same as in the detailed version.")
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(show_spinner="Reading the last twelve months from SEC...", ttl=86400)
+def _app_builds(cik: str, ticker: str, day: str):
+    """The Revenue and Cost Builds of the model as the export makes it before anyone changes anything (nothing of the person's)."""
+    facts, msg = sec_facts.load(cik, fetch=True, keep=mbuild.KEEP_TAGS)
+    if facts is None:
+        raise ValueError(msg)                         # (an error isn't kept: the next run tries again)
+    soft = []
+    for read in (rate_outlook.load, lambda: debt_stack.read(cik)):
+        try:
+            soft.append(read())
+        except Exception:                             # noqa: BLE001  (as in the export: built without it)
+            soft.append(None)
+    b = mbuild.gather(facts, ticker)
+    try:
+        extra = filing_items.read(cik, b.years)
+    except Exception:                                 # noqa: BLE001
+        extra = None
+    return auto_builds.app_model(facts, ticker, secst.annual(cik, b.years), soft[1], extra, mbuild.sofr_history(), soft[0])
+
+
+def app_builds(h):
+    """The export's own builds for a whole-company history, so its tabs start from the same numbers; None when there are none."""
+    if not getattr(h, "whole", False) or os.environ.get("CREDIT_OFFLINE_RESEARCH"):
+        return None
+    try:
+        hits = _sec_hits(h.company)
+        return _app_builds(hits[0][2], hits[0][0], dt.date.today().isoformat()) if hits else None
+    except Exception:                                 # noqa: BLE001  (SEC down: the build's own trends)
+        return None
+
+
+def _sec_hits(company: str) -> list:
+    rows = sec_company_list()
+    return sec_facts.find(company, rows) or sec_facts.find(re.sub(r",? (inc|corp|corporation|co|ltd|plc)\.?$", "", company, flags=re.I), rows)
+
+
 def _segment_raw(key: tuple, _history, _guides, simple: bool = False, case: str = "base"):
     """key: the readings used. The app's starting projections (a fresh copy every time)."""
+    app = app_builds(_history)
+    return _segment_raw_kept(key, _history, _guides, app, _app_tag(app), simple, case)
+
+
+def _app_tag(app) -> int:
+    return 0 if app is None else zlib.crc32(repr((sorted(app[0].total.items()), [sorted(s.costs.items()) for s in app[1].segments])).encode())
+
+
+@st.cache_data(show_spinner=False)
+def _segment_raw_kept(key: tuple, _history, _guides, _app, tag: int, simple: bool, case: str):
     a = sbuild.build(_history, _guides, simple=simple)
+    auto_builds.follow_revenue(a, _app, _guides)
     return sbuild.downside(a) if case == "downside" else a
 
 
@@ -1849,8 +1895,7 @@ def segment_analysis(key: tuple, _history, _guides, simple: bool = False, case: 
 
 @st.cache_data(show_spinner=False, ttl=86400)
 def _long_history(company: str) -> dict:
-    rows = sec_company_list()
-    hits = sec_facts.find(company, rows) or sec_facts.find(re.sub(r",? (inc|corp|corporation|co|ltd|plc)\.?$", "", company, flags=re.I), rows)
+    hits = _sec_hits(company)
     facts, msg = sec_facts.load(hits[0][2], fetch=True, keep=mbuild.KEEP_TAGS)
     if facts is None:
         raise ValueError(msg)                         # (an error isn't kept: the next run tries again)
@@ -1878,6 +1923,7 @@ def cost_analysis(key: tuple, _history, _guides, rsimple: bool = False, csimple:
     qs, ans, eff = pb
     a = segment_analysis(key, _history, _guides, rsimple, "base")
     c = cbuild.build(_history, a, _guides)
+    auto_builds.move_costs(c, _cost_moves(key, _history, _guides, rsimple))
     quest.apply_costs(c, qs, ans)
     if eff is not None:
         events_engine.apply_builds(a, c, eff)
@@ -1893,11 +1939,32 @@ def cost_analysis(key: tuple, _history, _guides, rsimple: bool = False, csimple:
     return dc
 
 
+def _cost_moves(key: tuple, _history, _guides, rsimple: bool = False) -> dict:
+    """What brings the starting costs to the export's own (engine/auto_builds.py)."""
+    app = app_builds(_history)
+    return _cost_moves_kept(key, _history, _guides, app, _app_tag(app), rsimple) if app is not None else {}
+
+
 @st.cache_data(show_spinner=False)
+def _cost_moves_kept(key: tuple, _history, _guides, _app, tag: int, rsimple: bool) -> dict:
+    a = sbuild.build(_history, _guides, simple=rsimple)
+    if not auto_builds.follow_revenue(a, _app, _guides):
+        return {}
+    return auto_builds.cost_moves(a, cbuild.build(_history, a, _guides), _app)
+
+
 def _cost_raw(key: tuple, _history, _guides, rsimple: bool = False, case: str = "base"):
     """key: the readings used. The app's starting cost build, on the starting revenue build of the same case."""
-    a = sbuild.build(_history, _guides, simple=rsimple)
+    a = _segment_raw(key, _history, _guides, rsimple, "base")
+    return _cost_raw_kept(key, _history, _guides, a, _cost_moves(key, _history, _guides, rsimple), _app_tag(app_builds(_history)), rsimple, case)
+
+
+@st.cache_data(show_spinner=False)
+def _cost_raw_kept(key: tuple, _history, _guides, _a, _moves, tag: int, rsimple: bool, case: str):
+    a = _a
     c = cbuild.build(_history, a, _guides)
+    auto_builds.move_costs(c, _moves)
+    cbuild.compute(c, a)
     return cbuild.downside(c, sbuild.downside(a)) if case == "downside" else c
 
 

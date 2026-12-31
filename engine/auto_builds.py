@@ -127,3 +127,113 @@ def into(b, got, fit, a=None) -> str:
         b.segment_why = ("each line of revenue on its own growth, from the income statement (the Segment analysis tab), adding up to: "
                          + b.segment_why)
     return made
+
+
+# ------------------------------------------------------------------------------------------------ the build tabs start from the same numbers
+
+def app_model(facts, ticker: str, got, stack=None, extra=None, sofr=None, outlook=None) -> Optional[tuple]:
+    """(Revenue Build, Cost Build) of the model as the export makes it before anyone changes anything, or None."""
+    import copy
+    from . import model_fit as F
+    b = MB.gather(facts, ticker, sofr=sofr, outlook=outlook)
+    before, fit = copy.deepcopy(b), None
+    if got is not None and got.statements.of(T.IS) and got.statements.of(T.BS):
+        fit = F.build(b, got, T.layout(got.statements, None), None, None, stack=stack, extra=extra)
+        fit = fit if all(ok for ok, _ in fit.checks) else None
+    a, c = make(before, got, fit)
+    return (a, c) if a is not None and c is not None else None
+
+
+def _same(a, app) -> bool:
+    """The same company and the same last year: the app's model can stand behind this build."""
+    last = a.actual[-1]
+    if app is None or app[0].actual[-1] != last or a.projected != app[0].projected:
+        return False
+    k = MB._units(a.units) / MB._units(app[0].units)
+    x, y = (a.total.get(last) or 0.0) * k, app[0].total.get(last) or 0.0
+    return y > 0 and abs(x / y - 1) <= 0.01
+
+
+def follow_revenue(a, app, guides: list = None) -> bool:
+    """A whole-company Revenue Build (in place) grows as the export's own model does: the first year on the last twelve months. The
+    price stays; the volume takes the difference. Management's revenue guidance, when read, comes first."""
+    if not _same(a, app) or any(str(g.metric).startswith("revenue") for g in guides or []):
+        return False
+    theirs, ys = app[0], a.projected
+    why = "Follows the last twelve months and the export's own growth: the price is as it was, the volume takes the rest."
+    inputs = [i for s in a.segments for i in s.inputs if i.mode == B.GROWTH]
+    price = [i for i in inputs if B.PRICE_WORDS.search(i.name) or "price" in i.name.lower()]
+    moving = [i for i in inputs if i not in price]
+    if not moving:
+        return False
+    own = {}                                             # line of revenue -> its growth in the app's model
+    for s in theirs.segments:
+        for i in s.inputs:
+            own[S._key(i.name.split("Revenue: ", 1)[-1])] = i.values
+
+    def line(i):
+        return S._key(i.name.rsplit(":", 1)[0]) if ":" in i.name else ""
+    for i in moving:
+        g = own.get(line(i))
+        p = next((x for x in price if line(x) == line(i)), None)
+        if g and line(i):
+            for y in ys:
+                i.values[y] = (1 + g[y]) / (1 + (p.values[y] if p is not None else 0.0)) - 1
+    B.compute(a)
+    for y in ys:                                         # and the total: whatever the lines' names didn't settle
+        for _ in range(12):
+            want, have = theirs.total[y] / theirs.total[y - 1], a.total[y] / a.total[y - 1]
+            if abs(want / have - 1) < 1e-7:
+                break
+            for i in moving:
+                i.values[y] = (1 + i.values[y]) * want / have - 1
+            B.compute(a)
+    for i in moving:
+        i.values = {y: round(v, 6) for y, v in i.values.items()}
+        i.reasons = {y: why for y in i.values}
+        i.why = why
+    B.compute(a)
+    return True
+
+
+def cost_moves(a, c, app) -> dict:
+    """{input key: {year: change}} that brings a whole-company Cost Build (on Revenue Build a) to the export's own costs. Changes, so
+    that they also fit a build with the person's answers in it."""
+    if not _same(a, app):
+        return {}
+    k, out = MB._units(app[1].units) / MB._units(c.units), {}
+    want = {S._key(it.removesuffix(PLAIN)): v for s in app[1].segments for it, v in s.costs.items()}
+    for s in c.segments:
+        by = {i.key: i for i in s.inputs}
+        for ln, method in s.lines:
+            aim, have = want.get(S._key(ln.item.removesuffix(PLAIN))), s.costs.get(ln.item)
+            key = f"cost|{s.name}|{ln.item}"
+            i = next((by[key + x] for x in ("|share", "|unit", "|infl", "|wage", "") if key + x in by), None)
+            if not aim or not have or i is None or method == "ended":
+                continue
+            before, moves = 1.0, {}
+            for y in c.projected:
+                if not have.get(y) or aim.get(y) is None or aim[y] / have[y] <= 0:
+                    moves = {}
+                    break
+                r = aim[y] * k / have[y]
+                if i.key.endswith("|share"):
+                    moves[y] = i.values[y] * (r - 1)
+                elif i.key == key:
+                    moves[y] = have[y] * (r - 1)
+                else:                                    # a yearly rate: each year's own step
+                    moves[y] = (1 + i.values[y]) * (r / before - 1)
+                before = r
+            if moves:
+                out[i.key] = moves
+    return out
+
+
+def move_costs(c, moves: dict) -> None:
+    for s in c.segments:
+        for i in s.inputs:
+            for y, d in moves.get(i.key, {}).items():
+                i.values[y] = round(i.values[y] + d, 6)
+                i.reasons[y] = "Set so the cost follows the last twelve months and the export's own share of revenue."
+            if i.key in moves:
+                i.why = "Follows the last twelve months, then its usual share of revenue, as the export does."
