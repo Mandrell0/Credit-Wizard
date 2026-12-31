@@ -67,6 +67,15 @@ def _money(v) -> str:
         return ""
 
 
+def find(opts: list, said) -> Optional[str]:
+    """The key of the bond a picker holds: its key, or its label. A label ends in what is read so far, which changes once the
+    indenture is in, so the same bond is known by the rest of it."""
+    said = str(said or "")
+    name = lambda text: text.split(" · ")[0].strip().lower()                       # noqa: E731
+    return next((o.key for o in opts if said in (o.key, o.label)), None) or next(
+        (o.key for o in opts if said and name(o.label) == name(said)), None)
+
+
 def options(terms: dict, cap: Optional[dict]) -> list:
     bonds = indenture_bonds(terms)
     used, out = set(), []

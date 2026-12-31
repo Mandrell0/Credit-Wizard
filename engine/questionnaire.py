@@ -424,6 +424,8 @@ def shape(qs: list, answers: dict, projected: list) -> Shape:
 # ------------------------------------------------------------------------------------------------ revenue
 
 def _role(i) -> str:
+    if i.slot:                                       # one of the four numbers (engine/deep_build.py)
+        return "volume" if i.slot in ("size", "busy") else "price"
     n, unit = (i.name or "").lower(), (i.unit or "").lower()
     if i.key.endswith("|factor") or "working days" in n or "days" in unit:
         return "days"
@@ -676,7 +678,9 @@ def revenue_questions(a, guides: list = None, down=None) -> list:
                                note=((_extends(i.values) + _jumpy(hist)).strip() if kind == GROWTH else "") or (
                                      "Worked out from the 10-K (revenue ÷ the other drivers), so it absorbs anything "
                                      "the drivers miss." if i.worked_out else "")))
-            if i.mode == B.GROWTH:
+            if i.slot in ("size", "lift"):
+                pass                             # level in a downturn: busy and the price take it
+            elif i.mode == B.GROWTH:
                 qs.append(_down_growth_q(a, s, i, role, down))
             elif role in ("surcharge",) or (kind == SHARE and i.history):
                 qs.append(_down_level_q(s, i, kind, ys))
@@ -684,7 +688,7 @@ def revenue_questions(a, guides: list = None, down=None) -> list:
 
 
 def _worst(i) -> tuple:
-    yoy = _yoy(i.history)
+    yoy = _yoy(i.whole or i.history)
     if not yoy:
         return None, None
     wy = min(yoy, key=yoy.get)
@@ -1621,7 +1625,10 @@ def apply_revenue(a, qs: list, answers: dict) -> list:
                 for y, kind in sh.slowdown.items():
                     if y not in i.values:
                         continue
-                    if role == "price":
+                    if i.slot in ("size", "lift"):       # busy and the price itself take the slowdown
+                        i.values[y] = min(i.values[y], 0.0) if i.slot == "size" else i.values[y] / 2
+                        i.reasons[y] = "Projection building: a slowdown this year, so it does not grow."
+                    elif role == "price":
                         i.values[y] = i.values[y] / 2
                         i.reasons[y] = "Projection building: a slowdown this year, so price rises half as fast."
                     elif role in ("volume", "piece"):
@@ -1669,6 +1676,8 @@ def downside_revenue(down, base, qs: list, answers: dict) -> list:
                 if got:
                     trough = next(iter(got[0].values()))
                     why = got[1]
+                elif i.slot in ("size", "lift"):
+                    trough, why = 0.0, "it stays level: the fall is in how busy it is and what it charges."
                 elif w is None:
                     continue
                 else:

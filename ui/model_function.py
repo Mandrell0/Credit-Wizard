@@ -393,7 +393,9 @@ def show_segment_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool
         with st.container(border=True):
             st.markdown(f"#### {esc(s.name)}")
             segment_about(h, s.name)
-            st.caption(f"Built from {'volume × price' if s.method == 'volume x price' else 'growth'}: {s.how}")
+            st.caption(s.how if s.plan.get("own") else f"Built from {'volume × price' if s.method == 'volume x price' else 'growth'}: {s.how}")
+            if deep_build.badge(a, s.name):
+                st.caption(md(f"**{deep_build.badge(a, s.name)}**"))
             slot = st.empty()
             with st.expander("Change the projections"):
                 st.caption("Growth and shares in %; days as days.")

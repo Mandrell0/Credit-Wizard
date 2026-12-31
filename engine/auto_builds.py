@@ -5,6 +5,7 @@ from the model's own projections: the same total revenue growth, the same cost s
 the first tab, always come first."""
 from __future__ import annotations
 
+import math
 from typing import Optional
 
 from . import cost_build as C, model_build as MB, segment_build as B, segments as S, statements as T, whole_company as W
@@ -162,7 +163,7 @@ def follow_revenue(a, app, guides: list = None) -> bool:
     theirs, ys = app[0], a.projected
     why = "Follows the last twelve months and the export's own growth: the price is as it was, the volume takes the rest."
     inputs = [i for s in a.segments for i in s.inputs if i.mode == B.GROWTH]
-    price = [i for i in inputs if B.PRICE_WORDS.search(i.name) or "price" in i.name.lower()]
+    price = [i for i in inputs if (i.slot != "busy" if i.slot else B.PRICE_WORDS.search(i.name) or "price" in i.name.lower())]
     moving = [i for i in inputs if i not in price]
     if not moving:
         return False
@@ -172,13 +173,13 @@ def follow_revenue(a, app, guides: list = None) -> bool:
             own[S._key(i.name.split("Revenue: ", 1)[-1])] = i.values
 
     def line(i):
-        return S._key(i.name.rsplit(":", 1)[0]) if ":" in i.name else ""
+        return S._key(i.name.rsplit(":", 1)[0]) if ":" in i.name else S._key(i.segment) if i.slot else ""
     for i in moving:
         g = own.get(line(i))
-        p = next((x for x in price if line(x) == line(i)), None)
+        ps = [x for x in price if line(x) == line(i)]
         if g and line(i):
             for y in ys:
-                i.values[y] = (1 + g[y]) / (1 + (p.values[y] if p is not None else 0.0)) - 1
+                i.values[y] = (1 + g[y]) / math.prod(1 + p.values[y] for p in ps) - 1
     B.compute(a)
     for y in ys:                                         # and the total: whatever the lines' names didn't settle
         for _ in range(12):

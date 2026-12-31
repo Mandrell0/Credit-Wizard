@@ -92,13 +92,17 @@ def test_without_a_model_the_comparisons_ask_for_one(tmp_path, monkeypatch):
     assert "Analysts' average" not in said and "Your Revenue build" not in said
     assert "The 10-K numbers" not in check
     labels = [e.label for e in at.expander]
-    assert "What management said" in labels and any(x.startswith("Check a number against the 10-K") for x in labels)
+    assert "What management said" in labels and not any(x.startswith("Check a number") for x in labels)
+    first = tab(at, "Model Check and Consolidations").subheader[0].value
+    assert first == "Income statement and balance sheet: keep separate or combine"
     table = next(str(m.value) for m in at.markdown if "Management says</th>" in str(m.value))
     assert table.count(">Capital expenditures</td>") <= 1 and table.count(">Revenue</td>") == 1
     at.checkbox(key="review_sample").check().run()
     assert not at.exception, at.exception
     said = text(tab(at, "Projections"))
     assert "Upload your model first." not in said and "Analysts' average" in said
+    heads = [s.value for s in tab(at, "Model Check and Consolidations").subheader]       # the consolidation leads, with a model too
+    assert heads[0] == "Income statement and balance sheet: keep separate or combine" and "Against the 10-Ks" in heads
 
 
 def test_the_last_companys_build_and_model_go_when_the_10ks_change():

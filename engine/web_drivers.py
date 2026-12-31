@@ -36,7 +36,7 @@ company's website; industry groups and government statistics about this company;
 a competitor or the whole industry.
 
 For each line, take the first of these that is published:
-1. the units it sold, shipped, delivered or produced ("kind": "measure", "unit": e.g. "million tires"), or its average selling
+1. the units it sold, shipped, delivered or produced, rather than the raw material it collected or bought ("kind": "measure", "unit": e.g. "million tires"), or its average selling
    price ("kind": "measure", "unit": e.g. "$ per ton");
 2. what it bills by: customers, subscribers, users, seats, rooms, rental days, transactions, trips ("kind": "measure");
 3. how much volume alone or price alone changed its sales in a year, in % ("kind": "change", "item" exactly "Volume" or "Price",
@@ -49,6 +49,8 @@ so in "covers".
 Rules:
 - Give every fiscal year listed that you can find. One year is still useful: do not leave a number out because another year is missing.
 - Every number needs the address of the page and a word-for-word quote from it that contains the number.
+- Leave out a number that covers only part of a line (tons burned, for a line that also sells landfill and cleanup), and a customer
+  count given only as a round number ("over 300,000"): neither moves as the line's sales do.
 - Never estimate, work out or remember a number.
 - Full fiscal years only, not a quarter.
 - Copy "segment" and "of" exactly as they are written in LINES.
@@ -73,6 +75,8 @@ def gaps(h, a) -> list:
     whole = a.total.get(now) or sum(s.revenue.get(now) or 0 for s in a.segments)
     for s in a.segments:
         for pc in s.plan.get("pieces") or []:
+            if pc["type"] == "between" or pc["name"].endswith(B.EVENTS):
+                continue
             ln = pc.get("rev") or pc["line"]                  # a line grown at one rate has no volume x price, only its revenue
             v = ln.values.get(now) or 0
             if pc.get("basis") not in ((B.ESTIMATED,) if pc["type"] == "vxp" else (None,)) or not whole or v / whole < BIG:

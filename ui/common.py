@@ -77,7 +77,7 @@ from engine import review as rv
 from engine import model_review as mreview
 from engine import build_check
 from engine import ltm as ltm_engine
-from engine import ebitda_adjust, extra_docs, file_names, price_index, web_drivers
+from engine import deep_build, ebitda_adjust, extra_docs, file_names, price_index, research, web_drivers
 from engine import segments as segs
 from engine import model_compare as mcompare
 from engine import guidance as guide_engine

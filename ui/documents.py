@@ -460,9 +460,11 @@ def reply_text(tag: str) -> str:
     return ss.get(f"free_paste_{tag}", "") or ""
 
 
-def start_free_run(pending: list) -> None:
-    """The Run button: the replies are checked at the start of the next run, under a loading wheel."""
+def start_free_run(pending: list, extra: bool = False) -> None:
+    """Check the reply: it is checked at the start of the next run, under a loading wheel. extra: one of the additional documents,
+    whose list then stays open for the next one."""
     ss.free_run_pending = [d.fingerprint for d in pending]
+    ss.free_more_open = extra
 
 
 def run_free_replies(pending: list) -> None:
@@ -653,8 +655,8 @@ def debt_reading_lists(unread: list) -> tuple:
 
 
 def show_free_route(need: list, rest: list, about: dict) -> None:
-    pending, n = need + rest, len(need)
-    if not pending:
+    n = len(need)
+    if not need and not rest:
         return
     ai_message(ai.PASTE_MESSAGE)
     if n + len(rest) > 1:
@@ -664,21 +666,16 @@ def show_free_route(need: list, rest: list, about: dict) -> None:
         for d in need:
             reading_box(d)
     if rest:
-        with st.expander(f"Additional documents ({len(rest)}, optional)", expanded=not need and any(
-                d.fingerprint in ss.get("reread", ()) for d in rest)):
+        with st.expander(f"Additional documents ({len(rest)}, optional)", expanded=bool(ss.get("free_more_open")) or (
+                not need and any(d.fingerprint in ss.get("reread", ()) for d in rest))):
             for d in rest:
-                reading_box(d, about.get(d.fingerprint))
+                reading_box(d, about.get(d.fingerprint), extra=True)
             left = len(unread_docs) - n - len(rest)
             if left:
                 st.caption(f"Left out: {left} more from SEC (older versions, short amendments, or little to add).")
-    filled = [d for d in pending if reply_text(d.fingerprint[:12]).strip()]
-    st.button("Run", key="free_run", type="primary", disabled=not filled, on_click=start_free_run,
-              args=(filled,), width="stretch",
-              help="Checks the replies pasted so far, then the other tabs show the company's terms and results. It can "
-                   "take up to 2 minutes, depending on size.")
 
 
-def reading_box(d, about: tuple = None) -> None:
+def reading_box(d, about: tuple = None, extra: bool = False) -> None:
     """One document: its file to download, and the box for the AI's reply. about: an additional one's (what, importance, why)."""
     tag = d.fingerprint[:12]
     with st.container(border=True):
@@ -696,12 +693,13 @@ def reading_box(d, about: tuple = None) -> None:
                      height=110, placeholder="The response starts with {\"company\": ...")
         c2.file_uploader("...or upload the AI's response, if it gave it as a file", key=f"free_up_{tag}",
                          type=["json", "txt", "md"], help="Only the AI's answer goes here.")
+        c2.button("Check the reply", key=f"free_check_{tag}", on_click=start_free_run, args=([d], extra))
         if ss.get(f"free_err_{tag}"):
             problems, fix = ss[f"free_err_{tag}"]
             c2.error(md("The reply could not be used yet:\n\n" + "\n".join(f"- {p}" for p in problems[:8]) +
                         ("\n- ..." if len(problems) > 8 else "")))
             c2.caption("If the AI needs to fix it, send this in the same conversation, then paste "
-                       "its new reply and press Run again:")
+                       "its new reply and check it again:")
             c2.code(fix, language=None, wrap_lines=True)
 
 
@@ -808,7 +806,7 @@ def _typed(item, tag: str, docs: list) -> tuple:
 def decide(tag: str, docs: list) -> None:
     r = ss.review
     item = next(i for i in r["items"] if i.tag == tag)
-    choice = next(c for c in item.choices if c.label == ss.get(f"rv_choice_{tag}", item.choices[0].label))
+    choice = next((c for c in item.choices if c.label == ss.get(f"rv_choice_{tag}")), item.choices[0])
     typed = None
     if choice.key == "type":
         typed, problem = _typed(item, tag, docs)
@@ -897,11 +895,11 @@ def hashlib_tag(text: str) -> str:
     return rv.Item(text, "", "", "", {}, []).tag
 
 
-# Run was pressed: a loading wheel at the top of the page stays until every result has been drawn
+# Check the reply was pressed: a loading wheel at the top of the page stays until every result has been drawn
 RUNNING = ss.pop("free_run_pending", None)
 WAIT_BOX = st.empty()
 if RUNNING:
-    WAIT_BOX.markdown("<div class='wait'><span class='wheel'></span><div>Checking the AI's responses and running "
+    WAIT_BOX.markdown("<div class='wait'><span class='wheel'></span><div>Checking the AI's response and running "
                       "the results...<small>This can take up to 2 minutes, depending on the size of the "
                       "documents. Please wait.</small></div></div>", unsafe_allow_html=True)
 
@@ -941,14 +939,15 @@ edited_cap, edited_recovery = debt_inputs(ss.base_bundle)      # the boxes are d
 # which bond we are analyzing: picked at the top of Results (read here first, since everything depends on it)
 BOND_KEY = f"bond_pick_{slug(ss.base_bundle['terms'].get('company') or 'company')}"
 bond_opts = bonds.options(ss.base_bundle["terms"], edited_cap)
-BOND_BY_LABEL = {o.label: o.key for o in bond_opts}
-if ss.get(BOND_KEY) not in BOND_BY_LABEL:
-    ss.pop(BOND_KEY, None)
+if BOND_KEY in ss:                                        # the same bond, though its label says something new
+    ss[BOND_KEY] = bonds.find(bond_opts, ss[BOND_KEY])
+    if ss[BOND_KEY] is None:
+        del ss[BOND_KEY]
 saved_bond = load_bond_choices().get(ai.company_key(ss.base_bundle["terms"].get("company") or "") or "")
 if not saved_bond and company_analyzed() and company_analyzed()[2]:       # the bond the model was built for
     built_for = str(ss.get(f"mx_bond_{company_analyzed()[2]}") or "")
     saved_bond = next((o.key for o in bond_opts if o.instrument and o.instrument.get("name") == built_for), None)
-bond_choice = bonds.apply(ss.base_bundle["terms"], edited_cap, BOND_BY_LABEL.get(ss.get(BOND_KEY)) or saved_bond)
+bond_choice = bonds.apply(ss.base_bundle["terms"], edited_cap, ss.get(BOND_KEY) or saved_bond)
 base_terms, edited_cap = bond_choice.terms, bond_choice.capital_structure
 
 # What is typed about one bond (its price, yield) or one company (default chance, the call, the story) stays

@@ -311,7 +311,7 @@ def _volume(rev_seg) -> Optional[tuple]:
     for pc in rev_seg.plan.get("pieces", []):
         if pc["type"] != "vxp":
             continue
-        keys = [k for k in pc["vol_keys"] if B._is_count(k.split("|", 1)[1])] or pc["vol_keys"][:1]
+        keys = [f"{rev_seg.name}|{pc['v'].item}"] if pc.get("four") else [k for k in pc["vol_keys"] if B._is_count(k.split("|", 1)[1])] or pc["vol_keys"][:1]
         if keys:
             days = next((i for i in rev_seg.inputs if i.key == pc["fkey"]), None)
             return keys[0], keys[0].split("|", 1)[1], bool(days and days.unit == "days"), pc["fkey"]
@@ -328,7 +328,8 @@ def _volume_series(rev_seg, vol) -> dict:
 
 def _share_input(key: str, seg: str, name: str, values: dict, revenue: dict, projected: list, src: str,
                  lead: str = "", recent: bool = False) -> B.Input:
-    """recent: the last two years only (the whole company: its mix changes, so older years are a poor guide)."""
+    """recent: the last two years only (the whole company, or a segment of several service lines: the mix changes, so older years
+    are a poor guide)."""
     ys = sorted(values)
     last = ys[-1]
     share = {y: values[y] / revenue[y] for y in ys if revenue.get(y)}
@@ -434,7 +435,7 @@ def _plan(h, seg: str, rev_seg, projected: list, company: dict = None) -> Option
             plan.append((ln, "volume"))
         else:
             inputs.append(_share_input(key, seg, ln.item, ln.values, revenue, projected, src, lead,
-                                       getattr(h, "whole", False)))
+                                       getattr(h, "whole", False) or bool(rev_seg and rev_seg.plan.get("own"))))
             plan.append((ln, "share"))
     plan += [(x, "ended") for x in ended]
     if not has_rev and any(m == "overhead" for _, m in plan):

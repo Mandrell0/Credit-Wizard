@@ -11,6 +11,12 @@ def recovery_box() -> None:
         debt_inputs(ss.base_bundle, draw=True)
 
 
+def picked_bond(company: str, opts: list, box: str) -> None:
+    key = bonds.find(opts, ss.get(box))
+    if key:
+        save_bond_choice(company, key)
+
+
 def show_bond_picker() -> None:
     """'Bond we're analyzing': every bond in the 10-Q (and any bond an indenture names), with warnings when
     the choice is not clear-cut. The choice is remembered for the company."""
@@ -21,8 +27,8 @@ def show_bond_picker() -> None:
     labels = {o.key: o.label for o in opts}
     saved = load_bond_choices().get(ai.company_key(company) or company) in labels
     if len(opts) > 1:
-        st.selectbox("Bond we're analyzing", list(labels.values()), index=list(labels).index(opt.key),
-                     key=BOND_KEY, on_change=lambda: save_bond_choice(company, BOND_BY_LABEL[ss[BOND_KEY]]),
+        st.selectbox("Bond we're analyzing", list(labels), index=list(labels).index(opt.key), format_func=lambda k: labels.get(k, k),
+                     key=BOND_KEY, on_change=picked_bond, args=(company, opts, BOND_KEY),
                      help="Every result follows this choice: the title, coupon and maturity, pricing, expected "
                           "loss, refinancing, the slides and the downloads. The bond covenants come from the "
                           "bond's own indenture, when it has been uploaded.")

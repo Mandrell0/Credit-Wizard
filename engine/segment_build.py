@@ -50,9 +50,19 @@ PAID_FOR_A_DEAL = re.compile(r"purchase price|acquisition price|price paid", re.
 SOLD_BY_DAY = re.compile(r"\b(passenger|guest|patient|resident|rental|transaction|capacity)\s+(cruise\s+)?days\b", re.I)     # days that are sold
 A_SHARE = re.compile(r"^(revenue|sales)\b.*\b(attributable|from|to)\b|\bshare of (revenue|sales)\b|% of (revenue|sales)", re.I)
 FILLED = re.compile(r"occupancy|load factor|utili[sz]ation", re.I)            # a % that does multiply to a volume
+BETWEEN = re.compile(r"\binter-?\s?(segment|company)|between segments|\beliminations?\b", re.I)      # what the segments sell each other
+CUSTOMERS = re.compile(r"\b(customers?|clients?|accounts?|members?|users?)\b", re.I)
+RAW = re.compile(r"collected|gathered|purchased|bought|processed|received", re.I)      # what goes in, not what is sold
+SOLD_ROW, EVENTS, BETWEEN_NAME = "Sales to outside customers", "one-off events", "Sales between segments"
 BIG_PIECE = 0.10                            # a piece under this share of its segment may stay on the price index
 PRICE_START, VOLUME_START = (-0.03, 0.06), (-0.05, 0.08)      # a trend steeper than this can't go on: held inside it
 PRICE_LONG_RUN, VOLUME_LONG_RUN = 0.02, 0.01                  # together LONG_RUN
+
+
+def _rounded_count(ln) -> bool:
+    """A customer count the company only gives as "over 300,000": it moves when it reaches the next round number, not when sales do."""
+    vals = [f"{abs(v):.10g}".replace(".", "").strip("0") for v in ln.values.values() if v]
+    return bool(CUSTOMERS.search(ln.item + " " + ln.unit)) and bool(vals) and all(len(v) <= 2 for v in vals)
 
 
 def _is_count(name: str) -> bool:
@@ -79,6 +89,8 @@ class Input:
     own: dict = field(default_factory=dict)  # the history without acquisitions, when the 10-Ks say what they added
     usual: list = field(default_factory=list)    # a share's years that are a guide to the next (usual_years); [] = all
     lift: dict = field(default_factory=dict) # {year: extra growth on top of that input}: its first full year
+    slot: str = ""                           # size / busy / charge / lift: one of the four numbers (engine/deep_build.py)
+    whole: dict = field(default_factory=dict)    # the volume (busy) or price (charge) the four make: what a recession is sized from
 
     def label(self) -> str:
         if self.mode == GROWTH:
@@ -407,6 +419,29 @@ def bought_growth(h, seg: str, name: str = "") -> Bought:
     return out
 
 
+def _in_units(h, ln, y: int) -> float:
+    """An amount from the text ("$220.4 million") in the build's units."""
+    k = _scale(ln.unit)
+    return ln.values[y] * (k if k > 1 or "$" in ln.unit else _scale(h.units)) / _scale(h.units)
+
+
+def _amounts(h, seg: str, group: list, kind: str) -> dict:
+    """{id of a line of revenue: [(name, year, amount, source line)]}: bought businesses ("acquired") or one-off events ("event") whose
+    sales the 10-Ks give. One that is not said to be of a line belongs to the only line that grew by about as much, else to none."""
+    out = {}
+    for x in h.lines:
+        if x.kind != kind or S._key(x.segment) != S._key(seg) or x.basis:
+            continue
+        own = [p for p in group if S._key(x.of) and S._key(_piece_name(p)) == S._key(x.of)]
+        for y in sorted(x.values):
+            amount = _in_units(h, x, y) if x.values[y] else 0
+            fits = [p for p in own or group if p.values.get(y) and p.values.get(y - 1) and 0 < amount < p.values[y]
+                    and (own or p.values[y] - p.values[y - 1] >= 0.9 * amount)]
+            if len(fits) == 1:
+                out.setdefault(id(fits[0]), []).append((x.item, y, amount, x))
+    return out
+
+
 def _without_deals(vals: dict, share: dict) -> tuple:
     """(the history as if nothing was bought or sold, the years changed): each year's growth less what the deals added."""
     ys = sorted(vals)
@@ -602,13 +637,15 @@ def _found(lines: list, goes, target: dict, now: int, units: str) -> Optional[tu
         vals = years(x)
         if now not in vals or now - 1 not in vals or not all(v > 0 for v in vals.values()):
             continue
+        if _rounded_count(x):
+            continue
         if _is_price(x):
             if "%" not in x.unit and _believable({y: target[y] / v for y, v in vals.items()}):
                 prices.append((x, vals))
         elif not NOT_VOLUME.search("" if SOLD_BY_DAY.search(x.item) else x.item + " " + x.unit) and _believable({y: target[y] / v for y, v in vals.items()}):
             counts.append((x, vals))
     if counts:                                   # the longest history; then the largest count (all buses, not one kind)
-        x, vals = max(counts, key=lambda t: (len([y for y in t[1] if not t[0].basis or y in t[0].sources]), t[1][now] * _scale(t[0].item + " " + t[0].unit)))
+        x, vals = max(counts, key=lambda t: (not RAW.search(t[0].item), len([y for y in t[1] if not t[0].basis or y in t[0].sources]), t[1][now] * _scale(t[0].item + " " + t[0].unit)))
         k = _scale(units) / _scale(x.item + " " + x.unit)
         v = S.Line(x.segment, x.item, "measure", x.unit, vals, x.sources, x.of, basis=x.basis)
         p = S.Line(x.segment, "Average price", "measure", "$", {y: target[y] / vals[y] * k for y in vals})
@@ -700,6 +737,119 @@ def _pv(h, seg, name, rev, target, hit, basis, years_out, bought, extra, apart, 
     return inputs, [old, new], how + f" {bought.item}, bought in {now}, has its own lines."
 
 
+GENERIC = {"revenue", "sales", "service", "product", "other", "total", "sold", "number", "volume", "million", "thousand", "and", "the", "for", "per", "from"}
+
+
+def _words(text: str) -> set:
+    return {re.sub(r"s$", "", w) for w in re.findall(r"[a-z]{3,}", text.lower())} - GENERIC
+
+
+def _on_their_lines(h, seg: str, group: list):
+    """The history with each volume or price of the whole segment put on the line it belongs to, when its name says which one (used oil
+    collected: the oil line, not the services beside it)."""
+    names = {_piece_name(p): _words(_piece_name(p)) for p in group}
+    out, moved = copy.copy(h), False
+    out.lines = []
+    for x in h.lines:
+        if x.kind == "measure" and S._key(x.segment) == S._key(seg) and S._key(x.of) in ("", S._key(seg)):
+            hit = [n for n, w in names.items() if w & _words(x.item)]
+            if len(hit) == 1:
+                x, moved = copy.copy(x), True
+                x.of = hit[0]
+        out.lines.append(x)
+    return (out if moved else h), moved
+
+
+def _fill_sold(h, seg: str, now: int):
+    """The history with a last year for a volume sold that the newest 10-K leaves out, when the volume collected is given for it: it
+    moves as that did, and says so."""
+    out = copy.copy(h)
+    out.lines = list(h.lines)
+    mine = [x for x in h.lines if x.kind == "measure" and S._key(x.segment) == S._key(seg) and not _is_price(x)
+            and not NOT_VOLUME.search(x.item + " " + x.unit)]
+    for n, x in enumerate(h.lines):
+        if not any(x is m for m in mine) or RAW.search(x.item) or x.values.get(now) or not x.values.get(now - 1):
+            continue
+        raw = next((r for r in mine if RAW.search(r.item) and r.of == x.of and r.values.get(now) and r.values.get(now - 1)
+                    and _words(r.item) & _words(x.item)), None)
+        if raw is None:
+            continue
+        x = copy.copy(x)
+        x.values = {**x.values, now: x.values[now - 1] * raw.values[now] / raw.values[now - 1]}
+        x.sources = {**x.sources, now: (f"Estimated: no {now} number was found, so it moves as {raw.item[0].lower() + raw.item[1:]} did", "", "")}
+        out.lines[n] = x
+    return out
+
+
+def _own_lines(h, seg: str, rev, group: list, between, years_out: list) -> Segment:
+    """A segment built from the lines of revenue the company reports for it: volume x price where the line has its own volume, its own
+    growth where it does not; one-off events and what the segments sell each other are apart."""
+    now = years_out[0] - 1
+    bought, events = _amounts(h, seg, group, "acquired"), _amounts(h, seg, group, "event")
+    placed = {y for got in bought.values() for _, y, _, _ in got}
+    inputs, pieces = [], []
+    for x in group:
+        name, once = _piece_name(x), {}
+        for _, y, amount, _ in events.get(id(x), []):
+            once[y] = once.get(y, 0.0) + amount
+        line = copy.copy(x)
+        line.values = {y: v - once.get(y, 0.0) for y, v in x.values.items()}
+        got = _driver(h, seg, name, line, years_out, False)
+        if got:
+            ins, piece = got[0], got[1][0]
+        else:
+            share = {y: d for y, d in bought_growth(h, seg, name).share.items() if y not in placed}
+            for _, y, amount, _ in bought.get(id(x), []):
+                share[y] = share.get(y, 0.0) + amount / line.values[y - 1]
+            i, _ = _grow_input(seg, line, name, h.units, share)
+            _ease(i, years_out)
+            ins, piece = [i], {"type": "growth", "name": name, "line": line, "key": i.key}
+        piece["memo"] = [(f"of which {what}, bought in {y}", {y: amount}, src) for what, y, amount, src in bought.get(id(x), [])]
+        inputs += ins
+        pieces.append(piece)
+        if once:
+            label, src = f"{name}: {EVENTS}", events[id(x)][0][3]
+            inputs.append(Input(f"{seg}|{label}", seg, label, h.units, LEVEL, once, {y: 0.0 for y in years_out},
+                                "One-off work (" + ", ".join(f"{what} in {y}" for what, y, _, _ in events[id(x)]) + ") is not expected again.", _src(src)))
+            pieces.append({"type": "growth", "name": label, "line": S.Line(seg, label, "revenue_part", h.units, once, dict(src.sources)),
+                           "key": f"{seg}|{label}"})
+    if between is not None:
+        share = {y: v / (rev.values[y] - v) for y, v in between.values.items() if rev.values.get(y) and rev.values[y] != v}
+        key = f"{seg}|{between.item}"
+        inputs.append(Input(key, seg, f"{BETWEEN_NAME}, % of {SOLD_ROW[0].lower() + SOLD_ROW[1:]}", "", LEVEL, share, {y: share[now] for y in years_out},
+                            f"What the segments sell each other, held at its {now} share ({_pct(share[now])}).", _src(between), pct=True))
+        pieces.append({"type": "between", "name": BETWEEN_NAME, "line": between, "key": key})
+    vxp = [pc["name"] for pc in pieces if pc["type"] == "vxp"]
+    how = "The company's own lines of revenue" + (f", with {' and '.join(vxp)} from volume × price and the others at their own growth." if vxp
+                                                  else ", each growing at its own rate.")
+    return Segment(seg, "volume x price" if vxp else "growth", how, inputs, plan={"pieces": pieces, "rev": rev, "own": True})
+
+
+def _reported_lines(h, seg: str, rev, years_out: list) -> Optional[Segment]:
+    """The segment from the product or service lines the company reports, when it has more than one segment and its lines add up to the
+    segment's revenue, with or without what the segments sell each other; else None."""
+    now = years_out[0] - 1
+    if rev is None or not rev.values.get(now) or getattr(h, "whole", False) or \
+            len([s for s in h.segments or [] if S._key(s) not in ("total", "corporate")]) < 2:
+        return None
+    lines = [x for x in h.lines if x.segment == seg]
+    parts = [x for x in lines if x.kind == "revenue_part" and not SURCHARGE.search(x.item) and not BETWEEN.search(x.item)]
+    sold = [x for x in lines if x.kind in ("revenue_part", "other") and BETWEEN.search(x.item) and "%" not in x.unit and x.values.get(now)]
+    for between in [None, *sold]:
+        target = {y: v - (between.values.get(y, 0.0) if between else 0.0) for y, v in rev.values.items()}
+        for group in _part_groups(parts, target):
+            if len(group) < 2 or _split_rank(group) or not all(x.values.get(now) and x.values.get(now - 1) for x in group):
+                continue
+            if any(abs(sum(x.values[y] for x in group) - target[y]) > 0.5 * (len(group) + 1) + 1e-6 for y in target if all(y in x.values for x in group)):
+                continue
+            put, moved = _on_their_lines(h, seg, group)
+            whole = None if moved else _driver(h, seg, seg, rev, years_out, False)
+            if whole and whole[1][0]["basis"] != FROM_WEB:                 # the 10-K's own units for the whole segment say more
+                return None
+            return _own_lines(_fill_sold(put, seg, now), seg, rev, group if len(group) <= SIMPLE_MOST else _few(group, now, seg), between, years_out)
+    return None
+
+
 def _plan_segment(h, seg: str, years_out: list, simple: bool = False) -> Segment:
     lines = [x for x in h.lines if x.segment == seg]
     rev = next((x for x in lines if x.kind == "revenue" and x.values), None)
@@ -726,7 +876,11 @@ def _plan_segment(h, seg: str, years_out: list, simple: bool = False) -> Segment
         (spread, v, pr, factors), target, sp = min(fits, key=lambda t: t[0][0])
         inputs, piece = _volume_price(h, seg, seg, rev, v, pr, factors, target, sp, vols, years_out, simple)
         return Segment(seg, "volume x price", piece["how"], inputs, plan={"pieces": [piece], "rev": rev})
-    # 2. pieces of revenue that add up to the segment (e.g. oil, gas, NGLs; or countries): each one built from
+    # 2. the lines of revenue the company reports for the segment
+    own = _reported_lines(h, seg, rev, years_out)
+    if own is not None:
+        return own
+    #    or other pieces that add up to the segment (e.g. oil, gas, NGLs; or countries): each one built from
     #    volume x price where a pair fits it, otherwise grown at its own rate
     plain = [x for x in parts if not SURCHARGE.search(x.item)]
     whole = _driver(h, seg, seg, rev, years_out, False) if revenue else None       # the 10-K's own units for the whole segment
@@ -965,12 +1119,23 @@ def compute(a: Analysis, edits: dict = None) -> Analysis:
         total = {}
         piece_rows = []
         for pc in pieces:
-            if pc["type"] == "growth":
+            if pc["type"] == "between":                         # a share of everything above it
+                s.rows.append(Row(SOLD_ROW, a.units, dict(total), "calc", f=("sum", list(piece_rows))))
+                sold, share = s.rows[-1], Row(by[pc["key"]].name, "%", chained(pc["key"]), "input", pc["key"], by[pc["key"]].source, f=how(pc["key"]))
+                rev = {y: pc["line"].values[y] for y in a.actual if y in pc["line"].values} | {y: total[y] * share.values[y] for y in a.projected}
+                s.rows += [share, Row(pc["name"], a.units, rev, "calc", source=_src(pc["line"]), f=("mul", sold, share))]
+                piece_rows = [sold, s.rows[-1]]
+            elif pc["type"] == "growth":
                 vals = chained(pc["key"])
                 rev = vals
                 s.rows.append(Row(pc["name"] if not single else f"{s.name} revenue", a.units, vals, "input",
                                   pc["key"], by[pc["key"]].source, f=how(pc["key"])))
                 piece_rows.append(s.rows[-1])
+            elif pc.get("four"):
+                from . import deep_build
+                rows, rev = deep_build.rows(a, s, pc, chained, how, single)
+                s.rows += rows
+                piece_rows.append(rows[-1])
             else:
                 rows, rev = (_pv_rows if pc.get("basis") else _vxp_rows)(a, s, pc, chained, by, single, how)
                 s.rows += rows
@@ -978,6 +1143,7 @@ def compute(a: Analysis, edits: dict = None) -> Analysis:
             for y, v in rev.items():
                 if v is not None:
                     total[y] = total.get(y, 0.0) + v
+            s.rows += [Row(name, a.units, vals, "calc", source=_src(src), note="part of the line above") for name, vals, src in pc.get("memo") or []]
         if not single:
             s.rows.append(Row(f"{s.name} revenue", a.units, total, "total", source=_src(s.plan.get("rev")),
                               f=("sum", piece_rows)))
@@ -1260,8 +1426,10 @@ def _apply_guidance(a: Analysis, s: Segment, guides: list) -> None:
         if vxp:                                   # the count in each volume x price piece (shipments, barrels)
             keys = []
             for pc in vxp:
-                pick = [k for k in pc["vol_keys"] if _is_count(k.split("|", 1)[1])]
+                pick = [pc["slots"]["busy"]] if pc.get("four") else [k for k in pc["vol_keys"] if _is_count(k.split("|", 1)[1])]
                 keys += pick[:1] or pc["vol_keys"][:1]
+            if s.plan.get("own"):                 # the lines beside it move too
+                keys += [pc["key"] for pc in s.plan["pieces"] if pc["type"] == "growth" and not pc["name"].endswith(EVENTS)]
         else:
             keys = [i.key for i in s.inputs if i.mode == GROWTH]
         if aim is None:
@@ -1342,6 +1510,7 @@ def build(h, guides: list = None, n_years: int = 5, simple: bool = False) -> Ana
     """The app's starting segment analysis from the 10-K history (and management's guidance, when read)."""
     if not buildable(h):
         raise ValueError("The 10-Ks give no checked segment revenue to build from.")
+    deep = getattr(h, "deep", False) and not simple
     h, whole_seg = by_line(h)
     newest = max(y for x in _with_revenue(h) for y in x.values)       # a later year with only the total can't be split
     actual = [y for y in sorted(h.years) if y <= newest]
@@ -1349,6 +1518,9 @@ def build(h, guides: list = None, n_years: int = 5, simple: bool = False) -> Ana
     projected = [last + i for i in range(1, n_years + 1)]
     segs = [x for x in (h.segments or []) if S._key(x) not in ("total", "corporate")]
     a = Analysis(h.units, actual, projected, [_plan_segment(h, s, projected, simple) for s in segs], simple=simple)
+    if deep:
+        from . import deep_build
+        deep_build.improve(h, a)                  # two volume and two price lines for the large segments
     for s in a.segments:
         s.plan["bought"] = bought_growth(h, s.name)
         for i in s.inputs:
@@ -1407,13 +1579,20 @@ def downside(base: Analysis) -> Analysis:
     rec = a.projected[1:4]
     after = a.projected[4:]
     for s in a.segments:
-        prices = {f"{s.name}|{pc['p'].item}" for pc in s.plan["pieces"] if pc["type"] == "vxp"}
+        prices = {f"{s.name}|{pc['p'].item}" for pc in s.plan["pieces"] if pc["type"] == "vxp"} | {i.key for i in s.inputs if i.slot == "charge"}
         for i in s.inputs:
             for y in a.projected:
                 if y not in rec:
                     i.reasons[y] = ("Recovery: back to the base case. " if y in after else
                                     "Same as the base case. ") + i.reasons.get(y, i.why)
-            yoy = _yoy(i.history) if i.mode == GROWTH else {}
+            if i.slot in ("size", "lift"):            # the fleet stays and works less; the price itself takes the slowdown
+                for y in rec:
+                    i.values[y] = 0.0
+                    i.reasons[y] = "Downside: stays level. " + ("The whole fall in volume is in the line below." if i.slot == "size" else
+                                                                "The whole slowdown in price is in the line above.")
+                i.why = "Downside case. " + summary(i)
+                continue
+            yoy = _yoy(i.whole or i.history) if i.mode == GROWTH else {}
             if not yoy:
                 for y in rec:
                     i.reasons[y] = "Same as the base case (the recession moves volumes and prices, not this). " + \

@@ -373,15 +373,43 @@ def web_reading(docs: list) -> tuple:
     return k, (segs.load_reading(SEG_CACHE, k.fingerprint + web_drivers.TAG) if k is not None else None)
 
 
+@st.cache_data(ttl=86400, show_spinner=False)
+def _releases(company: str) -> tuple:
+    hits = _sec_hits(company)
+    if not hits:
+        raise ValueError("The company is not on SEC's list.")           # (an error isn't kept: the next run tries again)
+    return research.releases(hits[0][2], company)
+
+
+def research_documents(company: str) -> list:
+    """The company's last four year-end earnings releases, from SEC; none when SEC cannot be reached (the AI then finds them itself)."""
+    if os.environ.get("CREDIT_OFFLINE_RESEARCH"):
+        return []
+    try:
+        with st.spinner("Getting the company's earnings releases from SEC..."):
+            return _releases(company)[0]
+    except Exception:                                 # noqa: BLE001
+        return []
+
+
+@st.cache_data(show_spinner=False, max_entries=20)
+def _research_file(tag: str, _h, _want: list, _docs: list, _tenks: list, before: str) -> str:
+    return research.research_file(_h, _want, _docs, _tenks, before)
+
+
 def check_web_reply(d) -> None:
     tag = d.fingerprint[:12]
+    company, tenks = ss.get(f"web_who_{tag}") or ("", [d])
     try:
         answer = web_drivers.parse(ss.get(f"web_paste_{tag}", ""))
     except segs.ReplyError as e:
         ss[f"web_err_{tag}"] = (e.problems, e.message)
         return
     ss.pop(f"web_err_{tag}", None)
-    segs.save_reading(SEG_CACHE, d.fingerprint + web_drivers.TAG, answer)
+    answer = research.verify(answer, research_documents(company) + list(tenks))      # every quote from a filing, looked up on its page
+    old = segs.load_reading(SEG_CACHE, d.fingerprint + web_drivers.TAG)
+    segs.save_reading(SEG_CACHE, d.fingerprint + web_drivers.TAG, research.merge((old or {}).get("answer"), answer))
+    ss[f"web_paste_{tag}"] = ""
 
 
 def forget_web_reading(d, before: list) -> None:
@@ -389,38 +417,47 @@ def forget_web_reading(d, before: list) -> None:
     forget_tenk_reading(d.fingerprint + web_drivers.TAG)
 
 
+def _slots_missing(want: list) -> str:
+    return "; ".join(f"{w.piece or w.segment}: {', '.join(research.WORDS[s] for s in w.missing)}" for w in want)
+
+
 def web_step(h, a, docs: list) -> None:
-    """Large segments still on the price index: one file for the AI to search the web, one box for its reply."""
+    """The research behind the large lines: one file for the AI (the earnings releases are already in it), one box for its reply, and a
+    second file that asks only for what is still missing."""
     k, saved = web_reading(docs)
     if k is None:
         return
+    want, tag = research.wanted(h, a), k.fingerprint[:12]
+    left, rounds, said = [], 0, []
     if saved is not None:
-        got, left = web_drivers.lines(saved["answer"], h)
-        in_use = web_drivers.used(a)
+        rounds = int(saved["answer"].get("rounds") or 1)
         said = [str(x) for x in saved["answer"].get("not_found") or []]
-        for x in got:
-            if not any(s == x.segment and (not x.of or p == x.of) for s, p, _ in in_use):
-                left.append(f"{x.segment}: {x.item} ({', '.join(map(str, sorted(x.values)))}): it does not fit the revenue of those years")
+        left = research.attach(saved["answer"], copy.copy(h))[1] + research.unused(h, a)
+        n = research.in_use(a)
         c1, c2 = st.columns([4, 1], vertical_alignment="center")
-        c1.caption("More accurate numbers in use, found by your AI and not checked by the app: "
-                   + "; ".join(dict.fromkeys(i if p and i.startswith(p) else f"{p or s}: {i}" for s, p, i in in_use)) + "."
-                   if in_use else "The search found nothing more accurate, so the price index stays.")
-        c2.button("Search again", key=f"web_again_{k.fingerprint[:12]}", on_click=forget_web_reading, args=(k, left + said))
-        left += [f"Not found: {x}" for x in said]
-        if left:
-            with st.expander(f"Not used from the search: {len(left)}"):
-                st.markdown(md("\n".join(f"- {x}" for x in left)))
+        c1.caption(f"Research in use: {n} number{'s' if n != 1 else ''}. Hover a line for its page or link; the app checked the filings, not "
+                   "the web pages." if n else "The search found nothing that fits the reported revenue, so market estimates stay.")
+        c2.button("Start over", key=f"web_again_{tag}", on_click=forget_web_reading, args=(k, left + said))
+        if left or said:
+            with st.expander(f"Not used from the search: {len(left) + len(said)}"):
+                st.markdown(md("\n".join(f"- {x}" for x in left + [f"Not found: {x}" for x in said])))
+    if not want or rounds >= research.ROUNDS:
         return
-    found = web_drivers.gaps(h, a)
-    if not found:
-        return
-    names = ", ".join(dict.fromkeys(p or s for s, p, _, _ in found))
-    tag = k.fingerprint[:12]
-    with st.expander(f"Make this build more accurate: {names}", expanded=bool(ss.get(f"web_err_{tag}"))):
-        ai_message(web_drivers.MESSAGE)
-        _reading_paste(k, f"**{esc(names)}: more accurate volumes and prices**",
-                       web_drivers.search_file(h, found, "\n".join(f"- {x}" for x in ss.get(f"web_before_{tag}") or [])), "volumes and prices",
-                       f"web_dl_{tag}", f"web_paste_{tag}", f"web_check_{tag}", f"web_err_{tag}", check_web_reply)
+    names = ", ".join(dict.fromkeys(w.segment for w in want))
+    title = f"Look again for what is still missing: {names}" if rounds else f"Research this build: {names}"
+    with st.expander(title, expanded=not rounds or bool(ss.get(f"web_err_{tag}"))):
+        if rounds:
+            st.caption(md("Still missing: " + _slots_missing(want) + "."))
+        found = research_documents(h.company)
+        ss[f"web_who_{tag}"] = (h.company, docs)
+        before = "\n".join(f"- {x}" for x in (left + said if rounds else ss.get(f"web_before_{tag}") or [])[:30])
+        text = _research_file(repr((h.company, h.years, want, [d.name for d in found], [d.fingerprint for d in docs], before)), h, want, found,
+                              sorted(docs, key=lambda d: d.date or "", reverse=True), before)
+        ai_message(research.MESSAGE)
+        if found:
+            st.caption(f"The file already holds pages of {len(found)} earnings releases from SEC. The search can take your AI 5 to 10 minutes.")
+        _reading_paste(k, f"**{esc(names)}: what makes the volume and the price**", text, "research", f"web_dl_{tag}_{rounds}", f"web_paste_{tag}",
+                       f"web_check_{tag}", f"web_err_{tag}", check_web_reply)
 
 
 def ltm_columns(h, tenks: list, guides: list, rsimple: bool, csimple: bool = False):
@@ -1185,10 +1222,8 @@ def read_again_list(rows: list) -> None:
 
 
 def _tenk_results(data: bytes, name: str, key: tuple, h, readings):
-    """The comparison itself. readings: the 10-Ks read, or the Statements from SEC. No model: the 10-K's numbers alone."""
+    """The comparison itself. readings: the 10-Ks read, or the Statements from SEC. No model: nothing to compare."""
     if data is None:
-        if not isinstance(readings, stmts.Statements):
-            tenk_table(h, "Check a number against the 10-K")
         return h, None, readings
     with st.spinner("Comparing the model with the 10-Ks..."):
         res = compare_model(data, name, key, h)
@@ -1236,7 +1271,8 @@ def _tenk_results(data: bytes, name: str, key: tuple, h, readings):
     return h, res, readings
 
 
-def tenk_table(h, title: str = "The 10-K numbers by segment") -> None:
+def tenk_table(h) -> None:
+    title = "The 10-K numbers by segment"
     with st.expander(f"{title} ({h.years[0]}-{h.years[-1]}, {h.units})" if h.years else title):
         st.caption("Where two 10-Ks give the same year, the newer one is used.")
         history_table(h)
@@ -1440,7 +1476,7 @@ def show_statement_section(data: bytes, name: str, got, part: str = "layout") ->
             st.caption(md(f"From {pub[0][1]}'s income statement and balance sheet as SEC publishes them."))
     if got is None:
         st.info(("This needs the 10-K numbers in the Model Check and Consolidations tab first" if howto else
-                 "This needs the 10-K numbers above first") + ": the income statement and balance sheet come from the "
+                 "This needs the 10-K numbers below first") + ": the income statement and balance sheet come from the "
                 "same place.")
         return
     readings = got[2]
@@ -2017,13 +2053,14 @@ def build_table(a, s, edits: dict, ltm=None) -> None:
         f"<th>{tip(esc(ltm.label), ltm.how)}</th>" if ltm else "") + "".join(
         f"<th class='proj'>{y}E</th>" for y in a.projected)
     by = {i.key: i for i in s.inputs}
+    own = {pc["name"] for pc in s.plan.get("pieces") or [] if pc["type"] == "growth" and not pc["name"].endswith(sbuild.EVENTS)}
     rows = []
     for r in sbuild.shown(s.rows):
         i = by.get(r.input_key)
         seg = "" if s.name == "All" else s.name
         made = " · ".join(x[0].upper() + x[1:] for x in (r.note, r.basis) if x)       # volume × price, estimated: in the hover only
         name = tip(f"<span class='g'>{esc(r.name)}</span>", "", parts=[
-            (made, ""), ("What it is:", line_help.explain_build(r.name, seg, r.unit)), ("Source:" if r.basis and r.source else "", r.source if r.basis else ""),
+            (made, ""), ("What it is:", f"Part of {seg or 'the company'}'s revenue, as the company reports it." if r.name in own else line_help.explain_build(r.name, seg, r.unit)), ("Source:" if r.basis and r.source else "", r.source if r.basis else ""),
             ("How it is projected:" if i and i.why else "", i.why if i else "")])
         unit = esc(sbuild.unit_label(r, a.units))
         cells = "".join(f"<td>{_fmt(r.values.get(y), r.unit, r.kind, a.units)}</td>" for y in a.actual)
@@ -2034,7 +2071,7 @@ def build_table(a, s, edits: dict, ltm=None) -> None:
         for y in a.projected:
             chg = " chg" if i and y in edits.get(i.key, {}) else ""
             cells += f"<td class='proj{chg}'>{_fmt(r.values.get(y), r.unit, r.kind, a.units)}</td>"
-        rows.append(f"<tr class='{r.kind}{' drv' if sbuild.is_driver(r) else ''}'><td class='lab'>{name}<span class='small'>{unit}</span></td>"
+        rows.append(f"<tr class='{r.kind}{' drv' if sbuild.is_driver(r) or r.name.startswith('of which ') else ''}'><td class='lab'>{name}<span class='small'>{unit}</span></td>"
                     f"{cells}</tr>")
     st.markdown(f"<table class='ct build'><thead><tr>{head}</tr></thead><tbody>{''.join(rows)}</tbody></table>",
                 unsafe_allow_html=True)
@@ -2140,15 +2177,17 @@ def build_inputs(tenks: list, sample: bool, guide_ups: list, gd_sample: bool, wh
     guides = [g for g in guide_engine.combine([items for _, items in lists]) if g.checked]
     web = web_reading(docs)[1]
     if web is not None:
-        h.lines += web_drivers.lines(web["answer"], h)[0]
+        h.lines += research.attach(web["answer"], h)[0]
     found = dh.lookup_sic(h.company)
+    h.deep, h.sic = True, found["sic"] if found else None             # two volume and two price lines for the large segments
     industry = dh.industry_of_sic(found["sic"]) if found else None
     if found and str(found["sic"]) in ("7371", "7372", "7373"):       # software: not the price of electrical equipment
         industry = "Software"
     late = price_index.missing(h, industry)
     price_index.attach(h, industry, fred_series(late, dt.date.today().isoformat()) if late else None)
     whole += (zlib.crc32(repr((sorted((k, x.sid, sorted(x.values.items())) for k, x in h.price_index.items()),
-                               [(x.segment, x.item, x.of, x.values) for x in h.lines if x.basis])).encode()),)
+                               [(x.segment, x.item, x.of, x.values) for x in h.lines if x.basis or x.kind == "driver"],
+                               sorted((getattr(h, "playbooks", None) or {}).items()))).encode()),)
     key = whole + tuple(sorted((rd.document, len(rd.items), zlib.crc32(repr([(i.segment, i.item, i.values) for i in rd.items]).encode()))
                                for rd in readings)) + tuple(
         sorted((d.name, len(items)) for d, items in lists))

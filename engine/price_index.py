@@ -37,6 +37,14 @@ SERIES = {
     "PCU481481": "airline prices", "PCU483483": "shipping prices", "PCU492492": "parcel delivery prices",
     "PCU493493": "warehousing prices", "PCU518210518210": "data hosting prices", "PCU5112105112105": "software prices",
     "PCU5324125324121": "construction equipment rental prices",
+    "PCU562111562111": "solid waste collection prices", "PCU488510488510": "freight broker prices",
+    "PCU721120721120": "casino hotel prices", "PCU713110713110": "theme park prices", "PCU713940713940": "fitness club prices",
+    "PCU622210622210": "psychiatric hospital prices", "PCU623110623110": "nursing home prices",
+    "PCU621511621511": "medical laboratory prices", "PCU32543254": "medicine prices", "PCU517312517312": "wireless prices",
+    "PCU517311517311": "wired telecom prices", "PCU515120515120": "TV station prices", "PCU561612561612": "security service prices",
+    "PCU5239205239201": "fund management prices", "WPU571": "machinery and parts wholesale prices",
+    "PCU486110486110": "oil pipeline prices", "PCU213111213111": "well drilling prices", "PCU213112213112": "oilfield service prices",
+    "WPU132": "cement, sand and stone prices", "CSUSHPISA": "home prices", "CES0500000003": "hourly pay",
 }
 INDUSTRY = {
     "Transportation": "PCU484484", "Industrials and manufacturing": "WPU114", "Chemicals": "WPU06", "Oil and gas": "WPU0561",
@@ -110,3 +118,9 @@ def of(h, segment: str, piece: str = "") -> Optional[Index]:
         if key in got:
             return got[key]
     return None
+
+
+def general(h) -> Optional[Index]:
+    """Consumer prices: what a market's prices are measured against (engine/deep_build.py)."""
+    vals = {int(y): v for y, v in (_saved().get(GENERAL) or {}).items()}
+    return Index(GENERAL, SERIES[GENERAL], vals) if h.years and h.years[-1] in vals else None

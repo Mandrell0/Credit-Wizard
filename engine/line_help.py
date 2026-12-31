@@ -207,6 +207,31 @@ def explain_build(name: str, segment: str = "", unit: str = "") -> str:
     if m:
         what = explain_build(m.group(1), segment, unit)
         return f"The share of {seg}'s revenue spent on {m.group(1).lower()}. " + what
+    k = n.lower()
+    if re.search(r"against us [a-z]", k):
+        side = "volume" if "volume" in k or "price" not in k else "price"
+        return (f"How {seg}'s {side} has done next to the whole market's. Above 100 in a past year means it has lost ground since; below 100, that "
+                "it has gained.")
+    if re.search(r"(^|: )us .*beyond inflation$", k):
+        return "How much faster or slower its market's prices have risen than prices in general."
+    if re.search(r"(^|: )us [a-z]", k) and unit.endswith("= 100"):
+        return f"A government number for the whole US market, used because {seg} does not publish its own."
+    if k.endswith("mix and everything else"):
+        return "What the four numbers above do not explain: product mix, currency, small lines. It is held level in the projections."
+    if k.endswith("mix and extras on top of the price"):
+        return "The average price moved by more or less than the price the company gives. The difference is mix, surcharges and added products."
+    if re.search(r"(^|: )volume$", k):
+        return f"How much {seg} sold: how big it is times how busy it is."
+    if re.search(r"(^|: )average price$", k) and unit.endswith("= 100"):
+        return f"What {seg} earned for each unit of volume: its price times what lifts or lowers it."
+    if n.startswith("Sales between segments"):
+        return f"What {seg} sells to the company's other segments, less what it buys from them. It cancels out in the company's total."
+    if n == "Sales to outside customers":
+        return f"The lines above added up: what {seg} bills its own customers, before sales between segments."
+    if n.startswith("of which ") and ", bought in " in n:
+        return "The sales this business added in the year it was bought. It is left out of the growth, because growth that was bought does not repeat."
+    if n.endswith(": one-off events"):
+        return "Work from large one-time events, kept apart so the projections do not repeat it."
     if segment and n.lower() == f"{segment} revenue".lower():
         return f"All the money the {segment} segment brings in from customers in a year."
     for pat, text in BUILD:

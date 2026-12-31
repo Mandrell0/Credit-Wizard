@@ -282,6 +282,13 @@ def free_rows(at) -> list:
     return list(zip(kinds, boxes))
 
 
+def check_each(at) -> None:
+    """Presses Check the reply for every document with a pasted reply, one at a time."""
+    for key in [b.key for b in at.button if str(b.key).startswith("free_check_")]:
+        if at.text_area(key=key.replace("free_check_", "free_paste_")).value:
+            at.button(key=key).click().run()
+
+
 def answers_by_type() -> dict:
     from extraction_helpers import _all_sources, perfect_answer, per_document
     return {_all_sources(a)[0]["document"]: a for a in per_document(perfect_answer())}
@@ -334,13 +341,12 @@ def test_pasting_each_reply_reads_the_company_and_runs_the_results(monkeypatch, 
     answers = answers_by_type()
     at = ai_app(monkeypatch, tmp_path, samples=True)
     rows = free_rows(at)
-    for kind, box in rows[:3]:
-        at.text_area(key=box).set_value("```json\n" + json.dumps(answers[kind]) + "\n```").run()
-    assert not at.button(key="free_run").disabled                        # any reply pasted can be checked now
-    kind, box = rows[3]
-    at.text_area(key=box).set_value(json.dumps(answers[kind])).run()
-    assert not at.button(key="free_run").disabled
-    at.button(key="free_run").click().run()
+    for n, (kind, box) in enumerate(rows, 1):                             # each one on its own, and it goes once it is good
+        at.text_area(key=box).set_value(json.dumps(answers[kind])).run()
+        at.button(key=box.replace("free_paste_", "free_check_")).click().run()
+        assert not at.exception, at.exception
+        left = [b for _, b in free_rows(at)]
+        assert box not in left and len(left) <= 4 - n
     assert not at.exception, at.exception
     assert not free_rows(at)
     assert at.selectbox(key="company_choice").value == "XPO, Inc. (from your documents)"
@@ -368,7 +374,7 @@ def test_the_ai_used_is_saved_with_each_reading(monkeypatch, tmp_path):
     for kind, box in free_rows(at):
         at.text_area(key=box).set_value(json.dumps(answers[kind]))
     at.run()
-    at.button(key="free_run").click().run()
+    check_each(at)
     assert not at.exception, at.exception
     runs = ai.load_runs(tmp_path)
     assert len(runs) == 4 and {r.reader for r in runs} == {"ChatGPT"}
@@ -382,7 +388,7 @@ def test_the_message_pasted_back_is_recognised(monkeypatch, tmp_path):
     for _, box in free_rows(at):
         at.text_area(key=box).set_value(PASTE_MESSAGE)
     at.run()
-    at.button(key="free_run").click().run()
+    check_each(at)
     assert any("This is the message to send to the AI, not its reply" in e.value for e in at.error)
 
 
@@ -391,7 +397,7 @@ def test_a_broken_reply_gives_a_message_to_send_claude(monkeypatch, tmp_path):
     for _, box in free_rows(at):
         at.text_area(key=box).set_value('{"company": "X", "covenants": [')
     at.run()
-    at.button(key="free_run").click().run()
+    check_each(at)
     assert any("could not be used yet" in e.value for e in at.error)
     assert any("continue the JSON" in c.value for c in at.code)
 
@@ -424,7 +430,7 @@ def test_the_sample_documents_come_already_read(monkeypatch, tmp_path):
     at = ai_app(monkeypatch, tmp_path, samples=True)                              # an empty reading folder
     assert not at.exception, at.exception
     assert [t.label for t in at.tabs][0] == "Read your documents first"              # nothing left to count
-    assert not any(str(b.key) == "free_run" for b in at.button)                      # nothing to read
+    assert not any(str(b.key).startswith("free_check_") for b in at.button)                      # nothing to read
     assert len(list(tmp_path.glob("*.json"))) == 4                                 # the shipped readings, copied in
 
 
@@ -437,7 +443,7 @@ def read_xpo_with_two_open_items(monkeypatch, tmp_path):
     for kind, box in free_rows(at):
         at.text_area(key=box).set_value(json.dumps(answers[kind]))
     at.run()
-    at.button(key="free_run").click().run()
+    check_each(at)
     assert not at.exception, at.exception
     return at
 
@@ -972,6 +978,14 @@ def test_bond_picker_choice_changes_the_title_and_is_remembered(tmp_path, monkey
     assert (tmp_path / "bonds.json").exists()                        # remembered for next time
 
 
+def test_a_bond_is_known_after_its_indenture_is_read():
+    from types import SimpleNamespace as N
+    from engine import bonds
+    now = [N(key="a", label="6.375% Senior Notes Due 2031 · $500mm · indenture read"), N(key="b", label="4.5% Notes Due 2029 · $300mm · indenture not read yet")]
+    assert bonds.find(now, "6.375% Senior Notes Due 2031 · $500mm · indenture not read yet") == "a"      # the label an open page still holds
+    assert bonds.find(now, "b") == "b" and bonds.find(now, "gone") is None and bonds.find(now, None) is None
+
+
 def test_nothing_loaded_shows_the_steps_and_no_company():
     at = run_app(xpo=False)
     assert not at.exception, at.exception
@@ -1035,8 +1049,8 @@ def test_which_function_question_switches_between_the_bond_and_modeling_help():
     assert [t.label for t in at.tabs] == ["Read your documents first", "Model Check and Consolidations", "Projections",
                                           "Projection Building", "Revenue Build", "Cost Build", "Full Model Export"]
     assert [s.value for s in at.tabs[1].subheader] == [
-        "Suggestions for XPO_CREDIT_Underwriting_Model Base.xlsx", "Against the 10-Ks",
-        "Income statement and balance sheet: keep separate or combine"]
+        "Income statement and balance sheet: keep separate or combine",
+        "Suggestions for XPO_CREDIT_Underwriting_Model Base.xlsx", "Against the 10-Ks"]
     assert [s.value for s in at.tabs[2].subheader] == ["How to project each line"]
     assert [h.value for h in at.tabs[2].header] == ["Checks Against Management's Guidance"]
     tables = " ".join(str(m.value) for m in at.markdown if "ct findings" in str(m.value))
@@ -1049,7 +1063,7 @@ def test_the_income_statement_and_balance_sheet_calls_use_the_xpo_sample():
     at = run_app()
     at.radio(key="function").set_value("Build and Improve the Model").run()
     at.checkbox(key="review_sample").check().run()
-    assert any("needs the 10-K numbers above first" in str(i.value) for i in at.info)
+    assert any("needs the 10-K numbers below first" in str(i.value) for i in at.info)
     at.checkbox(key="seg_sample").check().run()
     assert not at.exception, at.exception
     labels = [e.label for e in at.expander]

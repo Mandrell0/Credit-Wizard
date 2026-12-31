@@ -182,11 +182,11 @@ def test_the_web_step_on_screen(tmp_path, monkeypatch):
     at.run()
     assert not at.exception, at.exception
     tables = lambda: " ".join(str(m.value) for m in at.markdown if "ct build" in str(m.value))
-    assert "Estimated" in tables() and any("more accurate: Bus" in e.label for e in at.expander)
+    assert "Estimated" in tables() and any("Research this build: Bus" in e.label for e in at.expander)
     next(t for t in at.text_area if t.key.startswith("web_paste_")).set_value(json.dumps(web())).run()
     next(b for b in at.button if b.key.startswith("web_check_")).click().run()
     assert not at.exception, at.exception
     assert "From the web" in tables() and "Buses sold" in tables()
-    assert any("not checked by the app" in str(c.value) for c in at.caption)
+    assert any("not the web pages" in str(c.value) for c in at.caption)
     next(b for b in at.button if b.key.startswith("web_again_")).click().run()
     assert not at.exception and "Estimated" in tables()

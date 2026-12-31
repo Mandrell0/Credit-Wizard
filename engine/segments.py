@@ -25,7 +25,7 @@ PROMPT_VERSION = 2              # 2: the income statement and balance sheet are 
 RULES = 4                       # 2: the pages with sales by product or market are included; 3: volumes and prices in the text;
                                 # 4: growth without acquisitions
 KINDS = {"revenue": "Revenue", "revenue_part": "Part of revenue", "cost": "Cost", "profit": "Segment profit",
-         "measure": "Operating measure", "change": "Change in volume or price", "acquired": "Bought business", "other": "Other", "income_statement": "Income statement",
+         "measure": "Operating measure", "change": "Change in volume or price", "acquired": "Bought business", "event": "One-off event", "other": "Other", "income_statement": "Income statement",
          "balance_sheet": "Balance sheet"}
 STATEMENT_KINDS = ("income_statement", "balance_sheet")
 _HOW = r"(?:un-?audited|interim|condensed|consolidated)\s+"        # "Condensed Consolidated", in whatever order and place
@@ -83,10 +83,10 @@ Reply with ONE JSON object for this file, in its own code block:
   "items": [
     {"segment": "a segment name from the list, or "Corporate", or "Total" for the company as a whole",
      "item": "the line's name in the company's words, e.g. Revenue, Purchased transportation, Shipments per day",
-     "kind": "revenue | revenue_part | cost | profit | measure | other | income_statement | balance_sheet",
+     "kind": "revenue | revenue_part | cost | profit | measure | change | acquired | event | other | income_statement | balance_sheet",
      "role": "for income_statement and balance_sheet lines only: one of the roles below",
      "unit": "e.g. $ millions, shipments, pounds, $ per hundredweight",
-     "of": "for measure and change: the revenue_part it goes with; empty when it goes with the segment's whole revenue",
+     "of": "for measure, change, acquired and event: the revenue_part it goes with; empty when it goes with the segment's whole revenue",
      "months": "for acquired only: the months of the year the business was owned, e.g. 6",
      "values": {"2025": 4832, "2024": 4899, "2023": 4671},
      "sources": [{"page": 87, "quote": "the table row or sentence copied exactly, with its numbers"}]}
@@ -110,7 +110,9 @@ Kinds:
 - measure: operating measures that are not dollars (volumes, prices per unit, shipments, stores, production).
 - change: how much volume, price or acquisitions alone changed a segment's sales, in % (see Volumes and prices, and
   Growth without acquisitions).
-- acquired: the revenue a business bought during the year added to a segment that year.
+- acquired: the revenue a business bought during the year added to a segment that year; in "of", the revenue_part it went into.
+- event: the revenue a large one-off event (an emergency response, a disaster, one very large project) brought a segment in a year,
+  when the text gives it; the item names the event, and "of" is the revenue_part it went into.
 - other: anything else given by segment (depreciation and amortization, capital expenditures).
 - income_statement: every line of the consolidated income statement (statement of operations), in order, with
   segment "Total", including subtotals (operating income, net income). Leave out per-share data and share counts.
@@ -122,7 +124,7 @@ its costs by line as cost. Its volumes and prices (customers, subscribers, units
 
 Volumes and prices. Each segment's revenue is projected as volume x price, so look hard for these, in the text as well as
 the tables:
-- Units sold, delivered, shipped, booked or produced, for every year given, as "measure" with "unit" e.g. "buses" or
+- Units sold, delivered, shipped, booked or produced (what is sold, as well as raw material collected or bought), for every year given, as "measure" with "unit" e.g. "buses" or
   "millions of tires". "In fiscal 2026, 9,327 units were booked compared to 9,409" gives {"2026": 9327, "2025": 9409}.
   Use the same name for the same measure in every file, e.g. "Buses sold".
 - Average selling prices, as "measure" with "unit" e.g. "$ per ton".

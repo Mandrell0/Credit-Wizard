@@ -417,10 +417,10 @@ def show_modeling_function() -> None:
         show_export_tab("XPO" if (ss.get("review_sample") and up is None) or sampled else "")
     if data is None:                          # no model yet: the recommendations from the 10-Ks alone
         with check_tab:
-            with st.container(border=True):
-                got = show_tenk_section(None, "", tenks or [], bool(ss.get("seg_sample")))
+            top = st.container(border=True)          # the consolidation comes first; it needs what is read below it
+            got = show_tenk_section(None, "", tenks or [], bool(ss.get("seg_sample")))
             show_optional_readings(tenks or [], guides or [])
-            with st.container(border=True):
+            with top:
                 show_statement_section(None, "", got, "layout")
         with proj_tab:
             with st.container(border=True):
@@ -442,12 +442,13 @@ def show_modeling_function() -> None:
                 with tab:
                     st.warning(md(f"Your model is for {mine[1]}, but the 10-Ks are {who[1]}'s. The checks below compare the two."))
     with check_tab:
+        top = st.container(border=True)              # the consolidation comes first; it needs what is read below it
         with st.container(border=True):
-            show_findings(res)                # errors in the model first
+            show_findings(res)
         with st.container(border=True):
             got = show_tenk_section(data, name, tenks or [], bool(ss.get("seg_sample")))
         show_optional_readings(tenks or [], guides or [])
-        with st.container(border=True):
+        with top:
             show_statement_section(data, name, got, "layout")
     with proj_tab:
         with st.container(border=True):

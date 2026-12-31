@@ -43,7 +43,7 @@ Reply with ONE JSON object for this file, in its own code block:
   "items": [
     {{"segment": "a segment name, or "Corporate", or "Total" for the company as a whole",
      "item": "the line's name",
-     "kind": "revenue | revenue_part | cost | profit | other | income_statement",
+     "kind": "revenue | revenue_part | cost | profit | event | other | income_statement",
      "role": "for income_statement lines only: revenue, operating_cost, d_and_a, one_off, interest, other_income, tax, discontinued or subtotal",
      "unit": "e.g. $ millions",
      "values": {{"{y1}": 3711, "{y0}": 3650}},
@@ -58,6 +58,8 @@ Kinds:
 - revenue_part: the pieces of a segment's revenue (by product line, country, ...), each named "Revenue: <piece>".
 - cost: each expense the 10-Q reports for a segment, and Corporate's.
 - profit: the segment profit measure, per segment, for Corporate, and the Total.
+- event: the revenue a large one-off event (an emergency response, a disaster, one very large project) brought a segment in the
+  {months} months, when the text gives it, also when it says so only for the last three; the item names the event. Only "{y1}" is needed.
 - other: depreciation and amortization by segment.
 - income_statement: every line of the consolidated income statement, in order, with segment "Total", including subtotals. Leave out
   per-share data, share counts and the lines after net income.
@@ -294,6 +296,11 @@ def columns(h, reading, quarter_end: str, months: int, rsimple: bool = False, cs
     missing = [s.name for s in base.segments if last in s.revenue and last not in next(
         (t.revenue for t in a.segments if t.name == s.name), {})]
     v = out.values
+    for i in reading.items:
+        if i.kind == "event" and i.checked and i.values.get(year):
+            page = next((f", p.{s['page']}" for s in i.sources if s.get("page")), "")
+            out.notes.append(f"The last twelve months include about {i.values[year]:g} {re.sub(r'(?<=illion)s|[$] ?', '', i.unit)} of {i.segment} revenue "
+                             f"from a one-off event ({i.item}{page}), which may not repeat.".replace("about ", "about $" if "$" in i.unit else "about ", 1))
 
     def take(seg, rows):
         for r in rows:
@@ -319,8 +326,13 @@ def columns(h, reading, quarter_end: str, months: int, rsimple: bool = False, cs
         if abs(a.other.get(last) or 0) > 1e-9:
             v[("All", "Other (the reported total less the segments)")] = a.other[last]
     _costs(out, h, s_, base, a, last, csimple, take, bool(missing))
+    for s in base.segments:                              # a line on volume x price is "<line> revenue" there, and has no volume in a 10-Q
+        for pc in s.plan.get("pieces") or []:
+            if pc["type"] == "vxp" and (s.name, pc["name"]) in v:
+                v.setdefault((s.name, f"{pc['name']} revenue"), v[(s.name, pc["name"])])
     for (seg, item), text in src.items():
         names = {item, B._piece_name(S.Line(seg, item, "", ""))}
+        names |= {f"{n} revenue" for n in names if n != seg}
         if any(x.kind == "revenue" and x.segment == seg and x.item == item for x in h.lines):
             names = {f"{seg} revenue"} if seg != S.TOTAL else set()
             if seg != S.TOTAL:
