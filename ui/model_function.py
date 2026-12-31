@@ -1569,7 +1569,7 @@ def show_export_tab(hint: str = "") -> None:
             return
         built[0].our_bond = bond
         ss.mx_result = (cik, *built)
-        ss["mx_inputs"] = model_inputs(built[0].company, to_, bond, own_)
+        ss["mx_inputs"] = None                           # taken below, once the other tabs have opened on this model
         ss["mx_built_as"] = (cik, ticker, to_, own_, built[0].company)     # the bond function can use it as its Base case
         st.rerun()                                       # the check and projection tabs use it from now on
     if not have:
@@ -1609,11 +1609,15 @@ def show_export_tab(hint: str = "") -> None:
                                            "typical format's.")
     if made and not own_:
         st.caption("Press the button again to go back to the typical format's schedules.")
-    if b.cost_build is not None:
+    if getattr(b, "auto_builds", "") == "both":
+        pass                                             # said above
+    elif b.cost_build is not None and not getattr(b, "auto_builds", ""):
         st.info("Your Revenue Build and Cost Build are in the model. Changed one since? Press the button again.")
     elif b.rev_build is not None:
         st.info("Your Revenue Build is in the model. Open the Cost Build tab and press the button again to add the costs.")
     chosen_now = model_inputs(b.company, to_, bond, own_)
+    if chosen and ss.get("mx_inputs") is None:           # the model itself opens the build tabs: not a change of yours
+        ss["mx_inputs"] = chosen_now
     if chosen and ss.get("mx_inputs") and ss["mx_inputs"] != chosen_now:
         download_again("model", chosen_now, first=f"Press \"Build the model for {name}\" again")
     st.download_button("Download the model (.xlsx)", data, key="mx_download", type="primary",

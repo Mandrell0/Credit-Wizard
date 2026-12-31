@@ -1471,6 +1471,9 @@ def test_full_model_export_builds_the_template_for_any_company(tmp_path, monkeyp
     import openpyxl
     assert "Schedules" not in openpyxl.load_workbook(io.BytesIO(built)).sheetnames      # the box is off to start
     assert not [w for w in at.warning if "since the model was made" in str(w.value)]
+    assert not [i for i in at.info if "Your Revenue Build" in str(i.value)]        # the app's own builds are not called yours
+    at.run()                                             # the model opens the build tabs: that is not a change either
+    assert not [w for w in at.warning if "since the model was made" in str(w.value)]
     at.checkbox(key="mx_schedules").check().run()
     assert any("since the model was made" in str(w.value) for w in at.warning) and len(at.toast) == 1
     assert any("Press the button again to build it with Credit Wizard's" in str(c.value) for c in at.caption)
