@@ -203,8 +203,10 @@ class Build:
     price_date: str = ""
     shares_mm: Optional[float] = None
     maturities: list = field(default_factory=list)   # debt due in each of the next five years ($000s or None)
+    left_out: str = ""                # why the Revenue build given was not used
     rev_build: object = None          # the app's Revenue build (segment_build.Analysis) when the export uses it
     adjust: object = None             # engine/ebitda_adjust.Adjustments: the company's own, for the Adjusted EBITDA tab
+    auto_builds: str = ""             # "both" / "costs": made here from the income statement (engine/auto_builds.py)
     cost_build: object = None         # the app's Cost build (cost_build.Costs): it then drives the model's costs
     checks: list = field(default_factory=list)       # (ok, text)
     notes: list = field(default_factory=list)
@@ -403,8 +405,9 @@ def _period(facts, fy_end: str, bs_day: str, fy_start: str = "", quarter=None, u
     v["cfi"], v["cff"] = get("cfi"), get("cff")
     wc_a = [get(k) for k in ("wc_ar", "wc_inv", "wc_other_assets")]
     wc_l = [get(k) for k in ("wc_ap", "wc_accrued", "wc_deferred_rev")]
-    v["wc_assets"] = -sum(x for x in wc_a if x is not None)
-    v["wc_liabilities"] = sum(x for x in wc_l if x is not None)
+    found = quarter is None or any(x is not None for x in wc_a + wc_l)        # none in the 10-Q: unknown, not zero
+    v["wc_assets"] = -sum(x for x in wc_a if x is not None) if found else None
+    v["wc_liabilities"] = sum(x for x in wc_l if x is not None) if found else None
     v["debt_net"] = (get("debt_issued") or 0.0) - (get("debt_repaid") or 0.0)
     v["revolver_net"] = get("revolver_net") or 0.0
     v["lease_payments"] = get("lease_payments")
@@ -557,6 +560,9 @@ def gather(facts, ticker: str = "", segments=None, sofr=None, market=None, today
     for tag in MATURITIES:
         got = facts.instant(tag, years[-1])
         b.maturities.append(got.value / 1000.0 if got is not None else None)
+    b.amortized = {c: v.value / 1000.0 for c, e in zip(_cols(years), years) if (v := facts.annual(T["amortization"], e)) is not None}
+    if (now := facts.ltm(T["amortization"], fy_start, years[-1], quarter)) is not None:
+        b.amortized[LTM] = now.value / 1000.0
     b.amortize = [_k(facts.instant(tag, years[-1])) for tag in AMORTIZE]
     _checks(b, facts)
     b.years = [fiscal_end(e) for e in years]         # from here on the fiscal year's name, not SEC's exact date
@@ -724,6 +730,9 @@ def _segments(b: Build, a) -> None:
             b.segment_why = ("each segment grows as in the app's Revenue build (volume × price where the 10-K gives "
                              "them, otherwise growth, with management's guidance where it was read)")
             return
+        ours, last = (sum(v[c] for _, v, _ in out)) / 1000, b.last_year
+        b.left_out = (f"your Revenue Build has no {last} revenue for every segment, and the model starts from {last}: add the {last} 10-K"
+                      if not ok else f"your Revenue Build has {last} revenue of ${ours:,.0f}mm and the 10-K has ${rev[hc] / 1000:,.0f}mm")
         b.notes.append("The Revenue build's segments don't add up to this company's 10-K revenue in the last year (or the "
                        "build was made for another company), so the Segment analysis tab uses the whole company on "
                        "one line.")
@@ -779,6 +788,10 @@ def _sofr(b: Build, s, today: dt.date, outlook=None) -> None:
     if s is None or not s.obs:
         b.sofr_why = "SOFR could not be fetched from FRED: the template's own SOFR row is kept"
         return
+    if b.ltm_end:
+        a = _fy_average(s, (dt.date.fromisoformat(b.ltm_end[:10]) - dt.timedelta(days=364)).isoformat(), b.ltm_end[:10])
+        if a is not None:
+            b.sofr[LTM] = a
     if outlook is not None:                          # the Fed's projections: each year's own SOFR
         from . import rate_outlook as ro
         ends = list(b.years) + [_add_years(b.years[-1], n) for n in range(1, 6)]
@@ -936,11 +949,52 @@ def payout_assumptions(b: Build) -> None:
     else:
         why = "N/A: no dividends" if not div else f"none: net income was a loss over {yrs}"
     add("payout", "Dividends % of net income", pay, why)
+    quarters = quarters_out(b)
+    ni_now = (h["pretax"].get(LTM) or 0.0) + (h["tax"].get(LTM) or 0.0)
+    near = rep if slowed or not rep or quarters < 2 or ni_now <= 0 or LTM not in h["buybacks"] else min(bb_now / ni_now, 1.0)
     add("buybacks", "Repurchases % of net income", rep,
         ("N/A: no share buybacks" if not bb else f"none: net income was a loss over {yrs}") if not rep else
         (f"held near the {max(bbs[-1], bbs[-2], bb_now) / 1000:,.0f}mm bought back lately, not {b.years[-3][:4]}'s "
          f"{bbs[0] / 1000:,.0f}mm" if slowed else f"the buybacks ÷ net income ({yrs}), {_pct(rep)}") + ": buybacks are discretionary, so a "
         "cautious case can set this to zero")
+    rising = near > rep and paid_more(bbs, ni, len(good), rep)
+    path = [near] * 5 if rising and quarters >= 3 else toward(near, rep, quarters)      # more is bought back as cash grows
+    if abs(path[0] - rep) > 0.005:
+        A = b.assumptions["buybacks"]
+        A.values = [-x if x else 0.0 for x in path]
+        A.why = (f"held at the last twelve months' share of net income, {_pct(near)}: the company has been buying back more than its "
+                 f"usual {_pct(rep)}. Buybacks are discretionary, so a cautious case can set this to zero" if path[-1] == near else
+                 f"{b.last_year + 1} follows the last twelve months ({_pct(near)} of net income), then it eases to {A.why}")
+
+
+def paid_more(bbs: list, ni: float, n: int, usual: float) -> bool:
+    """Last year's buybacks were above the usual share of an average year's profit too: the step up is not one odd quarter."""
+    return bool(n) and ni > 0 and bbs[-1] > usual * ni / n
+
+
+def quarters_out(b: Build) -> int:
+    """How many quarters of the first projected year are already reported."""
+    if not getattr(b, "ltm_end", "") or LTM not in b.hist.get("revenue", {}):
+        return 0
+    days = (dt.date.fromisoformat(b.ltm_end[:10]) - dt.date.fromisoformat(b.years[-1][:10])).days
+    return max(0, min(3, round(days / 91.3)))
+
+
+def toward(now: float, usual: float, quarters: int) -> list:
+    """A projected share by year. With three quarters out the first year is the last twelve months', with two it is halfway
+    there, with fewer the usual level; the next two years ease back to the usual level."""
+    first = now if quarters >= 3 else (now + usual) / 2 if quarters == 2 else usual
+    return [first, usual + (first - usual) * 2 / 3, usual + (first - usual) / 3, usual, usual]
+
+
+def installment(b: Build, debt: float, current: float) -> float:
+    """What a term loan pays off every year (Clean Harbors: 1%, $12.6mm): it goes on after the loan is refinanced."""
+    due = [x for x in b.maturities if x]
+    low = min(due, default=0.0)
+    if low and sum(x <= 1.5 * low for x in due) >= 3 and low <= 0.03 * debt:
+        return low
+    past = [getattr(b, "hist", {}).get("st_debt", {}).get(c) or 0.0 for c in _cols(getattr(b, "years", None) or [""] * 5)[-3:]]
+    return current if len(past) == 3 and 0 < max(past) <= 2 * min(past) and current <= 0.03 * debt else 0.0
 
 
 def _assumptions(b: Build) -> None:
@@ -1063,6 +1117,7 @@ def debt_path(b: Build, beg: float, prev_cp: float, now: Optional[float] = None,
     old = A.get("issuance")
     have = dues is not None or any(m is not None for m in b.maturities[1:])
     cp_pct, iss_pct, due = [], [], []
+    b.installment = installment(b, was, prev_cp)
     for t in range(5):
         if dues is not None:
             cp = dues[t]
@@ -1070,6 +1125,7 @@ def debt_path(b: Build, beg: float, prev_cp: float, now: Optional[float] = None,
             cp = (b.maturities[t + 1] or 0.0) if t + 1 < len(b.maturities) else fifth
         else:
             cp = beg * hold
+        cp = max(cp, b.installment)
         new = (now if moved and t == 0 else beg + prev_cp) * (1 + net[t]) - beg + \
             (getattr(b, "debt_deals", None) or {}).get(t, 0.0)
         cp = min(max(cp, 0.0), max(beg + min(new, 0.0), 0.0))
@@ -1406,6 +1462,8 @@ def _ebitda_tab(wb, b: Build) -> None:
         ws[f"{c}18"].number_format = MONEY
         ws[f"{c}6"].number_format = MONEY
     own_adjustments(ws, b)
+    for c, src in (("D", "G"), ("E", "H"), ("F", LTM)):       # the income statement's add-backs always lead to this tab's total
+        wb[IN][f"{src}34"] = f"=SUM('Adjusted EBITDA'!{c}7:{c}16)-{src}33"
 
 
 def own_adjustments(ws, b: Build, ltm: bool = True) -> None:
@@ -1495,9 +1553,12 @@ def _output_tab(wb, b: Build) -> None:
         ws[f"{oc}28"] = f"={q}{ic}25"
         ws[f"{oc}29"] = f"={q}{ic}43" if oc != "F" else f"={q}O28+{q}O91"      # cash taxes
         ws[f"{oc}30"] = f"={q}{ic}92+{q}{ic}93"
+        if ic == LTM and b.hist.get("wc_assets", {}).get(LTM) is None:
+            ws["F30"] = "n.a."
+            ws["F30"].alignment = openpyxl.styles.Alignment(horizontal="right")
         ws[f"{oc}27"] = f"=SUM({oc}25:{oc}26)"
         # anything else in operating cash flow, so free cash flow = operating cash flow - capex
-        ws[f"{oc}31"] = f"=IFERROR({q}{ic}96-({oc}25+{oc}28+{oc}29+{oc}30),0)"
+        ws[f"{oc}31"] = f"=IFERROR({q}{ic}96-({oc}25+{oc}28+{oc}29+N({oc}30)),0)"
         ws[f"{oc}32"] = f"=SUM({oc}27:{oc}31)"
         for r in range(25, 33):
             ws[f"{oc}{r}"].number_format = MONEY
@@ -1510,7 +1571,7 @@ def _output_tab(wb, b: Build) -> None:
         ws[f"{oc}43"] = f"=IFERROR(({ebitda}+{capex})/({intr}),0)"
         ws[f"{oc}45"] = f"=IFERROR(SUM({q}{ic}49:{q}{ic}52)/SUM({q}{ic}60:{q}{ic}64),0)"
         ws[f"{oc}46"] = f"=IFERROR(SUM({q}{ic}49:{q}{ic}50)/SUM({q}{ic}60:{q}{ic}64),0)"
-        ws[f"{oc}48"] = f"=IFERROR(({oc}27+{oc}29+{oc}30)/({intr}+{oc}50+{q}{ic}63),0)"
+        ws[f"{oc}48"] = f"=IFERROR(({oc}27+{oc}29+N({oc}30))/({intr}+{oc}50+{q}{ic}63),0)"
         ws[f"{oc}49"] = f"=IFERROR({q}{ic}29/({intr}+{q}{ic}63),0)"
         for r in (37, 39, 42, 43, 45, 46, 48, 49):
             ws[f"{oc}{r}"].number_format = '0.00"x"'

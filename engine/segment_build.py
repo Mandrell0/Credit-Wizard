@@ -45,7 +45,8 @@ NOT_A_COUNT = re.compile(r"average|weight|per shipment|per unit|size|length", re
 # volume x price when the 10-K does not print both (see _driver)
 REPORTED, WORKED_OUT, FROM_WEB, ESTIMATED = "Reported", "Worked out", "From the web", "Estimated"
 NOT_VOLUME = re.compile(r"average|weight|per shipment|size|length|employee|headcount|capacity|square f|acres|backlog|market share|"
-                        r"percent|%|\bdays\b|utiliz|\bage\b|electric|dealer|location|facilit|plants?\b|\$|margin|ratio|rate\b", re.I)
+                        r"airspace|number of [\w -]*(incinerators|refineries|landfills)|percent|%|\bdays\b|utiliz|\bage\b|electric|dealer|location|facilit|plants?\b|\$|margin|ratio|rate\b", re.I)
+PAID_FOR_A_DEAL = re.compile(r"purchase price|acquisition price|price paid", re.I)               # not a price the company sells at
 SOLD_BY_DAY = re.compile(r"\b(passenger|guest|patient|resident|rental|transaction|capacity)\s+(cruise\s+)?days\b", re.I)     # days that are sold
 A_SHARE = re.compile(r"^(revenue|sales)\b.*\b(attributable|from|to)\b|\bshare of (revenue|sales)\b|% of (revenue|sales)", re.I)
 FILLED = re.compile(r"occupancy|load factor|utili[sz]ation", re.I)            # a % that does multiply to a volume
@@ -597,7 +598,7 @@ def _found(lines: list, goes, target: dict, now: int, units: str) -> Optional[tu
         return {y: v for y, v in x.values.items() if y in target and v}
 
     counts, prices = [], []
-    for x in _join_names([x for x in lines if x.kind == "measure" and goes(x)]):
+    for x in _join_names([x for x in lines if x.kind == "measure" and goes(x) and not PAID_FOR_A_DEAL.search(x.item)]):
         vals = years(x)
         if now not in vals or now - 1 not in vals or not all(v > 0 for v in vals.values()):
             continue
@@ -701,9 +702,9 @@ def _pv(h, seg, name, rev, target, hit, basis, years_out, bought, extra, apart, 
 
 def _plan_segment(h, seg: str, years_out: list, simple: bool = False) -> Segment:
     lines = [x for x in h.lines if x.segment == seg]
-    rev = next((x for x in lines if x.kind == "revenue"), None)
+    rev = next((x for x in lines if x.kind == "revenue" and x.values), None)
     parts = [x for x in lines if x.kind == "revenue_part"]
-    measures = [x for x in lines if x.kind == "measure"]
+    measures = [x for x in lines if x.kind == "measure" and not PAID_FOR_A_DEAL.search(x.item)]
     prices = [x for x in measures if _is_price(x)]
     vols = [x for x in measures if not _is_price(x) and not (("%" in x.unit or "percent" in x.unit.lower() or A_SHARE.search(x.item))
                                                              and not FILLED.search(x.item))]     # a share of sales isn't a volume
@@ -1368,12 +1369,15 @@ def build(h, guides: list = None, n_years: int = 5, simple: bool = False) -> Ana
         small = all(abs(v) <= max(1.0, 0.005 * total.values[y]) for y, v in diff.items())
         share = (diff[last] / total.values[last]) if last in diff and total.values[last] else 0
         a.other = dict(diff)
+        none = not small and last in diff and abs(total.values[last] - diff[last]) < 1e-9     # the segments have no revenue to tie the rest to
         for y in projected:
-            a.other[y] = 0.0
+            a.other[y] = diff.get(last, 0.0) if none else 0.0
         a.notes.append("The segments add up to the reported total apart from rounding." if small else
+                       f"The segments add up to no revenue in {last}, so the rest of the reported total is held at its {last} level."
+                       if none else
                        f"Corporate and eliminations: the reported total less the segments, held at {share * 100:.1f}% "
                        "of the segments' revenue.")
-        if not small:
+        if not small and not none:
             a.other_share = share
     if whole_seg:
         s = join(a, whole_seg)                    # guidance for the whole segment moves all of its lines

@@ -566,7 +566,7 @@ def check_reading(answer: dict, doc) -> Reading:
                     if len(re.sub(r"\D", "", str(y))) >= 4}, reverse=True)
     if not years:
         years = sorted({y for i in items for y in i.values}, reverse=True)
-    return Reading(doc.name, str(answer.get("company") or ""), str(answer.get("units") or ""), years,
+    return Reading(doc.name, str(answer.get("company") or ""), plain_units(str(answer.get("units") or "")), years,
                    [str(s) for s in answer.get("segments") or []], items,
                    [str(x) for x in answer.get("not_found") or []], descriptions=_descriptions(answer, doc),
                    price_series=_price_series(answer))
@@ -643,6 +643,24 @@ def no_segment_revenue(rd) -> list:
     if len(keys) < 2 or any(it.kind == "revenue" and it.checked and it.values and _key(it.segment) in keys for it in rd.items):
         return []
     return names
+
+
+_SCALE_WORD = re.compile(r"\b(thousand|million|billion)s?\b|\b000s?\b", re.I)
+
+
+def plain_units(text: str) -> str:
+    """The units without the AI's remarks: "thousands of US dollars (figures in the text are in millions where the unit says so)" is
+    "thousands of US dollars". The first scale named is the statements' own; a second one is about something else."""
+    text = " ".join((text or "").split())
+    found = _SCALE_WORD.findall(text)
+    if len(text) <= 40 and len({w.lower() for w in found}) < 2:
+        return text
+    if not found:
+        return re.split(r"[(;,]", text)[0].strip()[:40]
+    first = next(p for p in re.split(r"[();,]|\b(?:except|unless|but|while|and)\b", text) if _SCALE_WORD.search(p)).strip()
+    if len(first) <= 40 and len({w.lower() for w in _SCALE_WORD.findall(first)}) == 1:
+        return first
+    return f"{(found[0] or 'thousand').lower()}s of US dollars"
 
 
 def dollars(units: str) -> float:

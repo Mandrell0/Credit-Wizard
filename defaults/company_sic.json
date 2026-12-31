@@ -53,6 +53,12 @@
   "sic": "1311",
   "sic_name": "Crude Petroleum & Natural Gas"
  },
+ "clean harbors": {
+  "cik": "0000822818",
+  "edgar_name": "CLEAN HARBORS INC",
+  "sic": "4955",
+  "sic_name": "Hazardous Waste Management"
+ },
  "cleveland cliffs": {
   "cik": "0000764065",
   "edgar_name": "CLEVELAND-CLIFFS INC.",

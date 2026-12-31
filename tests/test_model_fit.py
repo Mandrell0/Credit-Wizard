@@ -422,7 +422,8 @@ def test_cash_flow_runs_from_the_most_liquid_line_to_the_least(xpo):
     order = [mf._liquid(i) for _, i in lines]
     assert order == sorted(order) and {0, 1} <= {g for g, _ in order} and lines[0][1].role == "receivables"
     last = [r for r, i in lines if mf._liquid(i)[0] == 0][-1]
-    assert [r for r, _ in lines if ws.cell(r, 9).border.bottom.style] == [last]                 # the divider
+    assert [r for r, _ in lines if ws.cell(r, 3).border.bottom.style] == [last]                 # the divider: under the names only
+    assert not any(ws.cell(r, 9).border.bottom.style for r, _ in lines)
     assert xpo.removed and not set(xpo.removed) & {"Net income", "Balance check"}
 
 

@@ -21,7 +21,8 @@ from . import model_review as R
 from . import segments as S
 
 OPTIMISTIC = ("Outside guidance: more optimistic than management",
-              "The model expects more than management does. For a lender this is the risky direction.")
+              "The model expects more than management does. For a lender this is the risky direction: bring it inside the range, or "
+              "write down why you expect better.")
 CAUTIOUS = ("Outside guidance: more cautious than management",
             "The model expects less than management does. Fine for a credit fund (a cushion against a miss), "
             "as long as it is on purpose.")
@@ -60,6 +61,8 @@ class Verdict:
     sheet: str = ""
     cells: str = ""
     how: str = ""            # how the model's number was worked out (for the hover)
+    topic: str = ""          # e.g. "Capital expenditures": the table shows each topic once
+    scope: str = ""          # the segment and years it is for
 
 
 @dataclass
@@ -434,12 +437,14 @@ def check(source, guides: list, history: S.History, comparison: C.Comparison, re
                     f"Optional: split capex by segment (the 10-K's segment note gives it) if {g.segment}'s spending "
                     "matters to the credit story.", where.split(";")[0],
                     how=f"Between {x:.1f}% of revenue (if {g.segment} spends like the rest of the company) and "
-                        f"{hi_x:.1f}% (if all the capex were {g.segment}'s): {how.rstrip('.')}."))
+                        f"{hi_x:.1f}% (if all the capex were {g.segment}'s): {how.rstrip('.')}.",
+                    topic=G.topic(g), scope=G.scope(g, True)))
                 continue
         if x is None:
             out.append(Verdict(CANT[0], name, "—", g.range_text(), _source(g), f"Not checked: {how}.",
                                "Nothing to change." if g.basis == "quarter" or g.metric == "other" else
-                               "Add a row for it if it matters to the credit story, so it can be checked."))
+                               "Add a row for it if it matters to the credit story, so it can be checked.",
+                               topic=G.topic(g), scope=G.scope(g, True)))
             continue
         covered.add((_family(g.metric), S._key(g.segment)))
         side, note = _judge(g, x)
@@ -459,7 +464,7 @@ def check(source, guides: list, history: S.History, comparison: C.Comparison, re
         what = (f"In line with management's {rng}: the model has {model_txt}.{note}" if side == "in" else
                 f"Outside management's {rng}: the model has {model_txt}.")
         out.append(Verdict(grp, name, model_txt, rng, _source(g), what, fix, where.split(";")[0],
-                           how=how[0].upper() + how[1:] if how else ""))
+                           how=how[0].upper() + how[1:] if how else "", topic=G.topic(g), scope=G.scope(g, True)))
     out += _same_direction(m, comments)
     out += _without_guidance(m, covered, comments, review_findings)
     order = {g: i for i, (g, _) in enumerate(GROUPS)}
@@ -505,7 +510,8 @@ def _same_direction(m: _Model, comments: list) -> list:
         way = "rises" if b > a else "falls"
         out.append(Verdict(IN_LINE[0], f"{seg}{g.name}{period}", f"{f(a)} in {m.last} to {f(b)} in {to}", g.range_text(), _source(g),
                            f"Both say it {way}. Management gives no number, so only the direction is checked.",
-                           "Nothing to change.", sr.where[0] if sr.where else "", how=f"{sr.how}."))
+                           "Nothing to change.", sr.where[0] if sr.where else "", how=f"{sr.how}.",
+                           topic=G.topic(g), scope=G.scope(g, True)))
     return out
 
 
@@ -575,7 +581,8 @@ def _without_guidance(m: _Model, covered: set, comments: list, review_findings) 
                      "comes from (e.g. industry volumes, pricing) next to the row." if inside else
                      "Well away from the company's own past growth and nothing from management to lean on: explain "
                      "why (next to the row or in Projection Explanations), or bring it closer."),
-                    rev.where[0] if rev.where else "", how=f"Revenue: {rev.how}."))
+                    rev.where[0] if rev.where else "", how=f"Revenue: {rev.how}.",
+                    topic="Revenue", scope=f"{_who(seg)}, growth {m.last}-{proj[-1]}"))
         eb = m.ebitda(seg)
         if ("margin", S._key(seg)) not in covered and eb is not None:
             marg = {y: eb.values[y] / rev.values[y] for y in eb.values if rev.values.get(y)}
@@ -599,7 +606,8 @@ def _without_guidance(m: _Model, covered: set, comments: list, review_findings) 
                      "Within the company's past range. Say where the margin comes from next to the row." if inside
                      else "Outside the company's past range and nothing from management to lean on: explain why, or "
                           "bring it back towards the past range."),
-                    eb.where[0] if eb.where else "", how=f"EBITDA: {eb.how}."))
+                    eb.where[0] if eb.where else "", how=f"EBITDA: {eb.how}.",
+                    topic="Adjusted EBITDA margin", scope=f"{_who(seg)}, {m.last + 1}-{max(marg)}"))
     for f in review_findings:
         if f.group != R.LINE[0]:
             continue
@@ -619,8 +627,24 @@ def _without_guidance(m: _Model, covered: set, comments: list, review_findings) 
              "of the move is defensible and cite them next to the row." if support else
              "Outside the company's past range and nothing from management to lean on: explain why next to the row, "
              "or bring it back towards the past range."),
-            f.sheet, f.cells))
+            f.sheet, f.cells, topic=row_name, scope=f"'{f.sheet}' {f.cells}"))
     return out
+
+
+def _who(seg: str) -> str:
+    return "Whole company" if S._key(seg) == S._key(S.TOTAL) else seg
+
+
+def by_topic(verdicts: list) -> list:
+    """[(topic, its verdicts)]: every topic once, and a check made twice (the same guidance in two documents) once."""
+    out = {}
+    for v in verdicts:
+        name = v.topic or v.projection
+        rows = out.setdefault(S._key(name), (name, []))[1]
+        same = (v.scope or v.projection, v.model, v.guidance, v.what)
+        if same not in [(x.scope or x.projection, x.model, x.guidance, x.what) for x in rows]:
+            rows.append(v)
+    return list(out.values())
 
 
 # ------------------------------------------------------------------------------------------------ split or not

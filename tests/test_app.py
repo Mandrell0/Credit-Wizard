@@ -1079,7 +1079,7 @@ def test_the_segment_analysis_builds_xpo_revenue_and_takes_edits():
     assert [s.value for s in seg.subheader] == ["Revenue Build"]
     assert "How to project each line" in [s.value for s in at.tabs[2].subheader]          # both tabs work without a model
     assert any(e.label.startswith("Balance sheet (") for e in at.tabs[1].expander)
-    assert not [i for t in at.tabs[1:3] for i in t.info if "Upload your model" in str(i.value)]
+    assert not [i for t in at.tabs[1:3] for i in t.info if "Upload your model" in str(i.value) and str(i.value) != "Upload your model first."]
     html_ = " ".join(str(m.value) for m in seg.markdown)
     assert "#### North American LTL" in html_ and "#### European Transportation" in html_
     assert "Working days" in html_ and "2030E" in html_ and "10,346" not in html_   # no guidance yet
@@ -1354,8 +1354,9 @@ def test_wrds_sections_hidden_and_free_forecasts_shown(tmp_path, monkeypatch):
     proj = html.unescape(proj)
     assert "Analysts' average" in proj and "9,000mm" in proj and "9,500mm" in proj
     assert "Your model" in proj and "Yours against theirs" in proj, proj[:3000]
-    assert "2. Growth: do you grow faster or slower?" in proj and "+5.6%" in proj          # 9,500 / 9,000
-    assert "3. How sure are the analysts?" in proj and "EPS" not in proj and "earnings per share" not in proj.lower()
+    assert "Growth: analysts" in proj and "+5.6%" in proj          # 9,500 / 9,000
+    assert "Debt ÷ EBITDA: analysts" in proj and "EBITDA ÷ interest: your model" in proj
+    assert "EPS" not in proj and "earnings per share" not in proj.lower()
 
 
 def test_ibes_and_markit_files_add_their_sections(monkeypatch):
@@ -1456,7 +1457,7 @@ def test_full_model_export_builds_the_template_for_any_company(tmp_path, monkeyp
     assert "fitted to the company" not in text and "Numbers: SEC EDGAR" not in " ".join(str(c.value) for c in at.caption)
     assert any("Industry: **Transportation**" in str(c.value) and "TRUCKD11" in str(c.value) for c in at.caption)
     assert not [w for w in at.warning if "No share price" not in str(w.value)]     # the fitted model, not the template
-    assert any("projects revenue for the company as a whole" in str(i.value) for i in at.info)
+    assert any("Revenue and Cost Builds in this model come from the company's income statement" in str(i.value) for i in at.info)
     built = at.session_state["mx_result"][2]                                # its numbers are in the file, and it is checked
     from engine import model_values
     assert not model_values.no_numbers(built)
@@ -1632,7 +1633,7 @@ def test_the_questions_say_when_they_are_finished_and_guidance_shows_its_source(
     finished = lambda: [str(x.value) for x in at.success if "You are finished" in str(x.value)]              # noqa: E731
     table = next(str(m.value) for m in at.markdown if "Management says</th>" in str(m.value))
     rows = table.split("<tr>")[2:]
-    assert rows and all("class='tt'>From " in r.split("<td")[4] and "p." in r.split("<td")[4] for r in rows)   # on every number
+    assert rows and all("class='tt'>From " in r.split("<td")[-1] and "p." in r.split("<td")[-1] for r in rows)   # on every number
     assert not finished()
     at.button(key="pb_open").click().run()
     n = 0

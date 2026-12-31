@@ -104,6 +104,7 @@ from engine import model_values
 from engine import model_stretch
 from engine import sec_history
 from engine import whole_company
+from engine import auto_builds
 from engine import keys
 from engine import predecessor
 from engine import sec_filings

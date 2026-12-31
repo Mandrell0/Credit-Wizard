@@ -290,6 +290,38 @@ def combine(lists: list) -> list:
     return out
 
 
+TOPICS = {"revenue_growth": ("Revenue", " growth"), "ebitda_growth": ("Adjusted EBITDA", " growth"),
+          "operating_ratio_change": ("Operating ratio", " improvement"),
+          "capex_pct_revenue": ("Capital expenditures", " of revenue")}      # a topic said in two ways is one topic
+
+
+def topic(g: Guide) -> str:
+    if g.metric in TOPICS:
+        return TOPICS[g.metric][0]
+    return g.name[:1].upper() + g.name[1:]
+
+
+def scope(g: Guide, measure: bool = False) -> str:
+    """'North American LTL, 2026'; measure: with what is measured when the topic alone doesn't say it (', growth')."""
+    seg = "Whole company" if S._key(g.segment) == S._key(S.TOTAL) else g.segment
+    what = TOPICS[g.metric][1].strip().replace("of revenue", "% of revenue") if measure and g.metric in TOPICS else ""
+    return ", ".join(x for x in (seg, g.period_text(), what) if x)
+
+
+def said(g: Guide) -> str:
+    return g.range_text() + (TOPICS[g.metric][1] if g.metric in TOPICS and g.has_numbers else "")
+
+
+def by_topic(guides: list) -> list:
+    """[(topic, [(segment and years, [(what management says, its sources)])])]: every topic once, in METRICS' order."""
+    order, out = list(METRICS), {}
+    for g in sorted(guides, key=lambda g: order.index(g.metric) if g.metric in order else len(order)):
+        name, lines = out.setdefault(S._key(topic(g)), (topic(g), {}))
+        where, texts = lines.setdefault(S._key(scope(g)), (scope(g), {}))
+        texts.setdefault(said(g), []).extend(g.sources)
+    return [(name, [(where, list(texts.items())) for where, texts in lines.values()]) for name, lines in out.values()]
+
+
 # ------------------------------------------------------------------------------------------------ saving
 
 def save_reading(folder: Path, fingerprint: str, answer: dict, reader: str = "") -> None:

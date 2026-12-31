@@ -95,3 +95,32 @@ def test_only_the_total_in_the_last_year_starts_the_projections_a_year_earlier(r
             i.values = {y: v for y, v in i.values.items() if y < 2025}
     a = built(history(readings, change))
     assert a.actual[-1] == 2024 and a.projected[0] == 2025 and any("stop at 2024" in n for n in a.notes)
+
+
+def test_segments_with_no_revenue_in_the_last_year_leave_the_rest_at_its_level(readings):
+    def change(i):
+        if i.kind == "revenue" and i.segment != "Total":
+            i.values = {y: 0.0 if y == 2025 else v for y, v in i.values.items()}
+    a = built(history(readings, change))
+    assert a.other_share is None and a.total[2025] > 0 and all(a.other[y] == a.other[2025] for y in a.projected)
+    assert any("held at its 2025 level" in n for n in a.notes)
+
+
+@pytest.mark.parametrize("year", [2023, 2024, 2025])
+def test_a_year_with_no_salary_cost_gives_no_growth_rate(readings, year):
+    def change(i):
+        if i.kind == "cost" and "Salaries" in i.item and i.segment == "North American LTL":
+            i.values = {y: 0.0 if y == year else v for y, v in i.values.items()}
+    h = history(readings, change)
+    c = cost_build.build(h, segment_build.build(h, []), [])
+    wage = next(i for s in c.segments if s.name == "North American LTL" for i in s.inputs if i.name == "Wage inflation")
+    assert all(-0.5 < g < 0.5 for g in [*wage.values.values(), *wage.history.values()])
+
+
+def test_a_segment_listed_with_no_revenue_figures_is_left_without_a_projection(readings):
+    h = history(readings, lambda i: True)
+    for x in h.lines:
+        if x.segment == "European Transportation":
+            x.values = {} if x.kind == "revenue" else x.values
+    a = segment_build.build(h, [])
+    assert not next(s for s in a.segments if s.name == "European Transportation").revenue and a.total[2030] > 0

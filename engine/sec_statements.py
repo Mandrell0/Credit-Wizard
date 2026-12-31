@@ -553,6 +553,11 @@ class Fetched:
     cf: dict = field(default_factory=dict)           # {key: {year: value}} from the cash flow statement, $000s,
     #                                                  as reported (cash out negative): see CF_ROWS
     cf_ltm: dict = field(default_factory=dict)       # {key: value} the same for the last twelve months
+    ago: dict = field(default_factory=dict)          # {(statement, item): value} the balance sheet a year before the LTM's
+    ago_end: str = ""
+    for_sale: dict = field(default_factory=dict)     # {(statement, item): value}: businesses for sale that are inside an
+    #                                                  "other" line of ltm; ago is already without its own
+    cf_ytd: dict = field(default_factory=dict)       # {key: value} this fiscal year so far, from the newest 10-Q
     sources: list = field(default_factory=list)      # the filings used
     problems: list = field(default_factory=list)
 
@@ -1305,6 +1310,7 @@ def annual(cik, fiscal_ends: list, fetch: bool = True, cache: Path = CACHE) -> O
         out.tags[(ln.statement, ln.item)] = getattr(ln, "tag", "")
     _cash_flows(out, cik, tens[:6], year_of, want, fetch, cache)
     _ltm(out, cik, fs, fiscal_ends, fetch, cache)
+    _year_before(out, cik, fs, fiscal_ends, fetch, cache)
     return out
 
 
@@ -1336,6 +1342,14 @@ CF_ROWS = {  # key: (pattern on the tag, pattern on the label); a row counts whe
     # tax the company pays for employees when their shares vest, keeping back some of the shares: cash like a buyback
     "share_tax": (r"^PaymentsRelatedToTaxWithholdingForShareBasedCompensation$",
                   r"^(?=.*\b(tax(es)?)\b)(?=.*\bwithh\w*)(?=.*\b(shares?|stock|equity|employees?|awards?)\b)"),
+    "acquisitions": (r"^PaymentsToAcquireBusiness(es)?(NetOfCashAcquired|Gross|AndInterestInAffiliates|TwoNetOfCashAcquired)",
+                     r"^(cash paid for |payments for |purchases? of )?(acquisitions?( of businesses)?|business(es)? acquired|businesses|business acquisitions?),? net of cash"),
+    "debt_in": (r"^ProceedsFromIssuanceOf(LongTermDebt|Debt|SeniorLongTermDebt|SecuredDebt|UnsecuredDebt|OtherLongTermDebt|"
+                r"DebtNetOfIssuanceCosts|LongTermDebtAndCapitalSecuritiesNet)$|^ProceedsFrom(LinesOfCredit|LongTermLinesOfCredit|RepaymentsOfLinesOfCredit|RepaymentsOfCommercialPaper)$|^ProceedsFromDebtNetOfIssuanceCosts$|^ProceedsFromNotesPayable$",
+                r"^(?!.*\b(sale|securities|costs|fees|vehicle)\b)(proceeds from|borrowings?|issuance)\b.*\b(debt|notes|borrowings|loans?|credit|revolv\w+)\b"),
+    "debt_out": (r"^RepaymentsOf(LongTermDebt|Debt|SeniorDebt|SecuredDebt|UnsecuredDebt|OtherLongTermDebt|NotesPayable|"
+                 r"LongTermDebtAndCapitalSecurities|DebtAndCapitalLeaseObligations|LinesOfCredit|LongTermLinesOfCredit)$",
+                 r"^(?!.*\b(costs|fees|premiums?|vehicle)\b)(re)?(payments?|redemptions?)\b.*\b(debt|notes|borrowings|loans?|credit|revolv\w+)\b"),
 }
 # the vehicles' own rows are also kept apart ("fleet_capex"...), so a fleet company's own spending can be told from it
 FLEET_CASH = re.compile(r"(?<!non-)(?<!non )(?<!non)\bvehicles?\b", re.I)
@@ -1447,15 +1461,40 @@ def ltm_plan(cik, fiscal_end: str, fetch: bool = True, cache: Path = CACHE) -> L
     return plan
 
 
-def _ltm(out: Fetched, cik: int, fs: list, fiscal_ends: list, fetch: bool, cache: Path) -> None:
+def _year_before(out: Fetched, cik: int, fs: list, fiscal_ends: list, fetch: bool, cache: Path) -> None:
+    """The balance sheet twelve months before the LTM's, from last year's 10-Q for the same quarter: what moved in between is
+    the LTM's change in working capital. Kept only if it ties out to that 10-Q's own totals (out.ago stays empty otherwise)."""
+    if not out.ltm or len(fiscal_ends) < 2:
+        return
+    before, last = fiscal_ends[-2][:10], fiscal_ends[-1][:10]
+    if out.ltm_end[:10] == last:                     # no 10-Q since the 10-K: the year before's balance sheet
+        y = int(before[:4])
+        if any(y in x.values for x in out.statements.of(T.BS)):
+            out.ago = {(T.BS, x.item): x.values.get(y, 0.0) for x in out.statements.of(T.BS)}
+            out.ago_end = before
+        return
+    day = dt.date.fromisoformat(out.ltm_end[:10]) - dt.timedelta(days=365)
+    q = next((f for f in fs if f.form == "10-Q" and f.period and abs((dt.date.fromisoformat(f.period[:10]) - day).days) <= 10), None)
+    if q is None:
+        return
+    then = Fetched(out.statements, signs=out.signs, tags=out.tags)
+    try:
+        _ltm(then, cik, fs, [before], fetch, cache, LtmPlan(end=q.period, filings=[q]))
+    except (ValueError, KeyError, IndexError):
+        return
+    out.ago, out.ago_end = {k: v - then.for_sale.get(k, 0.0) for k, v in then.ltm.items() if k[0] == T.BS}, q.period
+
+
+def _ltm(out: Fetched, cik: int, fs: list, fiscal_ends: list, fetch: bool, cache: Path, balance: Optional[LtmPlan] = None) -> None:
     """The last twelve months: the fiscal year + this year's months so far − the same months last year (from the
     10-Qs ltm_plan names), and the latest 10-Q's balance sheet. It is kept only if it ties out: every line the
     model has is found, the lines add up to the 10-Qs' own net income, and no merger or sale has changed the
-    company's size since the 10-K. Otherwise out.ltm stays empty and out.ltm_why says why."""
+    company's size since the 10-K. Otherwise out.ltm stays empty and out.ltm_why says why.
+    balance: read only the balance sheet, of this plan's 10-Q (_year_before)."""
     last_end = fiscal_ends[-1][:10]
     st = out.statements
     fy = int(last_end[:4])
-    plan = ltm_plan(cik, last_end, fetch, cache)
+    plan = balance or ltm_plan(cik, last_end, fetch, cache)
     out.ltm_plan = plan
     if not plan.filings and not plan.missing:
         out.ltm_end = last_end
@@ -1470,7 +1509,7 @@ def _ltm(out: Fetched, cik: int, fs: list, fiscal_ends: list, fetch: bool, cache
     fresh = {}                                       # income statement lines only the 10-Q has: {tag: [name, move, prior]}
     both = []                                        # balance sheet lines: (line, name, now, at the fiscal year's end, place, unit)
     got, totals, moved, loose = {}, {}, {}, {"ca": [], "nca": [], "cl": [], "ncl": [], "eq": []}
-    for kind, statement in (("IS", T.IS), ("BS", T.BS)):
+    for kind, statement in (("IS", T.IS), ("BS", T.BS))[1 if balance else 0:]:
         lines = st.of(statement)
         by_tag = {getattr(x, "tag", ""): x for x in lines if getattr(x, "tag", "")}
         by_label = {T.S._key(x.item): x for x in lines}
@@ -1632,6 +1671,9 @@ def _ltm(out: Fetched, cik: int, fs: list, fiscal_ends: list, fetch: bool, cache
             if other:
                 at = (T.BS, other[-1].item)
                 out.ltm[at] = out.ltm.get(at, 0.0) + gap
+                sale = sum(v for n, v in loose[side] if re.search(r"held[- ]for[- ]sale|discontinued", n, re.I))
+                if sale:                                 # OpenText: $104mm, not a change in working capital
+                    out.for_sale[at] = sale
                 lost_bs = lost_bs or [other[-1]]     # (so the totals below are checked)
     eq = [x for x in st.of(T.BS) if x.role != "subtotal" and sec.get(x.item) == "eq"]
     if totals.get("equity") is not None and eq and all(x in lost_bs for x in eq):    # a 10-Q with only total equity:
@@ -1656,7 +1698,7 @@ def _ltm(out: Fetched, cik: int, fs: list, fiscal_ends: list, fetch: bool, cache
             why.append("the 10-Q doesn't show these balance sheet lines: " +
                        ", ".join(x.item for x in (live or lost_bs)[:4]) +
                        (" and more" if len(live or lost_bs) > 4 else ""))
-    if lost_is and not moved:
+    if lost_is and not moved and not balance:
         why.append("the 10-Q doesn't show these income statement lines: " +
                    ", ".join(x.item for x in lost_is[:4]) + (" and more" if len(lost_is) > 4 else ""))
     ni_line = next((x for x in reversed(st.of(T.IS)) if x.role == "subtotal" and
@@ -1709,6 +1751,8 @@ def _ltm(out: Fetched, cik: int, fs: list, fiscal_ends: list, fetch: bool, cache
     if why:
         out.ltm, out.ltm_why = {}, "; ".join(why)
         return
+    if balance:
+        return
     _ltm_cash(out, cik, plan.filings[0], fy, fetch, cache)
 
 
@@ -1745,7 +1789,9 @@ def _ltm_cash(out: Fetched, cik: int, q: Filing, fy: int, fetch: bool, cache: Pa
     cur, prior = cols[:2]
     for key, (a, b) in _cash_rows(p, [cur, prior]).items():
         base = out.cf.get(key, {}).get(fy)
-        if base is not None or key in ("asset_sales", "share_tax") + PAID_OUT:
+        if a is not None:
+            out.cf_ytd[key] = a
+        if base is not None or key in ("asset_sales", "share_tax", "acquisitions", "debt_in", "debt_out") + PAID_OUT:
             out.cf_ltm[key] = (base or 0.0) + (a or 0.0) - (b or 0.0)
 
 

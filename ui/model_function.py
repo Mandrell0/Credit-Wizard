@@ -372,7 +372,8 @@ def show_segment_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool
     a = segment_analysis(key, h, guides, simple, case)
     readings, _, docs = tenk_readings(tenks, sample)
     second_check(build_check.REVENUE, [] if h.whole or not docs else build_check.revenue_findings(
-        h, segment_analysis(key, h, guides, False, "base"), docs, ltm), segs.combine(readings) if readings else None, tenks)
+        h, segment_analysis(key, h, guides, False, "base"), docs, ltm), segs.combine(readings) if readings else None, tenks,
+        segment_analysis(key, h, guides, False, "base"))
     web_step(h, segment_analysis(key, h, guides, False, "base"), docs)
     st.caption(BLUE_INPUTS)
     if simple:
@@ -532,7 +533,8 @@ def show_cost_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -
     readings, _, docs = tenk_readings(tenks, sample)
     base = segment_analysis(key, h, guides, False, "base")
     second_check(build_check.COST, [] if h.whole or not docs else build_check.cost_findings(
-        h, base, cost_analysis(key, h, guides, False, False, "base"), readings, ltm), segs.combine(readings) if readings else None, tenks)
+        h, base, cost_analysis(key, h, guides, False, False, "base"), readings, ltm), segs.combine(readings) if readings else None, tenks,
+        cost_analysis(key, h, guides, False, False, "base"))
     by_company = False                                 # revenue by segment, costs for the whole company
     if not c.segments:
         got = whole_history(tenk_readings(tenks, sample)[2], tenk_readings(tenks, sample)[0], one_line=True)
@@ -1223,6 +1225,24 @@ def share_price(cik):
     return mv
 
 
+def with_builds(b, before, got, fit, a_, pb, groups_, stack, extra_):
+    """(b, fitted model) with the Revenue and Cost Builds it is missing, made from the income statement and the model's own projections.
+    The model as it was when they can't be made. before: b as it was before it was fitted."""
+    try:
+        new = before
+        mine = copy.deepcopy(b.rev_build)
+        if not auto_builds.into(new, got, fit, mine):
+            return b, fit
+        fit2 = model_fit.build(new, got, groups_, new.rev_build, new.cost_build, stack=stack, extra=extra_)
+        if pb is not None:
+            fqs = quest.fitted_questions(fit2, [new.last_year + n for n in range(1, 6)])
+            quest.apply_fitted(fit2, fqs, pb[1])
+            new.answers_explained = getattr(b, "answers_explained", None)
+        return (new, fit2) if all(ok for ok, _ in fit2.checks) else (b, fit)
+    except Exception:                                     # noqa: BLE001  (the model without them is still right)
+        return b, fit
+
+
 def build_company_model(cik, ticker: str, answers: bool = True, workbook: bool = True, to_year=None,
                         schedules: bool = False):
     """The company's model from its filings (and the Revenue and Cost builds, if made): (b, xlsx bytes, fitted
@@ -1251,7 +1271,7 @@ def build_company_model(cik, ticker: str, answers: bool = True, workbook: bool =
     pb = pb_for_model(b) if answers else None
     if pb is not None:
         pb_into_model(b, *pb)
-    fit, why_not, data, stack = None, "", None, None
+    fit, why_not, data, stack, got = None, "", None, None, None
     try:
         got = secst.annual(cik, b.years)
         if got is not None and got.statements.of(stmts.IS) and got.statements.of(stmts.BS):
@@ -1267,6 +1287,7 @@ def build_company_model(cik, ticker: str, answers: bool = True, workbook: bool =
             mine = ss.get("mr_statements")               # the 10-Ks as read for the Model Check and Consolidations tab:
             if mine and str(mine[0]).lstrip("0") == str(cik).lstrip("0"):       # the model takes that tab's consolidations
                 groups_ = stmts.follow(groups_, got.statements, mine[1])
+            before = copy.deepcopy(b)
             fit = model_fit.build(b, got, groups_, a_, c_, stack=stack, extra=extra_)
             if pb is not None:
                 fqs = quest.fitted_questions(fit, [b.last_year + n for n in range(1, 6)])
@@ -1276,6 +1297,8 @@ def build_company_model(cik, ticker: str, answers: bool = True, workbook: bool =
             if not all(ok for ok, _ in fit.checks):
                 why_not = " ".join(t for ok, t in fit.checks if not ok)
                 fit = None
+            elif workbook and (b.rev_build is None or b.cost_build is None):
+                b, fit = with_builds(b, before, got, fit, a_, pb, groups_, stack, extra_)
         else:
             why_not = "the 10-K statement pages could not be read."
         b.to_year = to_year or model_stretch.last_due(stack, b.last_year)
@@ -1284,6 +1307,11 @@ def build_company_model(cik, ticker: str, answers: bool = True, workbook: bool =
         fit, why_not = None, f"({type(e).__name__}: {e})"
     if fit is None and workbook:
         b.to_year = to_year or model_stretch.last_due(stack, b.last_year)
+        if b.rev_build is None or b.cost_build is None:
+            try:
+                auto_builds.into(b, got, None, copy.deepcopy(b.rev_build))
+            except Exception:                             # noqa: BLE001  (no builds: the whole company on one line)
+                pass
         data = mbuild.workbook(b, b.to_year)
     b.projected = 5 + model_stretch.years_needed(b.last_year, getattr(b, "to_year", None))
     return b, data, fit, why_not
@@ -1554,9 +1582,19 @@ def show_export_tab(hint: str = "") -> None:
         st.warning(md("**The balance sheet doesn't balance** in " + ", ".join(
             f"{y} (off by ${abs(x) / 1000:,.0f}mm)" for y, x in b.off.items()) + ". A line of that year's 10-K was probably "
             "missed: compare the model's balance sheet with the 10-K before you rely on it."))
-    if not mbuild.has_segments(b):
-        st.info("This model projects revenue for the company as a whole. To use your Revenue Build instead, change its "
-                "projections or add management's guidance there, then press the button again.")
+    if getattr(b, "auto_builds", ""):
+        if b.left_out:
+            st.warning(md(f"**Your Revenue Build is not in this model:** {b.left_out}. The model has one made from the income statement instead."))
+        else:
+            what = "Revenue and Cost Builds" if b.auto_builds == "both" else "Cost Build"
+            st.info(f"The {what} in this model {'come' if b.auto_builds == 'both' else 'comes'} from the company's income statement. For builds by "
+                    "segment, pull its 10-Ks on the left, open the Revenue Build and Cost Build tabs, then press the button again.")
+    elif not mbuild.has_segments(b):
+        if b.left_out:
+            st.warning(md(f"**Your Revenue Build is not in this model:** {b.left_out}. The model projects revenue for the company as a whole instead."))
+        else:
+            st.info("This model projects revenue for the company as a whole: there is no Revenue Build for it yet. Pull its 10-Ks on the "
+                    "left, check the Revenue Build tab, then press the button again.")
     if not b.price:
         st.warning("No share price could be found, so the market value of equity is 0. Type the price in cell F8 of the "
                    "Financial model input tab and the Output tab fills in.")

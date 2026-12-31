@@ -290,9 +290,9 @@ def check_second_reply(d, kind: str) -> None:
     segs.save_reading(SEG_CACHE, d.fingerprint, answer, ai_used(), sorted({*(saved.get("checked") or []), kind}),
                       saved.get("first") or saved.get("answer") or {"items": []}, seconds)
     ss.pop(f"bc_undone_{kind}", None)
-    told = [f"{word} {', '.join(names)}" for word, names in (("added", added), ("corrected", fixed),
-                                                            ("left out (not found in the 10-K)", failed)) if names]
-    ss.setdefault(f"bc_told_{kind}", {})[d.name] = "; ".join(told) or "nothing more was found"
+    ss.setdefault(f"bc_told_{kind}", {})[d.name] = [(word, names) for word, names in (
+        ("added", added), ("corrected", fixed), ("left out (not found in the 10-K)", failed)) if names]
+    ss.setdefault(f"bc_before_{kind}", ss.get(f"bc_now_{kind}"))
 
 
 def undo_second_check(kind: str, docs: list, choice: str) -> None:
@@ -303,10 +303,21 @@ def undo_second_check(kind: str, docs: list, choice: str) -> None:
             answer, rest = build_check.undo(saved, kind, d)
             segs.save_reading(SEG_CACHE, d.fingerprint, answer, saved.get("reader", ""), saved.get("checked"), saved["first"], rest)
     ss.pop(f"bc_told_{kind}", None)
+    ss.pop(f"bc_before_{kind}", None)
     ss[choice], ss[f"bc_undone_{kind}"] = LOOKS_RIGHT, tuple(d.fingerprint for d in docs)
 
 
-def second_check(kind: str, findings: list, h, tenks: list) -> None:
+BUILD_USES = {"revenue": "The build uses a segment's revenue, pieces that add up to it, and volumes or prices for the latest two years. "
+                         "Capacity, utilization and sales by country don't change it.",
+              "cost": "The build uses each segment's costs, profit and D&A."}
+
+
+def build_numbers(build) -> list:
+    """A build's rows, to tell whether a second check changed any of them."""
+    return [(s.name, r.name, sorted((y, round(v, 4)) for y, v in r.values.items() if v is not None)) for s in build.segments for r in s.rows]
+
+
+def second_check(kind: str, findings: list, h, tenks: list, build=None) -> None:
     """What the app's own checks found in this build, and the dropdown that sends the 10-Ks through the AI a second time. It opens
     by itself when a check failed and the 10-K was not read again yet."""
     if findings:
@@ -326,8 +337,19 @@ def second_check(kind: str, findings: list, h, tenks: list) -> None:
     st.selectbox(looks_right_question(kind), [LOOKS_RIGHT, CHECK_AGAIN], key=pick,
                  on_change=lambda: ss.update({f"bc_choice_{state}": ss[pick]}))
     told = {n: t for n, t in (ss.get(f"bc_told_{kind}") or {}).items() if n in {d.name for d in docs}}
+    whose, now = sorted(d.fingerprint for d in docs), build_numbers(build) if build is not None else None
+    ss[f"bc_now_{kind}"] = (whose, now)
     for n, t in told.items():
-        st.success(md(f"**{n}**, read again: {t}."))
+        st.success(md(f"**{n}**, read again: " + (", ".join(f"{len(names)} {word}" for word, names in t) or "nothing more was found") + "."))
+    before = ss.get(f"bc_before_{kind}")
+    if any(told.values()):
+        if before and before[0] == whose and now is not None:
+            if before[1] == now:
+                st.info(f"The {kind} build did not change. {BUILD_USES[kind]}")
+            else:
+                st.success(f"The {kind} build was updated with what was found.")
+        with st.expander("What the second check found"):
+            st.markdown(md("\n".join(f"- **{word.capitalize()}:** {', '.join(names)}" for t in told.values() for word, names in t)))
     changed = [d for d in docs if any(s["kind"] == kind for s in saved[d.fingerprint].get("seconds") or [])]
     if changed:
         st.button("Go back to the original build", key=f"bc_undo_{kind}", on_click=undo_second_check, args=(kind, docs, f"bc_choice_{state}"),
@@ -951,7 +973,8 @@ def tenk_result(data: bytes, name: str, ups: list, sample: bool):
 
 def show_tenk_section(data: bytes, name: str, ups: list, sample: bool):
     """The comparison with the 10-Ks. Returns (history, comparison, readings) for the later sections, or None."""
-    st.subheader("Against the 10-Ks" if data is not None else "The 10-K numbers")
+    if data is not None:
+        st.subheader("Against the 10-Ks")
     readings, pending, docs = tenk_readings(ups, sample)
     if not ups and not sample:
         got = sec_numbers(data) if data is not None else None
@@ -1165,7 +1188,7 @@ def _tenk_results(data: bytes, name: str, key: tuple, h, readings):
     """The comparison itself. readings: the 10-Ks read, or the Statements from SEC. No model: the 10-K's numbers alone."""
     if data is None:
         if not isinstance(readings, stmts.Statements):
-            tenk_table(h)
+            tenk_table(h, "Check a number against the 10-K")
         return h, None, readings
     with st.spinner("Comparing the model with the 10-Ks..."):
         res = compare_model(data, name, key, h)
@@ -1213,9 +1236,8 @@ def _tenk_results(data: bytes, name: str, key: tuple, h, readings):
     return h, res, readings
 
 
-def tenk_table(h) -> None:
-    with st.expander(f"The 10-K numbers by segment ({h.years[0]}-{h.years[-1]}, {h.units})" if h.years else
-                     "The 10-K numbers by segment"):
+def tenk_table(h, title: str = "The 10-K numbers by segment") -> None:
+    with st.expander(f"{title} ({h.years[0]}-{h.years[-1]}, {h.units})" if h.years else title):
         st.caption("Where two 10-Ks give the same year, the newer one is used.")
         history_table(h)
 
@@ -1690,45 +1712,62 @@ def check_assumptions(data: bytes, name: str, key: tuple, _guides, _history, _co
 
 
 def verdict_table(vs: list) -> None:
-    head = "".join(f"<th>{h}</th>" for h in ("Projection", "Model", "Guidance", "What the check found",
-                                              "Suggested change"))
+    """Every topic once, with a line for each segment and period it was checked for. Advice that is the same for every line is
+    said once, above; a finding that only repeats the two numbers beside it is left out."""
+    fixes = {v.fix for v in vs}
+    if len(fixes) == 1 and vs[0].group in (assume.NO_GUIDANCE[0], assume.CANT[0]):          # the other groups' own line says it
+        st.caption(md(vs[0].fix))
+    found = {id(v): "" if v.what.startswith(("Outside management's", "In line with management's")) else v.what for v in vs}
+    more = [h for h, on in (("What the check found", any(found.values())), ("Suggested change", len(fixes) > 1)) if on]
+    head = "".join(f"<th>{h}</th>" for h in ("Projection", "For", "Model", "Guidance", *more))
     arrow = "<span class='arw'>▸</span>"
     rows = []
-    for v in vs:
-        hover = " ".join(([] if v.source else ["No guidance from management on this."]) + (
-            [f"In your model: {v.sheet}."] if v.sheet else []) + (
-            [f"How the model's number is worked out: {v.how}"] if getattr(v, "how", "") else []))
-        rows.append(f"<tr><td class='lab'>{esc(v.projection)}{tip(arrow, hover) if hover else ''}</td><td>{esc(v.model)}</td>"
-                    f"<td class='wrap'>{tip(esc(v.guidance), 'From ' + v.source if v.source else '')}</td><td class='wrap'>{esc(v.what)}</td>"
-                    f"<td class='wrap'>{esc(v.fix)}</td></tr>")
+    for topic, group in assume.by_topic(vs):
+        for i, v in enumerate(group):
+            hover = " ".join(([] if v.source else ["No guidance from management on this."]) + (
+                [f"In your model: {v.sheet}."] if v.sheet else []) + (
+                [f"How the model's number is worked out: {v.how}"] if getattr(v, "how", "") else []))
+            first = f"<td class='lab' rowspan='{len(group)}'>{esc(topic)}</td>" if i == 0 else ""
+            rows.append(f"<tr>{first}<td class='left' style='min-width:150px'>{esc(v.scope or v.projection)}{tip(arrow, hover) if hover else ''}</td><td>{esc(v.model)}</td>"
+                        f"<td class='wrap'>{tip(esc(v.guidance), 'From ' + v.source if v.source else '')}</td>"
+                        + "".join(f"<td class='wrap'>{esc(x)}</td>" for x, on in (
+                            (found[id(v)], any(found.values())), (v.fix, len(fixes) > 1)) if on) + "</tr>")
     st.markdown(f"<table class='ct findings verdicts'><thead><tr>{head}</tr></thead><tbody>{''.join(rows)}"
                 "</tbody></table>", unsafe_allow_html=True)
 
 
-def guidance_table(guides: list) -> None:
-    """What management said, one row a piece, before there is a model to check it against."""
+def upload_first() -> None:
+    """In place of anything that compares with the team's model, while there is none."""
+    st.info("Upload your model first.")
+
+
+def guidance_box(guides: list) -> None:
+    """What management said, before there is a model to check it against: one line, and a closed box with every topic once."""
     if not guides:
         return
-    st.caption("Build or upload a model and each of these is checked against it. Hover over what management says for its source.")
+    n = len(guides)
+    st.markdown(f"{n} piece{'s' if n != 1 else ''} of guidance read and used where {'they fit' if n != 1 else 'it fits'}.")
     rows = []
-    for g in guides:
-        src = " | ".join(f"{s['document']}, p.{s['page']}: \"{s['quote']}\"" for s in g.sources)
-        rows.append(f"<tr><td class='lab'>{esc(g.name)}</td><td class='wrap'>{esc(g.segment)}</td>"
-                    f"<td>{esc(g.period_text())}</td><td class='wrap'>{tip(esc(g.range_text()), 'From ' + src, right=True)}</td></tr>")
-    st.markdown("<table class='ct findings verdicts'><thead><tr><th>What</th><th>Segment</th><th>Period</th><th>Management says</th>"
-                f"</tr></thead><tbody>{''.join(rows)}</tbody></table>", unsafe_allow_html=True)
+    for topic, lines in guide_engine.by_topic(guides):
+        for i, (where, texts) in enumerate(lines):
+            says = "; ".join(tip(esc(t), "From " + " | ".join(dict.fromkeys(
+                f"{s['document']}, p.{s['page']}: \"{s['quote']}\"" for s in sources)), right=True) for t, sources in texts)
+            first = f"<td class='lab' rowspan='{len(lines)}'>{esc(topic)}</td>" if i == 0 else ""
+            rows.append(f"<tr>{first}<td class='left' style='min-width:150px'>{esc(where)}</td><td class='wrap'>{says}</td></tr>")
+    with st.expander("What management said"):
+        st.markdown("<table class='ct findings verdicts'><thead><tr><th>Topic</th><th class='left'>For</th><th>Management says</th>"
+                    f"</tr></thead><tbody>{''.join(rows)}</tbody></table>", unsafe_allow_html=True)
 
 
 def show_guidance_section(data: bytes, name: str, got, review_res, ups: list, sample: bool) -> None:
     st.header("Checks Against Management's Guidance")
-    if got is None:
+    if got is None and data is not None:
         st.info("This needs the 10-K comparison in the Model Check and Consolidations tab first.")
         return
-    h, comp = got[:2]
     lists, pending, docs = guidance_readings(ups, sample)
     if not ups and not sample:
-        st.info("No guidance yet" + (": the projections are only compared with the company's past years." if data is not None
-                                     else "."))
+        if data is not None:
+            st.info("No guidance yet: the projections are only compared with the company's past years.")
         sec_pull_here("guide_cmp")
     again = []
     for d, items in lists:
@@ -1741,7 +1780,7 @@ def show_guidance_section(data: bytes, name: str, got, review_res, ups: list, sa
         if why:
             again.append((d.name, why, f"gd_again_{d.fingerprint[:12]}", guide_engine.forget_reading, (SEG_CACHE, d.fingerprint)))
     read_again_list(again)
-    if pending and lists:
+    if pending and lists and data is not None:
         note("The verdicts below use only the documents read so far.", small=True)
     guides = guide_engine.combine([items for _, items in lists])
     left_out = [g for g in guides if not g.checked]
@@ -1749,9 +1788,11 @@ def show_guidance_section(data: bytes, name: str, got, review_res, ups: list, sa
         with st.expander(f"Left out: {len(left_out)} pieces of guidance whose quote or number was not found"):
             st.markdown(md("\n".join(f"- {g.about or g.name} ({g.sources[0]['document'] if g.sources else ''}): "
                                        f"{g.problem}" for g in left_out)))
-    if data is None:                                      # nothing to check yet: what management says, to build from
-        guidance_table([g for g in guides if g.checked])
+    if data is None:                                      # nothing to check yet: what management says stays in a closed box
+        guidance_box([g for g in guides if g.checked])
+        upload_first()
         return
+    h, comp = got[:2]
     key = tuple(sorted((d.name, len(items)) for d, items in lists)) + (len(h.lines),)
     with st.spinner("Checking the projections..."):
         vs = check_assumptions(data, name, key, guides, h, comp, review_res.findings)

@@ -162,6 +162,8 @@ def test_the_dropdown_opens_itself_and_the_reply_repairs_both_builds(tmp_path, m
         next(b for b in at.button if b.key.startswith(f"bc_check_{kind}")).click().run()
         assert not at.exception, at.exception
         assert box(kind).value == "Yes"
+        assert any(f"The {kind} build was updated" in str(x.value) for x in at.success)
+        assert any(f"read again: {len(items)} added." in str(x.value) for x in at.success)
     tables = " ".join(str(m.value) for m in at.markdown if "ct build" in str(m.value))
     assert "Instruments" in tables and "1,712" in tables                                    # EBITDA: 1,447 + 265
     assert not any("Check this build" in str(w.value) for w in at.warning)
@@ -178,3 +180,23 @@ def test_the_dropdown_opens_itself_and_the_reply_repairs_both_builds(tmp_path, m
     assert not at.exception and saved()["answer"] == FIRST and "seconds" not in saved()
     box("cost").select("No, check it again").run()                                           # asked for by hand
     assert [t for t in at.text_area if t.key.startswith("bc_paste_cost")]
+
+
+def test_a_second_check_that_changes_nothing_says_so(tmp_path, monkeypatch):
+    monkeypatch.setenv("CREDIT_SEGMENT_CACHE", str(tmp_path))
+    d = doc(TABLE + "\nIncinerator capacity 561 491 491")
+    S.save_reading(tmp_path, d.fingerprint, {**FIRST, "items": FIRST["items"] + PARTS + [DA]})
+    at = AppTest.from_file(APP, default_timeout=300)
+    at.session_state["function"] = "Build and Improve the Model"
+    at.session_state["sec_core"] = {"cik": 1, "ticker": "CO", "name": "Co", "since": "2021-12-24", "tenks": [d], "guides": [],
+                                    "eightks": [], "eight_list": []}
+    at.run()
+    box = next(s for s in at.selectbox if s.label.startswith("Does this revenue build look right?"))
+    if box.value == "Yes":
+        box.select("No, check it again").run()
+    more = {**item("EIG", "Incinerator capacity", "measure", "Incinerator capacity 561 491 491", 561, 491, 491), "unit": "tons"}
+    next(t for t in at.text_area if t.key.startswith("bc_paste_revenue")).set_value(json.dumps({"items": [more]})).run()
+    next(b for b in at.button if b.key.startswith("bc_check_revenue")).click().run()
+    assert not at.exception, at.exception
+    assert any("The revenue build did not change" in str(x.value) for x in at.info)
+    assert not any("build was updated" in str(x.value) for x in at.success)

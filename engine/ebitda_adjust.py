@@ -202,7 +202,7 @@ def _which(name: str, docs: list) -> list:
 
 def read(answer: dict, docs: list) -> Adjustments:
     """The lines whose every number is in a quote found in the documents."""
-    k = _thousands(answer.get("units"))
+    k = _thousands(S.plain_units(str(answer.get("units") or "")))
     ends = {str(p).strip().lower(): str(v)[:10] for p, v in (answer.get("periods") or {}).items() if _day(v)}
     out = Adjustments(str(answer.get("company") or ""), ends)
     for raw in answer.get("items") or []:

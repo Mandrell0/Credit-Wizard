@@ -57,6 +57,7 @@ SIC_GROUPS = [
     (3900, 3999, "Consumer products"),
     (3000, 3999, "Industrials and manufacturing"),
     (4000, 4599, "Transportation"), (4700, 4799, "Transportation"), (7510, 7519, "Transportation"),
+    (4950, 4959, "Business services"),           # waste collection, hazardous waste (Clean Harbors, Waste Management)
     (4900, 4999, "Utilities and power"),
     (5000, 5199, "Wholesale and distribution"),
     (5200, 5999, "Retail and restaurants"),
@@ -70,7 +71,7 @@ INDUSTRIES = sorted({g for _, _, g in SIC_GROUPS})
 SIC_BUSINESS = [
     (4000, 4099, "Railroads"), (4100, 4199, "Ground transport services"), (4200, 4299, "Trucking and logistics"),
     (4400, 4499, "Shipping"), (4500, 4599, "Airlines"), (4700, 4799, "Trucking and logistics"),
-    (7510, 7519, "Car rental and leasing"),
+    (7510, 7519, "Car rental and leasing"), (4950, 4959, "Waste and environmental services"),
 ]
 
 

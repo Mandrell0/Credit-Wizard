@@ -1,117 +1,120 @@
-"""Milestone 9 step b: checks on a team model by itself. Each check on a small made-up workbook."""
-import hashlib
+"""The export's projections against the last twelve months, both builds in every model, and lines that must not drop to zero or go
+below it (found reviewing Clean Harbors' model)."""
+import copy
+import io
+from types import SimpleNamespace as NS
 
 import openpyxl
 import pytest
 
-from engine import model_review as M
+from engine import auto_builds, model_build as mb, model_fit as mf, model_values as mv
 
-YEARS = ["2022A", "2023A", "2024A", "2025A", "2026P", "2027P", "2028P"]
-
-
-def book(tmp_path, build, name="model.xlsx"):
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = "Segments"
-    ws.append(["", "Year"] + YEARS)
-    build(wb, ws)
-    path = tmp_path / name
-    wb.save(path)
-    return path
+IN = "Financial model input"
 
 
-def found(path, group):
-    return [f for f in M.review(path).findings if f.group == group[0]]
+def test_the_first_year_follows_the_last_twelve_months_by_quarters_reported():
+    assert mb.toward(0.10, 0.04, 3) == pytest.approx([0.10, 0.08, 0.06, 0.04, 0.04])
+    assert mb.toward(0.10, 0.04, 2)[0] == pytest.approx(0.07)
+    assert mb.toward(0.10, 0.04, 1) == [0.04] * 5
+    b = NS(years=["2025-12-31"], ltm_end="2026-09-30", hist={"revenue": {mb.LTM: 1.0}})
+    assert mb.quarters_out(b) == 3
+    b.ltm_end = "2025-12-31"
+    assert mb.quarters_out(b) == 0
 
 
-def test_excel_errors_are_listed_but_a_deliberate_na_is_not(tmp_path):
-    def build(wb, ws):
-        ws.append(["", "Dividends % of net income", "=#REF!*2", "=#REF!*2"])
-        ws.append(["", "Chart helper", "=NA()"])
-    fs = found(book(tmp_path, build), M.ERRORS)
-    assert len(fs) == 1 and fs[0].row == "Dividends % of net income" and "#REF!" in fs[0].what
-    assert fs[0].cells == "C2, D2"
+def test_a_term_loan_keeps_paying_its_yearly_installment():
+    b = NS(maturities=[12.6, 12.6, 12.6, 1400.0, None], years=["2023", "2024", "2025"], hist={"st_debt": {}})
+    assert mb.installment(b, 2776.0, 12.6) == 12.6
+    b = NS(maturities=[], years=["2023", "2024", "2025"], hist={"st_debt": dict(zip(mb._cols(["2023", "2024", "2025"]), (10.0, 15.0, 12.6)))})
+    assert mb.installment(b, 2776.0, 12.6) == 12.6
+    b.maturities, b.hist = [900.0, 1500.0], {"st_debt": {}}
+    assert mb.installment(b, 2776.0, 0.0) == 0.0
 
 
-def test_rows_that_stop_being_projected_and_totals_that_fall_to_zero(tmp_path):
-    def build(wb, ws):
-        ws.append(["", "Production", 10, 11, 12, 13, 14])                # stops after 2026P
-        ws.append(["", "Price", 50, 52, 51, 53, 54, 55, 56])             # carries on
-        ws.append(["", "Total revenue", 500, 570, 610, 690, 760, 0, 0])  # falls to zero in 2027P
-    path = book(tmp_path, build)
-    fs = found(path, M.STOPS)
-    stop = next(f for f in fs if "Stop being projected" in f.what)
-    assert "after 2026P" in stop.what and "Production (row 2)" in stop.what and "Price" not in stop.what
-    zero = next(f for f in fs if f.row == "Total revenue")
-    assert "to zero in 2027P" in zero.what and zero.cells == "H4"
+def test_gross_profit_is_worked_out_when_the_10k_gives_only_its_costs():
+    def line(name, kind, v, role=""):
+        return NS(name=name, kind=kind, role=role, hist={"H": v}, group=NS(members=[]))
+    f = NS(cols=["H"], is_items=[line("Revenues", "rev", 100.0), line("Cost of revenues: service revenues", "cost", -55.0),
+                                 line("Cost of revenues: product revenues", "cost", -11.0),
+                                 line("Selling, general and administrative expenses", "cost", -12.0)], has_gp=False, gp_ours=False)
+    mf._own_gross_profit(f)
+    assert f.has_gp and [i.kind for i in f.is_items] == ["rev", "cogs", "cogs", "cost"]
 
 
-def test_a_big_one_year_drop_is_flagged_only_when_history_never_fell_that_far(tmp_path):
-    def build(wb, ws):
-        ws.append(["", "Total revenue", 100, 104, 108, 110, 112, 55, 57])
-        ws.append(["", "Total cyclical revenue", 100, 40, 90, 100, 105, 50, 52])   # fell 60% before
-    fs = found(book(tmp_path, build), M.STOPS)
-    assert [f.row for f in fs] == ["Total revenue"] and "Falls 50.9% in 2027P" in fs[0].what
+def _table(data):
+    wb = openpyxl.load_workbook(io.BytesIO(mv.calculate(data)), data_only=True)
+    ws, out = wb[IN], {}
+    for r in range(13, ws.max_row + 1):
+        if ws.cell(r, 3).value:
+            out.setdefault(str(ws.cell(r, 3).value), {c: ws[f"{c}{r}"].value for c in "DEFGHIJKLMO"})
+    return wb, out
 
 
-def test_a_total_whose_actuals_add_up_other_tabs_but_whose_projections_are_typed_growth(tmp_path):
-    def build(wb, ws):
-        basin = wb.create_sheet("Basin A")
-        basin.append(["", "Year"] + YEARS)
-        basin.append(["", "Production", 10, 11, 12, 13, 13, 12, 11])
-        ws.append(["", "Production", "='Basin A'!C2", "='Basin A'!D2", "='Basin A'!E2", "='Basin A'!F2",
-                   "='Basin A'!G2", "=G2*(1+H3)", "=H2*(1+I3)"])
-        ws.append(["", "Growth", None, None, None, None, None, 0.05, 0.05])
-    fs = found(book(tmp_path, build), M.LINKS)
-    assert len(fs) == 1 and "Basin A" in fs[0].what and fs[0].row == "Production"
+@pytest.fixture(scope="module")
+def models():
+    """The XPO sample model without your builds, then with the ones made for it."""
+    from test_model_fit import fitted
+    f = fitted(builds=False)
+    b, got = copy.deepcopy(f.b), f.got
+    assert auto_builds.into(b, got, f) == "both"
+    f2 = mf.build(b, got, f.groups, b.rev_build, b.cost_build, stack=f.stack, extra=f.extra)
+    assert all(ok for ok, _ in f2.checks)
+    return _table(mf.workbook(f)), _table(mf.workbook(f2)), _table(mf.workbook(f2, schedules=True)), f2
 
 
-def test_a_margin_projected_outside_its_past_range(tmp_path):
-    def build(wb, ws):
-        ws.append(["", "SG&A % of revenue", 0.20, 0.21, 0.22, 0.21, 0.21, 0.30, 0.21])
-        ws.append(["", "Gross margin", 0.40, 0.42, 0.41, 0.43, 0.42, 0.43, 0.44])   # inside: not flagged
-    fs = found(book(tmp_path, build), M.LINE)
-    assert [f.row for f in fs] == ["SG&A % of revenue"] and "30.0% in 2027P" in fs[0].what
+def test_every_model_has_both_builds_in_both_formats_and_they_change_no_number(models):
+    (_, plain), (wb, auto), (wb2, _), _ = models
+    for book in (wb, wb2):
+        text = {str(c.value) for row in book["Segment analysis"].iter_rows() for c in row if c.value}
+        assert any("Revenue" in x for x in text) and any("EBITDA" in x for x in text)
+    for c in "IJKLM":
+        assert auto["Adj. EBITDA"][c] == pytest.approx(plain["Adj. EBITDA"][c], rel=0.01)
+        assert abs(auto["Balance check"][c]) < 1
 
 
-def test_annualized_figures_and_averages_over_different_years(tmp_path):
-    def build(wb, ws):
-        ws.append(["", "Production", 10, 11, 12, "=9*1.3333", 13, 13, 13])
-        ws.append(["", "Realized to actual", 0.9, 0.91, 0.92, 0.93, 0.92, "=AVERAGE(C3:G3)", "=H3"])
-        other = wb.create_sheet("Basin B")
-        other.append(["", "Year"] + YEARS)
-        other.append(["", "Realized to actual", 0.9, 0.91, 0.92, 0.93, 0.92, "=AVERAGE(E2:G2)", "=H2"])
-    fs = found(book(tmp_path, build), M.LABEL)
-    assert any("1.33 (4/3)" in f.what and f.cells == "F2" for f in fs)
-    avg = next(f for f in fs if "averaged over different years" in f.what)
-    assert "2022A-2026P" in avg.what and "2024A-2026P" in avg.what
+def test_adjusted_ebitda_is_the_adjusted_ebitda_tab(models):
+    _, (wb, t), _, _ = models
+    tab = wb["Adjusted EBITDA"]
+    for col, src in (("G", "D"), ("H", "E")) + ((("O", "F"),) if isinstance(tab["F18"].value, (int, float)) else ()):
+        assert t["Adj. EBITDA"][col] == pytest.approx(tab[f"{src}18"].value, abs=1)
+    names = [str(wb[IN].cell(r, 3).value) for r in range(13, 60)]
+    assert "Stock based compensation" not in names[:names.index("Adj. EBITDA")]
 
 
-def test_plain_years_without_a_or_p_use_where_typed_numbers_turn_into_formulas(tmp_path):
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.append(["", "Fiscal year", 2021, "=C1+1", "=D1+1", "=E1+1", "=F1+1", "=G1+1"])
-    for r, name in enumerate(["Revenue", "Costs", "EBITDA"], start=2):
-        ws.append(["", name, 1, 2, 3, f"=E{r}*1.1", f"=F{r}*1.1", f"=G{r}*1.1"])
-    path = tmp_path / "plain.xlsx"
-    wb.save(path)
-    # openpyxl does not work out formulas, so the year row has no values: the checks need values to find years,
-    # which Excel saves with the file. Here the year row is all formulas, so no tab is read (and nothing breaks).
-    res = M.review(path)
-    assert res.problems == [] and isinstance(res.findings, list)
+def test_paid_in_capital_stops_at_zero_and_buybacks_are_not_borrowed(models):
+    _, (_, t), _, f = models
+    way = next(i for i in f.bs_items if i.way == "equity_roll")
+    row = t[way.name]
+    assert all(row[c] >= min(row["H"], 0) - 1 for c in "IJKLM")
+    assert all(abs(t["Balance check"][c]) < 1 for c in "IJKLM")
 
 
-def test_the_model_file_is_never_changed(tmp_path):
-    def build(wb, ws):
-        ws.append(["", "Total revenue", 500, 570, 610, 690, 760, 0, 0])
-    path = book(tmp_path, build)
-    before = hashlib.sha256(path.read_bytes()).hexdigest()
-    M.review(path)
-    M.review(path.read_bytes(), "model.xlsx")
-    assert hashlib.sha256(path.read_bytes()).hexdigest() == before
+def test_the_ltm_changes_come_from_last_years_same_quarter(models):
+    (wb, t), f = models[1], models[3]
+    assert f.got.ltm_end[:10] == "2026-09-30" and f.got.ago_end[:10] == "2025-09-30"
+    ago = {k[1]: v for k, v in f.got.ago.items()}
+    ar = next(i for i in f.bs_items if i.role == "receivables")
+    names = [ln.item for ln, _ in ar.group.members]
+    moved = -(ar.ltm - sum(ago[n] for n in names))
+    ws, out = wb[IN], wb["Output"]
+    rows = [r for r in range(13, ws.max_row + 1) if ws.cell(r, 3).value == ar.name]
+    assert ws[f"O{rows[1]}"].value == pytest.approx(moved, abs=1) and moved
+    label = next(r for r in range(18, 40) if out.cell(r, 2).value == "Change in Working Capital")
+    assert isinstance(out[f"F{label}"].value, (int, float)) and out[f"F{label}"].value
+    # the sample has no cash flow page for the newest 10-Q: what needs it says n.a. and not zero
+    assert t["Cash from operating activities"]["O"] == t["Capital expenditures"]["O"] == "n.a."
+    assert out[f"F{label + 1}"].value == out[f"F{label + 2}"].value == "n.a." and out["F37"].value > 0
+    for name in ("SOFR (Secured Overnight Financing Rate) (S)", "Beginning long term debt", "End of period"):
+        assert t[name]["O"] not in (None, 0, "n.a."), name
 
 
-def test_a_file_that_is_not_a_workbook_says_so(tmp_path):
-    p = tmp_path / "bad.xlsx"
-    p.write_bytes(b"not a workbook")
-    assert M.review(p).problems and "Could not open" in M.review(p).problems[0]
+def test_without_last_years_10q_the_ltm_says_na_and_nothing_breaks(models):
+    f = copy.deepcopy(models[3])
+    f.got.ago = {}
+    wb, t = _table(mf.workbook(f))
+    out = wb["Output"]
+    label = next(r for r in range(18, 40) if out.cell(r, 2).value == "Change in Working Capital")
+    assert out[f"F{label}"].value == "n.a."
+    assert t["Beginning long term debt"]["O"] == "n.a."
+    assert t["Accounts receivable"]["O"] > 0 and out["F37"].value > 0
+    assert not [c.coordinate for ws in wb for row in ws.iter_rows() for c in row if isinstance(c.value, str) and c.value.startswith("#")]

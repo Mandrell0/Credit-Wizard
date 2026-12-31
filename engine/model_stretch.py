@@ -120,6 +120,9 @@ def stretch(wb, extra: int, rows: dict, blocks=()) -> None:
         if R.get("dn"):
             a, z = R["dn"]
             due = f"SUMIF($G${a}:$G${z},{c}{R['fy']}{'' if R.get('early') else '+1'},$D${a}:$D${z})"
+        pays = round(R.get("installment") or 0.0, 0)           # the term loan's yearly payment goes on
+        if pays:
+            due = f"MAX({due},{pays})"
         ws[f"{c}{R['ltd_cur_pct']}"] = f"=IFERROR(MIN(1,{due}/{c}{R['ltd_beg']}),0)" if due != "0" else 0
         ws[f"{c}{R['ltd_iss_pct']}"] = f"=IFERROR(({p}{R['ltd_cur']}+{c}{R['ltd_am']})/{c}{R['ltd_beg']},0)"
     out = wb["Output"]                                       # 5. the Output and Projection Explanations tabs

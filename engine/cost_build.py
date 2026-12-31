@@ -414,14 +414,15 @@ def _plan(h, seg: str, rev_seg, projected: list, company: dict = None) -> Option
                                   lead + "The cost of one unit starts at the segment's price growth, so the margin holds; change either "
                                   "one to move the margin." + seen, src, pct=True))
             plan.append((ln, "unit"))
-        elif SALARIES.search(ln.item) and vol and all(y in vols for y in ys):
+        elif SALARIES.search(ln.item) and vol and all(vols.get(y) for y in ys):
             per = {y: ln.values[y] / vols[y] for y in ys}
-            g = (per[last] / per[ys[0]]) ** (1 / (last - ys[0])) - 1 if len(ys) > 1 and per[ys[0]] > 0 else 0.0
+            paid = [y for y in ys if per[y] > 0]                    # a year with no salary cost gives no growth rate
+            g = (per[last] / per[paid[0]]) ** (1 / (last - paid[0])) - 1 if last in paid and len(paid) > 1 else 0.0
             vname = vol[1].lower() + (" × working days" if vol[2] else "")
-            growth = {b: per[b] / per[a] - 1 for a, b in zip(ys, ys[1:])}
+            growth = {b: per[b] / per[a] - 1 for a, b in zip(paid, paid[1:])}
             inputs.append(B.Input(key + "|wage", seg, "Wage inflation", "", B.LEVEL, growth, {y: g for y in projected},
                                   f"Salary cost per unit of volume ({vname}) grew {g * 100:.1f}% a year in "
-                                  f"{ys[0]}-{last} in the 10-K: the starting point for pay rises.", src, pct=True))
+                                  f"{paid[0] if paid else ys[0]}-{last} in the 10-K: the starting point for pay rises.", src, pct=True))
             inputs.append(B.Input(key + "|prod", seg, "Productivity gain", "", B.LEVEL, {}, {y: 0.0 for y in projected},
                                   "Fewer hours for the same volume. Starts at zero: the history's salary growth already "
                                   "includes past productivity.", "", pct=True))
