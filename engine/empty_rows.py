@@ -258,8 +258,9 @@ def _cells(cells: str, gone: list) -> str:
     return f"{ends[0][1]}{_new_row(gone, left[0])}:{ends[1][1]}{_new_row(gone, left[-1])}"
 
 
-def _moved(formula: str, here: str, gone: dict) -> str:
-    """A formula on the tab `here` after the rows in gone ({tab: rows}) are out."""
+def _moved(formula: str, here: str, gone: dict, change=None) -> str:
+    """A formula on the tab `here` after the rows in gone ({tab: rows}) are out. change: what happens to one reference (_cells)."""
+    change = change or _cells
     if not any(n == here or n in formula for n in gone):
         return formula
     t = Tokenizer(formula)
@@ -267,7 +268,7 @@ def _moved(formula: str, here: str, gone: dict) -> str:
         if x.type == Token.OPERAND and x.subtype == Token.RANGE:
             sheet, cells = _split(x.value)
             if (sheet or here) in gone:
-                new = _cells(cells, gone[sheet or here])
+                new = change(cells, gone[sheet or here])
                 x.value = new if not sheet or new == "0" else x.value.rsplit("!", 1)[0] + "!" + new
     return "=" + "".join(x.value for x in t.items)
 
@@ -287,6 +288,65 @@ def _take_out(ws, gone: list) -> None:
         cell.row = _new_row(gone, r)
         cells[(cell.row, c)] = cell
     ws._cells = cells
+
+
+def _everywhere(wb, sheet: str, rows: dict, change, said) -> None:
+    """Every formula, list, name, table and "(row 57 of ...)" that points at a row that moves. rows: {tab: what `change` needs}."""
+    for w in wb.worksheets:
+        for row in w.iter_rows():
+            for c in row:
+                v = c.value
+                if isinstance(v, str) and v.startswith("="):
+                    c.value = _moved(v, w.title, rows, change)
+                elif isinstance(v, ArrayFormula):
+                    v.text = _moved(v.text, w.title, rows, change)
+                    v.ref = change(v.ref, rows[w.title]) if w.title in rows else v.ref
+                elif isinstance(v, DataTableFormula) and w.title in rows:
+                    for k in ("ref", "r1", "r2"):
+                        if getattr(v, k, None):
+                            setattr(v, k, change(getattr(v, k), rows[w.title]))
+                elif isinstance(v, str) and "(row " in v:
+                    c.value = said(v)
+        if w.title in rows:
+            for d in w.data_validations.dataValidation:
+                for k in ("formula1", "formula2"):
+                    x = getattr(d, k, None)
+                    if x and re.match(r"^\$?[A-Z]", x):
+                        setattr(d, k, change(x, rows[w.title]))
+    for name in list(wb.defined_names):
+        d = wb.defined_names[name]
+        if f"'{sheet}'!" not in (d.attr_text or ""):
+            continue
+        left = [f"'{sheet}'!{x}" for p in d.attr_text.split(",") if (x := change(_split(p)[1], rows[sheet])) != "0"]
+        if left:
+            d.attr_text = ",".join(left)
+        else:
+            del wb.defined_names[name]
+
+
+def _down(r: int, room: dict) -> int:
+    return r + sum(n for at, n in room.items() if at < r)
+
+
+def make_room(wb, sheet: str, room: dict):
+    """Empty rows put into a tab: room is {row: how many after it}. Everything that points at a row below follows it. Returns the
+    function that gives a row's new number."""
+    ws = wb[sheet]
+    new = lambda r: _down(r, room)                                # noqa: E731
+
+    def change(cells: str, _) -> str:
+        return ":".join(f"{m[1]}{new(int(m[2]))}" if (m := re.match(r"^(\$?[A-Z]{1,3}\$?)(\d+)$", x)) else x for x in cells.split(":"))
+
+    def said(text: str) -> str:
+        return re.sub(rf"\(row (\d+) of '{re.escape(sheet)}'\)", lambda m: m[0].replace(m[1], str(new(int(m[1])))), text)
+
+    _everywhere(wb, sheet, {sheet: room}, change, said)
+    cells = {}
+    for (r, c), cell in sorted(ws._cells.items()):
+        cell.row = new(r)
+        cells[(cell.row, c)] = cell
+    ws._cells = cells
+    return new, said
 
 
 def remove(wb, sheet: str, keep: set, stop: int, lists: tuple = (), ahead: tuple = (), also: set = frozenset()) -> tuple:
@@ -337,36 +397,7 @@ def remove(wb, sheet: str, keep: set, stop: int, lists: tuple = (), ahead: tuple
         return re.sub(rf"\s?\(row (\d+) of '{re.escape(sheet)}'\)", lambda m: "" if int(m[1]) in out else
                       m[0].replace(m[1], str(_new_row(rows[sheet], int(m[1])))), text)
 
-    for w in wb.worksheets:
-        for row in w.iter_rows():
-            for c in row:
-                v = c.value
-                if isinstance(v, str) and v.startswith("="):
-                    c.value = _moved(v, w.title, rows)
-                elif isinstance(v, ArrayFormula):
-                    v.text = _moved(v.text, w.title, rows)
-                    v.ref = _cells(v.ref, rows[w.title]) if w.title in rows else v.ref
-                elif isinstance(v, DataTableFormula) and w.title in rows:
-                    for k in ("ref", "r1", "r2"):
-                        if getattr(v, k, None):
-                            setattr(v, k, _cells(getattr(v, k), rows[w.title]))
-                elif isinstance(v, str) and "(row " in v:
-                    c.value = said(v)
-        if w.title in rows:
-            for d in w.data_validations.dataValidation:
-                for k in ("formula1", "formula2"):
-                    x = getattr(d, k, None)
-                    if x and re.match(r"^\$?[A-Z]", x):
-                        setattr(d, k, _cells(x, rows[w.title]))
-    for name in list(wb.defined_names):
-        d = wb.defined_names[name]
-        if f"'{sheet}'!" not in (d.attr_text or ""):
-            continue
-        left = [f"'{sheet}'!{x}" for p in d.attr_text.split(",") if (x := _cells(_split(p)[1], rows[sheet])) != "0"]
-        if left:
-            d.attr_text = ",".join(left)
-        else:
-            del wb.defined_names[name]
+    _everywhere(wb, sheet, rows, _cells, said)
     for t, g in rows.items():
         _take_out(wb[t], g)
     return names, said

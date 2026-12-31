@@ -112,6 +112,7 @@ class Row:
                                              # ("input",) ("grow", rates) ("chain", rows) ("mul", a, b) ("sum", rows)
                                              # ("growth", row) ... (see build_excel)
     basis: str = ""                          # where the past numbers come from: REPORTED, WORKED_OUT, FROM_WEB, ESTIMATED
+    math: tuple = None                       # the math for the hover when the Excel file only holds the number (engine/cell_math.py)
 
 
 @dataclass
@@ -820,9 +821,27 @@ def _own_lines(h, seg: str, rev, group: list, between, years_out: list) -> Segme
                             f"What the segments sell each other, held at its {now} share ({_pct(share[now])}).", _src(between), pct=True))
         pieces.append({"type": "between", "name": BETWEEN_NAME, "line": between, "key": key})
     vxp = [pc["name"] for pc in pieces if pc["type"] == "vxp"]
+    plan = {"pieces": pieces, "rev": rev, "own": True}
+    if any(pc["type"] == "growth" for pc in pieces):
+        plan["price"] = _price_row(h, seg, years_out)
     how = "The company's own lines of revenue" + (f", with {' and '.join(vxp)} from volume × price and the others at their own growth." if vxp
                                                   else ", each growing at its own rate.")
-    return Segment(seg, "volume x price" if vxp else "growth", how, inputs, plan={"pieces": pieces, "rev": rev, "own": True})
+    return Segment(seg, "volume x price" if vxp else "growth", how, inputs, plan=plan)
+
+
+PRICE_ROW = "Price growth of lines with no volume"
+
+
+def _price_row(h, seg: str, years_out: list) -> Row:
+    """What a line's prices grow at when the 10-K gives it no volume; the rest of its growth is volume. Only the costs use it."""
+    from . import price_index
+    ix, now = price_index.of(h, seg), years_out[0] - 1
+    past = {y: ix.values[y] / ix.values[y - 1] - 1 for y in range(now - 4, now + 1)
+            if y - 1 in h.years and ix.values.get(y) and ix.values.get(y - 1)} if ix else {}
+    ahead = _trend({y: v for y, v in ix.values.items() if y <= now}, now, PRICE_START, PRICE_LONG_RUN, years_out, "")[0] if now in past else \
+        {y: PRICE_LONG_RUN for y in years_out}
+    return Row(PRICE_ROW, "%", {**past, **ahead}, "calc", note=f"estimated from US {ix.label}, easing to long-run inflation; the rest of their "
+               "growth is volume" if past else "long-run inflation; the rest of their growth is volume", f=("input",))
 
 
 def _reported_lines(h, seg: str, rev, years_out: list) -> Optional[Segment]:
@@ -1255,7 +1274,8 @@ def _deal_rows(a: Analysis, s: Segment, total: dict) -> dict:
         label, amounts = d[0], d[1]
         share = len(d) > 3 and d[3]                # amounts are shares of the segment's revenue (a sale of part of it)
         vals = {y: (total.get(y, 0.0) * amounts.get(y, 0.0) if share else amounts.get(y, 0.0)) for y in a.projected}
-        s.rows.append(Row(label, a.units, vals, "input", note="from Projection building", f=("input",)))
+        s.rows.append(Row(label, a.units, vals, "input", note="from Projection building", f=("input",),
+                          math=("part", before, amounts) if share else None))
         rows.append(s.rows[-1])
         for y, v in vals.items():
             out[y] = out.get(y, 0.0) + v

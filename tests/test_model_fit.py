@@ -469,3 +469,15 @@ def test_first_lien_leverage_of_past_years_comes_from_their_own_10ks(xpo, monkey
     assert got["past"][f.cols[-3]] == got["past"][f.cols[-2]] and f"except {days[0][:4]}" in got["note"]       # its list isn't there
     ws = openpyxl.load_workbook(io.BytesIO(mf.workbook(f)))["Output"]
     assert all(str(ws[f"{c}{r}"].value).startswith("=IFERROR(") for c in "CDEFGHIJK" for r in (35, 36))
+
+
+def test_the_costs_hold_the_same_stock_pay_that_is_added_back(xpo, monkeypatch):
+    """Clean Harbors' stock pay rose from $33mm to $46mm in nine months: added back at $46mm, it has to be a cost of $46mm too."""
+    last = xpo.cols[-1]
+    share = xpo.b.hist["sbc"][last] / mf._rev(xpo)[last]
+    i = next(i for i in xpo.is_items if i.key in xpo.cost_map and i.kind in ("cogs", "cost") and i.way == "pct_revenue")
+    items = xpo.cost_map[i.key][0]
+    monkeypatch.setattr(xpo, "cost_map", {i.key: (items, share * 1.2)})
+    assert mf._stock_pay_line(xpo) == (i, share)
+    monkeypatch.setattr(xpo, "cost_map", {i.key: (items, share * 0.5)})          # the build's own costs already have it
+    assert mf._stock_pay_line(xpo) is None

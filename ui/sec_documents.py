@@ -471,7 +471,7 @@ def ltm_columns(h, tenks: list, guides: list, rsimple: bool, csimple: bool = Fal
     got = ltm_engine.columns(h, segs.check_reading(saved["answer"], q), q.date, ltm_engine.months_between(k.date, q.date),
                              rsimple, csimple, quarter_depreciation(k, q, h) if h.whole else None)
     if got is None:
-        note("The 10-Q's reading does not have every line of this build, so there is no LTM here. Press Read again next to Last "
+        note("The 10-Q's reading does not have every line of this build, so there is no LTM here. Press Read LTM again next to Last "
              "twelve months in the first tab.", small=True)
     return got
 
@@ -1650,17 +1650,20 @@ def show_optional_readings(tenks: list, guides: list) -> None:
     with st.container(border=True):
         if got:
             k = max((read_any(u) for u in tenks), key=lambda d: d.date or "")
-            c1, c2 = st.columns([4, 1], vertical_alignment="center")
+            c1, c2 = st.columns([3, 1], vertical_alignment="center")
             c1.markdown("**EBITDA adjustments**")
-            c2.button("Read again", key=f"adj_again_{k.fingerprint[:12]}", on_click=forget_adjust_reading, args=(k,))
+            c2.button("Read adjustments again", key=f"adj_again_{k.fingerprint[:12]}", on_click=forget_adjust_reading, args=(k,),
+                      help="Deletes the AI's saved answer for the EBITDA adjustments, so you can paste a new one in the first tab.")
             adjust_table(got[1])
             if got[1].problems:
                 st.caption(md("Left out, their quote or number wasn't found: " + ", ".join(got[1].problems) + "."))
         if ltm:
-            c1, c2, c3 = st.columns([3, 1, 1], vertical_alignment="center")
+            c1, c2, c3 = st.columns([2, 1, 1], vertical_alignment="center")
             c1.markdown(f"**Last twelve months** to {ltm_engine.long_date(q.date)}, from {md(q.name)}")
-            c2.button("Take out", key="ltm_out", on_click=lambda: ss.update(ltm_choice=LTM_NO))
-            c3.button("Read again", key=f"ltm_again_{q.fingerprint[:12]}", on_click=forget_ltm_reading, args=(q.fingerprint,))
+            c2.button("Remove LTM column", key="ltm_out", on_click=lambda: ss.update(ltm_choice=LTM_NO),
+                      help="Takes the last twelve months out of the builds. The reading is kept: choose Yes in the first tab to bring it back.")
+            c3.button("Read LTM again", key=f"ltm_again_{q.fingerprint[:12]}", on_click=forget_ltm_reading, args=(q.fingerprint,),
+                      help="Deletes the AI's saved answer for the last twelve months, so you can paste a new one in the first tab.")
 
 
 def adjust_box(tenks: list, guides: list) -> None:
@@ -2046,9 +2049,25 @@ def segment_about(h, name: str) -> None:
         st.markdown(f"<div class='note small'><b>What it does:</b> {esc(text)}</div>", unsafe_allow_html=True)
 
 
-def build_table(a, s, edits: dict, ltm=None) -> None:
+def math_tip(txt: str, table, row, y: int) -> str:
+    """A number of a build table; hovering shows the numbers it was made from, in bold, one to a line."""
+    got = table.explain(row, y) if txt else None
+    if got is None:
+        return txt
+    words = lambda ws: "".join(f"<b>{esc(t)}</b>" if bold else esc(t) for t, bold in ws)
+    lines = [f"{esc(row.name)}, {y}{'E' if y in table.a.projected else ''}"]
+    if got.steps:
+        lines += [f"{s.op} {words(s.words)} {esc(s.name)}".strip() for s in got.steps] + [f"= <b>{txt}</b>"]
+    if got.says:
+        lines.append(esc(got.says))
+    lines += [words(n) for n in got.notes]
+    return tip(txt, "", right=True, html="".join(f"<span class='tp'>{x}</span>" for x in lines))
+
+
+def build_table(a, s, edits: dict, ltm=None, revenue=None) -> None:
     """One segment's build: actual years, the last twelve months when built, then projected years (shaded); inputs light
-    blue; changed inputs marked."""
+    blue; changed inputs marked. Hovering a number shows how it was made."""
+    table = cell_math.Table(a, s, edits, revenue)
     head = "<th>Line</th>" + "".join(f"<th>{y}</th>" for y in a.actual) + (
         f"<th>{tip(esc(ltm.label), ltm.how)}</th>" if ltm else "") + "".join(
         f"<th class='proj'>{y}E</th>" for y in a.projected)
@@ -2063,14 +2082,14 @@ def build_table(a, s, edits: dict, ltm=None) -> None:
             (made, ""), ("What it is:", f"Part of {seg or 'the company'}'s revenue, as the company reports it." if r.name in own else line_help.explain_build(r.name, seg, r.unit)), ("Source:" if r.basis and r.source else "", r.source if r.basis else ""),
             ("How it is projected:" if i and i.why else "", i.why if i else "")])
         unit = esc(sbuild.unit_label(r, a.units))
-        cells = "".join(f"<td>{_fmt(r.values.get(y), r.unit, r.kind, a.units)}</td>" for y in a.actual)
+        cells = "".join(f"<td>{math_tip(_fmt(r.values.get(y), r.unit, r.kind, a.units), table, r, y)}</td>" for y in a.actual)
         if ltm:
             v = ltm.get(s.name, r.name)
             txt, src = ("" if v is None else _fmt(v, r.unit, r.kind, a.units)), ltm.sources.get((s.name, r.name))
             cells += f"<td>{tip(txt, src, right=True) if src and txt else txt}</td>"
         for y in a.projected:
             chg = " chg" if i and y in edits.get(i.key, {}) else ""
-            cells += f"<td class='proj{chg}'>{_fmt(r.values.get(y), r.unit, r.kind, a.units)}</td>"
+            cells += f"<td class='proj{chg}'>{math_tip(_fmt(r.values.get(y), r.unit, r.kind, a.units), table, r, y)}</td>"
         rows.append(f"<tr class='{r.kind}{' drv' if sbuild.is_driver(r) or r.name.startswith('of which ') else ''}'><td class='lab'>{name}<span class='small'>{unit}</span></td>"
                     f"{cells}</tr>")
     st.markdown(f"<table class='ct build'><thead><tr>{head}</tr></thead><tbody>{''.join(rows)}</tbody></table>",

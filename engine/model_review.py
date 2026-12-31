@@ -18,7 +18,7 @@ from typing import Optional
 import openpyxl
 from openpyxl.utils import get_column_letter, range_boundaries
 
-from .model_schedules import ours
+from .model_schedules import built_in, ours
 
 ERRORS = ("Errors", "Cells that show an Excel error instead of a number.")
 STOPS = ("Projections that stop or fall to zero",
@@ -238,7 +238,7 @@ def _layout(header: list, first_year: Optional[int], marked: bool) -> tuple:
 def _sheet_checks(ws, wv, sheet: Sheet, year_rows: dict, first_year: Optional[int], marked: bool, out: list,
                   averages: dict, projecting: set) -> None:
     layouts = {r: _layout(h, first_year, marked) for r, h in year_rows.items()}
-    by_maturity = any(ours(s) for s in ws.parent.worksheets)
+    by_maturity = built_in(ws.parent)
     main = _layout([(c, _year_from(lab)) for c, lab in sheet.years], first_year, marked)
     stops = defaultdict(list)                     # last projected year filled -> [(row, name)]
     annualized = []

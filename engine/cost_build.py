@@ -56,14 +56,23 @@ VOLUME_ROW = "Volume index"
 
 
 def volume_index(rev_seg, actual: list, projected: list) -> dict:
-    """The segment's volume (the last actual year = 100) when every piece of its revenue is volume x price: each piece's volume
-    growth weighted by its revenue the year before. Empty when a piece has no volume, or both sides are printed in the 10-K
-    (then the costs stay as in the XPO model)."""
+    """The segment's volume (the last actual year = 100): each piece's volume growth weighted by its revenue the year before. One of the
+    company's own lines with no volume counts with its revenue growth less price growth (segment_build._price_row). Empty when another
+    piece has no volume, or both sides are printed in the 10-K (then the costs stay as in the XPO model)."""
     if rev_seg is None:
         return {}
     if rev_seg.plan.get("volumes") is not None:
         return dict(rev_seg.plan["volumes"])
     return _index(_pairs(rev_seg), actual, projected)
+
+
+def volume_growth(rev, vol, price, y) -> Optional[float]:
+    """1 + a line's volume growth in a year: its own volume's, or its revenue growth over price growth."""
+    if vol is not None:
+        a, b = vol.values.get(y - 1), vol.values.get(y)
+        return b / a if a and b else None
+    was, now, p = rev.values.get(y - 1), rev.values.get(y), price.values.get(y)
+    return now / was / (1 + p) if was and now is not None and p is not None else None
 
 
 def _index(pairs: list, actual: list, projected: list) -> dict:
@@ -72,9 +81,9 @@ def _index(pairs: list, actual: list, projected: list) -> dict:
     out, last = {actual[-1]: 100.0}, actual[-1]
 
     def grow(y):
-        got = [(r.values.get(y - 1), v.values.get(y - 1), v.values.get(y)) for r, v in pairs if r.values.get(y - 1)]
-        base = sum(r for r, _, _ in got)
-        return sum(r * b / a for r, a, b in got) / base if got and base and all(a and b for _, a, b in got) else None
+        got = [(r.values.get(y - 1), volume_growth(r, v, p, y)) for r, v, p in pairs if r.values.get(y - 1)]
+        base = sum(r for r, _ in got)
+        return sum(r * g for r, g in got) / base if got and base and all(g is not None for _, g in got) else None
 
     for y in projected:
         g = grow(y)
@@ -86,7 +95,7 @@ def _index(pairs: list, actual: list, projected: list) -> dict:
         if not g:
             break
         if y == last:                            # a business bought this year: its volume is new
-            g *= sum(r.values.get(y) or 0 for r, _ in pairs) / sum(r.values.get(y) or 0 for r, _ in pairs if r.values.get(y - 1))
+            g *= sum(r.values.get(y) or 0 for r, *_ in pairs) / sum(r.values.get(y) or 0 for r, *_ in pairs if r.values.get(y - 1))
         out[y - 1] = out[y] / g
     return dict(sorted(out.items()))
 
@@ -102,8 +111,22 @@ def company_volumes(a) -> dict:
 
 
 def _pairs(rev_seg) -> list:
-    """[(revenue row, volume row)] of every piece, or [] when one has no volume or none was worked out."""
+    """[(revenue row, volume row, None)] of every piece, or (revenue row, None, price growth row) for one of the company's own lines that
+    has no volume; [] when another kind of piece has none, or none was worked out."""
     pieces = rev_seg.plan.get("pieces") or []
+    price = rev_seg.plan.get("price")
+    if price is not None:                            # what the segments sell each other is neither
+        out = []
+        for pc in pieces:
+            if pc["type"] == "between":
+                continue
+            vol = next((r for r in rev_seg.rows if r.input_key == f"{rev_seg.name}|{pc['v'].item}" or r.name == pc["v"].item), None) \
+                if pc["type"] == "vxp" and not pc.get("sp") else None
+            rev = next((r for r in rev_seg.rows if r.name in (pc["name"], f"{pc['name']} revenue")), None)
+            if rev is None:
+                return []
+            out.append((rev, vol, None if vol is not None else price))
+        return out
     if not any(pc.get("basis") for pc in pieces) or any(pc["type"] != "vxp" or pc.get("sp") for pc in pieces):
         return []
     out = []
@@ -114,7 +137,7 @@ def _pairs(rev_seg) -> list:
         rev = next((r for r in rev_seg.rows if r.name in (name, f"{name} before deals")), None)
         if vol is None or rev is None:
             return []
-        out.append((rev, vol))
+        out.append((rev, vol, None))
     return out
 
 
@@ -475,6 +498,14 @@ def _staffed(vols: dict, flex: Optional[dict], c: Costs) -> dict:
     return out
 
 
+def same_kind(vals: dict) -> list:
+    """The past years an average can use: only the last three when the amounts before them were at least ten times as large, because then the
+    company changed what it counts (Clean Harbors kept stock pay out of its corporate costs until 2022: 27,351, then 447)."""
+    ys = sorted(vals)
+    old, new = ys[:-3], ys[-3:]
+    return new if old and max(abs(vals[y]) for y in new) < 0.1 * min(abs(vals[y]) for y in old) else ys
+
+
 def compute(c: Costs, a, edits: dict = None) -> Costs:
     """Work out every row. a: the revenue build (segment_build.Analysis) as it stands, edits included."""
     edits = edits or {}
@@ -496,6 +527,9 @@ def compute(c: Costs, a, edits: dict = None) -> Costs:
         if s.plan.get("units"):
             index = volume_index(rseg, c.actual, c.projected) if s.plan["has_rev"] and rseg is not a.joined else company_volumes(a)
             pairs = company_pairs(a) if not s.plan["has_rev"] or rseg is a.joined else [] if rseg.plan.get("volumes") else _pairs(rseg)
+            price = rseg.plan.get("price") if rseg is not None and rseg is not a.joined and s.plan["has_rev"] else None
+            if price is not None:
+                s.rows.append(price)
             s.rows.append(B.Row(VOLUME_ROW, f"{c.actual[-1]} = 100", index, "calc", note="volume growth from the Revenue build tab",
                                 f=("vindex", pairs) if pairs else ("input",)))
             index_row = s.rows[-1]
@@ -595,11 +629,12 @@ def compute(c: Costs, a, edits: dict = None) -> Costs:
             if s.plan["has_rev"]:
                 usual = [y for y in other if y in B.usual_years({k: s.revenue.get(k) for k in c.actual})]
                 usual = max(other) in usual and usual or list(other)
+                usual = [y for y in usual if y in same_kind(other)]
                 sh = _avg(other[y] / s.revenue[y] for y in (usual[-1:] if s.plan.get("in_line") else usual) if s.revenue.get(y))
                 other |= {y: sh * s.revenue.get(y, 0.0) for y in c.projected}
                 other_how = ("times", rev_row, sh)
             else:
-                flat = _avg(other[y] for y in cost_years if y in other)
+                flat = _avg(other[y] for y in same_kind(other))
                 other |= {y: flat for y in c.projected}
                 other_how = ("const", flat)
         s.ebitda = {y: reported[y] for y in c.actual if y in reported}
@@ -736,7 +771,7 @@ def _deal_costs(c: Costs, a, s: CostSegment, rseg, cost_rows: list) -> None:
                     vals[y] = vals[y] * share.get(y, 1.0)
             row = next((r for r in reversed(cost_rows) if r.values is vals), None)
             if row is not None:
-                row.f = ("input",)
+                row.f, row.math = ("input",), ("after_deals", share)
                 row.note = (row.note + "; " if row.note else "") + "× revenue after the deals ÷ before (Projection " \
                                                                     "building)"
     profit = s.plan.get("profit")
@@ -752,7 +787,7 @@ def _deal_costs(c: Costs, a, s: CostSegment, rseg, cost_rows: list) -> None:
         name = f"Margin difference: {label}"
         s.rows.append(B.Row(name, c.units, vals, "input", note=f"its revenue × ({last} segment margin "
                                                                 f"{m_seg * 100:.1f}% − its {m * 100:.1f}%)",
-                            f=("input",)))
+                            f=("input",), math=("margin_gap", amounts, m_seg, m)))
         s.costs[name] = vals
         cost_rows.append(s.rows[-1])
     for label, vals in c.extra.get(s.name, []):

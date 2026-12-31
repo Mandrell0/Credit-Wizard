@@ -289,14 +289,16 @@ def year_keys(adj: Adjustments, ends: list) -> list:
     return out
 
 
-PLUG = "Other items the company counts outside operating profit (net)"
+PLUG = "Difference from the income statement (net)"
 KEPT = "Adjustments found in the 10-Qs (no table for the last twelve months)"
 
 
-def into_sheet(ws, adj: Adjustments, ends: list, put, money: str, ltm: bool = True, ltm_end: str = "") -> bool:
+def into_sheet(ws, adj: Adjustments, ends: list, put, money: str, ltm: bool = True, ltm_end: str = "", starts: list = None) -> bool:
     """Put the company's adjustments on the Adjusted EBITDA tab. ends: the two fiscal year ends in columns D and E. A year
     the reading doesn't have keeps the app's own adjustments, added up on one row. ltm_end: the day column F ends; on the year's own last day (no 10-Q
-    since the 10-K) it is the year itself. put(ws, cell, value, format, blue)."""
+    since the 10-K) it is the year itself. put(ws, cell, value, format, blue). starts: the places the list can start from, each
+    (label, {column: (formula, amount)}): the one the company's own lines lead from to its total is used, so nothing is left over (a list
+    that starts at net income has gains and other income in it, which operating profit never had)."""
     keys = dict(zip("DE", year_keys(adj, ends)))
     if not any(keys.values()):
         return False
@@ -318,7 +320,23 @@ def into_sheet(ws, adj: Adjustments, ends: list, put, money: str, ltm: bool = Tr
 
     rows = [(x.name, cells(x)) for x in adj.of("adjustment")]
     rows = [(n, v) for n, v in rows if any(abs(a) >= 0.5 for a in v.values())]
-    room = len(ROWS) - 1 - bool(kept)
+    total = {c: adj.total().get(k) for c, k in keys.items()}
+    if use_ltm:
+        total["F"] = adj.total().get(last) if the_year else adj.ltm(adj.total())
+    total = {c: t for c, t in total.items() if t is not None}
+
+    def left(start) -> float:
+        """What the company's lines leave unexplained, the largest column."""
+        return max((abs(t - start[1][c][1] - sum(v.get(c, 0.0) for _, v in rows)) if c in start[1] else float("inf")
+                    for c, t in total.items()), default=0.0)
+    start = min(starts or [], key=left, default=None)
+    if start is not None and left(start) != float("inf"):
+        put(ws, "B6", start[0])
+        for c, (formula, _) in start[1].items():
+            if c != "F" or ltm:
+                ws[f"{c}6"] = formula
+    whole = start is not None and left(start) <= max(1.0, 0.0001 * max((abs(t) for t in total.values()), default=0.0))
+    room = len(ROWS) - (not whole) - bool(kept)
     if len(rows) > room:                                   # the smallest go together, named
         big = sorted(rows, key=lambda r: -max(abs(a) for a in r[1].values()))[:room - 1]
         rest = [r for r in rows if r not in big]
@@ -336,18 +354,13 @@ def into_sheet(ws, adj: Adjustments, ends: list, put, money: str, ltm: bool = Tr
         for c, v in vals.items():
             put(ws, f"{c}{n}", round(v, 3), money, True)
         n += 1
-    # what the company's own EBITDA has that the model's (operating profit + D&A) doesn't: the tab then ends on its total
-    total = {c: adj.total().get(k) for c, k in keys.items()}
-    if use_ltm:
-        total["F"] = adj.total().get(last) if the_year else adj.ltm(adj.total())
-    put(ws, f"C{n}", PLUG, None, True)
-    for c, t in total.items():
-        if t is None:
-            continue
+    # only when the company's lines don't lead to its total from any start: the rest, so the tab still ends on it
+    if not whole:
+        put(ws, f"C{n}", PLUG, None, True)
+    for c, t in total.items() if not whole else ():
         ws[f"{c}{n}"] = f"={round(t, 3)}-{c}6-SUM({c}{ROWS[0]}:{c}{n - 1})"
         ws[f"{c}{n}"].number_format = money
     put(ws, "C22", "Reported Adj. EBITDA (the company's own figure)", None, True)
     for c, t in total.items():
-        if t is not None:
-            put(ws, f"{c}22", round(t, 3), money, True)
+        put(ws, f"{c}22", round(t, 3), money, True)
     return True

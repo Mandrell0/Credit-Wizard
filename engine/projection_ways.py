@@ -414,6 +414,8 @@ def read_projection(f, sheet: str, row: int, col: int, depth: int = 0) -> Read:
         if fed:
             return Read("formula", f"From the '{fed}' tab", fed)
         return Read("formula", text)
+    if re.search(r"on property owned at the end of", joined):            # Credit Wizard's own depreciation (engine/model_schedules.py)
+        return Read("ppe_schedule", "Today's property and each year's capex wear out over their own lives")
     if labs and all(re.search(r"depreciation|amortiz|\bd&a\b", x, re.I) for x in labs):      # its part of the year's total
         return Read("ppe_schedule", "From the PP&E / D&A schedule" + f" ({where()})")
     if fed:

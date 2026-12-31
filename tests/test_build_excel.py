@@ -84,6 +84,31 @@ def test_edits_are_carried_and_inputs_drive_the_sheet():
     assert after > before
 
 
+def test_typed_numbers_are_blue_and_past_totals_are_formulas():
+    a, c = _built()
+    wb = load_workbook(io.BytesIO(X.workbook(a, c, "XPO")))
+    for ws in wb.worksheets:
+        for row in ws.iter_rows(min_row=X.FIRST_ROW, min_col=2):
+            for x in row:
+                if x.value is None:
+                    continue
+                blue = x.font.color is not None and x.font.color.rgb == X.BLUE and x.fill.fgColor.rgb.endswith("DDEBF7")
+                assert blue == X.typed(x), (ws.title, x.coordinate, x.value)
+    ws = wb["Summary"]
+    total = next(r for r in range(X.FIRST_ROW, ws.max_row + 1) if ws.cell(r, 1).value == "Total revenue")
+    assert all(str(ws.cell(total, k).value).startswith("=") for k in range(2, 2 + len(a.years)))
+    ws = wb["North American LTL"]
+    for name in ("Total costs", "Adjusted EBITDA"):
+        r = next(r for r in range(X.FIRST_ROW, ws.max_row + 1) if ws.cell(r, 1).value == name)
+        assert str(ws.cell(r, 1 + len(a.actual)).value).startswith("="), name
+
+
+def test_an_average_leaves_out_years_counted_another_way():
+    assert C.same_kind({2021: 19138, 2022: 27351, 2023: 447, 2024: 407, 2025: 186}) == [2023, 2024, 2025]
+    assert C.same_kind({2021: 900, 2022: 700, 2023: 447, 2024: 407, 2025: 186}) == [2021, 2022, 2023, 2024, 2025]
+    assert C.same_kind({2024: 5, 2025: 9}) == [2024, 2025]
+
+
 def test_no_notes_in_the_file():
     a, c = _built()
     wb = load_workbook(io.BytesIO(X.workbook(a, c, "XPO")))

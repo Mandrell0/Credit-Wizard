@@ -77,7 +77,7 @@ from engine import review as rv
 from engine import model_review as mreview
 from engine import build_check
 from engine import ltm as ltm_engine
-from engine import deep_build, ebitda_adjust, extra_docs, file_names, price_index, research, web_drivers
+from engine import cell_math, deep_build, ebitda_adjust, extra_docs, file_names, price_index, research, web_drivers
 from engine import segments as segs
 from engine import model_compare as mcompare
 from engine import guidance as guide_engine
@@ -588,8 +588,11 @@ def as_date(s):
 
 # ------------------------------------------------------------- hover tips
 
-def tip(inner_html: str, tip_text: str, right: bool = False, cls: str = "", parts: list = None) -> str:
-    """Wrap some HTML so hovering shows tip_text. parts: [(bold words, text)], each on a line of its own, instead of one text."""
+def tip(inner_html: str, tip_text: str, right: bool = False, cls: str = "", parts: list = None, html: str = "") -> str:
+    """Wrap some HTML so hovering shows tip_text. parts: [(bold words, text)], each on a line of its own, instead of one text.
+    html: the hover already written as HTML (its text escaped)."""
+    if html:
+        return f"<span class='tip{' r' if right else ''}{' ' + cls if cls else ''}'>{inner_html}<span class='tt'>{html}</span></span>"
     if parts:
         body = "".join(f"<span class='tp'><b>{esc(b)}</b>{' ' if b and t else ''}{esc(t)}</span>" for b, t in parts if b or t)
         return (f"<span class='tip{' r' if right else ''}{' ' + cls if cls else ''}'>{inner_html}<span class='tt'>{body}</span></span>")

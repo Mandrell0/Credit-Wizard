@@ -420,12 +420,16 @@ def show_segment_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool
         ss.pop("export_cost_build", None)              # set again by the Cost build tab, from this same revenue
         ss["export_rev_build"] = a                     # the Full model export's Segment analysis tab uses it
     st.markdown("#### All segments")
-    tot = [sbuild.Row(s.name + " revenue", a.units, s.revenue, "calc") for s in a.segments]
+    tot = [sbuild.Row(s.name + " revenue", a.units, s.revenue, "calc", math=("ref", next(
+        (r for r in reversed(s.rows) if r.name == s.name + " revenue"), None))) for s in a.segments]
+    total = sbuild.Row("Total revenue", a.units, a.total, "total", math=("sum", list(tot)))
     if any(abs(v or 0) > 1e-9 for v in a.other.values()):
-        tot.append(sbuild.Row("Other (the reported total less the segments)", a.units, a.other, "calc"))
-    tot.append(sbuild.Row("Total revenue", a.units, a.total, "total"))
+        tot.append(sbuild.Row("Other (the reported total less the segments)", a.units, a.other, "calc",
+                              math=("rest_of_total", list(tot), total, a.other_share)))
+        total.math = ("sum", list(tot))
+    tot.append(total)
     tot.append(sbuild.Row("Growth", "%", {y: a.total[y] / a.total[y - 1] - 1 for y in a.total
-                                         if y - 1 in a.total and a.total[y - 1]}, "growth"))
+                                         if y - 1 in a.total and a.total[y - 1]}, "growth", math=("growth", total)))
     if case == "downside":
         base = segment_analysis(key, h, guides, simple, "base")
         sbuild.compute(base, ss.get(f"rev_edits_base_{int(simple)}", {}))
@@ -586,7 +590,7 @@ def show_cost_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -
             edits.update(e)
             cbuild.compute(c, a, edits)
             with slot.container():
-                build_table(c, s, edits, ltm)
+                build_table(c, s, edits, ltm, a)
             why_numbers(s, e, case)
     cbuild.compute(c, a, edits)
     if case == "base":
@@ -601,14 +605,22 @@ def show_cost_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -
     wage_check(h.company, c)
     st.markdown("#### All segments")
     items = list(dict.fromkeys(k for s in c.segments for k in s.costs))
-    tot = [sbuild.Row("Total revenue", c.units, a.total, "calc", note="from the Revenue build tab")]
+    seg_rows = lambda word, get: ("sum", [sbuild.Row(f"{s.name}{word}", c.units, get(s), "calc") for s in c.segments if get(s)])
+    rev = sbuild.Row("Total revenue", c.units, a.total, "calc", note="from the Revenue build tab", math=("sum", [
+        sbuild.Row(f"{s.name} revenue", c.units, s.revenue, "calc") for s in a.segments] + [sbuild.Row("Other", c.units, a.other, "calc")]))
+    tot = [rev]
     for item in items:                                 # each cost, then its % of revenue
         vals, share = cbuild.shown_sign(item, c.total(item), a.total)
-        tot += [sbuild.share_row(item, share, a.total), sbuild.Row(item, c.units, vals, "calc", source=c.source(item))]
+        line = sbuild.Row(item, c.units, vals, "calc", source=c.source(item), math=seg_rows(
+            f": {item}", lambda s: {y: -v for y, v in s.costs.get(item, {}).items() if v is not None}))
+        pct = sbuild.share_row(item, share, a.total)
+        pct.math = ("div" if share is vals else "share", line, rev)
+        tot += [pct, line]
     ebitda = c.total("Adjusted EBITDA")
-    tot.append(sbuild.Row("Adjusted EBITDA", c.units, ebitda, "total", source=c.source("Adjusted EBITDA")))
+    tot.append(sbuild.Row("Adjusted EBITDA", c.units, ebitda, "total", source=c.source("Adjusted EBITDA"),
+                          math=seg_rows(" Adjusted EBITDA", lambda s: s.ebitda)))
     tot.append(sbuild.Row("Adjusted EBITDA margin", "%", {y: ebitda[y] / a.total[y] for y in ebitda
-                                                          if a.total.get(y)}, "calc"))
+                                                          if a.total.get(y)}, "calc", math=("div", tot[-1], rev)))
     if case == "downside":
         base_a = segment_analysis(key, h_segments if by_company else h, guides, rsimple, "base")
         sbuild.compute(base_a, ss.get(f"rev_edits_base_{int(rsimple)}", {}))
@@ -619,7 +631,7 @@ def show_cost_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -
         cbuild.compute(base_c, base_a, ss.get(f"cost_edits_base_{int(rsimple)}{int(csimple)}", {}))
         tot.append(sbuild.Row("Base case adjusted EBITDA", c.units, base_c.total("Adjusted EBITDA"), "calc",
                               note="for comparison"))
-    build_table(c, sbuild.Segment("All", "", "", [], rows=tot), {}, ltm)
+    build_table(c, sbuild.Segment("All", "", "", [], rows=tot), {}, ltm, a)
     guidance_checks(cbuild.check(c, guides))
     ebitda_chart(c)
     excel_download(a, c, h.company, "revenue_and_cost_build", "cost_xlsx", ltm)
@@ -1556,8 +1568,8 @@ def show_export_tab(hint: str = "") -> None:
                        "income and totals; if not (or after a merger), the column is left blank and the app says why."))
     to_, bond, chosen = which_bond(cik, name)
     own_ = st.checkbox("Use Credit Wizard's schedules instead of the typical format's", key="mx_schedules",
-                       help="Adds a Schedules tab that builds the schedules recommended on the Projections tab and feeds them "
-                            "into the model. Unticked, the model keeps CREDIT's usual schedules.")
+                       help="Builds the schedules recommended on the Projections tab inside the Financial model input tab, "
+                            "each under the section it belongs to. Unticked, the model keeps CREDIT's usual schedules.")
     st.caption(SCHEDULES_ON if own_ else SCHEDULES_OFF)
     if not chosen:
         st.caption("Choose the bond above to build the model.")
@@ -1607,7 +1619,7 @@ def show_export_tab(hint: str = "") -> None:
     st.caption("This model is now used in the Model Check and Consolidations and Projections tabs, unless you upload your own.")
     made, kept = getattr(fit, "schedules", None) or ([], [])
     if made:
-        st.info(md("**Credit Wizard's schedules** (Schedules tab) drive this model: " + ", ".join(made) + "." + (
+        st.info(md("**Credit Wizard's schedules** (in the Financial model input tab) drive this model: " + ", ".join(made) + "." + (
             " Kept in the typical format: " + " ".join(kept) if kept else "") + " Change a blue cell there and the model follows."))
     elif own_:
         st.caption("This model has the typical format's schedules. Press the button again to build it with Credit Wizard's."

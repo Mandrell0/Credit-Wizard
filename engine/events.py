@@ -314,6 +314,7 @@ class Effects:
     deals: dict = field(default_factory=dict)       # {year: cash paid (+) or received (-)}, build units
     debt: dict = field(default_factory=dict)        # {year: debt added (+) or paid down (-)}, build units
     buybacks: dict = field(default_factory=dict)    # {year: extra buybacks}, build units
+    plan: dict = field(default_factory=dict)        # {year: how much of an authorization is used}, build units: not on top of the usual ones
     notes: list = field(default_factory=list)
 
 
@@ -398,7 +399,7 @@ def effects(events: list, answers: dict, a) -> Effects:
             got = Q.resolve(q, answers.get(f"{pre}|use")) if q else None
             if got:
                 for y, v in got[0].items():
-                    out.buybacks[int(y)] = out.buybacks.get(int(y), 0.0) + v
+                    out.plan[int(y)] = out.plan.get(int(y), 0.0) + v
     return out
 
 
@@ -437,7 +438,8 @@ def apply_builds(a, c, eff: Effects) -> None:
 def apply_model(b, eff: Effects, units: str) -> list:
     """The deals' cash, debt and buybacks onto the Full model export: cash paid or received through the goodwill and
     intangibles schedule (b.deals, $000s), debt through 'Debt issuance / (retirement) % of debt' and buybacks
-    through 'Repurchases % of net income' in the year of the deal."""
+    through 'Repurchases % of net income' in the year of the deal. A buyback plan is the program the usual buybacks are made under, so the
+    model takes the larger of the two each year (b.buyback_plan)."""
     k = Q._unit_dollars(units) / 1000.0                    # build units -> $000s
     ys = [b.last_year + n for n in range(1, 6)]
     b.deals = {y: v * k for y, v in eff.deals.items() if y in ys}
@@ -467,7 +469,10 @@ def apply_model(b, eff: Effects, units: str) -> list:
             if y in ys:
                 vals[ys.index(y)] = (vals[ys.index(y)] or 0.0) - v * k / ni
         A["buybacks"].values = vals
-        A["buybacks"].why += ". Projection building: extra buybacks from the deals or buyback plan you answered"
+        A["buybacks"].why += ". Projection building: extra buybacks from the deals you answered"
         A["buybacks"].answered = True
         notes.append("Extra buybacks in " + ", ".join(str(y) for y in sorted(eff.buybacks)))
+    b.buyback_plan = {ys.index(y): v * k for y, v in eff.plan.items() if y in ys and v}
+    if b.buyback_plan:
+        notes.append("Buyback plan used in " + ", ".join(str(b.last_year + 1 + n) for n in sorted(b.buyback_plan)))
     return notes

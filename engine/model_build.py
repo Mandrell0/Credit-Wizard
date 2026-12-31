@@ -1476,10 +1476,10 @@ def _ebitda_tab(wb, b: Build) -> None:
         wb[IN][f"{src}34"] = f"=SUM('Adjusted EBITDA'!{c}7:{c}16)-{src}33"
 
 
-def own_adjustments(ws, b: Build, ltm: bool = True) -> None:
+def own_adjustments(ws, b: Build, ltm: bool = True, starts: list = None) -> None:
     """The company's own adjustments in place of the ones found by tag, when its documents were read for them."""
     if getattr(b, "adjust", None) is not None and len(b.years) >= 2:
-        ebitda_adjust.into_sheet(ws, b.adjust, b.years[-2:], _put, MONEY, ltm, b.ltm_end)
+        ebitda_adjust.into_sheet(ws, b.adjust, b.years[-2:], _put, MONEY, ltm, b.ltm_end, starts)
 
 
 def readable_output(ws) -> None:

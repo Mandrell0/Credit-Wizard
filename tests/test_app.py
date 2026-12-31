@@ -1483,7 +1483,7 @@ def test_full_model_export_builds_the_template_for_any_company(tmp_path, monkeyp
     assert "Download the revenue and cost builds (Excel)" in offered          # built from the model: no 10-K was read
     import io
     import openpyxl
-    assert "Schedules" not in openpyxl.load_workbook(io.BytesIO(built)).sheetnames      # the box is off to start
+    assert "CreditWizardSchedules" not in openpyxl.load_workbook(io.BytesIO(built)).defined_names      # the box is off to start
     assert not [w for w in at.warning if "since the model was made" in str(w.value)]
     assert not [i for i in at.info if "Your Revenue Build" in str(i.value)]        # the app's own builds are not called yours
     at.run()                                             # the model opens the build tabs: that is not a change either
@@ -1493,9 +1493,10 @@ def test_full_model_export_builds_the_template_for_any_company(tmp_path, monkeyp
     assert any("Press the button again to build it with Credit Wizard's" in str(c.value) for c in at.caption)
     at.button(key="mx_build").click().run()
     assert not at.exception, at.exception
-    assert any("(Schedules tab) drive this model" in str(i.value) for i in at.info)
+    assert any("(in the Financial model input tab) drive this model" in str(i.value) for i in at.info)
     assert not [w for w in at.warning if "since the model was made" in str(w.value)]          # built again: up to date
-    assert "Schedules" in openpyxl.load_workbook(io.BytesIO(at.session_state["mx_result"][2])).sheetnames
+    made = openpyxl.load_workbook(io.BytesIO(at.session_state["mx_result"][2]))
+    assert "CreditWizardSchedules" in made.defined_names and "Schedules" not in made.sheetnames       # all in the one tab
     # the statement pages can't be read: the template layout instead, and the app says so
     pages["ok"] = False
     at.button(key="mx_build").click().run()

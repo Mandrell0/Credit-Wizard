@@ -90,6 +90,22 @@ def test_the_tab_ends_on_the_companys_own_total():
     assert ws["E10"].value == "=211166.0-E6-SUM(E7:E9)" and ws["D22"].value == 174121
 
 
+def test_a_list_that_starts_at_net_income_leaves_nothing_over():
+    """Clean Harbors 2025: its list has other income and the cost of repaying debt early in it, which operating profit never had."""
+    d, ws = doc(), sheet()
+    adj = A.read(answer(d), [d])
+    ends = ["2024-09-28", "2025-09-27"]
+    starts = [("EBITDA (net income + interest + taxes + D&A)", {"D": ("=NI24", 162358), "E": ("=NI25", 190187), "F": ("=NI25", 190187)}),
+              ("EBITDA (operating profit + D&A)", {"D": ("=OP24", 162000), "E": ("=OP25", 192000), "F": ("=OP25", 192000)})]
+    assert A.into_sheet(ws, adj, ends, MB._put, "0", True, "2025-09-27", starts)
+    assert names(ws) == ["Share-based compensation expense", "Impairment", "Restructuring"]            # no leftover row
+    assert ws["E6"].value == "=NI25" and ws["B6"].value.startswith("EBITDA (net income")
+    odd = [(starts[0][0], {c: (x, v + 500) for c, (x, v) in starts[0][1].items()})]                   # nothing leads to it: the rest is shown
+    ws = sheet()
+    A.into_sheet(ws, adj, ends, MB._put, "0", True, "2025-09-27", odd)
+    assert names(ws)[-1] == A.PLUG
+
+
 def test_the_last_twelve_months_need_a_table_for_the_same_quarter():
     d = doc()
     adj = A.read(answer(d), [d])

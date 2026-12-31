@@ -48,6 +48,7 @@ class Four:
     told: int = 0                # how many of the four come from the company
     used: list = field(default_factory=list)
     gap: float = 0.0             # the most the four leave unexplained in a year
+    start: tuple = ()            # where the past price comes from when the volume is worked out from it (engine/cell_math.py)
 
 
 def _hundred(vals: dict, now: int) -> dict:
@@ -135,6 +136,7 @@ def solve(target: dict, now: int, got: dict, v0: Optional[tuple], p0: Optional[t
     guess = lambda name, vals, src=None: (name, idx, _hundred(vals, now), B.ESTIMATED, src)                          # noqa: E731
     out = {k: known(k) for k in d}
     total = "busy" in d and (d["busy"].style == "total" or d["busy"].style == "change")
+    start = ()
     volume = None                                        # (values, whether it came from a reported number)
     if total:
         volume, whole = ser["busy"], known("busy")
@@ -146,10 +148,12 @@ def solve(target: dict, now: int, got: dict, v0: Optional[tuple], p0: Optional[t
         whole = None
     if volume is None:                                   # the price is what is known: the volume is the rest of the revenue
         base = _times(charge, ser["lift"]) if charge and "lift" in d else charge
+        start = ("parts",)
         if base is None:
             if not prices:
                 return None
             base = prices.values
+            start = ("says", f"Estimated from US {prices.label}, FRED ({prices.url}).")
         volume = _over(target, base)
         whole = None
     volume = _since_jump(_years(volume, now))
@@ -218,7 +222,7 @@ def solve(target: dict, now: int, got: dict, v0: Optional[tuple], p0: Optional[t
         whole = None
     paid = (*asked[:2], {y: v for y, v in charge.items() if y in price}, *asked[3:]) if asked and asked[2] == "level" and now in charge else None
     told = set(d) | ({"busy"} if v0 and "busy" not in d and whole is v0 else set()) | ({"charge"} if p0 and "charge" not in d else set())
-    return Four({k: out[k] for k in playbooks.SLOTS}, volume, price, rest, whole, paid, len(told), list(d.values()), gap)
+    return Four({k: out[k] for k in playbooks.SLOTS}, volume, price, rest, whole, paid, len(told), list(d.values()), gap, start)
 
 
 def best(target, now, drivers: dict, v0, p0, market, prices, inflation) -> Optional[Four]:
@@ -431,6 +435,7 @@ def rows(a, s, pc: dict, chained, how, single: bool) -> tuple:
     own_p = (f.paid[3], B._src(f.paid[4])) if f.paid else None
     v = product(pc["v"], [out["size"], out["busy"]], "how big × how busy", own_v)
     p = product(pc["p"], [out["charge"], out["lift"]], "price × what lifts or lowers it", own_p)
+    p.math = f.start or None
     memo = [B.Row(name, unit, vals, "calc", source=B._src(src), note="as the company gives it", basis=src.label) for name, unit, vals, src in _memo(f)]
     parts, extra = [v, p], []
     if f.rest:

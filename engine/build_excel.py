@@ -18,8 +18,10 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
+from . import cell_math
 from .segment_build import is_driver, shown
 
+BLUE = "FF0000FF"
 INPUT_FILL = PatternFill("solid", fgColor="DDEBF7")          # light blue: change these
 HEAD_FILL = PatternFill("solid", fgColor="861F41")           # CREDIT maroon
 TOTAL_FILL = PatternFill("solid", fgColor="F2F2F2")
@@ -62,7 +64,8 @@ def _sheet_name(name: str, used: set) -> str:
 class _Book:
     """Where every row of the builds sits, so formulas can point at it."""
 
-    def __init__(self, years: list, actual: list, ltm: bool = False):
+    def __init__(self, years: list, actual: list, ltm: bool = False, fill=INPUT_FILL):
+        self.fill = fill                                    # behind every number typed in
         self.ltm = get_column_letter(2 + len(actual)) if ltm else ""      # the LTM column, between actual and projected
         self.years, self.actual = years, actual
         self.projected = [y for y in years if y not in actual]
@@ -111,8 +114,9 @@ def _formula(b: _Book, row, y, here: str, r: int) -> Optional[str]:
         start = repr(f[1]) if y == b.projected[0] else prev
         return f"={start}*{_ratio_of(b, f[2], y, here)}"
     if kind == "vindex":                            # each piece's volume growth, weighted by its revenue the year before
-        top = "+".join(f"{b.ref(r, y - 1, here)}*{b.ref(v, y, here)}/{b.ref(v, y - 1, here)}" for r, v in f[1])
-        return f"={prev}*({top})/({'+'.join(b.ref(r, y - 1, here) for r, _ in f[1])})"
+        top = "+".join(f"{b.ref(r, y - 1, here)}*{b.ref(v, y, here)}/{b.ref(v, y - 1, here)}" if v is not None else
+                       f"{b.ref(r, y, here)}/(1+{b.ref(p, y, here)})" for r, v, p in f[1])
+        return f"={prev}*({top})/({'+'.join(b.ref(r, y - 1, here) for r, *_ in f[1])})"
     if kind == "unit":
         _, rate, index, follow = f
         g = f"{b.ref(index, y, here)}/{b.ref(index, y - 1, here)}"
@@ -138,6 +142,8 @@ def _formula(b: _Book, row, y, here: str, r: int) -> Optional[str]:
         out = (b.ref(rev, y, here) + "+" if rev else "") + b.ref(total, y, here)          # the costs are negative
         if other_row:
             out += f"+{b.ref(other_row, y, here)}"
+        elif other_how and not other_how[-1]:
+            pass
         elif other_how and other_how[0] == "times":
             out += f"-{b.ref(other_how[1], y, here)}*{other_how[2]!r}"
         elif other_how:
@@ -202,15 +208,57 @@ def _lay_out(b: _Book, title: str, rows: list, start: int = FIRST_ROW) -> list:
     return plan
 
 
-def _write_value(ws, cell: str, v, fmt: str, blue: bool = False) -> None:
+def _write_value(ws, cell: str, v, fmt: str, fill=INPUT_FILL) -> None:
+    """A number typed in: blue on light blue, as in the Financial model input tab."""
     ws[cell] = v
     ws[cell].number_format = fmt
-    if blue:
-        ws[cell].fill = INPUT_FILL
+    ws[cell].fill, ws[cell].font = copy(fill), Font(color=BLUE)
 
 
-def _write_sheet(ws, b: _Book, plan: list, money: str) -> None:
-    here = ws.title
+def _dress(cell, bold: bool = False, italic: bool = False) -> None:
+    """Bold or italic, keeping the blue of a typed number."""
+    cell.font = Font(bold=bold, italic=italic, color=copy(cell.font.color) if typed(cell) else None)
+
+
+def typed(cell) -> bool:
+    return isinstance(cell.value, (int, float)) and not isinstance(cell.value, bool)
+
+
+def _past_formula(b: _Book, table, row, y, here: str, r: int) -> str:
+    """A past number worked out from others in the sheet (a total, a price that is revenue ÷ volume, a share): its formula, the same math
+    as its hover in the app (engine/cell_math.py), which is checked against the number. "" for a number the 10-K gives."""
+    v = row.values.get(y)
+    if table is None or v is None or not row.f:
+        return ""
+    if any(x.f and x.f[0] == "ebitda" and x.f[3] is row for x in table.s.rows):
+        return ""                                    # what the reported EBITDA leaves over is typed; EBITDA adds it up
+    if row.f[0] == "ebitda":
+        _, rev, total, other, _ = row.f
+        parts = [x for x in (rev, total, other) if x is not None]
+        if all(x.values.get(y) is not None for x in parts) and abs(sum(x.values[y] for x in parts) - v) <= 1e-6 * max(1.0, abs(v)):
+            return "=" + "+".join(b.ref(x, y, here) for x in parts)
+        return ""
+    if table.parent.get(id(row)) is None and row.source and row.f[0] != "sum":
+        return ""
+    got = table.explain(row, y)
+    if got is None or not got.steps:
+        return ""
+
+    def cell(x, year) -> str:
+        if isinstance(x, tuple):                     # the volume behind salaries: in the workings under the build
+            return f"{b.col(year)}{b.helpers[id(x)][0]}"
+        if x is None or x.values.get(year) is None:
+            raise KeyError
+        return b.ref(x, year, here)
+    try:
+        return cell_math.formula(got.steps, cell)
+    except (KeyError, ValueError):                   # a line that is not on the sheet
+        return ""
+
+
+def _write_sheet(ws, b: _Book, plan: list, money: str, tables: dict = None) -> None:
+    """tables: {id(row): the cell_math.Table of its build}, for the formulas of the past years."""
+    here, tables, worked = ws.title, tables or {}, []
     for kind, item, r in plan:
         if kind == "heading":
             ws.cell(r, 1, item).font = Font(bold=True, underline="single")
@@ -238,22 +286,24 @@ def _write_sheet(ws, b: _Book, plan: list, money: str) -> None:
                 f = _all_years_formula(b, row, y, here) if row.f else None
                 if f is None and row.f and y in b.projected and v is not None:
                     f = _formula(b, row, y, here, r)
-                    if f is None:                            # an input or a held number: the number, light blue
-                        _write_value(ws, cell, v, fmt, blue=row.f[0] == "input")
-                        continue
+                elif f is None and y in b.actual:
+                    f = _past_formula(b, tables.get(id(row)), row, y, here, r) or None
+                    if f:
+                        worked.append((cell, v, fmt))
                 if f is not None:
                     ws[cell] = f
                     ws[cell].number_format = fmt
                 elif v is not None:
-                    _write_value(ws, cell, v, fmt)
+                    _write_value(ws, cell, v, fmt, b.fill)
                 if row.kind in ("total", "sub"):
-                    ws[cell].font = BOLD
+                    _dress(ws[cell], bold=True)
                     ws[cell].border = TOP_DOUBLE if row.f and row.f[0] == "ebitda" else TOP
                 elif lv == 2:
-                    ws[cell].font = Font(italic=True)
+                    _dress(ws[cell], italic=True)
             if row.kind == "total":
                 for c in range(1, b.width + 2):
-                    ws.cell(r, c).fill = TOTAL_FILL
+                    if not typed(ws.cell(r, c)):
+                        ws.cell(r, c).fill = TOTAL_FILL
         elif kind == "growth":
             row = item
             _label(ws, r, f"{row.name}: growth", 2, italic=True)
@@ -261,7 +311,7 @@ def _write_sheet(ws, b: _Book, plan: list, money: str) -> None:
             for y in b.years:
                 cell = f"{b.col(y)}{r}"
                 if y in b.projected:
-                    _write_value(ws, cell, row.f[1][y], "0.0%", blue=True)
+                    _write_value(ws, cell, row.f[1][y], "0.0%", b.fill)
                 elif y - 1 in row.values and y in row.values:
                     ws[cell] = f"={b.col(y)}{line}/{b.col(y - 1)}{line}-1"
                     ws[cell].number_format = "0.0%"
@@ -286,6 +336,39 @@ def _write_sheet(ws, b: _Book, plan: list, money: str) -> None:
                 cell = f"{b.col(y)}{r}"
                 ws[cell] = f"=IF({v}<{vp},{sp}+{fl}*({v}-{vp}),MAX({sp},{v}))"
                 ws[cell].number_format = "#,##0"
+    for cell, v, fmt in worked:                      # a price from revenue, and that revenue from the price: one of them is typed
+        if _loops(ws, cell):
+            was = ws[cell].font
+            _write_value(ws, cell, v, fmt, b.fill)
+            _dress(ws[cell], bold=was.b, italic=was.i)
+
+
+CELL = re.compile(r"(?:'([^']+)'!)?\$?([A-Z]{1,3})\$?(\d+)\b")
+
+
+def _loops(ws, cell: str) -> bool:
+    """Does this cell's formula lead back to the cell itself?"""
+    todo, seen = [(ws.title, cell)], set()
+    while todo:
+        sheet, at = todo.pop()
+        v = ws.parent[sheet][at].value if sheet in ws.parent.sheetnames else None
+        for other, col, r in CELL.findall(v) if isinstance(v, str) and v.startswith("=") else ():
+            to = (other or sheet, col + r)
+            if to == (ws.title, cell):
+                return True
+            if to not in seen:
+                seen.add(to)
+                todo.append(to)
+    return False
+
+
+def _tables(a, c) -> dict:
+    out = {}
+    for book, rev in ((a, None), (c, a)):
+        for s in book.segments if book is not None else []:
+            t = cell_math.Table(book, s, revenue=rev)
+            out.update({id(r): t for r in s.rows})
+    return out
 
 
 def _head(ws, b: _Book, title: str, case: str, units: str) -> None:
@@ -354,7 +437,7 @@ def workbook(a, c=None, company: str = "", ltm=None) -> bytes:
     for title, plan, name in sheets:
         ws = wb.create_sheet(title)
         _head(ws, b, f"{company} {name}".strip(), _case(a, c), units)
-        _write_sheet(ws, b, plan, a.units)
+        _write_sheet(ws, b, plan, a.units, _tables(a, c))
         if ltm is not None:
             _write_ltm(ws, b, ltm, name, {p[2]: p[1].name for p in plan if p[0] == "row"})
     _write_summary(summary, b, a, c, company, units, revs, costs)
@@ -394,7 +477,7 @@ def _write_summary(ws, b: _Book, a, c, company: str, units: str, revs: dict, cos
                 ws[cell] = f"=({segs})*{a.other_share!r}/(1-{a.other_share!r})"
                 ws[cell].number_format = "#,##0"
             elif y in a.other:
-                _write_value(ws, cell, a.other[y], "#,##0")
+                _write_value(ws, cell, a.other[y], "#,##0", b.fill)
         seg_rows.append(r)
         r += 1
     rev_total = r
@@ -432,12 +515,17 @@ def _write_summary(ws, b: _Book, a, c, company: str, units: str, revs: dict, cos
     for y in b.years:
         cell = f"{b.col(y)}{r}"
         if y in b.actual:
-            if y in total:
-                _write_value(ws, cell, total[y], "#,##0")       # the 10-K's own total in the actual years
+            parts = [x.values.get(y) for x in (next((r_ for r_ in s.rows if r_.name == "Adjusted EBITDA"), None) for s in costs.values()) if x is not None]
+            if y in total and None not in parts and abs(sum(parts) - total[y]) <= 1e-6 * max(1.0, abs(total[y])):
+                ws[cell] = "=" + "+".join(f"{b.col(y)}{k}" for k in eb_rows)
+                ws[cell].number_format = "#,##0"
+            elif y in total:                                    # the 10-K's own total, when its parts don't add up to it
+                _write_value(ws, cell, total[y], "#,##0", b.fill)
         else:
             ws[cell] = "=" + "+".join(f"{b.col(y)}{k}" for k in eb_rows)
             ws[cell].number_format = "#,##0"
-        ws[cell].font, ws[cell].border = BOLD, TOP_DOUBLE
+        _dress(ws[cell], bold=True)
+        ws[cell].border = TOP_DOUBLE
     r += 1
     _label(ws, r, "Adjusted EBITDA margin", 2, italic=True)
     for y in b.years:
@@ -465,13 +553,13 @@ def _summary_height(a, c) -> int:
     return n
 
 
-def one_sheet(ws, a, c=None, company: str = "") -> dict:
+def one_sheet(ws, a, c=None, company: str = "", fill=INPUT_FILL) -> dict:
     """The Revenue build and Cost build on one sheet: the whole company first (each segment's revenue and adjusted
     EBITDA, the totals, growth and margin), then each segment's revenue build and cost build, every projected year a
     live formula. Returns {"col": {year: column letter}, "rev_total", "growth", "eb_total", "eb_margin"} (Excel
     rows), for other sheets to link to."""
     years = list(a.years)
-    b = _Book(years, list(a.actual))
+    b = _Book(years, list(a.actual), fill=fill)
     here = ws.title
     costs = {s.name: s for s in (c.segments if c else [])}
     revs = {s.name: s for s in a.segments}
@@ -502,8 +590,9 @@ def one_sheet(ws, a, c=None, company: str = "") -> dict:
     _head(ws, b, f"{company} Segment Analysis: Revenue and Cost Builds".strip(), _case(a, c), units)
     ws.cell(FIRST_ROW - 1, 1, "Whole company").font = WHITE
     out = _write_summary(ws, b, a, c, company, units, revs, costs, head=False)
+    tables = _tables(a, c)
     for plan in plans:
-        _write_sheet(ws, b, plan, a.units)
+        _write_sheet(ws, b, plan, a.units, tables)
         for kind, item, row in plan:
             if kind == "section":
                 ws.cell(row, 1).font = Font(bold=True, size=12, color="861F41", underline="single")

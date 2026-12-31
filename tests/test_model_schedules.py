@@ -1,4 +1,4 @@
-"""Credit Wizard's schedules in the exported model: the tab, what it feeds, and the typical format left alone without it."""
+"""Credit Wizard's schedules in the exported model: rows inside Financial model input, what they feed, and the typical format left alone without them."""
 import io
 
 import openpyxl
@@ -20,18 +20,28 @@ def built():
     return f, raw, vals, openpyxl.load_workbook(io.BytesIO(vals), data_only=True)
 
 
-def _tab(ws):
-    """{label: row}, the first of each."""
-    out = {}
-    for r in range(1, ws.max_row + 1):
+def _tab(ws, under=""):
+    """{label: row}, the first of each (under this heading)."""
+    out, first = {}, next((r for r in range(1, ws.max_row + 1) if ws[f"C{r}"].value == under), 1) if under else 1
+    for r in range(first, ws.max_row + 1):
         out.setdefault(str(ws[f"C{r}"].value or "").strip(), r)
     return out
 
 
-def test_without_the_box_there_is_no_schedules_tab():
+def test_without_the_box_the_typical_schedules_stay():
     wb = openpyxl.load_workbook(io.BytesIO(mf.workbook(fitted(builds=False))))
-    assert sch.TAB not in wb.sheetnames
-    assert not any("Schedules!" in str(c.value) for row in wb[IN].iter_rows() for c in row)
+    assert not sch.built_in(wb) and "DEBT SCHEDULE" not in _tab(wb[IN])
+
+
+def test_every_schedule_is_in_the_models_own_tab_under_its_section(built):
+    _, raw, _, _ = built
+    wb = openpyxl.load_workbook(io.BytesIO(raw))
+    T = _tab(wb[IN])
+    assert sch.built_in(wb) and sch.TAB not in wb.sheetnames and sch.OUT not in wb.sheetnames
+    order = ["PROPERTY, PLANT & EQUIPMENT", "Depreciation, by when the money was spent", "GOODWILL & INTANGIBLE ASSETS",
+             "Amortization expected", "RETAINED EARNINGS", "SHARE REPURCHASES", "DEBT IN THE COMPANY'S DEBT NOTE", "DEBT SCHEDULE"]
+    assert [T[x] for x in order] == sorted(T[x] for x in order)
+    assert not any("#REF" in str(c.value) or sch.OUT + "!" in str(c.value) for ws in wb.worksheets for row in ws.iter_rows() for c in row)
 
 
 def test_the_model_balances_and_reads_back(built):
@@ -42,12 +52,12 @@ def test_the_model_balances_and_reads_back(built):
     assert m.periods[-1].key == "2033P" and "adj_ebitda" in m.lines
 
 
-def test_the_apps_review_does_not_call_maturities_or_the_new_tab_mistakes(built):
+def test_the_apps_review_does_not_call_maturities_mistakes(built):
     from engine import model_review
     _, raw, vals, _ = built
     res = model_review.review(mv.with_values(raw, vals))
     assert not res.problems
-    assert not [x for x in res.findings if x.sheet == sch.TAB or x.row.lower().startswith("current portion")]
+    assert not [x for x in res.findings if x.row in ("DEBT SCHEDULE", "Total debt") or x.row.lower().startswith("current portion")]
 
 
 def test_the_projections_tab_sees_the_schedules_it_recommends(built):
@@ -58,12 +68,11 @@ def test_the_projections_tab_sees_the_schedules_it_recommends(built):
     assert read("Less: Depreciation").way == "ppe_schedule"
     dep = next(k for k in R if k.startswith("Depreciation and amortization") and "%" not in k)
     assert read(dep).way == "ppe_schedule"
-    assert not any(W.read_projection(f, IN, r, 9).fed_by == sch.TAB for r in R.values())
 
 
 def test_property_wears_out_and_never_more_than_there_is(built):
     f, _, _, wb = built
-    ws, main = wb[sch.TAB], wb[IN]
+    ws = main = wb[IN]
     T, R = _tab(ws), _rows(main)
     old = T[f"On property owned at the end of {f.b.last_year}"]
     years = "IJKLMNOP"
@@ -78,8 +87,8 @@ def test_property_wears_out_and_never_more_than_there_is(built):
 
 def test_every_bond_leaves_when_due_and_its_replacement_costs_the_refinancing_rate(built):
     f, _, _, wb = built
-    ws, main = wb[sch.TAB], wb[IN]
-    T, R = _tab(ws), _rows(main)
+    ws = main = wb[IN]
+    T, R = _tab(ws, "DEBT SCHEDULE"), _rows(main)
     for i in f.debt["instruments"]:
         for n, c in enumerate("IJKLMNOP"):
             left = ws[f"{c}{T[i.name]}"].value
@@ -91,16 +100,16 @@ def test_every_bond_leaves_when_due_and_its_replacement_costs_the_refinancing_ra
 
 def test_an_input_on_the_tab_moves_the_statements_and_they_still_balance(built):
     f, raw, _, wb = built
-    ws = wb[sch.TAB]
+    ws = wb[IN]
     T = _tab(ws)
     changed = openpyxl.load_workbook(io.BytesIO(raw))
     for c in "IJKLMNOP":
-        changed[sch.TAB][f"{c}{T['Share refinanced (the rest is repaid in cash)']}"] = 0.5
+        changed[IN][f"{c}{T['Share refinanced (the rest is repaid in cash)']}"] = 0.5
     buf = io.BytesIO()
     changed.save(buf)
     vals = mv.calculate(buf.getvalue())
     assert not mv.unbalanced(vals)
-    after = openpyxl.load_workbook(io.BytesIO(vals), data_only=True)[sch.TAB]
+    after = openpyxl.load_workbook(io.BytesIO(vals), data_only=True)[IN]
     due = sum(ws[f"{c}{T['Came due in the year']}"].value for c in "IJKLMNOP")
     r = T["Total debt"]
     assert ws[f"P{r}"].value - after[f"P{r}"].value == pytest.approx(due / 2, abs=2)
@@ -115,4 +124,14 @@ def test_an_answer_from_projection_building_is_kept():
     assert not {"PP&E and depreciation", "Dividends and shares"} & set(f.schedules[0])
     assert sum("you answered" in k for k in f.schedules[1]) == 2
     R = _rows(wb[IN])
-    assert "Schedules!" not in str(wb[IN][f"I{R['Less: Depreciation']}"].value)
+    assert not any(k.startswith("On property owned") for k in R)
+
+
+def test_buybacks_come_off_paid_in_capital_before_retained_earnings(built):
+    _, _, _, wb = built
+    main = wb[IN]
+    T = _tab(main)
+    bought = [main[f"{c}{T['Total repurchases']}"].value for c in "IJKLMNOP"]
+    taken = [main[f"{c}{T['Less: Share repurchases and other changes']}"].value for c in "IJKLMNOP"]
+    assert bought[0] > 0 and taken[0] == pytest.approx(0, abs=1)              # XPO still has paid-in capital to use
+    assert all(x <= 0.5 for x in taken) and not main[f"I{T['Balance check']}"].value
