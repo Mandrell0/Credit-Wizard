@@ -1847,6 +1847,26 @@ def segment_analysis(key: tuple, _history, _guides, simple: bool = False, case: 
     return d
 
 
+@st.cache_data(show_spinner=False, ttl=86400)
+def _long_history(company: str) -> dict:
+    rows = sec_company_list()
+    hits = sec_facts.find(company, rows) or sec_facts.find(re.sub(r",? (inc|corp|corporation|co|ltd|plc)\.?$", "", company, flags=re.I), rows)
+    facts, msg = sec_facts.load(hits[0][2], fetch=True, keep=mbuild.KEEP_TAGS)
+    if facts is None:
+        raise ValueError(msg)                         # (an error isn't kept: the next run tries again)
+    return mbuild._own_history(facts)
+
+
+def long_history(company: str):
+    """{fiscal year: (revenue growth, Adj. EBITDA margin)} for every year SEC has, as the export uses, or None."""
+    if os.environ.get("CREDIT_OFFLINE_RESEARCH"):
+        return None
+    try:
+        return _long_history(company) or None
+    except Exception:                                 # noqa: BLE001  (not found or SEC down: the 10-Ks read serve)
+        return None
+
+
 def cost_analysis(key: tuple, _history, _guides, rsimple: bool = False, csimple: bool = False, case: str = "base"):
     """The Cost build's starting projections, on the Revenue build of the same case (answers included)."""
     if csimple:                                       # made from the detailed build, with its answers
@@ -1861,6 +1881,8 @@ def cost_analysis(key: tuple, _history, _guides, rsimple: bool = False, csimple:
     quest.apply_costs(c, qs, ans)
     if eff is not None:
         events_engine.apply_builds(a, c, eff)
+    if story.slowdown(qs, ans):                       # what its slow years cost it, from every year SEC has
+        story.slow_costs(c, a, qs, ans, long_history(_history.company))
     cbuild.compute(c, a)
     if case != "downside":
         return c

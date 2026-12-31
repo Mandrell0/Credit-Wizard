@@ -981,8 +981,10 @@ def downside(base: Costs, a) -> Costs:
         if not s.plan["has_rev"]:
             continue
         k = f"cost|{s.name}|deleverage"
+        had = next((i.values for i in s.inputs if i.key == k), {})             # a slowdown in the base case (engine/story.py)
+        s.inputs = [i for i in s.inputs if i.key != k]
         inp = B.Input(k, s.name, f"{DELEVERAGE_ITEM}, % of revenue", "", B.LEVEL, {},
-                      {y: steps.get(y, 0.0) for y in c.projected}, "", pct=True)
+                      {y: steps.get(y, 0.0) + had.get(y, 0.0) for y in c.projected}, "", pct=True)
         words = {0: "None in the first year: as in the base case.",
                  1: "First recession year: costs that do not shrink with volume (terminals, equipment, overhead) "
                     "add 0.5 points of revenue, the XPO model's downside step.",

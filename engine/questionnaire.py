@@ -1469,7 +1469,7 @@ def fitted_questions(fit, ys) -> list:
                         f"{dlab}", _flat(ys, _r(v0)), (i.why or "The app's own projection") + ".")
         opts = []
         hv = [v for v in hist.values() if v is not None]
-        note = "The model holds this one number in every year (an answer by year uses its average)."
+        note = "One number for every year, unless you give each year its own."
         if hv:
             last = hist[max(hist)]
             avg = sum(hv) / len(hv)
@@ -1528,7 +1528,7 @@ def fitted_questions(fit, ys) -> list:
                            {"app": v0, **({"history": sum(hv) / len(hv), "last": hist[max(hist)]} if hv else {}),
                             **({"per": (last_rev * 1000.0, f"{fit.b.last_year} revenue")} if kind == SHARE and of_rev
                                and last_rev else {})},
-                           unit, one_value=True, note=note))
+                           unit, note=note))
     return qs
 
 
@@ -1767,12 +1767,15 @@ def downside_costs(down_c, base_c, qs: list, answers: dict) -> list:
                     for y in ys:
                         i.values[y] = 0.0
                         i.reasons[y] = "No fixed-cost deleverage outside the downturn."
+                    base = bases[i.key].values if i.key in bases else {}       # a slowdown in the base case is in both
+                    for y in ys:
+                        i.values[y] = base.get(y, 0.0)
                     for y, w in zip(sh.years, sh.weights):
-                        i.values[y] = peak * w
+                        i.values[y] = base.get(y, 0.0) + peak * w
                         i.reasons[y] = "Downside, the downturn: " + why
                     after = [y for y in ys if sh.years and y > sh.years[-1]]
                     if after and (not got or peak):
-                        i.values[after[0]] = peak * 0.25
+                        i.values[after[0]] = base.get(after[0], 0.0) + peak * 0.25
                         i.reasons[after[0]] = "Recovery: the last of it (a quarter of the trough)."
                     changed.append(i.key)
                 continue
@@ -1925,7 +1928,7 @@ def apply_fitted(fit, qs: list, answers: dict) -> list:
             if not got:
                 continue
             i = items[key]
-            v = sum(got[0].values()) / len(got[0])
+            v, k = sum(got[0].values()) / len(got[0]), 1.0
             if i.way == "grow_revenue" and q.kind == SHARE:       # its own share of revenue: a driver row
                 i.way = "pct_revenue"
             elif i.way == "flat" and q.kind == GROWTH:            # its own growth: a driver row
@@ -1933,10 +1936,11 @@ def apply_fitted(fit, qs: list, answers: dict) -> list:
             elif i.way == "flat" and q.kind == MONEY:             # its own amount, the same every year
                 i.way = "history_avg"
             if q.kind == SHARE and i.way == "pct_revenue" and i in fit.bs_items:
-                v = -v if (i.value or 0.0) < 0 else v             # asked as a positive share
+                k = -1.0 if (i.value or 0.0) < 0 else 1.0         # asked as a positive share
             elif q.kind == MONEY:
-                v = v * 1000.0
-            i.value = v
+                k = 1000.0
+            i.value = v * k
+            i.path = [got[0].get(y, v) * k for y in q.years]      # each year as you answered it
             i.why = "Projection building: " + got[1].rstrip(".")
             i.answered = True
             changed.append(key)

@@ -41,6 +41,7 @@ from . import model_stretch as MS
 from . import company_ebitda
 from . import projection_ways as W
 from . import statements as T
+from . import story
 
 IN = MB.IN
 from .model_loader import ROW_NAME  # noqa: E402
@@ -2149,7 +2150,7 @@ def workbook(f: Fitted, to_year: Optional[int] = None, schedules: bool = False) 
         {k_: R[k_] for k_ in ("ltd_beg", "ltd_cur", "ltd_cur_pct", "ltd_iss_pct", "ltd_am")}, fy=fy,
         installment=0.0 if getattr(b.assumptions["current_portion"], "answered", False) else getattr(b, "installment", 0.0),
         dn=(R["dn_0"], R[f"dn_{len(ins) - 1}"]) if ins else None, early=bool(M.get("early"))),
-        blocks=[("Segment analysis", 3, 30, "L")] if b.rev_build is None else [])
+        blocks=[("Segment analysis", 3, 30, "L")] if b.rev_build is None else [], back=_after_slowdown(f, R))
     f.schedules = SCH.add(wb, f, R, MS.years_needed(b.last_year, to_year)) if schedules else ([], [])
     _name_rows(wb, f, R)
     _no_empty(wb, f, M, set() if f.debt_table else _no_debt_table(wb, f, M))
@@ -2373,11 +2374,11 @@ def _lay_out(sh: Sheet, f: Fitted, wb) -> dict:
         elif i.way == "cash_interest":
             proj = (lambda c, p, n: f"=IFERROR({X('int_cash', c)},0)")
         elif i.way == "history_avg" and (getattr(i, "answered", False) or getattr(i, "steady", False)):   # one amount
-            proj = (lambda c, p, n, i=i: round(i.value, 1))
+            proj = (lambda c, p, n, i=i: round(_at(i, n), 1))
         elif i.way == "history_avg":
             proj = (lambda c, p, n, i=i: f"=AVERAGE({f.cols[0]}{{r}}:{f.cols[-1]}{{r}})" if n == 0 else f"={p}{{r}}")
         elif i.way == "grow_rate":                                          # Projection building: your growth
-            proj = (lambda c, p, n, i=i: f"={p}{{r}}*(1+{round(i.value, 5)})")
+            proj = (lambda c, p, n, i=i: f"={p}{{r}}*(1+{round(_at(i, n), 5)})")
         elif i.way == "zero":
             proj = (lambda c, p, n: 0.0)
         else:
@@ -2491,12 +2492,12 @@ def _lay_out(sh: Sheet, f: Fitted, wb) -> dict:
         rv = f.disposal[0]
         sh.add("s_" + i.key, f"{i.name} % of {rv.name.lower()}", indent=1, fmt=PCT, blue_hist=False,
                hist=lambda c, p, i=i, rv=rv: f"=IFERROR(-{X(i.key, c)}/{X(rv.key, c)},0)",
-               proj=lambda c, p, n, i=i: round(i.value, 5),
+               proj=lambda c, p, n, i=i: round(_at(i, n), 5),
                note="New row: the book value of the equipment sold as a share of the money the sales bring in. "
                     "The rest is the gain on the sales.")
     for i in [i for i in f.is_items if i.kind == "special" and i.way == "pct_revenue"]:
         sh.add("s_" + i.key, f"{i.name} % of revenue", indent=1, fmt=PCT, blue_hist=False,
-               hist=lambda c, p, i=i: f"=-{X(i.key, c)}/{X('rev', c)}", proj=lambda c, p, n, i=i: round(i.value, 5))
+               hist=lambda c, p, i=i: f"=-{X(i.key, c)}/{X('rev', c)}", proj=lambda c, p, n, i=i: round(_at(i, n), 5))
     if _inside_share(f):
         sh.add("s_inside", "Restructuring inside other costs, % of revenue", indent=1, fmt=PCT, blue_hist=False,
                hist=lambda c, p: f"={round(f.inside.get(c, 0.0), 3)}/{X('rev', c)}",
@@ -2619,7 +2620,7 @@ def _lay_out(sh: Sheet, f: Fitted, wb) -> dict:
         # N(): a line with no balance (a special dividend, paid since) is 0 days, not an error
         sh.add("d_" + i.key, lab, italic=True, fmt=DAYS, blue_hist=False, note=note,
                hist=lambda c, p, i=i, over=over: f"=365*N({X(i.key, c)})/{over(c)}" if c in f.bs_cols | {LTM} else None,
-               proj=lambda c, p, n, i=i: round(i.value, 2))
+               proj=lambda c, p, n, i=i: round(_at(i, n), 2))
     if ar or ap or inv:
         parts = [("+", "d_" + x.key) for x in ar[:1] + inv[:1]] + [("-", "d_" + x.key) for x in ap[:1]]
         sh.add("ccc", "Cash Conversion Cycle", italic=True, fmt=DAYS, blue_hist=False,
@@ -2637,13 +2638,13 @@ def _lay_out(sh: Sheet, f: Fitted, wb) -> dict:
                        blue_hist=False,
                        hist=lambda c, p, i=i: "=IFERROR(" + X(i.key, c) + "/(" + "+".join(
                            X(k_, c) for k_ in f.fleet_keys) + "),0)",
-                       proj=lambda c, p, n, i=i: round(i.value, 5))
+                       proj=lambda c, p, n, i=i: round(_at(i, n), 5))
                 continue
             lab = f"{i.name}: growth" if i.way == "grow_rate" else f"{i.name} % of revenue"
             sh.add("v_" + i.key, lab, indent=1, fmt=PCT, blue_hist=False,
                    hist=(lambda c, p, i=i: f"=IFERROR({X(i.key, c)}/{X(i.key, p)}-1,0)" if p else None)
                    if i.way == "grow_rate" else (lambda c, p, i=i: f"=IFERROR({X(i.key, c)}/{X('rev', c)},0)"),
-                   proj=lambda c, p, n, i=i: round(i.value, 5))
+                   proj=lambda c, p, n, i=i: round(_at(i, n), 5))
         for i in [i for i in f.is_items if i.way == "fleet_interest"]:
             fd = f.fleet_debt
             sh.add("fi_" + i.key, f"{i.name}: interest rate on the vehicle debt", indent=1, fmt="0.00%",
@@ -2651,7 +2652,7 @@ def _lay_out(sh: Sheet, f: Fitted, wb) -> dict:
                    hist=lambda c, p, i=i, fd=fd: ("=IFERROR(-" + X(i.key, c) + "/AVERAGE(" + ",".join(
                        X(k_, c) + "," + X(k_, p) for k_ in fd) + ")" + (f"/{len(fd)}" if len(fd) > 1 else "") +
                        ",0)") if p else None,
-                   proj=lambda c, p, n, i=i: round(i.value, 5))
+                   proj=lambda c, p, n, i=i: round(_at(i, n), 5))
     sh.skip()
     # ---------------------------------------------------------------- cash flow statement
     sh.title("CASH FLOW STATEMENT", note=(
@@ -3198,6 +3199,9 @@ def _schedules(f: Fitted, sh: Sheet, X, M: dict) -> None:
         f.inputs["capex"] = (cx, "enough to replace the year's depreciation and let the fleet grow with revenue "
                                  f"({_span(f)}'s own spending, {_pct(cx)} of revenue in the middle year, includes years "
                                  "when the fleet was rebuilt)")
+    if not follow:                                           # a slowdown in the answers: capex is cut (engine/story.py)
+        cxs = [v * story.times(b, "capex", n) for n, v in enumerate(cxs)]
+        f.inputs["capex"] = (cxs[0], f.inputs["capex"][1] + story.note(b, "capex"))
     f._capex_base = cxs
     weak_cx = (getattr(b, "weak", None) or {}).get("capex")
     sh.add("capex_pct", "Capex as a % of revenue", fmt=PCT, blue_hist=False,
@@ -3332,7 +3336,7 @@ def _schedules(f: Fitted, sh: Sheet, X, M: dict) -> None:
     sh.add("bb_pct", "% of NI", fmt=PCT, blue_hist=False,
            hist=lambda c, p: f"=IFERROR({X('bb_total', c)}/{X('ni', c)},0)",
            proj=(lambda c, p, n: f"={X('a_bb', c)}") if weak_bb else
-           (lambda c, p, n: round(-(A["buybacks"].values[n] or 0.0), 4)))
+           (lambda c, p, n: round(-(A["buybacks"].values[n] or 0.0) * story.times(b, "buybacks", n), 4)))
     if f.share_tax_x:
         sbc_h = b.hist.get("sbc", {})
         sh.add("sh_tax", "Tax paid on employees' shares", hist={c: f.share_tax.get(c, 0.0) for c in f.cols}, ltm=f.share_tax.get(LTM, 0.0),
@@ -3350,7 +3354,7 @@ def _schedules(f: Fitted, sh: Sheet, X, M: dict) -> None:
         for i in dts:
             sh.add("dt_" + i.key, f"{i.name} (% of revenue)", fmt=PCT, blue_hist=False,
                    hist=lambda c, p, i=i: f"=IFERROR({X(i.key, c)}/{X('rev', c)},0)",
-                   proj=lambda c, p, n, i=i: round(i.value, 5))
+                   proj=lambda c, p, n, i=i: round(_at(i, n), 5))
         sh.skip()
     # ---- revolver
     sh.title("REVOLVER (MODEL PLUG)")
@@ -3601,6 +3605,8 @@ def _weak(f: Fitted) -> dict:
         return said or {}
     if f.fleet_debt:                                 # the fleet's cost is kept as an amount, so the fall in revenue
         own["margin"] = [0.0 if r < -0.02 else m for r, m in zip(own["rev"], own["margin"])]  # takes the margin itself
+    if getattr(f.b, "story", None):                  # the Base case has lost some of that margin already
+        own["margin"] = [max(0.0, round(m - x, 6)) for m, x in zip(own["margin"], f.b.story.loss)]
     weak = dict(said or {})
     for k in ("rev", "margin"):
         if k not in weak and not (k == "rev" and said):
@@ -3644,14 +3650,13 @@ def _scenario_blocks(f: Fitted, sh: Sheet, X) -> list:
         out.append((i.key, f"{i.name} % of revenue", base, (-step, step),
                     [round(d * i.value / tot, 6) for d in wm] if wm else None))
     tax = next((i for i in f.is_items if i.kind == "tax"), None)
-    rate = tax.value if tax else 0.25
-    out.append(("tax", "Effective Tax", lambda c, p, n: round(rate, 5), (-TAX_STEP, TAX_STEP)))
+    out.append(("tax", "Effective Tax", lambda c, p, n: round(_at(tax, n) if tax else 0.25, 5), (-TAX_STEP, TAX_STEP)))
     if weak.get("capex"):
         cxs = getattr(f, "_capex_base", None) or [f.inputs["capex"][0]] * 5
         out.append(("capex", "Capex % of revenue", lambda c, p, n, cxs=cxs: round(cxs[n], 5), (0.0, 0.0),
                     [b_ * (k - 1.0) for k, b_ in zip(weak["capex"], cxs)]))
     if weak.get("buybacks"):
-        bbs = [-(v or 0.0) for v in f.b.assumptions["buybacks"].values]
+        bbs = [-(v or 0.0) * story.times(f.b, "buybacks", n) for n, v in enumerate(f.b.assumptions["buybacks"].values)]
         out.append(("bb", "Repurchases % of net income", lambda c, p, n, bbs=bbs: round(bbs[n], 4), (0.0, 0.0),
                     [b_ * (k - 1.0) for k, b_ in zip(weak["buybacks"], bbs)]))
     return out
@@ -4013,6 +4018,20 @@ def _output_tab(wb, f: Fitted, M: dict) -> None:
     ws["G13"] = '=IF(N(C11)>0,IFERROR(C9/C13,0),"n.a.")'        # no share price: no value to compare the debt with
 
 
+def _after_slowdown(f: Fitted, R: dict) -> dict:
+    """The years added after the fifth when a slowdown reaches the fifth (engine/story.py)."""
+    shares = [i for i in f.is_items if i.kind in ("cogs", "cost") and i.way == "pct_revenue" and "base_" + i.key in R]
+    tot = sum(i.value for i in shares) or 1.0
+    bbs = [-(v or 0.0) for v in f.b.assumptions["buybacks"].values]
+    moved = {name for name, _ in f.b.story.days} if f.b.story else set()
+    return story.after(
+        f.b, [R["base_rev"]] + [R["g_" + i.key] for i in f.is_items if i.kind == "rev" and getattr(f, "rev_map", None) and "g_" + i.key in R], {R["base_" + i.key]: i.value / tot for i in shares},
+        (R.get("base_capex", R["capex_pct"]), f._capex_base[4]),
+        (R.get("base_bb", R["bb_pct"]), bbs[4] * story.times(f.b, "buybacks", 4), bbs[4]),
+        [(R["d_" + i.key], _at(i, 4), next(m for n, m in f.b.story.days if n == i.name)) for i in f.bs_items
+         if i.name in moved and "d_" + i.key in R])
+
+
 def _explanations_tab(wb, f: Fitted, M: dict) -> None:
     ws = wb["Projection Explanations"]
     for rng in list(ws.merged_cells.ranges):
@@ -4025,10 +4044,13 @@ def _explanations_tab(wb, f: Fitted, M: dict) -> None:
     cols = ["C", "D", "E", "F", "G", "H"]
     in_cols = [f.cols[-1]] + PROJ
     fy = next(v for k_, v in R.items() if k_.startswith("fy"))
-    ws["C3"] = "For Reference"
-    for c, ic in zip(cols, in_cols):
-        ws[f"{c}4"] = f"={q}{ic}{fy}"
     b, A = f.b, f.b.assumptions
+    if b.story is None:
+        story.into(b, None)                          # no answers: the story is the app's own pick
+    top = story.write(ws, 3, b, f, IN, PROJ, (fy, R["g_rev"], R["ebitda"], R["rev"]))
+    ws[f"C{top}"] = "For Reference"
+    for c, ic in zip(cols, in_cols):
+        ws[f"{c}{top + 1}"] = f"={q}{ic}{fy}"
     rows = [("Revenue % change", "g_rev", PCT, b.segment_why if b.rev_build is not None else b.segment_why)]
     for i in f.is_items:
         if i.kind in ("cogs", "cost") and i.way == "pct_revenue":
@@ -4064,7 +4086,7 @@ def _explanations_tab(wb, f: Fitted, M: dict) -> None:
     if "gw_add" in R and f.inputs.get("adds", ("", ""))[1]:
         rows.append(("Goodwill additions (acquisitions)", "gw_add", MONEY, f.inputs["adds"][1]))
     rows += [("Dividends % of net income", "payout", PCT, A["payout"].why),
-             ("Repurchases % of net income", "bb_pct", PCT, A["buybacks"].why),
+             ("Repurchases % of net income", "bb_pct", PCT, A["buybacks"].why + story.note(b, "buybacks")),
              ("Minimum cash", "min_cash", MONEY, A["min_cash"].why),
              ("Debt amortization % of debt", "ltd_am_pct", PCT, A["amortization"].why),
              ("Debt issuance / (retirement) % of debt", "ltd_iss_pct", PCT, A["issuance"].why),
@@ -4075,7 +4097,7 @@ def _explanations_tab(wb, f: Fitted, M: dict) -> None:
               "due, loans at SOFR plus their margin, debt that comes due at today's market yield"
               if f.debt.get("used") and not getattr(A["debt_rate"], "answered", False) else A["debt_rate"].why),
              ("SOFR", "sofr", "0.00%", b.sofr_why)]
-    r = 5
+    r = top + 2
     for label, key, fmt, why in rows:
         if key not in R:
             continue

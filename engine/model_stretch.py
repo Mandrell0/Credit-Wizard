@@ -75,10 +75,12 @@ def _fill(ws, rows, last: int, extra: int, hold: bool = False) -> None:
             _copy(src, ws.cell(r, last + n), f"={get_column_letter(last + n - 1)}{r}" if stay else _next(src, last + n))
 
 
-def stretch(wb, extra: int, rows: dict, blocks=()) -> None:
+def stretch(wb, extra: int, rows: dict, blocks=(), back: dict = None) -> None:
     """rows: the model's rows by name (rev, ltd_beg, ltd_cur, ltd_cur_pct, ltd_iss_pct, ltd_am, fy; dn = (first, last) row
     of the debt list, or None; early = True when a year holds what falls due in the calendar year before).
-    blocks: (tab, first row, last row, last column letter) also filled right (the template's scenario rows and Segment tab)."""
+    blocks: (tab, first row, last row, last column letter) also filled right (the template's scenario rows and Segment tab).
+    back: {row: (its fifth year's column, change in the first extra year, change in the second)}: a slowdown in the last projected
+    year ends there instead of being held (engine/story.py)."""
     if extra <= 0:
         return
     ws = wb[IN]
@@ -113,6 +115,11 @@ def stretch(wb, extra: int, rows: dict, blocks=()) -> None:
           last, extra, hold)                                 # 3. the new years
     for tab, r0, r1, col in blocks:
         _fill(wb[tab], range(r0, r1 + 1), column_index_from_string(col), extra, hold and tab == IN)
+    for r, (col, *steps) in (back or {}).items():
+        at = column_index_from_string(col)
+        for n in range(1, extra + 1):
+            step = steps[n - 1] if n <= len(steps) else 0.0
+            ws.cell(r, at + n).value = f"={get_column_letter(at + n - 1)}{r}" + (f"+({round(step, 6)})" if step else "")
     R = rows
     for n in range(1, extra + 1):                            # 4. the debt that falls due, and its refinancing
         c, p = get_column_letter(last + n), get_column_letter(last + n - 1)

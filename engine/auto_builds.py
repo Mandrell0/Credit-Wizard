@@ -111,6 +111,7 @@ def make(b, got=None, fit=None, a=None) -> tuple:
     c = C.build(h, a)
     if fit is not None:
         _share(c, fit)
+        c.from_fit = True                            # a slowdown in the answers came with the shares (engine/story.py)
         C.compute(c, a)
     return a, c if c.segments else None
 

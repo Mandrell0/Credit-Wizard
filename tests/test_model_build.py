@@ -86,7 +86,9 @@ def test_every_tab_is_filled():
                            (66, "Long term debt", "I63"), (73, "Total equity", "I75"), (78, "Cash Conversion", "I82")):
         assert out[f"B{r}"].value.startswith(label) and part in out[f"G{r}"].value, (r, out[f"B{r}"].value)
     ex = wb["Projection Explanations"]
-    assert "unusual" in ex["D36"].value and "SOFR" in ex["D76"].value
+    down = next(r for r in range(1, 60) if ex[f"B{r}"].value == "Revenue % change") - 5         # the story comes first
+    assert ex["B3"].value == "THE STORY BEHIND THE PROJECTIONS" and down > 0
+    assert "unusual" in ex[f"D{36 + down}"].value and "SOFR" in ex[f"D{76 + down}"].value
     noted = lambda w: {(s.title, c.coordinate) for s in w.worksheets for r in s.iter_rows() for c in r if c.comment}
     assert noted(wb) - noted(openpyxl.load_workbook(mb.TEMPLATE)) == {      # only what isn't usual gets a note
         ("Financial model input", "C7"), ("Output", "G3"), ("Output", "J3")}

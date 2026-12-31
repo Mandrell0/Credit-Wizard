@@ -38,6 +38,7 @@ from openpyxl.comments import Comment
 
 from . import downturn
 from . import ebitda_adjust
+from . import story
 from .sec_facts import fiscal_end
 from openpyxl.styles import Border, Font, Side
 from openpyxl.utils import get_column_letter
@@ -216,6 +217,8 @@ class Build:
     break_at: int = 0                 # index in years of the first restated one (_restated_from); 0: none
     rev_long: dict = field(default_factory=dict)     # {fiscal year: total revenue, $000s}, every year SEC's data has
     own_history: dict = field(default_factory=dict)  # {fiscal year: (like-for-like growth, Adj. EBITDA margin)}
+    own_cash: dict = field(default_factory=dict)     # {fiscal year: (capex as a share of revenue, buybacks in $000s)}
+    story: object = None                             # engine/story.Story: what the answers do to the whole model
     own_downturn: object = None                      # engine/downturn.Downturn, or None: no real one on record
 
     @property
@@ -266,14 +269,17 @@ def _no_double_count(facts, items: dict, fy_end, fy_start, quarter) -> None:
         del items[k]
 
 
-def _own_history(facts) -> dict:
-    """{fiscal year: (like-for-like revenue growth, Adj. EBITDA margin)}, every year SEC has (engine/downturn.py)."""
+def _own_history(facts, cash: dict = None) -> dict:
+    """{fiscal year: (like-for-like revenue growth, Adj. EBITDA margin)}, every year SEC has (engine/downturn.py).
+    cash: filled with each year's capex share of revenue and buybacks (engine/story.py)."""
     rows = []
     for end in facts.year_ends(25):
         v, _ = _period(facts, end, end)
         if v is not None and v["revenue"] > 0:
             rows.append((int(fiscal_end(end)[:4]), downturn.like_for_like(facts, T["revenue"], end), v["revenue"],
                          v["ebit"] + v["dna"] + v["sbc"] + sum(v["one_offs"].values())))
+            if cash is not None:
+                cash[rows[-1][0]] = ((v.get("capex") or 0.0) / v["revenue"], max(-(v.get("buybacks") or 0.0), 0.0))
     return downturn.history(rows)
 
 
@@ -555,7 +561,7 @@ def gather(facts, ticker: str = "", segments=None, sofr=None, market=None, today
         got = facts.annual(T["revenue"], end)
         if got is not None and got.value > 0:
             b.rev_long[int(fiscal_end(end)[:4])] = got.value / 1000.0
-    b.own_history = _own_history(facts)
+    b.own_history = _own_history(facts, b.own_cash)
     b.own_downturn = downturn.worst(b.own_history)
     for tag in MATURITIES:
         got = facts.instant(tag, years[-1])
@@ -1278,10 +1284,10 @@ def workbook(b: Build, to_year: Optional[int] = None) -> bytes:
             ws[f"{c}{row}"].number_format = DAYS
             if key != "dso" and not b.hist.get("cogs", {}).get(cols[-1]):
                 ws[f"{c}{bal}"] = f"=N({p}{bal})"                         # no cost of sales to measure it against
-        _put(ws, f"{c}119", round(A["capex"].values[i], 5), PCT, blue=True)
+        _put(ws, f"{c}119", round(A["capex"].values[i] * story.times(b, "capex", i), 5), PCT, blue=True)
         _put(ws, f"{c}123", round(A["other_da"].values[i], 5), PCT, blue=True)
         _put(ws, f"{c}138", round(A["payout"].values[i], 4), PCT, blue=True)
-        _put(ws, f"{c}142", round(-(A["buybacks"].values[i] or 0.0), 4), PCT, blue=True)
+        _put(ws, f"{c}142", round(-(A["buybacks"].values[i] or 0.0) * story.times(b, "buybacks", i), 4), PCT, blue=True)
         _put(ws, f"{c}157", round(A["min_cash"].values[i], 0), MONEY, blue=True)
         _put(ws, f"{c}163", 0, MONEY, blue=True)
         _put(ws, f"{c}187", 0, PCT, blue=True)
@@ -1333,7 +1339,11 @@ def workbook(b: Build, to_year: Optional[int] = None) -> bytes:
     built = b.rev_build is not None
     model_stretch.stretch(wb, model_stretch.years_needed(b.last_year, to_year), dict(
         ltd_beg=181, ltd_cur=183, ltd_cur_pct=189, ltd_iss_pct=188, ltd_am=182, fy=15, dn=None),
-        blocks=[(IN, 213, 245, "K")] + ([] if built else [("Segment analysis", 3, 30, "L")]))
+        blocks=[(IN, 213, 245, "K")] + ([] if built else [("Segment analysis", 3, 30, "L")]),
+        back={r: (("K", *(-x for x in v[1:])) if r == 228 else ("K", *v[1:]) if r == 224 else v)
+              for r, v in story.after(b, [224], {228: 1.0}, (119, A["capex"].values[4] * story.times(b, "capex", 4)),
+                                      (142, -(A["buybacks"].values[4] or 0.0) * story.times(b, "buybacks", 4),
+                                       -(A["buybacks"].values[4] or 0.0))).items()})
     wb.calculation.iterate = True
     wb.calculation.iterateCount = 100
     wb.calculation.iterateDelta = 0.001
@@ -1640,6 +1650,25 @@ def _explanations_tab(wb, b: Build) -> None:
         ws[f"{c}75"] = f"={q}{ic}173"
         ws[f"{c}75"].number_format = "0.00%"
     ws["B76"] = "Explanation"
+    _story_on_top(ws, b)
+
+
+STORY_ROWS = (38, 35)           # the template's revenue growth and Adj. EBITDA rows
+
+
+def _story_on_top(ws, b: Build) -> None:
+    """The story behind the projections above the tab's own rows (engine/story.py)."""
+    if b.story is None:
+        story.into(b, None)
+    down = len(story.sentences(b)) + 10
+    boxes = [r.coord for r in list(ws.merged_cells.ranges)]
+    for r in boxes:
+        ws.unmerge_cells(r)
+    ws.move_range(f"A3:{get_column_letter(ws.max_column)}{ws.max_row}", rows=down)
+    for r in boxes:
+        c1, r1, c2, r2 = openpyxl.utils.range_boundaries(r)
+        ws.merge_cells(start_column=c1, start_row=r1 + down, end_column=c2, end_row=r2 + down)
+    story.write(ws, 3, b, None, IN, PROJ, (15, STORY_ROWS[0], STORY_ROWS[1], 18))
 
 
 SOFR_CACHE = Path(__file__).resolve().parent.parent / "data" / "sofr_history.json"

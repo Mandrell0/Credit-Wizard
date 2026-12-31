@@ -105,6 +105,7 @@ def pb_into_model(b, qs, ans, eff, ctx) -> None:
     key, h, guides = ctx
     mq = quest.model_questions(b, guides, None)
     quest.apply_model(b, mq, ans)
+    story.revenue(b, qs, ans)
     if eff is not None:
         b.notes += events_engine.apply_model(b, eff, h.units)
     try:
@@ -1238,6 +1239,7 @@ def with_builds(b, before, got, fit, a_, pb, groups_, stack, extra_):
             fqs = quest.fitted_questions(fit2, [new.last_year + n for n in range(1, 6)])
             quest.apply_fitted(fit2, fqs, pb[1])
             new.answers_explained = getattr(b, "answers_explained", None)
+        story.into(new, fit2, *(pb[:2] if pb else (None, None)), first=fit)
         return (new, fit2) if all(ok for ok, _ in fit2.checks) else (b, fit)
     except Exception:                                     # noqa: BLE001  (the model without them is still right)
         return b, fit
@@ -1294,6 +1296,7 @@ def build_company_model(cik, ticker: str, answers: bool = True, workbook: bool =
                 quest.apply_fitted(fit, fqs, pb[1])
                 b.answers_explained = list(getattr(b, "answers_explained", None) or []) + \
                     quest.explanations(fqs, pb[1])
+            story.into(b, fit, *(pb[:2] if pb else ()))
             if not all(ok for ok, _ in fit.checks):
                 why_not = " ".join(t for ok, t in fit.checks if not ok)
                 fit = None
@@ -1312,6 +1315,7 @@ def build_company_model(cik, ticker: str, answers: bool = True, workbook: bool =
                 auto_builds.into(b, got, None, copy.deepcopy(b.rev_build))
             except Exception:                             # noqa: BLE001  (no builds: the whole company on one line)
                 pass
+        story.into(b, None, *(pb[:2] if pb else ()))
         data = mbuild.workbook(b, b.to_year)
     b.projected = 5 + model_stretch.years_needed(b.last_year, getattr(b, "to_year", None))
     return b, data, fit, why_not
