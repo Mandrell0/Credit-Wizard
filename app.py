@@ -23,12 +23,40 @@ Tables are drawn as HTML so that row names and cells can show hover tips.
 """
 
 import importlib
+import time as _time
 
-import ui as _ui
+import streamlit as _st
 
-# A running server keeps the ui package it imported first, with its list of screen files. After a git push adds a
-# screen file, that old list would skip it (and the screens that use it fail with a NameError), so read it again.
-_ui = importlib.reload(_ui)
 
-for _part in _ui.PARTS:
-    _ui.run(_part, globals())
+def _caught_mid_update(error: BaseException) -> bool:
+    """True when the app's own files were still being loaded when it failed. After a git push the server drops the old
+    files while a page may be loading them, which breaks that one load and nothing else."""
+    if isinstance(error, ImportError):
+        return True
+    tb = error.__traceback__
+    while tb:
+        code = tb.tb_frame.f_code
+        file = code.co_filename.replace("\\", "/")
+        if file.startswith("<frozen importlib") or (code.co_name == "<module>" and "/engine/" in file):
+            return True
+        tb = tb.tb_next
+    return False
+
+
+try:
+    import ui as _ui
+
+    # A running server keeps the ui package it imported first, with its list of screen files. After a git push adds a
+    # screen file, that old list would skip it (and the screens that use it fail with a NameError), so read it again.
+    _ui = importlib.reload(_ui)
+
+    for _part in _ui.PARTS:
+        _ui.run(_part, globals())
+except Exception as _error:
+    # Try again by itself, three times within half a minute at most; a fault that stays is then shown as usual.
+    _tries = [t for t in _st.session_state.get("_load_tries", []) if _time.time() - t < 30]
+    if not _caught_mid_update(_error) or len(_tries) >= 3:
+        raise
+    _st.session_state["_load_tries"] = _tries + [_time.time()]
+    _time.sleep(1)
+    _st.rerun()
