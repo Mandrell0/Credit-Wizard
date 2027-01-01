@@ -80,3 +80,19 @@ def test_analysts_forecasts_saved_and_counted(tmp_path, monkeypatch):
     assert market.uses_left(usage) == market.DAILY_LIMIT - 1
     fc2, *_ = market.load_estimates("1166003", cache=cache, usage=usage)  # the saved copy, no new request
     assert fc2 == fc and market.uses_left(usage) == market.DAILY_LIMIT - 1
+
+
+def test_the_request_keeps_pythons_own_name_which_eia_accepts(monkeypatch, tmp_path):
+    """EIA refuses a made-up program name ("Access Denied"); a good answer is used and saved."""
+    import io
+    import json
+    asked = []
+
+    def answer(req, timeout=None):
+        asked.append(req)
+        return io.BytesIO(json.dumps({"response": {"data": [{"seriesId": "WTIPUUS", "period": "2027", "value": "70.5", "unit": "$"}]}}).encode())
+    monkeypatch.setattr(eia.urllib.request, "urlopen", answer)
+    monkeypatch.setattr(eia.keys, "secret", lambda name: "test")
+    o, msg = eia.load(today=dt.date(2027, 1, 1), cache=tmp_path / "eia.json", fetch=True)
+    assert o.values == {"WTIPUUS": {2027: 70.5}} and not msg and (tmp_path / "eia.json").exists()
+    assert isinstance(asked[0], str)                                         # a plain address: no header of ours

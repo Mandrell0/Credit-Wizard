@@ -50,8 +50,8 @@ def _fetch(key: str, timeout: float) -> Outlook:
     q = [("api_key", key), ("frequency", "annual"), ("data[0]", "value"), ("start", str(FIRST_YEAR))]
     q += [("facets[seriesId][]", s) for s in SERIES]
     url = API + "?" + urllib.parse.urlencode(q)
-    req = urllib.request.Request(url, headers={"User-Agent": "CreditWizard research script"})
-    rows = json.loads(urllib.request.urlopen(req, timeout=timeout).read())["response"]["data"]
+    # no program name of our own: EIA answers "Access Denied" to ours (seen 2027-01-01) and accepts Python's standard one
+    rows = json.loads(urllib.request.urlopen(url, timeout=timeout).read())["response"]["data"]
     o = Outlook()
     for r in rows:
         if r.get("value") in (None, ""):
