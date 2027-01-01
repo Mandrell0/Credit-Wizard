@@ -43,3 +43,4 @@ data/peer_lists.json
 .env.*
 !.env.example
 *.pem
+data/market_read_cache.json

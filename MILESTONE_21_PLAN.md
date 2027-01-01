@@ -1,6 +1,7 @@
 # Milestone 21 plan: Portfolio Allocation (new tab in Monitor a Position)
 
-Written and approved 2027-01-01, with the free route for the research (section 4, B). Step 1 built that day.
+Written and approved 2027-01-01, with the free route for the research (section 4, B). All four steps built that day; what
+changed on the way is in section 8.
 
 ## What the tab shows, top to bottom
 1. **Our Maximums**: one table of limits, with what the fund holds now and anything over its limit.
@@ -118,3 +119,18 @@ Sources for the plan: FRED; S&P default table in `defaults/`; [PitchBook outlook
 [Man Group 2027 credit outlook](https://www.man.com/insights/2027-credit-outlook);
 [High Yield Bond Trust filing (25% industry limit)](https://www.sec.gov/Archives/edgar/data/0000701387/000093041302001199/c22857_485bpos.htm);
 [Bryant fixed income policy](https://aif.bryant.edu/wp-content/uploads/2025/04/AIF-Fixed-Income-Investment-Policy-January-2025.pdf).
+
+## 8. As built (2027-01-01)
+- **Spreads by industry** do have a free source: one large high yield index fund (SPHY) reports every bond and its value to SEC. The app
+  works out each bond's yield over Treasuries and takes the middle bond of each industry, now and a year earlier. About 700 of its
+  1,900 bonds could be placed in an industry. It ignores calls and ratings, and is one to four months old. The team can type in newer spreads; they
+  are used for that visit and never saved.
+- **Files:** scores and targets for the market and tranches are in `engine/market_read.py`, for the industries in `engine/industry_read.py`, spreads
+  in `engine/industry_spread.py`. `defaults/industry_debt_history.json` holds earlier years' middle figures (SEC data, no company names).
+- **Past dates, market:** the bond target was 70% in 2004, 66% at the end of 2007, 63% in September 2008, 61% in December 2008, 66% in April 2020.
+  One rule was added after the first run: when the economy and credit stress are bad, cheap prices and falling rates can't raise the score.
+  It was added knowing what happened in 2008, so this is a check that the rules are sensible, not proof that they predict.
+- **Past dates, industries** (only the business scores and past downturns; not debts or spreads): Energy fell to 15% at the end of 2015 and in May 2020,
+  Industrials to 15% at the end of 2008. Weak spot: Consumer rose to 23% at the end of 2008, as cheap gasoline and more saving scored well.
+- **Default rates by industry** still come only from research.
+- An industry's target moves with its score against the other four, so a recession that hits all five moves the bonds' share, not this split.
