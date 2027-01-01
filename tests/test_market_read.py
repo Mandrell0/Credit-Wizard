@@ -196,6 +196,40 @@ def test_an_industrys_debts_are_the_middle_companys():
     assert {s.key for s in I.debt_signals(b, 2025)["Energy"]} == {"coverage", "weak", "cutting", "free_cash"}
 
 
+def without(*gone, **more):
+    return lambda tag, period: more.get(tag, {}) if tag in more else {} if tag in gone else frames(tag, period)
+
+
+def test_spending_that_is_not_reported_is_not_taken_as_zero():
+    e = I.companies(2025, "CY2026Q3I", "CY2025Q3I", without("PaymentsToAcquirePropertyPlantAndEquipment"))["Energy"]
+    assert e.free_cash is None and "free_cash" not in {s.key for s in I.debt_signals({"Energy": e}, 2025)["Energy"]}
+
+
+def test_money_spent_on_wells_counts_as_spending():
+    wells = without(PaymentsToAcquirePropertyPlantAndEquipment=dict.fromkeys(CIKS[:40], 5e6), PaymentsToExploreAndDevelopOilAndGasProperties=dict.fromkeys(CIKS[:40], 140e6),
+                    PaymentsToAcquireOtherPropertyPlantAndEquipment=dict.fromkeys(CIKS[:40], 10e6))
+    assert I.companies(2025, "CY2026Q3I", "CY2025Q3I", wells)["Energy"].free_cash == pytest.approx(0.03)
+
+
+def test_depreciation_in_two_parts_is_added_up():
+    parts = without("DepreciationDepletionAndAmortization", Depreciation=dict.fromkeys(CIKS[:40], 80e6), AmortizationOfIntangibleAssets=dict.fromkeys(CIKS[:40], 20e6))
+    assert I.companies(2025, "CY2026Q3I", "CY2025Q3I", parts)["Energy"].leverage == 4.0
+
+
+@pytest.mark.parametrize("name, sic, industry", [("WILLIAMS COMPANIES, INC.", "4922", "Energy"), ("Baker Hughes Co", "3533", "Energy"), ("Cheniere Energy, Inc.", "4924", "Energy"),
+                                                 ("ATMOS ENERGY CORP", "4924", None), ("Carnival Corp Ltd.", "4400", "Consumer"), ("KIRBY CORP", "4400", "Industrials")])
+def test_companies_the_sec_files_elsewhere(name, sic, industry):
+    assert I.industry_of({"name": name, "sic": sic}) == industry
+
+
+def test_past_defaults_lower_energy_and_raise_nobody():
+    s = I.default_signals()
+    assert list(s) == ["Energy"] and s["Energy"][0].score == -1
+    even = {i: [sig(0)] for i in A.INDUSTRIES}
+    after = I.target({i: even[i] + s.get(i, []) for i in even})
+    assert after["Energy"] < 20 and M.average(even["TMT"] + s.get("TMT", [])) == 0
+
+
 def test_the_periods_are_ones_companies_have_reported():
     assert I.periods(dt.date(2027, 1, 1)) == (2025, "CY2026Q3I", "CY2025Q3I")
     assert I.periods(dt.date(2027, 4, 1)) == (2026, "CY2026Q4I", "CY2025Q4I")

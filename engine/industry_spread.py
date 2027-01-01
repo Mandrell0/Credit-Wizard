@@ -19,7 +19,6 @@ from typing import Callable, Optional
 
 from . import allocation as A
 from . import bond_math as bm
-from . import default_history as dh
 from . import industry_read as I
 from . import sec_filings
 
@@ -61,9 +60,8 @@ def _names() -> dict:
     seen = defaultdict(Counter)
     for r in json.loads(I.CIK_SIC.read_text(encoding="utf-8")).values():
         w = words(r.get("name"))
-        g = dh.industry_of_sic(r.get("sic"))
         for k in {w[:2], w[:3]} if w else ():
-            seen[k][I.GROUP.get(g, "-")] += 1
+            seen[k][I.industry_of(r) or "-"] += 1
     return {k: next(iter(c)) for k, c in seen.items() if len(c) == 1}
 
 

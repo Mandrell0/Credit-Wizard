@@ -16,7 +16,7 @@ BONDS, TREASURIES, CASH = "Corporate bonds", "Treasuries", "Cash"
 MIX_MAX = {BONDS: 0.80, TREASURIES: 0.40, CASH: 0.10}
 COMPANY_MAX = 0.05
 # the most, as a share of the corporate bonds
-TRANCHE_MAX = {"BBB": 0.50, "BB": 0.50, "B": 0.20}
+TRANCHE_MAX = {"BBB": 0.50, "BB": 0.80, "B": 0.30}
 INDUSTRIES = ("Industrials", "Energy", "Healthcare", "Consumer", "TMT")
 INDUSTRY_MAX = 0.25
 # Treasuries and cash unknown: a company is checked as if bonds were at their own maximum (5% of the portfolio is then 6.25% of

@@ -22,15 +22,15 @@ portfolio: Industrials, Energy, Healthcare, Consumer, TMT.
 | Treasuries | 40% of the portfolio | 23% |
 | Cash | 10% of the portfolio | 7% |
 | BBB | 50% of the bonds | 40% |
-| BB | 50% of the bonds | 45% |
-| B | 20% of the bonds | 15% |
+| BB | 80% of the bonds (50% until the fund raised it, 2027-01-01) | 45% |
+| B | 30% of the bonds (20% until the fund raised it, 2027-01-01) | 15% |
 | Each industry | 25% of the bonds | 20% |
 | Each company | 5% of the portfolio | none |
 
 - **Industry 25% of bonds** is at most 20% of the whole portfolio. High yield fund filings we found use 25% of the fund.
-- **B 20%**: S&P's US history (1981-2024, `defaults/sp_default_rates.json`) has 3.16% of B issuers defaulting within a
-  year, against 0.67% for BB and 0.18% for BBB. The starting mix averages 0.85% a year; the riskiest mix allowed (30 BBB,
-  50 BB, 20 B) 1.02%; the example portfolio (5/70/25) 1.27%.
+- **B**: S&P's US history (1981-2024, `defaults/sp_default_rates.json`) has 3.16% of B issuers defaulting within a
+  year, against 0.67% for BB and 0.18% for BBB. The starting mix averages 0.85% a year; the riskiest mix allowed was 1.02%
+  (30 BBB, 50 BB, 20 B) and is 1.42% with the higher maximums (70 BB, 30 B); the example portfolio (5/70/25) 1.27%.
 - **Company 5%** was not asked for. It is here because one default hurts a small fund more than a bad industry does.
   Bryant's student fund also uses 5%.
 - No free source gives a "right" limit for a fund like ours. These are judgment, leaning cautious. The percentages
@@ -134,3 +134,8 @@ Sources for the plan: FRED; S&P default table in `defaults/`; [PitchBook outlook
   Industrials to 15% at the end of 2008. Weak spot: Consumer rose to 23% at the end of 2008, as cheap gasoline and more saving scored well.
 - **Default rates by industry** still come only from research.
 - An industry's target moves with its score against the other four, so a recession that hits all five moves the bonds' share, not this split.
+- **Energy debt figures corrected the same day.** Oil companies report money spent on wells under their own headings; it was missed and counted as
+  zero, so Energy's spare cash looked too high. A missing figure now stays missing. Gas pipelines, oilfield equipment makers and cruise lines, which the SEC
+  files elsewhere, moved to Energy and Consumer.
+- **Past defaults score** (Energy -1, the rest not scored), from a default list licensed to Virginia Tech. Only the score is in this public repo, never
+  its counts, names or file. It compares shares of defaults since 2010 with shares of today's high yield bonds, so it is not a default rate.

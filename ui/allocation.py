@@ -216,7 +216,8 @@ def pa_industries(got: dict, web: dict, held: dict) -> None:
         pay = pa_ir.spread_signals(typed, dt.date.today().isoformat())
     else:
         pay = pa_ir.spread_signals(sp.now, sp.day.isoformat(), sp.url, sp.before) if sp else {}
-    signals = {i: got["activity"].get(i, []) + got["debts"].get(i, []) + pay.get(i, []) + web.get(i, []) for i in pa_engine.INDUSTRIES}
+    past = pa_ir.default_signals()
+    signals = {i: got["activity"].get(i, []) + past.get(i, []) + got["debts"].get(i, []) + pay.get(i, []) + web.get(i, []) for i in pa_engine.INDUSTRIES}
     if not any(signals.values()):
         st.warning("Neither FRED nor SEC answered, so there is no target. Try again in a minute.")
         return

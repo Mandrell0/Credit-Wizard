@@ -4,6 +4,7 @@ carry their debt, and what that does to the targets. Whole industries only, neve
     activity(data, on)               {industry: [Signal]} from FRED, each measure against its own history since 2000
     companies(year, ...)             {industry: Books} the middle company's debt figures, from SEC's data on every filer
     debt_signals(now, before, past)  {industry: [Signal]}
+    default_signals()                {industry: [Signal]} from how often each industry defaulted since 2010
     spread_signals(spreads)          {industry: [Signal]} from spreads the team typed in
     target(signals)                  {industry: whole % of the bonds}, adding to 100, none above its maximum
 
@@ -28,7 +29,7 @@ from . import sec_facts
 
 START_SHARE = 100 // len(A.INDUSTRIES)
 TILT = 5
-ACTIVITY, CYCLE, BOOKS, SPREAD = "Business now", "Past downturns", "Company debts", "Pay for risk"
+ACTIVITY, CYCLE, DEFAULTS, BOOKS, SPREAD = "Business now", "Past downturns", "Past defaults", "Company debts", "Pay for risk"
 ROOT = Path(__file__).resolve().parent.parent
 PAST = ROOT / "defaults" / "industry_debt_history.json"       # earlier years' middle figures: public SEC data, whole industries
 CACHE = ROOT / "data" / "sec_frames"
@@ -140,6 +141,9 @@ FRAME = "https://data.sec.gov/api/xbrl/frames/us-gaap/{tag}/USD/{period}.json"
 TAGS = {"ebit": ("OperatingIncomeLoss",), "da": ("DepreciationDepletionAndAmortization", "DepreciationAndAmortization", "DepreciationAmortizationAndAccretionNet"),
         "interest": ("InterestPaidNet", "InterestExpense", "InterestExpenseNonoperating", "InterestExpenseDebt"),
         "cash": ("NetCashProvidedByUsedInOperatingActivities",), "capex": ("PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets"),
+        "oil_capex": ("PaymentsToExploreAndDevelopOilAndGasProperties", "PaymentsToAcquireOilAndGasPropertyAndEquipment"),      # wells, kept apart from
+        "other_capex": ("PaymentsToAcquireOtherPropertyPlantAndEquipment",),                                                    # offices and trucks
+        "dep": ("Depreciation",), "amort": ("AmortizationOfIntangibleAssets",),
         "buybacks": ("PaymentsForRepurchaseOfCommonStock",)}
 DEBT = ("LongTermDebt", "LongTermDebtAndCapitalLeaseObligations", "LongTermDebtNoncurrent")      # the first one a company gives in BOTH periods
 CURRENT = "LongTermDebtCurrent"
@@ -151,6 +155,16 @@ GROUP = {"Oil and gas": "Energy", "Healthcare": "Healthcare", "Media and telecom
          "Leisure, gaming and hotels": "Consumer", "Metals and mining": "Industrials", "Chemicals": "Industrials", "Paper and packaging": "Industrials",
          "Homebuilding and building materials": "Industrials", "Aerospace and defense": "Industrials", "Industrials and manufacturing": "Industrials",
          "Transportation": "Industrials", "Business services": "Industrials", "Wholesale and distribution": "Industrials"}
+# the SEC's own codes put these elsewhere: gas pipelines with the utilities, oilfield equipment with machinery, cruise lines with freight ships
+CODES = {"4922": "Energy", "3533": "Energy"}
+NAMES = {"oneok": "Energy", "cheniere": "Energy", "new fortress": "Energy", "excelerate": "Energy", "venture global": "Energy", "nextdecade": "Energy",
+         "carnival corp": "Consumer", "royal caribbean": "Consumer", "ncl corp": "Consumer", "norwegian cruise": "Consumer"}
+
+
+def industry_of(company: dict) -> Optional[str]:
+    """One of the five for a row of cik_sic.json ({"name", "sic"}), or None."""
+    name, sic = (company.get("name") or "").lower(), str(company.get("sic"))
+    return next((v for k, v in NAMES.items() if name.startswith(k)), None) or CODES.get(sic) or GROUP.get(dh.industry_of_sic(sic))
 
 
 @dataclass
@@ -160,7 +174,7 @@ class Books:
     leverage: float                # debt / EBITDA
     coverage: float                # EBITDA / interest
     weak: float                    # share whose EBITDA covers interest less than twice
-    free_cash: float               # (operating cash - capex) / debt
+    free_cash: Optional[float]     # (operating cash - capex) / debt; None: too few companies give both
     buybacks: float                # buybacks / operating cash, middle company
     cutting: Optional[float] = None     # share that lowered debt over the year
     change: Optional[float] = None      # middle change in debt
@@ -200,6 +214,18 @@ def companies(year: int, debt_now: str, debt_before: str, get: Callable = frame,
             if tick:
                 tick(n / len(jobs))
     pick = lambda key, c: next((got[(t, f"CY{year}")][c] for t in TAGS[key] if c in got[(t, f"CY{year}")]), None)    # noqa: E731
+    most = lambda key, c: max((got[(t, f"CY{year}")][c] for t in TAGS[key] if c in got[(t, f"CY{year}")]), default=None)   # noqa: E731
+
+    def spent(c):
+        """Investment in the business. Oil companies report wells under their own headings, sometimes beside a small general one."""
+        wells = most("oil_capex", c)
+        found = [x for x in (most("capex", c), None if wells is None else wells + (pick("other_capex", c) or 0.0)) if x is not None]
+        return max(found, default=None)
+
+    def worn(c):
+        """Depreciation and amortization: under one heading (the fullest), else added from its two parts."""
+        whole, dep = most("da", c), pick("dep", c)
+        return whole if whole is not None or dep is None else dep + (pick("amort", c) or 0.0)
 
     def debt(c, a, b=None):
         """The company's long-term debt at a (and b), under one and the same heading."""
@@ -210,18 +236,18 @@ def companies(year: int, debt_now: str, debt_before: str, get: Callable = frame,
         return None, None
     rows = {}
     for cik, r in json.loads(CIK_SIC.read_text(encoding="utf-8")).items():
-        c, ind = str(int(cik)), GROUP.get(dh.industry_of_sic(r.get("sic")))
-        ebit, da, interest = pick("ebit", c), pick("da", c), pick("interest", c)
+        c, ind = str(int(cik)), industry_of(r)
+        ebit, da, interest = pick("ebit", c), worn(c), pick("interest", c)
         owed, _ = debt(c, ends[0])
         if not ind or owed is None or owed < LEAST_DEBT or ebit is None or da is None or not interest or interest < 0:
             continue
         ebitda = ebit + da
         if ebitda > 0 and owed / ebitda < LEAST_LEVERAGE:
             continue
-        cash, capex = pick("cash", c), pick("capex", c)
+        cash, capex = pick("cash", c), spent(c)
         a, b = debt(c, ends[1], ends[2])
         rows.setdefault(ind, []).append({
-            "leverage": owed / ebitda if ebitda > 0 else 99.0, "coverage": ebitda / interest, "free_cash": None if cash is None else (cash - (capex or 0.0)) / owed,
+            "leverage": owed / ebitda if ebitda > 0 else 99.0, "coverage": ebitda / interest, "free_cash": None if cash is None or capex is None else (cash - capex) / owed,
             "buybacks": (pick("buybacks", c) or 0.0) / cash if cash and cash > 0 else None, "change": a / b - 1 if a is not None and b else None})
     out = {}
     for ind, xs in rows.items():
@@ -229,7 +255,7 @@ def companies(year: int, debt_now: str, debt_before: str, get: Callable = frame,
             continue
         mid = lambda k: statistics.median([x[k] for x in xs if x[k] is not None]) if any(x[k] is not None for x in xs) else None   # noqa: E731
         moved = [x["change"] for x in xs if x["change"] is not None]
-        out[ind] = Books(len(xs), mid("leverage"), mid("coverage"), sum(x["coverage"] < 2 for x in xs) / len(xs), mid("free_cash") or 0.0, mid("buybacks") or 0.0,
+        out[ind] = Books(len(xs), mid("leverage"), mid("coverage"), sum(x["coverage"] < 2 for x in xs) / len(xs), mid("free_cash") if sum(x["free_cash"] is not None for x in xs) >= LEAST_COMPANIES else None, mid("buybacks") or 0.0,
                          sum(m < -0.01 for m in moved) / len(moved) if len(moved) >= LEAST_COMPANIES else None,
                          statistics.median(moved) if len(moved) >= LEAST_COMPANIES else None)
     return out
@@ -269,10 +295,24 @@ def debt_signals(now: dict, year: int, history: Optional[dict] = None, source: s
             add("cutting", "Paying down debt", b.cutting * 100, [(30, -1), (45, 0), (60, 1)], 2,
                 f"{b.cutting:.0%} of them cut their debt over the last year. The middle company's debt moved {b.change:+.1%}.",
                 "Paying lenders comes first here, which is what we want.", "Most are adding debt or standing still, which pushes lenders like us further from repayment.", "%")
-        add("free_cash", "Cash left to pay debt", b.free_cash * 100, [(0, -2), (4, -1), (9, 0), (15, 1)], 2,
-            f"After running the business and investing, the middle company had cash equal to {b.free_cash:.0%} of its debt, and put {b.buybacks:.0%} of operating cash into buybacks.",
-            "Companies could pay debt down from their own cash, without asking the market.", "Little cash is left to repay debt, so these companies depend on refinancing.", "%")
+        if b.free_cash is not None:
+            add("free_cash", "Cash left to pay debt", b.free_cash * 100, [(0, -2), (4, -1), (9, 0), (15, 1)], 2,
+                f"After running the business and investing, the middle company had cash equal to {b.free_cash:.0%} of its debt, and put {b.buybacks:.0%} of operating cash into buybacks.",
+                "Companies could pay debt down from their own cash, without asking the market.", "Little cash is left to repay debt, so these companies depend on refinancing.", "%")
     return out
+
+
+# ------------------------------------------------------------------------------------------------ past defaults
+# -1: the industry's share of US company defaults since 2010 was at least 1.4 times its share of high yield bonds. Worked out on 2027-01-01 from a list licensed to
+# the fund's university, so only the score may be here: never its counts, names or file. An industry below the line gets no score at all: a 0 would pull its
+# average up, and a list of defaults (not a default rate) is no proof that an industry is safe.
+PAST_DEFAULTS = {"Energy": -1}
+
+
+def default_signals() -> dict:
+    return {i: [M.Signal("defaults", DEFAULTS, "Defaults since 2010", float(n), n, "It had clearly more defaults than its size suggests.",
+                         "Lenders have been hurt here more often, so hold less and only the stronger companies.",
+                         "share of defaults at least 1.4 times its share of high yield bonds: -1; else not scored", "2026")] for i, n in PAST_DEFAULTS.items()}
 
 
 # ------------------------------------------------------------------------------------------------ what the industry pays
