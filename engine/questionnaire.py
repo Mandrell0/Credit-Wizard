@@ -286,6 +286,10 @@ RESEARCH = {
                     "projects named on calls, hours per shipment or unit in past years.",
     "unit_cost": "The 10-K's MD&A for why the cost of each unit moved (materials, labor, tariffs, mix); supplier "
                  "contracts and commodity prices; whether the price per unit is keeping up with it.",
+    "overhead": "The 10-K's MD&A for why overhead moved (pay, systems, deals, savings programs); management's cost targets on calls; "
+                "pay-rise announcements.",
+    "follow": "How overhead moved in years when volume jumped or fell (the 10-K's MD&A); which parts are fixed (head office, systems) "
+              "and which grow with sales (commissions, support staff).",
     "flex": "How the company cut staff in its last downturn (the 10-K and calls from that year); union rules; whether "
             "management says it keeps staff for the recovery.",
     "cost_share": "The 10-K's MD&A for why this cost moved as a share of revenue; management's margin targets; "
@@ -772,6 +776,10 @@ def _cost_kind(i) -> str:
         return "cost_share"
     if k.endswith("|unit"):
         return "unit_cost"
+    if k.endswith("|infl"):
+        return "overhead"
+    if k.endswith("|follow"):
+        return "follow"
     if k.endswith("|deleverage"):
         return "deleverage"
     return "cost_flat"
@@ -790,7 +798,7 @@ def cost_questions(c, down_c=None, wage_trend: Optional[float] = None) -> list:
             if role == "cost_flat":
                 kind = MONEY
             else:
-                kind = GROWTH if role == "unit_cost" else SHARE
+                kind = GROWTH if role in ("unit_cost", "overhead") else SHARE
             decide = Option(DECIDE, f"{DECIDE_LABEL}: {show_values_kind(kind, i.values, ys)}", dict(i.values),
                             "The app's own projection: " + B.summary(i), i.source)
             opts, refs = [], {"app": next(iter(i.values.values()), None)}
@@ -823,6 +831,18 @@ def cost_questions(c, down_c=None, wage_trend: Optional[float] = None) -> list:
                     opts.append(Option(f"u{v}", f"{pct(v)} a year" + (" (savings cancel inflation)" if not v else ""),
                                        _flat(ys, v), f"Cost per unit rising {pct(v)} a year."))
                 band = _band(GROWTH, list(h.values()) + [0.0, 0.05], 0.03)
+            elif role == "overhead":
+                text = f"{s.name}: how fast will {line.lower()} rise with inflation each year, before any volume growth?"
+                for v in (0.0, 0.02, 0.03, 0.04, 0.05):
+                    opts.append(Option(f"o{v}", f"{pct(v)} a year" + (" (savings cancel inflation)" if not v else ""),
+                                       _flat(ys, v), f"Overhead inflation of {pct(v)} a year."))
+                band = (-0.10, 0.12)
+            elif role == "follow":
+                text = f"{s.name}: how much of {line.lower()} moves with volume?"
+                for v, words in ((0.0, "0%: all of it is fixed"), (0.25, "25%: most of it is fixed"), (0.5, "50%: half"),
+                                 (0.75, "75%: most of it moves with volume"), (1.0, "100%: it moves as fast as volume")):
+                    opts.append(Option(f"v{v}", words, _flat(ys, v), f"{pct(v, 0)} of it moves with volume."))
+                band = (0.0, 1.0)
             elif role == "productivity":
                 text = f"{s.name}: how much productivity gain (fewer hours for the same volume) each year?"
                 for v in (0.0, 0.005, 0.01, 0.015, 0.02, 0.03):
@@ -891,7 +911,7 @@ def cost_questions(c, down_c=None, wage_trend: Optional[float] = None) -> list:
             dq = _down_cost_q(s, i, role, line, kind, ys)
             if dq:
                 qs.append(dq)
-        if any(_cost_kind(i) not in ("cost_flat", "unit_cost") for i in s.inputs):
+        if any(_cost_kind(i) not in ("cost_flat", "unit_cost", "overhead", "follow") for i in s.inputs):
             qs.append(_deleverage_q(s, ys))
     return qs
 
@@ -1576,6 +1596,8 @@ def resolve(q: Question, ans: Optional[dict]) -> Optional[tuple]:
         if not vals:
             return None
         vals = {int(y): v for y, v in vals.items()}
+        if q.targets and str(q.targets[0][1]).endswith(("|infl", "|follow")) and any(abs(v) > 2 for v in vals.values()):
+            return None                              # typed in dollars when this question wrongly asked for them (until January 1, 2027)
         if q.one_value and len(vals) > 1:
             m = sum(vals.values()) / len(vals)
             vals = _flat(q.years, m)

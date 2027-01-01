@@ -101,6 +101,8 @@ def _step(q) -> tuple:
             return 0.001, "A tenth of a point", max(1.0, min(20.0, max(spread, 0.1 * app) / 0.001))
         if q.id.endswith("|flex"):
             return 0.25, "25 points more flex", 1.0
+        if q.id.endswith("|follow"):
+            return 0.25, "25 points more", 1.0
         return 0.01, "One point", max(0.5, min(5.0, max(spread, 0.02 * app) / 0.01))
     if q.kind == Q.DAYS:
         return 1.0, "One day", max(1.0, spread)

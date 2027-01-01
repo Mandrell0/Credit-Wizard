@@ -86,3 +86,42 @@ def test_many_pieces_become_six_lines():
     pieces = [S.Line("X", f"Revenue: P{n}", "revenue_part", "$", {2025: 10.0 * n, 2026: 11.0 * n}) for n in range(1, 10)]
     got = B._few(copy.deepcopy(pieces), 2026, "X")
     assert len(got) == 6 and sum(x.values[2026] for x in got) == 11.0 * 45
+
+
+SEG, OLD = "Data management software and solutions", "Single industry segment"
+PARTS = {"Cloud services and subscriptions": (1700, 1821, 1856, 1959), "Customer support": (2315, 2713, 2334, 2287),
+         "License": (539, 834, 626, 678), "Professional service and other": (331, 402, 352, 322)}
+
+
+def _named(seg, years, split):
+    """One 10-K's reading of Open Text's one segment, under the name the AI gave it."""
+    at = [2023, 2024, 2025, 2026]
+    some = lambda v: {y: v[at.index(y)] for y in years}                   # noqa: E731
+    def one(name, kind, v):
+        x = item(seg, name, kind, (0, 0, 0))
+        x.values, x.sources = some(v), [{"page": 1, "quote": " ".join(map(str, some(v).values())), "check": "found"}]
+        return x
+    rows = [one(f"{split}: {n}", "revenue_part", v) for n, v in PARTS.items()] + [one("Revenue", "revenue", [sum(c) for c in zip(*PARTS.values())])]
+    return NS(document=f"10-K FY{max(years)}", company="Open Text", units="$ millions", years=years, segments=[seg], descriptions={seg: "Software."},
+              price_series={}, items=rows)
+
+
+def test_one_segment_named_two_ways_is_one_segment():
+    """The FY2024 10-K's reading called it "Single industry segment": a segment of its own, with no projections."""
+    h = S.combine([_named(OLD, [2023, 2024], "Revenue by type"), _named(SEG, [2024, 2025, 2026], "Revenue")])
+    assert h.segments == [SEG] and {x.segment for x in h.lines} == {SEG} and list(h.descriptions) == [SEG]
+    assert len([x for x in h.lines if x.kind == "revenue_part"]) == 4 and h.line(SEG, "Revenue").values[2023] == 4885
+    h.price_index = {(S._key(SEG), ""): price_index.Index("CPIAUCSL", "consumer prices", {2023: 91, 2024: 94, 2025: 97, 2026: 100})}
+    a = B.build(h)
+    assert all(s.revenue.get(y) for s in a.segments for y in [*a.actual, *a.projected]) and min(a.actual) == 2023
+    assert "volume x price" in {s.method for s in a.segments}
+    assert sum(B.revenue_share(a, s.name)[1] for s in a.segments) == pytest.approx(1) and B.revenue_share(a, "Corporate") is None
+
+
+def test_a_renamed_segment_is_joined_only_when_its_revenue_is_the_same():
+    rev = lambda seg, v, years: item(seg, "Revenue", "revenue", v)         # noqa: E731
+    new = reading(["Trucks", "Boats"], [rev("Trucks", (10, 11, 12), 0), rev("Boats", (20, 21, 22), 0)])
+    old = reading(["Vehicles", "Trains"], [rev("Vehicles", (10, 11, 12), 0), rev("Trains", (30, 31, 32), 0)])
+    old.document, old.years = "10-K FY2025", [2023, 2024, 2025]
+    h = S.combine([new, old])
+    assert h.segments == ["Trucks", "Boats", "Trains"]                    # Vehicles is Trucks; Trains is a business of its own

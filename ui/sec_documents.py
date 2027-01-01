@@ -1642,7 +1642,7 @@ def keep_adjust_file(tag: str, key: str) -> None:
 
 
 def show_optional_readings(tenks: list, guides: list) -> None:
-    """What was read from the first tab's optional dropdowns, which are gone by then: to look at, read again or take out."""
+    """What was read from the first tab's optional dropdowns, which are gone by then: to look at or read again."""
     got, (_, q) = ss.get("mr_adjust"), ltm_documents(tenks, guides)
     ltm = ltm_wanted(q) and ltm_reading(q) is not None
     if not tenks or not got and not ltm:
@@ -1658,11 +1658,9 @@ def show_optional_readings(tenks: list, guides: list) -> None:
             if got[1].problems:
                 st.caption(md("Left out, their quote or number wasn't found: " + ", ".join(got[1].problems) + "."))
         if ltm:
-            c1, c2, c3 = st.columns([2, 1, 1], vertical_alignment="center")
+            c1, c2 = st.columns([3, 1], vertical_alignment="center")
             c1.markdown(f"**Last twelve months** to {ltm_engine.long_date(q.date)}, from {md(q.name)}")
-            c2.button("Remove LTM column", key="ltm_out", on_click=lambda: ss.update(ltm_choice=LTM_NO),
-                      help="Takes the last twelve months out of the builds. The reading is kept: choose Yes in the first tab to bring it back.")
-            c3.button("Read LTM again", key=f"ltm_again_{q.fingerprint[:12]}", on_click=forget_ltm_reading, args=(q.fingerprint,),
+            c2.button("Read LTM again", key=f"ltm_again_{q.fingerprint[:12]}", on_click=forget_ltm_reading, args=(q.fingerprint,),
                       help="Deletes the AI's saved answer for the last twelve months, so you can paste a new one in the first tab.")
 
 
@@ -2039,6 +2037,13 @@ def why_numbers(s, edits: dict, case: str) -> None:
 
 
 _fmt = sbuild.cell_text
+
+
+def segment_title(a, name: str) -> None:
+    """The segment's name, and beside it its share of revenue in the last 10-K."""
+    got = sbuild.revenue_share(a, name)
+    share = f" <span style='font-size:0.95rem;font-weight:400;opacity:0.75'>{got[1] * 100:.0f}% of {got[0]} revenue</span>" if got else ""
+    st.markdown(f"#### {esc(name)}{share}", unsafe_allow_html=bool(share))
 
 
 def segment_about(h, name: str) -> None:

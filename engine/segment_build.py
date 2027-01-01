@@ -1196,6 +1196,14 @@ def join(a: Analysis, name: str) -> Segment:
     return s
 
 
+def revenue_share(a: Analysis, name: str) -> Optional[tuple]:
+    """(the last 10-K's year, this segment's share of the company's revenue in it), or None for one with no revenue (corporate)."""
+    y, s = a.actual[-1], cost_segments(a).get(name)
+    if s is None or not s.revenue.get(y) or not a.total.get(y):
+        return None
+    return y, s.revenue[y] / a.total[y]
+
+
 def cost_segments(a: Analysis) -> dict:
     """{name: segment} the costs can belong to."""
     out = {s.name: s for s in a.segments}

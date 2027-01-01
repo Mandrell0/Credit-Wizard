@@ -197,6 +197,15 @@ def _pb_go(step: int, n: int) -> None:
     ss["pb_idx"] = max(0, min(n - 1, ss.get("pb_idx", 0) + step))
 
 
+def _pb_rest(company: str, qids: list) -> None:
+    """Runs before the page is drawn: a question's choice can't be changed once it is on the screen."""
+    ans = pb_answers(company)
+    for qid in qids:
+        if not (ans.get(qid) or {}).get("pick"):
+            ans[qid] = {"pick": quest.DECIDE}
+            ss[f"pbr_{qid}"] = quest.DECIDE
+
+
 def pb_question(q, company: str) -> None:
     ans = pb_answers(company)
     cur = ans.get(q.id) or {}
@@ -273,13 +282,7 @@ def pb_dialog(company: str) -> None:
     c1.button("← Back", key="pb_back", disabled=i == 0, on_click=_pb_go, args=(-1, len(secs)))
     c2.button("Next →", key="pb_next", disabled=i >= len(secs) - 1, on_click=_pb_go, args=(1, len(secs)),
               type="primary")
-    if c3.button("Let Credit Wizard decide the rest of this part", key="pb_rest"):
-        ans = pb_answers(company)
-        for q in these:
-            if not (ans.get(q.id) or {}).get("pick"):
-                ans[q.id] = {"pick": quest.DECIDE}
-                ss[f"pbr_{q.id}"] = quest.DECIDE
-        st.rerun(scope="fragment")
+    c3.button("Let Credit Wizard decide the rest of this part", key="pb_rest", on_click=_pb_rest, args=(company, [q.id for q in these]))
     if c4.button("Save and close", key="pb_close", type="secondary" if left else "primary"):
         pb_save(company)
         st.rerun()
@@ -391,7 +394,7 @@ def show_segment_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool
     edits = {}
     for s in a.segments:
         with st.container(border=True):
-            st.markdown(f"#### {esc(s.name)}")
+            segment_title(a, s.name)
             segment_about(h, s.name)
             st.caption(s.how if s.plan.get("own") else f"Built from {'volume × price' if s.method == 'volume x price' else 'growth'}: {s.how}")
             if deep_build.badge(a, s.name):
@@ -573,7 +576,7 @@ def show_cost_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -
     edits = {}
     for s in c.segments:
         with st.container(border=True):
-            st.markdown(f"#### {esc(s.name)}")
+            segment_title(a, s.name)
             segment_about(h, s.name)
             st.caption(s.how)
             slot = st.empty()

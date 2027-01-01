@@ -1590,6 +1590,7 @@ def test_projection_building_asks_about_every_line_and_its_answers_reach_the_bui
     at.run()
     assert not at.exception, at.exception
     rev = " ".join(str(m.value) for m in at.tabs[4].markdown)
+    assert "of 2025 revenue</span>" in rev      # each segment's share, beside its name
     assert "10,372" in rev                      # total revenue 2030E from the answer
     assert any("Your answers" in str(m.value) for m in at.tabs[3].markdown)
 
@@ -1666,6 +1667,18 @@ def test_the_questions_say_when_they_are_finished_and_guidance_shows_its_source(
     assert len(finished()) == 1 and at.button(key="pb_open").label == "Change an answer"
     at.button(key="pb_open").click().run()
     assert any("Press Save and close" in x for x in finished())
+
+
+def test_credit_wizard_can_decide_the_rest_of_one_part():
+    at = _pb_session()
+    at.button(key="pb_open").click().run()
+    at.button(key="pb_rest").click().run()
+    assert not at.exception, at.exception
+    ans = at.session_state["pb_ans"]["xpo_inc"]
+    picked = [q for q, a in ans.items() if a["pick"] == "decide"]
+    assert picked and len(picked) < len(at.session_state["pb_dialog_qs"])           # this part only
+    at.button(key="pb_open").click().run()
+    assert not at.exception and all(at.session_state[f"pbr_{q}"] == "decide" for q in picked)
 
 
 def test_other_without_a_view_is_not_finished():

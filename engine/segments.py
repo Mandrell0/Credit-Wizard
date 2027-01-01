@@ -11,6 +11,7 @@ Nothing here reads or changes the team's model; engine/model_compare.py compares
 """
 from __future__ import annotations
 
+import copy
 import json
 import re
 from dataclasses import dataclass, field
@@ -685,10 +686,56 @@ def to_units(kind: str, unit: str, units: str, line_unit: str, newest: str) -> f
     return dollars(units) / dollars(newest) if units and newest else 1.0
 
 
+def _same_names(readings: list) -> list:
+    """The readings, newest first, with an older 10-K's name for a segment changed to the newest one's. A company with one segment has no
+    name for it, so each reading makes one up (Open Text: "Single industry segment", then "Data management software and solutions"); a
+    renamed segment has the same revenue, in every year both 10-Ks give, as one the older 10-K doesn't name."""
+    apart = (_key(TOTAL), _key(CORPORATE))
+
+    def names(rd):
+        return {_key(s): s for s in rd.segments if _key(s) not in apart}
+
+    def sales(rd, key):
+        return next((it.values for it in rd.items if it.kind == "revenue" and it.checked and _key(it.segment) == key and it.values), {})
+    out = readings[:1]
+    for rd in readings[1:]:
+        now, was, new = names(out[0]), names(rd), {}
+        for k in was:
+            if k in now:
+                continue
+            if len(was) == len(now) == 1:
+                new[k] = next(iter(now.values()))
+                continue
+            old = sales(rd, k)
+            same = []
+            for n, name in now.items():
+                both = [y for y in sales(out[0], n) if y in old] if n not in was else []
+                if both and all(old[y] and abs(sales(out[0], n)[y] * dollars(out[0].units) / dollars(rd.units) / old[y] - 1) < 0.0005 for y in both):
+                    same.append(name)
+            if len(same) == 1:
+                new[k] = same[0]
+        if new:
+            to = lambda s: new.get(_key(s), s)                       # noqa: E731
+            rd = copy.copy(rd)
+            rd.items = [copy.copy(it) for it in rd.items]
+            for it in rd.items:
+                it.segment = to(it.segment)
+            rd.segments = [to(s) for s in rd.segments]
+            rd.descriptions = {to(s): t for s, t in rd.descriptions.items()}
+            rd.price_series = {(_key(to(k[0])), *k[1:]): v for k, v in rd.price_series.items()}
+        out.append(rd)
+    return out
+
+
+def _tail(item: str) -> str:
+    """A piece of revenue without the name of its split: "Revenue by type: License" is "license"."""
+    return _key(item.split(":")[-1])
+
+
 def combine(readings: list) -> History:
     """Every checked item from every 10-K, newest filing first: the newer number is kept for a year both give,
     and a difference between the two is listed (companies restate old years when segments change)."""
-    readings = sorted(readings, key=lambda r: max(r.years or [0]), reverse=True)
+    readings = _same_names(sorted(readings, key=lambda r: max(r.years or [0]), reverse=True))
     lines, problems, checks, unverified = [], [], [], []
     newest = next((r.units for r in readings if r.units), "")
     for rd in readings:
@@ -703,6 +750,11 @@ def combine(readings: list) -> History:
                                   "left out, because that number was not found")
             ln = next((x for x in lines if _key(x.segment) == _key(it.segment) and _key(x.item) == _key(it.item)
                        and _key(x.of) == _key(it.of)), None)
+            if ln is None and it.kind == "revenue_part":      # the same piece, its split named another way in an older 10-K
+                ln = next((x for x in lines if x.kind == it.kind and _key(x.segment) == _key(it.segment) and _tail(x.item) == _tail(it.item)
+                           and next(iter(x.sources.values()))[0] != rd.document and any(y in it.values for y in x.values)
+                           and all(abs(x.values[y] - it.values[y] * to_units(it.kind, it.unit, rd.units, x.unit, newest)) <= 0.51
+                                   for y in x.values if y in it.values)), None)
             if ln is None:
                 ln = Line(it.segment, it.item, it.kind, it.unit, of=it.of, months=it.months)
                 lines.append(ln)

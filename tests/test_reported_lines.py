@@ -185,3 +185,17 @@ def test_the_margin_does_not_fall_back_to_old_years():
     c = C.compute(C.build(h, a), a)
     es = next(s for s in c.segments if s.name == ES)
     assert es.margin[2025] == pytest.approx(0.2588, abs=0.001) and abs(es.margin[2026] - es.margin[2025]) < 0.01
+
+
+def test_overhead_is_asked_as_a_rate_not_in_dollars():
+    """Overhead grows with inflation and part of the volume: the question once asked for dollars and offered "0"."""
+    from engine import question_pick, questionnaire as Q
+    h = clh(COLLECTED, HEPACO)
+    a = B.build(h)
+    c = C.compute(C.build(h, a), a)
+    qs = {q.id.split("|")[-1]: q for q in Q.cost_questions(c) if q.case == Q.BASE and f"|{ES}|Selling" in q.id}
+    assert set(qs) == {"infl", "follow"} and qs["infl"].kind == Q.GROWTH and qs["follow"].kind == Q.SHARE
+    assert qs["infl"].options[0].label.endswith("3.0% a year") and "50" in qs["follow"].options[0].label
+    assert "One point a year" in question_pick.build_impact(qs["infl"], a, c)[1]
+    assert Q.resolve(qs["infl"], {"pick": Q.OTHER, "values": {"2026": 71000.0}}) is None          # dollars from before
+    assert Q.resolve(qs["infl"], {"pick": Q.OTHER, "values": {"2026": 0.04}})[0] == {2026: 0.04}
