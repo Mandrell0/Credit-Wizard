@@ -85,6 +85,8 @@ KINDS = [
 ]
 COMP = r"stock-based|stock based|\bsbc\b|equity award|non-cash equity|share-based"
 FUTURE = r"synerg|cost[- ]savings?|run[- ]rate"
+SALE_LOSS = r"\bloss(es)?\b.*\b(sales?|disposals?|dispositions?|divestitures?)\b"      # a loss on selling an asset
+NOT_ASSET = r"inventor|receivable|securiti[sz]ation|discontinued"      # not the sale of a long-lived asset
 SPENT = r"costs? to achieve|integration|restructuring|severance"      # money already spent, not a hoped-for saving
 
 
@@ -125,6 +127,8 @@ def rule(item, items, fiscal_keys, period: str = "LTM") -> tuple:
         return 1.0, "Reconciliation rounding; keep as reported.", OWN
     if not amount:
         return 1.0, "No amount in this period, so the % has no effect.", OWN
+    if amount > 0 and re.search(SALE_LOSS, n) and not re.search(NOT_ASSET, n):
+        return 1.0, "A loss on selling an asset is not part of running the business, so all of it is added back.", MOODYS
     if amount < 0 or "gain" in n:
         return 1.0, "Gains are not operating earnings, so they are subtracted in full.", f"{SEC_GAINS}; {MOODYS}"
     if "extinguishment" in n:

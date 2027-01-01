@@ -57,3 +57,14 @@ def test_addback_share(result):
     c = result.scenarios[0].ebitda["LTM"]
     assert E.addback_share(c.issuer, c.reported) == pytest.approx(92 / 1498)
     assert E.addback_share(-5, 10) is None and E.addback_share(None, 10) is None
+
+
+@pytest.mark.parametrize("name, amount, expected, says", [
+    ("Loss on sale of assets", 9, 1.0, "added back"), ("Loss (gain) on disposal of property", 9, 1.0, "added back"),
+    ("Loss (gain) on disposal of property", -9, 1.0, "subtracted"), ("(Gain) loss on divestiture", 9, 1.0, "added back"),
+    ("Loss on sale of receivables", 9, 0.0, ""), ("Loss on sale of inventory", 9, 0.0, ""),
+    ("Loss on debt extinguishment", 9, 0.0, "double count")])
+def test_a_loss_on_selling_an_asset_is_added_back(name, amount, expected, says):
+    pct, reason, source = E.rule(line(name, y2024=5, LTM=amount), [line(name, y2024=5, LTM=amount)], FY)
+    assert pct == expected and says in reason
+    assert says != "added back" or "Moody's" in source
