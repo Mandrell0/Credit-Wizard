@@ -454,16 +454,28 @@ def _debt(t: Tab, f, ws, R, fy, whys) -> tuple:
                   (f"{c}{t.at['due']}*{c}{t.at['share']}" if habit else
                                  f"MAX({c}{t.at['due']}*{c}{t.at['share']},{c}{t.at['due']}-{spare(c)})") + f"+{c}{t.at['extra']}", MONEY)
         t.row("issued", "New notes issued in the year", None, lambda c, p: f"={c}{t.at['new']}" + (f"-{p}{t.at['new']}" if c != first else ""))
+    refi, kinds = f"{Q}$F${R['dn_refi']}", {"Secured": "dn_refi_sec", "Loan": "dn_refi_loan"}
+    kinds = {k: v for k, v in kinds.items() if v in R}
+    if kinds:                                        # what came due so far, each kind replaced at its own rate
+        was_due = lambda c, k: (f"SUMIFS({Q}$D${a0}:$D${z0},{Q}$G${a0}:$G${z0},\"<=\"&({Y(c)}{'-1' if early else ''})," +
+                                f"{Q}$H${a0}:$H${z0},\"{k}\")")
+        price = lambda c, k: f"{Q}$F${R[kinds[k]]}" if k == "Secured" else f"({Q}{c}${R['sofr']}+{Q}$F${R[kinds[k]]})"
+        every = ["Unsecured", *kinds]
+        t.row("new_rate", "Rate on the new debt", None, lambda c, p: "=IFERROR((" + "+".join(
+            f"{was_due(c, k)}*{refi if k == 'Unsecured' else price(c, k)}" for k in every) + ")/(" + "+".join(
+            was_due(c, k) for k in every) + f"),{refi})", fmt="0.00%", indent=2,
+            note="What came due so far, each part at the refinancing rate of its kind in the table above: unsecured notes, secured notes, "
+                 "or SOFR plus the margin for loans.")
     t.r += 1
     t.head("Interest for the year")
     ia = t.r
     for k, i in enumerate(ins):
         t.row(None, i.name, None, lambda c, p, k=k: f"=({before(k, c, p)}+{c}{a + k})/2*IF({Q}$E${a0 + k}=\"Fixed\",{Q}$F${a0 + k},"
                                                     f"{Q}{c}${R['sofr']}+{Q}$F${a0 + k})")
-    refi = f"{Q}$F${R['dn_refi']}"
     t.row("i_new", "New notes that refinance what came due", None,
-          lambda c, p: f"=({p + str(t.at['new']) if c != first else '0'}+{c}{t.at['new']})/2*{refi}",
-          note="At the refinancing yield in the table above.")
+          lambda c, p: f"=({p + str(t.at['new']) if c != first else '0'}+{c}{t.at['new']})/2*" +
+          (f"{c}{t.at['new_rate']}" if kinds else refi),
+          note="At the rate on the new debt above." if kinds else "At the refinancing yield in the table above.")
     iz = t.r - 1
     t.row("i_other", "Other debt", None, lambda c, p:
           f"=MAX(0,{c}{t.at['other']})*IFERROR(SUM({c}{ia}:{c}{iz})/(({'SUM(' + Q + '$D$' + str(a0) + ':$D$' + str(z0) + ')' if c == first else f'SUM({p}{a}:{p}{z})+{p}' + str(t.at['new'])}"
@@ -496,7 +508,7 @@ def _debt(t: Tab, f, ws, R, fy, whys) -> tuple:
         _link(ws, R["ltd_rate"], t.proj, lambda c, p: f"=IFERROR({OUT}!{c}{t.at['int']}/{base(c, p)},0)+${step}{R['ltd_rate']}")
         whys["Interest rate on debt"] = ("From the debt schedule in Financial model input: the interest on every bond and loan, divided "
                                          "by the year's average debt.")
-    return R["dn_refi"] + 1, None
+    return max(v for k, v in R.items() if k.startswith("dn_refi")) + 1, None
 
 
 def _changed(f) -> bool:

@@ -1211,17 +1211,13 @@ def refi_facts(fit) -> dict:
     d = fit.debt if fit is not None else {}
     if not d.get("used") or not d.get("refi"):
         return {}
-    own, out = d.get("refi_own"), dict(rate=d["refi"], words=model_fit._refi_words(d), bbb=d.get("refi_bbb"))
-    if own is not None and own.coupon:
-        out["bond"] = dict(name=own.name, rate=own.coupon, recent=bool(d.get("refi_recent")),
-                           sold=dt.date.fromisoformat(own.sold) if own.sold else None)
-    if d.get("refi_market"):
-        out["guess"] = (d["refi_market"], d.get("band", "BB"), d.get("refi_date", ""))
-    return out
+    return dict(rate=d["refi"], secured=d.get("refi_sec") if any(b.secured for b in d.get("refi_bonds") or []) else None,
+                words=model_fit._refi_words(d), bbb=d.get("refi_bbb"), guess=d.get("refi_guess"),
+                bonds=d.get("refi_bonds"), newest=d.get("refi_newest"))
 
 
 def refi_given_for(company: str):
-    """The rate chosen in the Refinancing section for this company (ui/run.py keeps it), or None."""
+    """What the Refinancing section knows of this company ({"rating", "typed", "calls"}; ui/run.py keeps it), or None."""
     return (ss.get("refi_given") or {}).get(ai.company_key(company or ""))
 
 
@@ -1286,7 +1282,11 @@ def build_company_model(cik, ticker: str, answers: bool = True, workbook: bool =
                           outlook=outlook)
     except ValueError as e:
         return str(e)
-    b.refi_given = refi_given_for(b.company)
+    given = refi_given_for(b.company) or {}
+    try:
+        b.refi_look = refi_market_for(b.company, given.get("rating", ""), given.get("typed"), given.get("calls"))
+    except Exception:                                     # noqa: BLE001  (no market data: the filings' own rates)
+        b.refi_look = None
     own = ss.get("mr_adjust")                             # the company's own EBITDA adjustments, read in the first tab
     if own and (str(own[0]).lstrip("0") == str(cik).lstrip("0") or ai.same_company(own[1].company, b.company)):
         b.adjust = own[1]

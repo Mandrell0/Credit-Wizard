@@ -332,16 +332,58 @@ def guessed_yield(day: dt.date):
         return None
 
 
-def refi_options(cap, saved_rating: str = "") -> list:
-    """The market yield for the company's rating and its newest bond, the one used first."""
+def refi_typed(company: str):
+    """The bond yield typed in the Refinancing section for this company ({"yield", "worst", "secured"}), or None. Kept in this session only."""
+    got = (ss.get("refi_yields") or {}).get(rating_key(company))
+    key = rating_key(company)
+    if f"refi_y_{key}" in ss:                            # the boxes are on the page: what they say now
+        got = dict(got or {}, **{"yield": ss[f"refi_y_{key}"], "worst": ss.get(f"refi_d_{key}")})
+    if not got or not got.get("yield"):
+        return None
+    return {"yield": round(got["yield"] / 100.0, 6), "worst": got["worst"].isoformat() if got.get("worst") else "",
+            "secured": bool(got.get("secured"))}
+
+
+def refi_market_for(company: str, rating: str = "", typed=None, calls=None):
+    """Everything known about what the company would pay today (refi_market.Market): Treasury yields, index spreads by rating, what
+    funds say its bonds are worth, and the yield typed."""
     today = dt.date.today()
-    rating = saved_rating or ""
     grade = rates_engine.grade_of(rating)
-    r = market_rates((today.year,), tuple(sorted({grade, "BBB"})) if grade else ("BBB",), today.isoformat())
+    r = market_rates((today.year - 2, today.year - 1, today.year), tuple(sorted({grade or "BBB", "BBB"})), today.isoformat())
+    return refi_market.Market(today, r, index_spreads(today.isoformat()), lambda coupon, year: fund_price(
+        company, round(coupon * 100, 4), year)[0], rating or "", typed, calls or {})
+
+
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def index_spreads(day: str) -> dict:
+    """{"BB": fred.Series of its spread over Treasuries}, for each rating band and all of high yield."""
+    got = fred.load(list(fred.OAS.values()), today=dt.date.fromisoformat(day))
+    return {band: got[sid] for band, sid in fred.OAS.items() if sid in got}
+
+
+def our_bond_calls(cap, base: dict) -> dict:
+    """{(coupon, year due): call dates and prices} of the bond being analyzed, when its indenture was read."""
+    text = next((t.get("text") or "" for t in base.get("other_terms") or [] if t.get("id") == "call_schedule"), "")
+    return {(round(i.rate, 5), i.maturity_date.year): text for i in cap.instruments
+            if text and i.is_our_bond and i.rate and i.maturity_date}
+
+
+def refi_options(cap, saved_rating: str = "", company: str = "", calls=None) -> tuple:
+    """(every reference for the next large maturity, the rates the built model should use: {"unsecured", "secured"}, what to build it
+    again with)."""
+    today = dt.date.today()
+    rating, target = saved_rating or "", refi_engine.next_large_maturity(cap)
+    typed = refi_typed(company)
+    if typed:
+        typed["secured"] = bool(target and target.secured)
+    m = refi_market_for(company, rating, typed, calls)
     known = dict(built_refi())
-    if not grade and not known.get("guess"):
+    if not rates_engine.grade_of(rating) and not known.get("guess"):
         known["guess"] = guessed_yield(today)
-    return refi_engine.rate_options(cap, r, today, rating=rating, model=known)
+    options = refi_engine.rate_options(cap, m.rates, today, rating=rating, model=known, market=m)
+    ranks = {name: refi_engine.choose(refi_engine.rate_options(cap, m.rates, today, rating=rating, model=known, market=m, secured=sec))[0]
+             for name, sec in (("unsecured", False), ("secured", True))} if known.get("rate") else {}
+    return options, ranks, dict(rating=rating, typed=typed, calls=calls or {})
 
 
 def built_refi() -> dict:
@@ -349,28 +391,27 @@ def built_refi() -> dict:
     return (ss.get("bond_built_refi") or {}) if built_model else {}
 
 
-def one_refi_rate(company: str, options: list, rate) -> None:
-    """The rate used here also goes into the model the app built: when they differ, the model is built again with it."""
-    given = None
-    rated = next((o for o in options if o.key == "rating" and o.rate), None)
-    if rated is not None:
-        given = dict(rate=rated.rate, words=f"today's {rated.label[0].lower()}{rated.label[1:]}", typed=False)
-    keep = ss.setdefault("refi_given", {})
-    key = ai.company_key(company or "")
-    if given:
+def refi_differs(now: dict, ranks: dict) -> bool:
+    """Does the built model use another rate than this section? (A market yield moves a little every day.)"""
+    return any(now.get(k) and ranks.get(r) and abs(now[k] - ranks[r]) > 0.0005
+               for k, r in (("rate", "unsecured"), ("secured", "secured")))
+
+
+def one_refi_rate(company: str, ranks: dict, given: dict) -> None:
+    """The rates used here also go into the model the app built: when they differ, the model is built again with them."""
+    keep, key = ss.setdefault("refi_given", {}), ai.company_key(company or "")
+    if any(given.values()):
         keep[key] = given
     else:
         keep.pop(key, None)
     now = built_refi()
-    if not now or not rate or not ss.get("bond_built_from"):
+    if not now or not ss.get("bond_built_from") or not refi_differs(now, ranks):
         return
-    if abs(now["rate"] - rate) <= 0.0005:       # a market yield moves a little every day
-        return
-    want = (ss["bond_built_from"], round(rate, 5))
+    want = (ss["bond_built_from"], tuple(round(v or 0, 5) for v in ranks.values()))
     if ss.get("refi_tried") == want:                                    # tried already: the section says they differ
         return
     ss["refi_tried"] = want
-    st.toast(f"Building the model again at the new refinancing rate, {rate * 100:.2f}%.")
+    st.toast(f"Building the model again at the new refinancing rate, {(ranks.get('unsecured') or 0) * 100:.2f}%.")
     if not use_built_model(*ss["bond_built_from"]):
         st.rerun()
 
@@ -381,17 +422,38 @@ def rate_text(rate: float) -> str:
     return (t[:-1] if t.endswith("0") else t) + "%"
 
 
+def refi_boxes() -> None:
+    """The yield to worst of one of the company's bonds and the date it runs to, typed from Bloomberg or FINRA."""
+    key = rating_key(base_terms.get("company") or "")
+    kept = ss.setdefault("refi_yields", {}).setdefault(key, {})
+    ss.setdefault(f"refi_y_{key}", kept.get("yield"))
+    ss.setdefault(f"refi_d_{key}", kept.get("worst"))
+    a, b, _ = st.columns([1, 1, 1])
+    kept["yield"] = a.number_input("A better yield on its bond (%)", min_value=0.0, max_value=50.0, step=0.05, format="%.3f",
+                                   key=f"refi_y_{key}", help="Yield to worst today, from Bloomberg YAS or FINRA's bond pages: a bond that "
+                                   "ranks like the debt coming due, with three or more years left. Empty: the best reference in the table.")
+    kept["worst"] = b.date_input("The date that yield runs to", key=f"refi_d_{key}", min_value=dt.date.today(),
+                                 max_value=dt.date.today() + dt.timedelta(days=40 * 366),
+                                 help="The worst date: the call or maturity date the yield is figured to. Its spread is over the Treasury "
+                                      "of that length.")
+
+
 def show_refinancing(result) -> None:
     r = result.refinancing
     section("Refinancing the next large maturity", [r.explanation] if r else [], estimate=True)
     options = ss.get("refi_options") or []
     used = r.used_source if r else ""
+    shown = lambda rate, label: rate_text(rate if label == "The company's newest bond" else round(rate, 4))     # a worked-out rate: two decimals
     if options:
         table(["Rate", "Source"],
               [R(("✓ " if o.label == used else "") + o.label,
-                 [C("n.a." if o.rate is None else rate_text(o.rate)), C(o.short or o.how)],
+                 [C("n.a." if o.rate is None else shown(o.rate, o.label)), C(o.short or o.how)],
                  hover=o.how, cls="total" if o.label == used else "") for o in options], first="New rate",
               col_cls=["", "left wrap"])
+    wide = refi_market.far_apart(options)
+    if wide:
+        note(wide)
+    refi_boxes()
     if not r:
         now = capital_structure_from_dict(edited_cap, problems=[])
         nxt = next_large_maturity(now)
@@ -403,12 +465,12 @@ def show_refinancing(result) -> None:
         f"{i.maturity_date:%Y}" if getattr(i, "maturity_year_only", False) else f"{i.maturity_date:%b %Y}"
     cards(card("Next large maturity", money(i.principal), f"{i.name} · due {when} · {pct(i.rate, 3)} today", "plain",
                "The first maturity that is at least 10% of total debt."),
-          card("New rate", rate_text(r.used_rate), r.used_source, "main",
+          card("New rate", shown(r.used_rate, used), r.used_source, "main",
                "The rate the maturing debt would be refinanced at (the ✓ row in the table above)."),
           card("Interest change a year", ("+" if r.change > 0 else "") + money(r.change, 1),
                f"{money(r.current_interest, 1)} → {money(r.new_interest, 1)}", "plain",
-               f"{money(i.principal)} × {rate_text(r.used_rate)} − {money(i.principal)} × {pct(i.rate, 3)}"))
+               f"{money(i.principal)} × {shown(r.used_rate, used)} − {money(i.principal)} × {pct(i.rate, 3)}"))
     now = built_refi()
-    if now and abs(now["rate"] - r.used_rate) > 0.0005:
+    if now and refi_differs(now, ss.get("refi_ranks") or {}):
         note(f"The built model still uses {now['rate'] * 100:.2f}%: it could not be built again with this rate.", small=True)
     comment(cm.refinancing(result))

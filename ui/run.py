@@ -152,10 +152,11 @@ with tab_first:         # the bond, the documents, what's missing, the review an
     drsk = ss.get("drsk")
     our_ytw = ss.get("our_ytw")
     ss.saved_issuer_rating = (edited_recovery or {}).get("published", {}).get("issuer_rating") or ""
-    ss.refi_options = refi_options(cap, ss.saved_issuer_rating)
+    ss.refi_options, ss.refi_ranks, refi_given = refi_options(cap, ss.saved_issuer_rating, base_terms.get("company") or cap.company,
+                                                              our_bond_calls(cap, base_terms))
     ss.model_sofr = model_sofr(models)
     refi_rate, refi_source = refi_engine.choose(ss.refi_options)
-    one_refi_rate(base_terms.get("company") or "", ss.refi_options, refi_rate)
+    one_refi_rate(base_terms.get("company") or "", ss.refi_ranks, refi_given)
     opts = Options(                 # SOFR comes from the model; new-debt spreads use the standard defaults
         ebitda_choice=choice, shock_bp=0.0, refi_rate=refi_rate, refi_source=refi_source,
         default_prob=(drsk / 100) if drsk is not None else None,

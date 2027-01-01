@@ -1,7 +1,7 @@
 """Refinancing estimate for the next large maturity, and the general new-debt rate builder.
 
-Next large maturity estimate (BUILD_PLAN section 10; the rate used is chosen in rate_options: the market yield for
-the company's rating comes before this loan-based estimate):
+Next large maturity estimate (BUILD_PLAN section 10; the rate used is chosen in rate_options: what the company's
+own bonds trade at and the other market references come before this loan-based estimate):
   low  = rate on the company's most recent secured borrowing (term loan B)
   high = today's coupon on the maturing debt, or the estimate when that is higher
   mid  = low + a premium for a fixed-rate bond over a term loan. It is not capped at today's coupon: debt issued when
@@ -17,7 +17,9 @@ import re
 from dataclasses import dataclass
 from typing import Optional
 
+from . import refi_market
 from .explain import Explanation, money, pct
+from .refi_market import RateOption
 from .terms import CapitalStructure, Instrument
 
 FIXED_OVER_FLOATING_PREMIUM = 0.0040   # default; editable
@@ -57,39 +59,19 @@ class RefinancingEstimate:
     explanation: Explanation
 
 
-@dataclass
-class RateOption:
-    """One way to set the new rate (Addendum 3 j), in the order the app prefers them."""
-    key: str                  # rating / bond / guess
-    label: str
-    rate: Optional[float]     # None: not available (why says so)
-    how: str
-    source: str
-    short: str = ""           # one line for the table (how is the full working)
-    check: bool = False       # shown for comparison only, never used on its own
-
-
 RECENT_DAYS = 730                      # a bond sold in the last two years: its coupon is still about today's cost
 
 
-def rate_rule(own: Optional[float], recent: bool, rated: Optional[float], bbb: Optional[float]) -> str:
-    """Which rate debt is refinanced at when nobody typed one: the one rule for the model the app builds
-    (model_fit._refi_rate) and the Refinancing section. "bond": the coupon of the company's own newest bond; "rating":
-    today's market yield for its S&P rating; "": neither (the caller's fallback).
-    own: that coupon; recent: sold in the last two years; rated: the yield for its S&P rating, None if not known;
-    bbb: today's BBB yield. An old bond that pays less than BBB companies pay today dates from cheaper times."""
-    if own and recent:
-        return "bond"
-    if rated:
-        return "rating"
-    return "bond" if own and not (bbb and own < bbb) else ""
+def _bonds(cap: CapitalStructure) -> list:
+    return [i for i in cap.instruments if i.rate_type == "fixed" and i.rate and i.maturity_date and
+            not i.is_revolver and not re.search(
+                r"convert|exchang|lease|loan|municipal|tax.?exempt|\beuros?\b|sterling", i.name, re.I)]
 
 
-def _own_bond(cap: CapitalStructure, target: Optional[Instrument]) -> Optional[dict]:
-    """The company's newest fixed-rate bond in the debt table; without issue dates, the longest one of a usual length."""
-    bonds = [i for i in cap.instruments if i is not target and i.rate_type == "fixed" and i.rate and i.maturity_date and
-             not i.is_revolver and not re.search(
-                 r"convert|exchang|lease|loan|municipal|tax.?exempt|\beuros?\b|sterling", i.name, re.I)]
+def _own_bond(cap: CapitalStructure, target: Optional[Instrument], secured: Optional[bool] = None) -> Optional[dict]:
+    """The company's newest fixed-rate bond in the debt table (of that rank, when one is given); without issue dates, the
+    longest one of a usual length."""
+    bonds = [i for i in _bonds(cap) if i is not target and (secured is None or bool(i.secured) == secured)]
     dated = [i for i in bonds if i.issue_date and (i.maturity_date - i.issue_date).days > 3 * 365]
     if dated:
         b = max(dated, key=lambda i: (i.issue_date, i.maturity_date))
@@ -98,67 +80,45 @@ def _own_bond(cap: CapitalStructure, target: Optional[Instrument]) -> Optional[d
                 key=lambda i: (i.maturity_date, i.principal), default=None)
     if b is None:
         return None
-    return dict(name=b.name, rate=b.rate, sold=b.issue_date,
-                recent=bool(b.issue_date) and (cap.as_of - b.issue_date).days <= RECENT_DAYS, source=f"Debt table ({b.name})")
+    return dict(bond=b, name=b.name, rate=b.rate, sold=b.issue_date,
+                recent=bool(b.issue_date) and (cap.as_of - b.issue_date).days <= RECENT_DAYS)
+
+
+def _owned(cap: CapitalStructure, target: Optional[Instrument]) -> tuple:
+    """(every fixed-rate bond in the debt table, {secured / unsecured / either: the newest one}), for refi_market."""
+    def own(i):
+        return refi_market.Own(i.name, i.rate, i.maturity_date.year, bool(i.secured), i.issue_date,
+                               bool(i.issue_date) and (cap.as_of - i.issue_date).days <= RECENT_DAYS, source=f"Debt table ({i.name})")
+    got = {k: _own_bond(cap, target, k) for k in (True, False, None)}
+    return [own(i) for i in _bonds(cap)], {k: own(v["bond"]) for k, v in got.items() if v}
 
 
 def rate_options(cap: CapitalStructure, rates, today: dt.date, target: Optional[Instrument] = None, rating: str = "",
-                 model: Optional[dict] = None) -> list:
-    """The two ways to set the refinancing rate, the one used first (rate_rule):
-    - the coupon of the company's own newest bond, first if it was sold in the last two years, and never if it is below what
-      BBB companies pay today;
-    - the market yield for the company's rating today (ICE BofA index): what a new bond would cost in today's market. With no
-      S&P rating entered, the rating is guessed from leverage.
-    model: {"bond": {name, rate, sold, recent}, "guess": (rate, band, date)}: what the model the app built knows from the
-    filings; its bond is used instead of the debt table's, so both give one rate."""
-    from .rates import INDEX_NAME, grade_of
+                 model: Optional[dict] = None, market=None, secured: Optional[bool] = None) -> list:
+    """Every way to set the refinancing rate, the one used first (refi_market.references), for debt that ranks like the next large
+    maturity. A loan is replaced by a loan at its own rate (today's SOFR plus its margin).
+    model: {"bonds", "newest", "guess", "bbb"}: what the model the app built knows from the filings; used instead of the debt
+    table's bonds, so both give one rate. market: a refi_market.Market (fund prices, index spreads, a typed yield)."""
     target = target or next_large_maturity(cap)
-    out = []
-    grade = grade_of(rating)
-    got = rates.index_yield(grade, today) if rates and grade else None
-    if got:
-        out.append(RateOption("rating", f"Market yield for a {grade} rating", got[0],
-                              f"{INDEX_NAME[grade]}, effective yield on {got[1]} (the company's rating is {rating}): "
-                              "what a new bond would cost today. Conservative for secured debt, which usually prices "
-                              "a little lower.",
-                              f"ICE BofA via FRED, {got[1]}", f"{grade} index yield (S&P rating {rating})"))
-    elif not (model or {}).get("guess"):
-        why = ("no S&P rating entered" if not grade else
-               f"the {grade} index yield could not be reached and none is saved")
-        out.append(RateOption("rating", "Market yield for the company's rating", None,
-                              f"Not available: {why}.", "ICE BofA via FRED",
-                              "No S&P rating entered" if not grade else "Not reachable"))
+    model = model or {}
+    m = market or refi_market.Market(today, rates, rating=rating)
+    bonds, newest = (model["bonds"], model["newest"]) if model.get("bonds") else _owned(cap, target)
     bbb = rates.index_yield("BBB", today) if rates else None
-    bond = (model or {}).get("bond") or _own_bond(cap, target)
-    use = rate_rule(bond["rate"] if bond else None, bool(bond and bond["recent"]), got[0] if got else None,
-                    bbb[0] if bbb else (model or {}).get("bbb"))
-    if bond:
-        when = f"sold {bond['sold']:%B %Y}" if bond.get("sold") else "new since the 10-K" if bond["recent"] else \
-            "the filings don't say when it was sold"
-        old = not bond["recent"] and use == ""
-        why = ("Sold in the last two years, so it is close to today's cost." if bond["recent"] else
-               "Not used: it pays less than BBB companies pay today, so it dates from cheaper times." if old else
-               "More than two years old, so the market yield for the company's rating comes first." if use == "rating" else
-               "More than two years old: the best there is without an S&P rating.")
-        out.append(RateOption("bond", "The company's newest bond", bond["rate"],
-                              f"{bond['name']}, {pct(bond['rate'], 3)}, {when}. {why}",
-                              bond.get("source") or "10-K and 10-Q debt data", f"{bond['name']} ({when})", check=old))
-    guess = (model or {}).get("guess")
-    if guess and not got:
-        out.append(RateOption("guess", f"Market yield for a {guess[1]} rating (a guess)", guess[0],
-                              f"The rating is guessed from the company's leverage; {guess[1]} yield on {guess[2]}. Enter "
-                              "its S&P rating for a better one.", f"ICE BofA via FRED, {guess[2]}",
-                              "Rating guessed from leverage"))
-    order = ["bond", "rating", "guess"] if use == "bond" else ["rating", "guess", "bond"]
-    return sorted(out, key=lambda o: order.index(o.key))
+    rank = secured if secured is not None else bool(target and target.secured)
+    out = refi_market.references(bonds, newest, m, rank, model.get("guess"), bbb[0] if bbb else model.get("bbb"))
+    if secured is None and target is not None and target.rate_type == "floating" and target.rate and not (out and out[0].key == "typed"):
+        for o in out:
+            o.check = True
+        out.insert(0, RateOption("loan", "SOFR plus the loan's own margin", target.rate,
+                                 f"{target.name} is a loan, so a new loan at the same margin replaces it: {pct(target.rate, 2)} today.",
+                                 "Debt table", f"{target.name}", words="SOFR plus the loan's own margin"))
+    return out
 
 
 def choose(options: list) -> tuple:
     """(rate, label) used: the first option there is."""
-    for o in options:
-        if o.rate is not None and not o.check:
-            return o.rate, o.label
-    return None, ""
+    o = refi_market.choose(options)
+    return (o.rate, o.label) if o else (None, "")
 
 
 def _year_of(i: Instrument) -> float:

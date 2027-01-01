@@ -240,8 +240,8 @@ def test_refinancing_rate_table_on_first_open():
     assert set(opts) == {"rating", "bond"}                       # only these two
     assert opts["rating"].rate and "BB+" in opts["rating"].how    # the saved rating at once (saved BB index yield)
     text = all_text(at).replace("&#x27;", "'")
-    assert "✓ Market yield for a BB rating" in text and "The company's newest bond" in text
-    for gone in ("Newest loan rate", "Check: spread at issue", "Your own rate", "Bloomberg yield to worst you entered"):
+    assert "✓ Market yield for a BB+ rating" in text and "The company's newest bond" in text
+    for gone in ("Newest loan rate", "Check: spread at issue", "Your own rate", "Bloomberg yield to worst you entered", "The bond yield you typed"):
         assert gone not in text
     assert not [n for n in at.number_input if n.key in ("refi_own", "ytw")]
 

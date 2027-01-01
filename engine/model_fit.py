@@ -1735,11 +1735,15 @@ def _judgment(f: Fitted, R: dict) -> list:
     debt_size = 0.01 * (d.get("debt_bs") or 0.0)             # a point of rate on all the debt
     if d.get("used"):
         own = d.get("refi_bond") is not None
-        said = bool(d.get("refi_said"))
-        out.append((debt_size * 0.75, "Refinancing yield: chosen in the Refinancing section" if said else
+        said = {"typed": "the bond yield you typed", "market": "what its own bonds trade at", "rating": "the market yield for its rating",
+                }.get(d.get("refi_key", "")) if d.get("refi_words") else None
+        out.append((debt_size * 0.75, f"Refinancing yield: {said}" if said else
                     "Refinancing yield: the company's newest bond" if own else
                     "Refinancing yield: the rating is a guess",
                     f"Debt that comes due is refinanced at {_pct(d['refi'], 2)}, {_refi_words(d)}{row('dn_refi')}. " +
+                    (f"Secured notes are refinanced at {_pct(d['refi_sec'], 2)}{row('dn_refi_sec')}. " if "Secured" in _replaced_by(d) else "") +
+                    (f"Loans are replaced by loans at SOFR plus {_pct(d['refi_loan'], 2)}{row('dn_refi_loan')}. "
+                     if "Loan" in _replaced_by(d) else "") +
                     (f"To use another rate, change the interest rate on debt{row('ltd_rate')}." if not f.debt_table else
                      "Change it there and the model follows." if said else
                      "The coupon is from the day the bond was sold: if it trades well below par today, use its yield "
@@ -1847,7 +1851,7 @@ def _debt_plan(f: Fitted) -> None:
     ins = _fiscal_dues(f, ins, year.fiscal_end)
     plan.update(instruments=ins, band=band, leverage=lev, used=True, implied=implied,
                 **_refi_rate(st, ins, y, RO.YIELD_NAMES.get(band, ""), o.yields.get("BBB") if o is not None else None,
-                             getattr(f.b, "refi_given", None)))
+                             getattr(f.b, "refi_look", None)))
 
 
 def _fiscal_dues(f: Fitted, ins: list, year_end: str) -> list:
@@ -1931,44 +1935,54 @@ def _from_10k(ins: list, st) -> list:
     return sorted(out, key=lambda i: (not DS.REVOLVER.search(i.name), not i.floating, i.due or 9999))
 
 
-def _refi_rate(st, ins: list, market, market_name: str, bbb, given=None) -> dict:
-    """What debt that comes due is refinanced at: the coupon of the company's own newest bond, else the market yield
-    for a rating guessed from leverage. The guess can be far off: Sabre, at 7.8x, was given the CCC yield (18.2%) while
-    its newest bond pays 9.875%. market and bbb: (date, %) from FRED. An old, cheap bond says nothing about today
-    (Charles River's 4% notes of 2021), so unless the bond was sold in the last two years, a coupon below today's BBB yield,
-    less than any high-yield company would pay, is passed over.
-    given: {"rate", "words", "typed"} from the Refinancing section: a rate typed there always wins; the market yield for
-    the company's actual S&P rating is used unless its own bond was sold in the last two years (refinancing.rate_rule)."""
-    from .refinancing import RECENT_DAYS, rate_rule
-    bond, new = _newest_bond(st, ins), False
-    if bond is not None and getattr(st, "annual", None):
-        new = (round(bond.coupon, 4), bond.due) not in {(round(i.coupon or 0.0, 4), i.due) for i in st.annual.instruments}
-    if bond is not None and bond.sold:               # sold in the last two years: close enough to today
-        new = new or (dt.date.fromisoformat(st.fiscal_end[:10]) - dt.date.fromisoformat(bond.sold)).days <= RECENT_DAYS
-    typed = bool(given and given["typed"])
-    use = "given" if typed else rate_rule(bond.coupon if bond is not None else None, new,
-                                          given["rate"] if given else None, bbb[1] / 100.0 if bbb else None)
-    stale = bond is not None and bond.coupon and not new and bbb and bond.coupon < bbb[1] / 100.0
-    at = dict(refi_market=market[1] / 100.0 if market else None, refi_date=market[0] if market else "",
-              refi_stale=bond if stale and market else None, refi_own=bond, refi_recent=new,
-              refi_bbb=bbb[1] / 100.0 if bbb else None)
-    if use in ("given", "rating"):
-        return dict(at, refi=given["rate"], refi_name="", refi_bond=None, refi_said=given["words"], refi_typed=typed)
-    if bond is not None and (not stale or not market):
-        return dict(at, refi=bond.coupon, refi_name="", refi_bond=bond)
-    if market:
-        return dict(at, refi=market[1] / 100.0, refi_name=market_name, refi_bond=None)
-    return dict(at, refi=0.07, refi_name="", refi_bond=None)
+def _refi_rate(st, ins: list, market, market_name: str, bbb, look=None) -> dict:
+    """What debt that comes due is refinanced at (engine/refi_market.py has the references and their order). Bonds: one rate for
+    unsecured notes (refi) and one for secured ones (refi_sec). Loans: today's SOFR plus the company's own margin (refi_loan).
+    market and bbb: (date, %) from FRED, the yield for the rating its leverage points to, and for BBB. look: a
+    refi_market.Market with fund prices, index spreads, the S&P rating and a typed yield; None: the filings and those yields only."""
+    from . import debt_stack as DS, filing_terms as FT, rate_outlook as RO, refi_market as RM
+    from .refinancing import RECENT_DAYS
+    ranks = dict(zip(map(id, ins), FT.secured(ins)))
+    had = {(round(i.coupon or 0.0, 4), i.due) for i in st.annual.instruments} if getattr(st, "annual", None) else None
+    end = dt.date.fromisoformat(st.fiscal_end[:10])
+
+    def own(i):
+        sold = dt.date.fromisoformat(i.sold[:10]) if i.sold else None
+        recent = had is not None and (round(i.coupon, 4), i.due) not in had or sold is not None and (end - sold).days <= RECENT_DAYS
+        return RM.Own(i.name, i.coupon, i.due, ranks[id(i)], sold, recent, getattr(i, "first_coupon", None))
+    newest = {k: _newest_bond(st, [i for i in ins if k is None or ranks[id(i)] == k]) for k in (True, False, None)}
+    facts = {k: own(i) for k, i in newest.items() if i is not None}
+    bonds = [own(i) for i in ins if _plain_bond(i)]
+    band = next((k for k, v in RO.YIELD_NAMES.items() if v == market_name), market_name)
+    guess = (market[1] / 100.0, band, market[0]) if market else None
+    m = look or RM.Market(dt.date.today())
+    lists = {k: RM.references(bonds, facts, m, k, guess, bbb[1] / 100.0 if bbb else None) for k in (False, True)}
+    used, sec = RM.choose(lists[False]), RM.choose(lists[True])
+    bond = newest[False] or newest[None]
+    bond = bond if used is None or used.key == "bond" else None      # (nothing else to go by: even an old, cheap coupon)
+    rate = used.rate if used else bond.coupon if bond is not None else 0.07
+    loans = [i for i in ins if i.floating and i.spread is not None]
+    loans = [i for i in loans if not DS.REVOLVER.search(i.name)] or loans
+    size = sum(i.amount for i in loans)
+    last = newest[False] or newest[None]
+    stale = last is not None and not own(last).recent and bbb and last.coupon < bbb[1] / 100.0
+    return dict(refi=rate, refi_name=market_name if used and used.key == "guess" else "", refi_bond=bond,
+                refi_words=used.words if used and look is not None else "", refi_key=used.key if used else "",
+                refi_sec=sec.rate if sec else rate, refi_sec_words=sec.words if sec else "",
+                refi_loan=(sum(i.amount * i.spread for i in loans) / size if size else loans[0].spread) if loans else None,
+                refi_market=market[1] / 100.0 if market else None, refi_date=market[0] if market else "",
+                refi_stale=last if stale and market else None, refi_own=last, refi_recent=last is not None and own(last).recent,
+                refi_bbb=bbb[1] / 100.0 if bbb else None, refi_bonds=bonds, refi_newest=facts, refi_guess=guess)
 
 
 def _refi_words(d: dict) -> str:
     """Where the refinancing yield comes from, in a sentence's middle."""
     lev = f"{d['leverage']:.1f}x" if d.get("leverage") else "unknown"
     guess = f"a {d.get('band', 'BB')} rating, picked from leverage of {lev} debt to EBITDA"
-    if d.get("refi_said"):
+    if d.get("refi_words"):
         own = d.get("refi_own")
-        return (f"{d['refi_said']}, chosen in Credit Wizard's Refinancing section" +
-                (f"; for comparison, the company's newest bond ({own.name}) pays {_pct(own.coupon, 2)}" if own else ""))
+        return d["refi_words"] + (f"; for comparison, the company's newest bond ({own.name}) pays {_pct(own.coupon, 2)}"
+                                  if own is not None and d.get("refi_key") != "bond" else "")
     if d.get("refi_bond") is not None:
         m = d.get("refi_market")
         return (f"the coupon of the company's own newest bond ({d['refi_bond'].name}, due {d['refi_bond'].due}" +
@@ -1982,12 +1996,17 @@ def _refi_words(d: dict) -> str:
              "today, so it dates from cheaper times" if old is not None else "no fixed-rate bond of its own could be read"))
 
 
+def _plain_bond(i) -> bool:
+    """A fixed-rate US dollar bond that isn't convertible or tax-exempt: its rate says what the company pays for a new one."""
+    return bool(not i.floating and i.due and i.coupon and re.search(r"note|bond|debenture", i.name, re.I) and not re.search(
+        r"convert|exchang|tax.?exempt|municipal|\beuros?\b|sterling|\bGBP\b|\bCAD\b", i.name, re.I))
+
+
 def _newest_bond(st, ins: list):
     """The fixed-rate bond sold most lately, as far as the filings tell: one in the 10-Q that the 10-K didn't have, else
     the longest one of a usual length (ten years or less: Newell's 2046 notes are from 2016)."""
     old = {(round(i.coupon or 0.0, 4), i.due) for i in st.annual.instruments} if getattr(st, "annual", None) else None
-    bonds = [i for i in ins if not i.floating and i.due and i.coupon and re.search(r"note|bond|debenture", i.name, re.I) and
-             not re.search(r"convert|exchang|tax.?exempt|municipal|\beuros?\b|sterling|\bGBP\b|\bCAD\b", i.name, re.I)]
+    bonds = [i for i in ins if _plain_bond(i)]
     dated = [i for i in bonds if i.sold]
     if dated:                                        # the filings say when: the latest one sold
         first = max(dated, key=lambda i: (i.sold, i.due, i.amount))
@@ -2120,23 +2139,35 @@ def _financing_obligation(f: Fitted) -> float:
                and re.search(r"financing (obligation|liabilit)|failed sale", i.name, re.I))
 
 
+def _replaced_by(d: dict) -> list:
+    """What replaces each bond or loan when it comes due, in order: "Loan", "Secured" or "Unsecured" notes."""
+    from . import filing_terms as FT
+    ins = d["instruments"]
+    return ["Loan" if i.floating and d.get("refi_loan") is not None else "Secured" if s else "Unsecured"
+            for i, s in zip(ins, FT.secured(ins))]
+
+
 def _debt_table(f: Fitted, sh: "Sheet", fy: int) -> bool:
     """New schedule: the 10-K's debt instrument by instrument, and each one's rate in each projected year."""
     d = f.debt
     ins = d["instruments"]
     sh.title("DEBT IN THE COMPANY'S DEBT NOTE", note=(
         f"New schedule (not in the template): the company's debt at {d['fiscal_end']}, read from the {d['form']}'s tagged data "
-        "(XBRL), one row per bond or loan. Columns D to G: amount ($000s), rate type, coupon (fixed) or margin over "
-        "SOFR (floating), and the year it is due. Columns I to M: its rate in each projected year: a fixed coupon "
-        "until it is due, SOFR plus the margin for loans, and the refinancing yield below once it is due (half the "
+        "(XBRL), one row per bond or loan. Columns D to H: amount ($000s), rate type, coupon (fixed) or margin over "
+        "SOFR (floating), the year it is due, and what replaces it then. Columns I to M: its rate in each projected year: a fixed "
+        "coupon until it is due, SOFR plus the margin for loans, and the refinancing rate of its kind below once it is due (half the "
         "year in its due year). The weighted average feeds the long-term debt's interest rate above. All blue cells "
         "can be changed."))
     sh.add(None, f"Instrument (at {d['fiscal_end']})", bold=True, label_only=True,
            extra=[("D{r}", "Amount", "General", False), ("E{r}", "Type", "General", False),
-                  ("F{r}", "Rate / margin", "General", False), ("G{r}", "Due", "General", False)] +
+                  ("F{r}", "Rate / margin", "General", False), ("G{r}", "Due", "General", False),
+                  ("H{r}", "Replaced by", "General", False)] +
                  [(f"{c}{{r}}", f"={c}{fy}", "0\\P_);\\(0\\P\\)", False) for c in PROJ])
     first = sh.r
-    refi = first + len(ins) + 1
+    kinds = _replaced_by(d)
+    refi = first + len(ins) + 1                      # the rates below the average: unsecured notes, then secured ones, then loans
+    sec = refi + 1 if "Secured" in kinds else None
+    loan = refi + (2 if sec else 1) if "Loan" in kinds else None
     early = 1 <= int(str(d["year_end"])[5:7] or 12) <= 4 and int(str(d["year_end"])[8:10] or 31) > 7
     #        a year ending in January 2031 holds what falls due in 2030 (Macy's)
     for k, i in enumerate(ins):
@@ -2147,10 +2178,14 @@ def _debt_table(f: Fitted, sh: "Sheet", fy: int) -> bool:
                                                              "General", False),
                  ("F{r}", round(i.coupon if not i.floating else i.spread, 5), "0.000%", True),
                  ("G{r}", i.due if i.due else "", "0", True)]
+        cells.append(("H{r}", kinds[k], "General", True))
         for c in PROJ:
             o = old.replace("{c}", c)
-            cells.append((f"{c}{{r}}", f'=IF(ISNUMBER($G{r}),IF({due}<{c}${fy},$F${refi},IF({due}={c}${fy},'
-                                       f'({o}+$F${refi})/2,{o})),{o})', "0.00%", False))
+            new = f"$F${refi}"
+            new = f'IF($H{r}="Secured",$F${sec},{new})' if sec else new
+            new = f'IF($H{r}="Loan",{c}${sh["sofr"]}+$F${loan},{new})' if loan else new
+            cells.append((f"{c}{{r}}", f'=IF(ISNUMBER($G{r}),IF({due}<{c}${fy},{new},IF({due}={c}${fy},'
+                                       f'({o}+{new})/2,{o})),{o})', "0.00%", False))
         why = i.source + ("" if i.due else f"; no due year in the {d['form']}'s data, so it stays throughout")
         sh.add("dn_" + str(k), i.name, label_only=True, indent=1, extra=cells,
                note=(f"From the {d['form']}'s debt note: {why}." if i.source else ""))
@@ -2159,9 +2194,18 @@ def _debt_table(f: Fitted, sh: "Sheet", fy: int) -> bool:
            extra=[("D{r}", f"=SUM(D{first}:D{last_row})", MONEY, False)] +
                  [(f"{c}{{r}}", f"=SUMPRODUCT($D${first}:$D${last_row},{c}{first}:{c}{last_row})/"
                                 f"SUM($D${first}:$D${last_row})", "0.00%", False) for c in PROJ])
-    sh.add("dn_refi", "Refinancing yield on debt that comes due", label_only=True, indent=1,
-           extra=[("F{r}", round(d["refi"], 5), "0.00%", True)],
-           note=f"New row: what the company would pay to refinance today: {_refi_words(d)}. Change it if you know better.")
+    sh.add("dn_refi", "Refinancing yield on " + ("unsecured notes that come due" if sec or loan else "debt that comes due"),
+           label_only=True, indent=1, extra=[("F{r}", round(d["refi"], 5), "0.00%", True)],
+           note=f"New row: what the company would pay to refinance today (an estimate): {_refi_words(d)}. Change it if you know better.")
+    if sec:
+        sh.add("dn_refi_sec", "Refinancing yield on secured notes that come due", label_only=True, indent=1,
+               extra=[("F{r}", round(d["refi_sec"], 5), "0.00%", True)],
+               note="New row: what the company would pay on new secured notes today (an estimate)" +
+                    (f": {d['refi_sec_words']}" if d.get("refi_sec_words") else "") + ". Change it if you know better.")
+    if loan:
+        sh.add("dn_refi_loan", "Margin over SOFR on loans that replace loans", label_only=True, indent=1,
+               extra=[("F{r}", round(d["refi_loan"], 5), "0.000%", True)],
+               note="New row: the average margin on the company's own loans today. Change it if you know better.")
     sh.add(None, "Debt in the table vs. the balance sheet", label_only=True, indent=1,
            extra=[("D{r}", f"=D{sh['dn_avg']}/{round(d['debt_bs'], 0)}", "0%", False)])
     sh.skip()
@@ -2175,10 +2219,12 @@ def _no_debt_table(wb, f: Fitted, M: dict) -> set:
     if "dn_0" not in R:
         return set()
     a, avg, refi = R["dn_0"], R["dn_avg"], R["dn_refi"]
+    end_ = max(v for k, v in R.items() if k.startswith("dn_refi"))
+    paid = {k: ws[f"F{R[r]}"].value for k, r in (("Unsecured", "dn_refi"), ("Secured", "dn_refi_sec"), ("Loan", "dn_refi_loan")) if r in R}
     fy = next(v for k, v in R.items() if k.startswith("fy"))
     P = [c for c in (get_column_letter(x) for x in range(9, ws.max_column + 1)) if ws[f"{c}{avg}"].value]
-    list_ = [[ws[f"{c}{r}"].value for c in "DEFG"] for r in range(a, avg)]
-    first, late, new = int(str(f.b.last_year)) + 1, 1 if M.get("early") else 0, ws[f"F{refi}"].value
+    list_ = [[ws[f"{c}{r}"].value for c in "DEFGH"] for r in range(a, avg)]
+    first, late = int(str(f.b.last_year)) + 1, 1 if M.get("early") else 0
     sofr = 0.0
     for n, c in enumerate(P):
         v, year, cost = ws[f"{c}{R['sofr']}"].value, first + n, 0.0
@@ -2188,8 +2234,9 @@ def _no_debt_table(wb, f: Fitted, M: dict) -> set:
             sofr += ws[f"{re.search(r'[$]([A-Z]+)', v)[1]}{R['sofr']}"].value or 0.0
         elif not (n and str(v) == f"={P[n - 1]}{R['sofr']}"):
             return set()                              # a SOFR row this doesn't know: the table stays, so the rate stays right
-        for amount, kind, rate, due in list_:
+        for amount, kind, rate, due, then in list_:
             own = rate if kind == "Fixed" else sofr + rate
+            new = paid[then] + (sofr if then == "Loan" else 0.0)
             end = due + late if isinstance(due, (int, float)) else None
             cost += amount * (own if end is None or end > year else new if end < year else (own + new) / 2)
         MB._put(ws, f"{c}{R['ltd_rate']}", round(cost / sum(x[0] for x in list_), 5), "0.00%", blue=True)
@@ -2203,7 +2250,7 @@ def _no_debt_table(wb, f: Fitted, M: dict) -> set:
                 if not str(ws.cell(r, c).value).startswith("="):      # (the LTM's rate is a formula: it stays)
                     ws.cell(r, c).value = None
     top = a - 2                                       # its title and headings, down to the empty row after it
-    return set(range(top, refi + 3))
+    return set(range(top, end_ + 3))
 
 
 def _sum(cells: list) -> str:
