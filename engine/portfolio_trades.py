@@ -44,6 +44,8 @@ class Saved:
     trades: list = field(default_factory=list)
     example: bool = False
     day: str = ""                            # when it was saved
+    treasuries: Optional[float] = None       # $ held beside the bonds (None: not given, as in files saved before it was asked)
+    cash: Optional[float] = None
 
 
 def key_of(p: P.Position) -> str:
@@ -161,9 +163,10 @@ def _position(d: dict) -> P.Position:
     return P.Position(**d)
 
 
-def pack(positions: list, points: list, trades: list, example: bool = False, today: Optional[dt.date] = None) -> bytes:
+def pack(positions: list, points: list, trades: list, example: bool = False, today: Optional[dt.date] = None,
+         money: tuple = (None, None)) -> bytes:
     """The holdings, their dated prices and every trade since. A "price now" is kept as that day's price, so it never passes for
-    a newer one when the portfolio is opened later."""
+    a newer one when the portfolio is opened later. money: (Treasuries, cash) in $."""
     today = today or dt.date.today()
     points = list(points)
 
@@ -176,7 +179,7 @@ def pack(positions: list, points: list, trades: list, example: bool = False, tod
     rows = [_plain(dated(p)) for p in positions]
     moves = [{"side": t.side, "day": t.day.isoformat(), "key": t.key, "par": t.par, "price": t.price, "label": t.label,
               "bond": _plain(t.bond) if t.bond is not None else None} for t in trades]
-    return json.dumps({"saved": today.isoformat(), "example": example, "positions": rows, "trades": moves,
+    return json.dumps({"saved": today.isoformat(), "example": example, "treasuries": money[0], "cash": money[1], "positions": rows, "trades": moves,
                        "points": [[pt.day, pt.price, pt.cusip, pt.source] for pt in points]}, indent=0).encode("utf-8")
 
 
@@ -185,4 +188,4 @@ def unpack(data: bytes) -> Saved:
     moves = [Trade(t["side"], dt.date.fromisoformat(t["day"]), t["key"], t["par"], t["price"], t.get("label", ""),
                    _position(t["bond"]) if t.get("bond") else None) for t in d.get("trades") or []]
     return Saved([_position(p) for p in d["positions"]], [bm.PricePoint(a, b, c, None, s) for a, b, c, s in d.get("points") or []], moves,
-                 bool(d.get("example")), d.get("saved", ""))
+                 bool(d.get("example")), d.get("saved", ""), d.get("treasuries"), d.get("cash"))

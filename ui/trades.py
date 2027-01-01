@@ -15,6 +15,7 @@ def tr_apply(positions: list, points: list) -> tuple:
     """(positions, points) after the saved and the unsaved trades. Another portfolio opened: the unsaved ones go."""
     if ss.get("tr_base") != ss.get("pf_base_id"):
         ss["tr_base"], ss["tr_new"] = ss.get("pf_base_id"), []
+        pa_start(*(ss.get("tr_money") or ()))
     trades = list(ss.get("tr_saved") or []) + list(ss.get("tr_new") or [])
     now, ss["pf_sold"] = pt_trades.apply(positions, trades)
     ss["tr_points"] = pt_trades.prices(points, trades)
@@ -229,6 +230,7 @@ def tr_saved_names() -> list:
 
 def tr_load():
     """The saved portfolio picked on the left, or None."""
+    ss["tr_money"] = None
     if ss.get("saved_portfolio_next"):                       # saved a moment ago: picked by itself
         ss["saved_portfolio"] = ss.pop("saved_portfolio_next")
     name = ss.get("saved_portfolio")
@@ -242,6 +244,7 @@ def tr_load():
         return None
     ss["tr_prices_to"] = max((pt.day for pt in got.points), default=got.day)
     ss["pf_base_id"] = ("saved", name, docs_engine.fingerprint(data))
+    ss["tr_money"] = (got.treasuries, got.cash)
     return got
 
 
@@ -264,7 +267,7 @@ def tr_save(name: str) -> str:
         return "Open a portfolio first."
     trades = list(ss.get("tr_saved") or []) + list(ss.get("tr_new") or [])
     try:
-        saved_store().save(pt_trades.FOLDER, [(saved_docs.READINGS, file, pt_trades.pack(base["positions"], base["points"], trades, base["example"]))])
+        saved_store().save(pt_trades.FOLDER, [(saved_docs.READINGS, file, pt_trades.pack(base["positions"], base["points"], trades, base["example"], money=pa_money()))])
     except Exception as e:                # noqa: BLE001  (see saved_store)
         return f"The portfolio was not saved: {e}"
     ss["portfolio_version"] = ss.get("portfolio_version", 0) + 1

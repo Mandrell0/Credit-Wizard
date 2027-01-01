@@ -141,7 +141,8 @@ def test_the_summary_adds_up_and_flags_concentration_and_the_mandate():
     flags = " ".join(s.flags)
     assert "Gamma Chem: 8% notes due 2032 is rated CCC+, outside the fund's B to BBB range" in flags
     assert "Beta Retail: 5.75% notes due 2029 has no price now: valued at its purchase price" in flags
-    assert "Acme Freight is" in flags and "above the 15% guide" in flags      # two bonds: each is over 15%
+    assert "2 companies are above the maximum for one company (6.25% of the bonds)" in flags and "Acme Freight (" in flags     # no Treasuries or cash given
+    assert "maximum for one industry" in flags
     assert s.missing == ["Gamma Chem: 8% notes due 2032: no par held, so it is left out of the totals"]
 
 

@@ -1,5 +1,5 @@
-"""Credit Wizard screens: the portfolio function ("Monitor a Position"): the holdings sheet, then five tabs:
-Manage the Portfolio, Where Can We Improve, Schedule of Quarterly Releases, the Quarterly Review (one bond's
+"""Credit Wizard screens: the portfolio function ("Monitor a Position"): the holdings sheet, then six tabs:
+Manage the Portfolio, Portfolio Allocation (ui/allocation.py), Where Can We Improve, Schedule of Quarterly Releases, the Quarterly Review (one bond's
 report, ui/pitch_update.py) and New 8-Ks (ui/eightk.py). The math is in engine/portfolio.py and engine/portfolio_perf.py.
 
 Run by app.py in its own namespace, in order (see ui/__init__.py). This file only defines things: nothing is drawn
@@ -21,7 +21,7 @@ from engine import timeframe as pf_tf
 POSITION_FUNCTION = "Monitor a Position"
 POSITION_CAPTION = "Track the portfolio's returns, spreads and news."
 QUARTERLY_TAB = "Quarterly Review"
-PORTFOLIO_TABS = ["Manage the Portfolio", "Where Can We Improve", "Schedule of Quarterly Releases", QUARTERLY_TAB,
+PORTFOLIO_TABS = ["Manage the Portfolio", "Portfolio Allocation", "Where Can We Improve", "Schedule of Quarterly Releases", QUARTERLY_TAB,
                   "New 8-Ks"]
 # Chart colours: a colourblind-safe set, checked for contrast and for telling neighbours apart in both the light and
 # the dark theme (each theme gets its own shade of the same eight hues). Used in this order, never cycled; a line
@@ -989,7 +989,7 @@ def pf_what_if(positions: list, prices: dict) -> None:
         sell = {sell_i: sell_amt} if sell_i is not None and sell_amt else {}
         if not sell and buy is None:
             return
-        before, after = pf.what_if(positions, sell, buy, prices)
+        before, after = pf.what_if(positions, sell, buy, prices, other=pa_other())
         db, da = perf.diversification(before), perf.diversification(after)
 
         def row(label, a, b, fmt):
@@ -1015,7 +1015,7 @@ def pf_manage(positions: list, points: list) -> None:
     ss["pf_now_prices"] = {v.p.cusip[:8]: (v.price, v.price_source) for v in valued     # for the Quarterly Review
                            if v.p.cusip and v.price is not None and not v.price_source.startswith("purchase")}
     perfs = perf.performance(valued)
-    s = pf.summary(valued)
+    s = pf.summary(valued, pa_other())
     div = perf.diversification(s)
     pf_headline(s, perfs, div, valued)
     st.markdown("#### Every Bond")
@@ -1068,7 +1068,7 @@ def pf_improve(positions: list, points: list) -> None:
     prices = pf_latest(points)
     valued = pf.value(positions, prices, sources=ss.get("pf_sources"))
     perfs = perf.performance(valued)
-    s = pf.summary(valued)
+    s = pf.summary(valued, pa_other())
     yields = pf_fred(list(perf.TRANCHE_YIELD.values()) + list(perf.TRANCHE_RETURN.values()))
     tranche = {k: yields.get(sid) for k, sid in perf.TRANCHE_YIELD.items() if yields.get(sid)}
     returns = {k: yields.get(sid) for k, sid in perf.TRANCHE_RETURN.items() if yields.get(sid)}
@@ -1298,17 +1298,19 @@ def show_portfolio_function() -> None:
         else:
             st.info("Upload the holdings sheet on the left, tick the example portfolio or open a saved one.")
     with tabs[1]:
+        pa_tab(positions, points)
+    with tabs[2]:
         if positions:
             pf_improve(positions, points)
         else:
             st.info("Upload the holdings sheet on the left first, or tick the example portfolio.")
-    with tabs[2]:
+    with tabs[3]:
         rows = pf_schedule(positions)
         if not positions:
             st.info("Upload the holdings sheet on the left first, or tick the example portfolio.")
         pf_alerts(positions)
         pf_schedule_sources(rows)
-    with tabs[3]:
-        pf_quarterly(positions)
     with tabs[4]:
+        pf_quarterly(positions)
+    with tabs[5]:
         pf_8ks(positions)

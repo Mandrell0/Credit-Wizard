@@ -181,7 +181,7 @@ def test_the_example_asks_finra_and_marks_what_is_made_up(monkeypatch):
 
 def test_the_quarterly_review_is_the_report_alone(monkeypatch):
     at = open_example(monkeypatch)
-    assert at.tabs[3].label == "Quarterly Review"
+    assert at.tabs[4].label == "Quarterly Review"
     text = page(at)
     assert "Build One Bond's Quarterly Review" in text and "Part 1" not in text and "Part 2" not in text
     assert not [e for e in at.expander if "Check each holding" in e.label]    # no second copy in Manage

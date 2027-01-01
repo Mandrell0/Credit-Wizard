@@ -29,6 +29,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable, Optional
 
+from . import allocation
 from . import bond_math as bm
 from . import sec_filings as S
 
@@ -65,8 +66,7 @@ SHEET = "holdings sheet"            # where a credit figure typed into the sheet
 MANDATE = ("BBB+", "B-")
 SCALE = ["AAA", "AA+", "AA", "AA-", "A+", "A", "A-", "BBB+", "BBB", "BBB-", "BB+", "BB", "BB-", "B+", "B", "B-",
          "CCC+", "CCC", "CCC-", "CC", "C", "SD", "D"]
-CONCENTRATION_ISSUER = 0.15        # one issuer above 15% of the portfolio's value is flagged
-CONCENTRATION_INDUSTRY = 0.30      # one industry above 30%
+CONCENTRATION_INDUSTRY = allocation.INDUSTRY_MAX       # one industry above this share of the bonds is flagged
 
 
 @dataclass
@@ -1016,9 +1016,10 @@ def _weighted(pairs: list) -> Optional[float]:
     return sum(x * w for x, w in pairs) / tw if tw else None
 
 
-def summary(valued: list) -> Summary:
+def summary(valued: list, other: Optional[float] = None) -> Summary:
     """The portfolio as one: value, gain, average yield and duration (weighted by market value), how much it
-    loses if yields rise 1%, and the mix by rating, industry, issuer and maturity, with what to look at."""
+    loses if yields rise 1%, and the mix by rating, industry, issuer and maturity, with what to look at. other: the
+    Treasuries and cash in $ (None: not known), for the limit on one company."""
     mv = [v for v in valued if v.market_value]
     total = sum(v.market_value for v in mv)
     dv01 = sum(v.dv01 or 0.0 for v in mv)
@@ -1032,13 +1033,16 @@ def summary(valued: list) -> Summary:
         if v.p.maturity:
             ladder[v.p.maturity.year] = ladder.get(v.p.maturity.year, 0.0) + v.market_value
     flags = []
-    for name, w in sorted(by_issuer.items(), key=lambda x: -x[1]):
-        if w > CONCENTRATION_ISSUER:
-            flags.append(f"{name} is {w:.0%} of the portfolio, above the {CONCENTRATION_ISSUER:.0%} guide for one "
-                         "issuer: one default would hurt a lot.")
-    for name, w in sorted(by_industry.items(), key=lambda x: -x[1]):
-        if w > CONCENTRATION_INDUSTRY and name != "Not given":
-            flags.append(f"{name} is {w:.0%} of the portfolio, above the {CONCENTRATION_INDUSTRY:.0%} guide for one "
+    big, limit, of = allocation.over_companies(by_issuer, total, other)
+    if len(big) == 1:
+        flags.append(f"{big[0][0]} is {big[0][1]:.1%} of the {of}, above the {limit * 100:g}% maximum for one company: "
+                     "one default would hurt a lot.")
+    elif big:                                                # one line, not a warning for each
+        flags.append(f"{len(big)} companies are above the maximum for one company ({limit * 100:g}% of the {of}): "
+                     + ", ".join(f"{n} ({w:.1%})" for n, w in big) + ". One default would hurt a lot.")
+    for name, w in sorted(allocation.grouped(by_industry).items(), key=lambda x: -x[1]):
+        if round(w, 3) > CONCENTRATION_INDUSTRY and name != "Not given":
+            flags.append(f"{name} is {w:.1%} of the bonds, above the {CONCENTRATION_INDUSTRY:.0%} maximum for one "
                          "industry: one downturn hits several bonds at once.")
     hi, lo = SCALE.index(MANDATE[0]), SCALE.index(MANDATE[1])
     for v in valued:
@@ -1057,10 +1061,10 @@ def summary(valued: list) -> Summary:
 
 
 def what_if(positions: list, sell: dict, buy: Optional[Position], prices: Optional[dict] = None,
-            today: Optional[dt.date] = None) -> tuple:
+            today: Optional[dt.date] = None, other: Optional[float] = None) -> tuple:
     """(Summary now, Summary after the trade). sell: {holding index: face value sold}; buy: a new bond (or more of
     one already held, by the same company and bond name)."""
-    before = summary(value(positions, prices, today))
+    before = summary(value(positions, prices, today), other)
     after_pos = []
     for i, p in enumerate(positions):
         if p.par is None:
@@ -1080,4 +1084,4 @@ def what_if(positions: list, sell: dict, buy: Optional[Position], prices: Option
             after_pos[same] = replace(old, par=par, purchase_price=cost)
         else:
             after_pos.append(buy)
-    return before, summary(value(after_pos, prices, today))
+    return before, summary(value(after_pos, prices, today), other)
