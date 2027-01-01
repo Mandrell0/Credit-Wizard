@@ -5,8 +5,7 @@ debt table. Used when no S&P recovery report has been entered: S&P's own numbers
 - EBITDA at default: S&P lets EBITDA fall until it only just covers the fixed charges at default: interest (on the
   debt then, with the revolver mostly drawn), required term loan repayments and maintenance capital spending
   (assumed half of capex, never more than depreciation: a common rule of thumb, adjustable).
-- Multiple: a typical distressed-sale multiple for the industry (a starting point: S&P's own sector table is not
-  public, so this one is the app's).
+- Multiple: S&P's for the company's business (engine/recovery_multiples.py), or the app's own where S&P gives none.
 - Admin costs 5%, revolver 85% drawn (60% for an asset-based revolver): S&P's standard figures.
 - Priority claims: finance leases (paid ahead of the lenders in S&P's waterfall).
 - Assets valued on their own: 0 (a judgment, e.g. property S&P values apart from the business).
@@ -17,6 +16,8 @@ import datetime as dt
 from dataclasses import dataclass, field
 from typing import Optional
 
+from . import recovery_multiples as rm
+
 ADMIN = 0.05
 REVOLVER_DRAW = 0.85
 ABL_DRAW = 0.60
@@ -25,16 +26,6 @@ MAINTENANCE_SHARE = 0.5                  # of capex: the rest is assumed to be g
 DEFAULT_SOFR = 0.04                      # when the model has no SOFR row
 YEARS_TO_DEFAULT = 3
 
-# industry (engine.default_history groups) -> a typical distressed EBITDA multiple
-MULTIPLES = {
-    "Transportation": 5.0, "Industrials and manufacturing": 5.5, "Chemicals": 5.5, "Metals and mining": 4.5,
-    "Oil and gas": 4.5, "Retail and restaurants": 5.0, "Homebuilding and building materials": 5.5, "Autos": 4.5,
-    "Paper and packaging": 5.5, "Food, beverage and agriculture": 6.0, "Utilities and power": 6.5,
-    "Technology": 6.5, "Aerospace and defense": 6.0, "Consumer products": 5.5, "Healthcare": 6.5,
-    "Media and telecom": 6.0, "Leisure, gaming and hotels": 6.0, "Wholesale and distribution": 5.0,
-    "Business services": 6.0,
-}
-DEFAULT_MULTIPLE = 5.5
 HOMES_SHARE = 0.5              # a homebuilder's homes and land in a default: half their book value
 
 
@@ -62,7 +53,8 @@ def _money(v: float) -> str:
     return f"${v / 1000:,.0f}mm"
 
 
-def estimate(cap, model=None, industry: Optional[str] = None, today: Optional[dt.date] = None) -> Estimate:
+def estimate(cap, model=None, industry: Optional[str] = None, today: Optional[dt.date] = None, sic=None,
+             company: str = "") -> Estimate:
     today = today or dt.date.today()
     sofr = None
     if model is not None and model.lines.get("sofr") and model.projected:
@@ -99,7 +91,8 @@ def estimate(cap, model=None, industry: Optional[str] = None, today: Optional[dt
     capped = bool(now and 0 < now < ebitda)                # Sabre doesn't cover its fixed charges even today
     if capped:
         ebitda = now
-    mult = MULTIPLES.get(industry or "", DEFAULT_MULTIPLE)
+    found = rm.find(sic, company, industry)
+    mult = found.value
     homes, homes_note = 0.0, ""                       # a homebuilder is worth its homes and land, not a multiple of EBITDA
     stock, revenue = _ltm(model, "inventories"), _ltm(model, "revenue")
     if (industry or "").startswith("Homebuilding") and stock and revenue and stock > 0.4 * revenue:
@@ -107,7 +100,8 @@ def estimate(cap, model=None, industry: Optional[str] = None, today: Optional[dt
         homes_note = (f"Homes and land at {HOMES_SHARE:.0%} of their {_money(stock)} book value, counted above what the "
                       "EBITDA is worth: the app's assumption.") if homes else ""
     a = {"default_year": today.year + YEARS_TO_DEFAULT, "default_scenario": "Estimated by the app (S&P method)",
-         "ebitda_at_emergence": ebitda, "ebitda_multiple": mult, "discrete_asset_value": homes,
+         "ebitda_at_emergence": ebitda, "ebitda_multiple": mult, "multiple_why": found.why,
+         "multiple_from_sp": found.from_sp, "discrete_asset_value": homes,
          "discrete_asset_note": homes_note, "admin_cost_pct": ADMIN, "priority_claims": leases,
          "revolver_draw_at_default": draw}
     how = {
@@ -116,9 +110,7 @@ def estimate(cap, model=None, industry: Optional[str] = None, today: Optional[dt
                                "wouldn't be earning more than today." if capped else
                                f"{_money(ebitda)}: the EBITDA that only just covers fixed charges at default "
                                "(interest + required repayments + maintenance capex), as S&P does.",
-        "ebitda_multiple": (f"{mult:.1f}x: a typical distressed multiple for {industry}" if industry in MULTIPLES
-                            else f"{mult:.1f}x: a middle-of-the-range multiple (industry not known)")
-                           + ". A starting point: S&P's own sector table is not public.",
+        "ebitda_multiple": found.why,
         "discrete_asset_value": f"{_money(homes)}: {homes_note}" if homes else "$0mm: assets S&P values on their own (e.g. property) need judgment; add any here.",
         "admin_cost_pct": "5%: S&P's standard bankruptcy costs.",
         "priority_claims": f"{_money(leases)}: finance leases in the debt table, paid ahead of lenders.",

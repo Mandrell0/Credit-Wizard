@@ -17,6 +17,7 @@ import re
 from dataclasses import dataclass
 from typing import Optional
 
+from . import recovery_multiples as rm
 from .explain import Explanation, Source, money, pct
 from .terms import CapitalStructure
 
@@ -150,6 +151,9 @@ class RecoveryResult:
     explanation: Explanation
     stale: Optional[str] = None     # set when S&P's report is much older than the debt table
     bond_secured: bool = False      # our bond shares in the secured claims (Caesars' 7% senior secured notes)
+    multiple: Optional[float] = None
+    at_lower: Optional[float] = None    # recovery % with the multiple 0.5x lower and higher
+    at_higher: Optional[float] = None
 
 
 def published_for(pub: Optional[dict], secured: bool) -> tuple:
@@ -169,7 +173,7 @@ def _is_lease(i) -> bool:
 
 def run_recovery(cap: CapitalStructure, sp: dict, case: str = "today", extra_secured: float = 0.0,
                  ebitda_at_default: Optional[float] = None, multiple: Optional[float] = None,
-                 our_bond: Optional[dict] = None) -> RecoveryResult:
+                 our_bond: Optional[dict] = None, _range: bool = True) -> RecoveryResult:
     """our_bond: the bond we hold ({"name", "secured"}); None or not secured: it ranks with the unsecured claims."""
     ours_secured = bool((our_bond or {}).get("secured"))
     junior = ours_secured and bool(_JUNIOR.search(str((our_bond or {}).get("name") or "")))
@@ -221,6 +225,10 @@ def run_recovery(cap: CapitalStructure, sp: dict, case: str = "today", extra_sec
             ours_claims, ours_what = secured - second, "first-lien"
         recovery = min(100.0, 100.0 * ours_left / ours_claims) if ours_claims else 0.0
     raw_grade, _ = sp_grade(recovery)
+    low = high = None
+    if _range:                                       # the same sum with the multiple a step lower and higher
+        low, high = (run_recovery(cap, sp, case, extra_secured, ebitda, max(0.0, mult + d), our_bond,
+                                  _range=False).recovery_pct for d in (-rm.STEP, rm.STEP))
     pub = sp.get("published") or {}
     grade, notches, capped_at = capped_grade(raw_grade, "" if ours_secured else pub.get("issuer_rating", ""),
                                              bool(a.get("asset_heavy")))         # (the cap is only for unsecured debt)
@@ -243,6 +251,11 @@ def run_recovery(cap: CapitalStructure, sp: dict, case: str = "today", extra_sec
            f"{pub.get('issuer_rating')} ({CRITERIA}, para. 90, Table 5)" if capped_at else "")
         + f" ({notches:+d} notches vs. issuer {pub.get('issuer_rating', '?')} = {issue_rating or 'n.a.'}).",
     ]
+    if _range:
+        steps.append(f"With the multiple at {mult - rm.STEP:.1f}x the recovery is {low:.1f}%, at {mult + rm.STEP:.1f}x it is "
+                     f"{high:.1f}%. S&P typically moves a company's multiple by 0.5x or 1.0x (para. 85).")
+    if a.get("multiple_why") and mult == a["ebitda_multiple"]:
+        steps.insert(1, f"Multiple: {a['multiple_why']}")
     if pub.get("net_enterprise_value"):
         steps.append(
             f"S&P's published view ({sp['source']['date']}): {'our bond' if ours_secured else 'unsecured'} "
@@ -277,7 +290,7 @@ def run_recovery(cap: CapitalStructure, sp: dict, case: str = "today", extra_sec
     if stale:
         exp.assumptions.insert(0, stale)
     return RecoveryResult(case, net_ev, secured, unsecured, left, recovery, grade, notches, issue_rating, exp, stale,
-                          ours_secured)
+                          ours_secured, mult, low, high)
 
 
 # ------------------------------------------------- expected loss and yield

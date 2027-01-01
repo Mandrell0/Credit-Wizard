@@ -116,7 +116,8 @@ def debt_inputs(base: dict, draw: bool = False) -> tuple:
         try:
             found = dh.lookup_sic(company, online=False) or dh.lookup_sic(company)
             est = rec_est.estimate(capital_structure_from_dict(c), models[0] if models else None,
-                                   dh.industry_of_sic(found["sic"]) if found else None)
+                                   dh.industry_of_sic(found["sic"]) if found else None,
+                                   sic=found["sic"] if found else None, company=company)
             r["assumptions"].update(est.assumptions)
             r["source"] = {"document": "Estimated by Credit Wizard from your model and the 10-Q (S&P's method)",
                            "url": "", "criteria": "Recovery Rating Criteria For Corporate Issuers, "
@@ -132,7 +133,8 @@ def debt_inputs(base: dict, draw: bool = False) -> tuple:
     v = ss.bundle_version
     c1, c2, c3 = ui.columns(3)
     a["ebitda_at_emergence"] = from_mm(c1.number_input("EBITDA at default ($mm)", value=float(to_mm(a.get("ebitda_at_emergence")) or 0), key=f"r1_{v}"))
-    a["ebitda_multiple"] = c2.number_input("EBITDA multiple (x)", value=float(a.get("ebitda_multiple") or 5.0), step=0.25, key=f"r2_{v}")
+    a["ebitda_multiple"] = c2.number_input("EBITDA multiple (x)", value=float(a.get("ebitda_multiple") or 5.0), step=0.25, key=f"r2_{v}",
+                                          help=md(a.get("multiple_why") or "S&P's own multiple for this company, from its report."))
     a["discrete_asset_value"] = from_mm(c3.number_input("Discrete asset value ($mm)", value=float(to_mm(a.get("discrete_asset_value")) or 0), key=f"r3_{v}"))
     a["admin_cost_pct"] = from_pct(c1.number_input("Admin costs (%)", value=float(to_pct(a.get("admin_cost_pct")) or 5), key=f"r4_{v}"))
     a["priority_claims"] = from_mm(c2.number_input("Priority claims ($mm)", value=float(to_mm(a.get("priority_claims")) or 0), key=f"r5_{v}"))
@@ -1224,6 +1226,14 @@ def show_recovery(result, sp, terms) -> None:
                           date != "not entered" else ""), "rep",
                           "What S&P itself says for our bond. " + (pub.get("filled_in", "").capitalize() + ". "
                           if pub.get("filled_in") else "") + "Debt may have changed since."))
+    # last: a slide has room for the first three cards
+    now = s.recovery[0] if s.recovery else None
+    if now and now.at_lower is not None:
+        a = sp.get("assumptions") or {}
+        why = a.get("multiple_why") if now.multiple == a.get("ebitda_multiple") else ""
+        items.append(card(f"If worth {now.multiple - 0.5:g}x or {now.multiple + 0.5:g}x EBITDA",
+                          f"{now.at_lower:.0f}% or {now.at_higher:.0f}%", f"Today uses {now.multiple:g}x", "plain",
+                          f"{why or ''} S&P typically moves a company's multiple by 0.5x or 1.0x for its prospects.".strip()))
     cards(*items)
 
 

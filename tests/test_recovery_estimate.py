@@ -26,14 +26,14 @@ def test_ebitda_at_default_covers_fixed_charges_and_lands_near_sp():
     assert 380000 < a["ebitda_at_emergence"] < 480000                       # S&P's own figure was $408mm
     assert a["ebitda_multiple"] == 5.0 and a["admin_cost_pct"] == 0.05 and a["revolver_draw_at_default"] == 0.85
     assert a["priority_claims"] == 257000                                   # finance leases
-    assert "Transportation" in e.how["ebitda_multiple"]
+    assert "S&P's multiple for transportation, cyclical (Table 11" in e.how["ebitda_multiple"]
 
 
 def test_unknown_industry_and_abl_revolver():
     cap, model = xpo()
     cap.instruments[0].name = "ABL revolving credit facility"
     e = rec.estimate(cap, model, None)
-    assert e.assumptions["ebitda_multiple"] == rec.DEFAULT_MULTIPLE and e.assumptions["revolver_draw_at_default"] == 0.6
+    assert e.assumptions["ebitda_multiple"] == rec.rm.UNKNOWN and e.assumptions["revolver_draw_at_default"] == 0.6
 
 
 def test_sp_report_wins():
