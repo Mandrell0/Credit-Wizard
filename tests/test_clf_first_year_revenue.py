@@ -14,13 +14,14 @@ def _company(ltm_end="2026-09-30", ltm=20.073):
 
 
 def test_the_first_projected_year_starts_from_the_months_reported():
-    before = _company("2026-03-31")[1]                                # one quarter says too little: the usual rates
-    assert before[0] == pytest.approx(mb._clamp((18.61 / 23) ** (1 / 3) - 1, -0.05, 0.12))
+    own, known = mb._clamp((18.61 / 23) ** (1 / 3) - 1, -0.05, 0.12), 20.073 / 18.61 - 1
+    before = _company(ltm=30.0)[1]                                    # a merger-sized jump is not a growth rate: the usual rates
+    assert before[0] == pytest.approx(own)
+    assert _company("2026-03-31")[1][0] == pytest.approx(mb.first_year(known, own, 1))
     b, g = _company()
-    assert g[0] == pytest.approx(20.073 / 18.61 - 1)
+    assert g[0] == pytest.approx(mb.first_year(known, own, 3)) and g[0] > before[0]
     assert g[1:] == before[1:]                                        # one strong year is not carried on
     assert "latest" in b.segment_why or "already reported" in b.segment_why
-    assert _company(ltm=30.0)[1] == before                            # a merger-sized jump is not a growth rate
 
 
 def test_your_own_growth_answers_replace_it(monkeypatch):

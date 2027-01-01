@@ -82,6 +82,7 @@ class Ltm:
     sources: dict = field(default_factory=dict)      # {(segment, line): the three numbers with their pages}
     notes: list = field(default_factory=list)
     cost_notes: list = field(default_factory=list)
+    quarters: int = 0                          # how many quarters of the new fiscal year are in it
 
     def get(self, segment: str, line: str) -> Optional[float]:
         return self.values.get((segment, line))
@@ -288,6 +289,7 @@ def columns(h, reading, quarter_end: str, months: int, rsimple: bool = False, cs
     day = dt.date.fromisoformat(quarter_end[:10])
     out = Ltm(f"LTM {day.month}/{day.day}/{day:%y}",
               f"Fiscal {last} + the {WORDS[months]} months to {long_date(quarter_end)} − the same months a year earlier.")
+    out.quarters = months // 3
     s_, src = _shifted(h, reading, year)
     if not B.buildable(s_) or not any(x.kind == "revenue" and x.segment != S.TOTAL and last in x.values for x in s_.lines):
         return None

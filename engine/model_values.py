@@ -184,6 +184,10 @@ def calculate(data: bytes, rounds: int = 40, tolerance: float = 0.5) -> bytes:
     #                                       income statement above can have a line of the same name (Performance Food)
     loop = [r for r in range(1, lab[TOTAL_INTEREST])
             if isinstance(ws[f"I{r}"].value, str) and any(re.search(rf"\b{x}\b", ws[f"I{r}"].value) for x in refs)]
+    # buybacks held to the cash at hand: the cash pays dividends, which follow the shares left after the buybacks
+    shares = [r for r in range(1, ws.max_row + 1) if str(ws.cell(r, 3).value or ws.cell(r, 2).value or "").startswith("Shares at the end of the year")]
+    loop += [r for r in range(1, lab[TOTAL_INTEREST]) if shares and r not in loop and isinstance(ws[f"I{r}"].value, str)
+             and re.search(rf"\bI{shares[0]}\b.*\*1000", ws[f"I{r}"].value)]
     shadow, years = {}, projected(ws)
     for r in loop:
         for c in years:

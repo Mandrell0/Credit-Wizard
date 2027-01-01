@@ -44,7 +44,8 @@ def test_history_ties_to_the_10k():
 def test_projections_follow_the_guidance():
     b = xpo()
     A = b.assumptions
-    assert b.segments[0][2][0] == pytest.approx(8834 / 8157 - 1) and abs(b.segments[0][2][4] - mb.LONG_RUN_GROWTH) < 1e-9
+    so_far = 8834 / 8157 - 1                                              # three quarters are out: only the last one is projected
+    assert so_far < b.segments[0][2][0] <= so_far / 0.75 and abs(b.segments[0][2][4] - mb.LONG_RUN_GROWTH) < 1e-9
     assert 0.08 < A["capex"].values[0] < 0.11 and "unusual" in A["capex"].why            # 2023's terminals left out
     assert 0.20 < A["tax"].values[0] < 0.26
     assert A["payout"].values[0] == 0 and A["buybacks"].values[0] < 0

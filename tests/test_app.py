@@ -1277,6 +1277,32 @@ def test_the_downside_and_simple_switches_change_both_builds():
     assert " ".join(str(m.value) for m in at.tabs[5].markdown).count("✓ meets it") == 3
 
 
+def test_other_cost_schedules_are_built_from_a_dropdown():
+    import zlib
+    at = run_app()
+    at.radio(key="function").set_value("Build and Improve the Model").run()
+    at.checkbox(key="seg_sample").check().run()
+    cost = at.tabs[5]
+    assert "View other recommended schedules" in [e.label for e in cost.expander]
+    text = lambda: " ".join(str(m.value) for m in at.tabs[5].markdown)      # noqa: E731
+    fuel = "Fuel, operating expenses and supplies"
+    assert "High importance" in text() and f"{fuel}, per unit: growth" not in text()
+    seg = "North American LTL"
+    tag = "costb00" + f"{zlib.crc32(seg.encode()):08x}"
+    at.session_state[f"sb_kept_{tag}"] = typed = {f"cost|{seg}|Purchased transportation|share": {2026: 0.04}}    # a number typed before
+    at.run()
+    press = lambda label: next(b for b in at.tabs[5].button if b.label == label and b.key == f"sched_{zlib.crc32(f'{seg}|{fuel}'.encode()):08x}").click().run()   # noqa: E731
+    press("Build schedule")
+    assert not at.exception, at.exception
+    assert f"{fuel}, per unit: growth" in text()
+    assert at.session_state["cost_edits_base_00"] == typed                   # kept when the rows change
+    assert any(m == "unit" for ln, m in next(s for s in at.session_state["export_cost_build"].segments if s.name == seg).lines if ln.item == fuel)
+    press("Remove schedule")
+    assert not at.exception and f"{fuel}, per unit: growth" not in text() and at.session_state["cost_edits_base_00"] == typed
+    at.toggle(key="simple_cost").set_value(True).run()
+    assert not at.exception and "View other recommended schedules" not in [e.label for e in at.tabs[5].expander]
+
+
 def test_build_tabs_download_excel():
     at = run_app()
     at.radio(key="function").set_value("Build and Improve the Model").run()
@@ -1472,6 +1498,9 @@ def test_full_model_export_builds_the_template_for_any_company(tmp_path, monkeyp
     assert any("Industry: **Transportation**" in str(c.value) and "TRUCKD11" in str(c.value) for c in at.caption)
     assert not [w for w in at.warning if "No share price" not in str(w.value)]     # the fitted model, not the template
     assert any("Revenue and Cost Builds in this model come from the company's income statement" in str(i.value) for i in at.info)
+    assert any(e.label.startswith("Model checklist: ") for e in at.expander)
+    missed = [t for t in at.session_state["mx_result"][1].checked if t.ok is False]
+    assert not missed, missed
     built = at.session_state["mx_result"][2]                                # its numbers are in the file, and it is checked
     from engine import model_values
     assert not model_values.no_numbers(built)

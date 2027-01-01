@@ -40,6 +40,7 @@ class AddbackSuggestion:
     suggested_value: float
     difference: float                # suggested - team
     reason: str
+    source: str = ""                 # where the rule comes from
 
 
 @dataclass
@@ -60,47 +61,105 @@ class EbitdaComparison:
 
 
 # ------------------------------------------------------- suggestion rules
+# Where each rule comes from. The papers say what to accept, doubt or reject; none prints a % for each
+# add-back, so the 50% for a repeated cost is this app's own middle ground.
 
-def _nonzero_years(item, fiscal_keys) -> int:
-    return sum(1 for k in fiscal_keys if (item.amounts.get(k) or 0) != 0)
+MOODYS = 'Moody\'s, "EBITDA: Used and Abused" (2014), p.5'
+SEC = "SEC staff, Non-GAAP Financial Measures, Question 102.03"
+SEC_GAINS = "SEC staff, Non-GAAP Financial Measures, Question 100.03"
+FTI = 'FTI Consulting, "Adjusted EBITDA Is in the Eye of the Beholder" (2023)'
+OWN = "This app's own rule"
+HALF = f"{SEC} (the two-year test); {MOODYS}. The 50% is this app's own middle ground"
+
+WINDOW = 2              # years before or after: a similar cost this close means it is not a one-off
+HIGH_SHARE = 0.25       # add-backs above this share of Adj. EBITDA get a warning
+HIGH_SHARE_WHY = ("The 25% line is a judgment. It is the cap on total projected add-backs in a loan agreement shown in "
+                  "the Federal Reserve Bank of St. Louis study of EBITDA add-backs (2021), p.53-55.")
+
+# The type of a cost, so that a new name for the same kind of cost does not make it look like a first time.
+KINDS = [
+    ("environmental", r"environmental"),
+    ("legal", r"legal|litigation|settlement"),
+    ("restructuring", r"restructuring|severance"),
+    ("deal", r"transaction|integration|acquisition"),
+]
+COMP = r"stock-based|stock based|\bsbc\b|equity award|non-cash equity|share-based"
+FUTURE = r"synerg|cost[- ]savings?|run[- ]rate"
+SPENT = r"costs? to achieve|integration|restructuring|severance"      # money already spent, not a hoped-for saving
 
 
-def suggest(item, fiscal_keys) -> tuple:
-    """Return (suggested %, one-line reason) for one add-back line.
+def kind(name: str) -> str:
+    """The type of cost an add-back is; its own name when it is none of the known types."""
+    n = " ".join(name.lower().split())
+    if re.search(COMP, n):
+        return "event equity" if re.search(r"restructuring|severance|transaction|acquisition", n) else "stock pay"
+    return next((k for k, words in KINDS if re.search(words, n)), n)
 
-    `fiscal_keys` are the full fiscal years on the tab (not LTM, which overlaps
-    the latest year). An item is 'recurring' if it shows up in two or more of them.
-    """
+
+def _year(key: str) -> Optional[int]:
+    m = re.match(r"(\d{4})A$", str(key))
+    return int(m.group(1)) if m else None
+
+
+def similar_years(item, items, fiscal_keys, period: str) -> list:
+    """The OTHER fiscal years within two years of `period` that carry the same type of cost (on any line).
+    The last twelve months overlap the latest fiscal year, so that year is not counted as another one."""
+    years = {k: _year(k) for k in fiscal_keys if _year(k)}
+    here = years.get(period) or max(years.values(), default=None)
+    if here is None:
+        return []
+    same = [i for i in items if kind(i.name) == kind(item.name)]
+    return [k for k, y in sorted(years.items(), key=lambda x: x[1])
+            if y != here and abs(y - here) <= WINDOW and any((i.amounts.get(k) or 0) > 0 for i in same)]
+
+
+def rule(item, items, fiscal_keys, period: str = "LTM") -> tuple:
+    """(suggested %, one-line reason, source) for one add-back line in one period.
+    `fiscal_keys` are the full fiscal years on the tab; `items` are all its add-back lines."""
     n = " ".join(item.name.lower().split())
-    recurring = _nonzero_years(item, fiscal_keys) >= 2
-    amount = item.amounts.get("LTM")
+    amount = item.amounts.get(period)
+    others = similar_years(item, items, fiscal_keys, period)
+    also = " and ".join(k.rstrip("A") for k in others)
 
     if "rounding" in n:
-        return 1.0, "Reconciliation rounding; keep as reported."
+        return 1.0, "Reconciliation rounding; keep as reported.", OWN
     if not amount:
-        return 1.0, "No amount in this period, so the % has no effect."
+        return 1.0, "No amount in this period, so the % has no effect.", OWN
     if amount < 0 or "gain" in n:
-        return 1.0, "Gains are not operating earnings, so they are subtracted in full."
+        return 1.0, "Gains are not operating earnings, so they are subtracted in full.", f"{SEC_GAINS}; {MOODYS}"
     if "extinguishment" in n:
-        return 0.0, "Financing cost that sits below operating profit, so it is not in EBITDA to begin with; adding it back would double count."
+        return 0.0, ("Financing cost that sits below operating profit, so it is not in EBITDA to begin with; adding it "
+                     "back would double count."), OWN
     if "other income" in n or "pension" in n:
-        return 0.0, "Non-operating income outside EBITDA; not a cost to add back."
-    is_comp = any(w in n for w in ("stock-based", "stock based", "sbc", "equity award", "non-cash equity", "share-based"))
-    if is_comp:
-        if recurring:
-            return 0.0, "Recurring non-cash compensation is a real cost of running the business."
-        return 1.0, "One-time equity awards tied to a specific event; revisit if it shows up again next year."
-    if any(w in n for w in ("restructuring", "severance", "transaction", "integration", "acquisition")):
-        if recurring:
-            return 0.5, "Shows up every year, so treat half as a normal cost of doing business."
-        return 1.0, "Appears only once in the years shown; a real one-off."
-    if re.search(r"impairment|write-?(down|off)", n) and not re.search(r"restructuring|inventor|receivable", n):
-        return 1.0, "A write-down of an asset's book value: no cash leaves the company, so all of it is added back."
-    if any(w in n for w in ("environmental", "legal", "litigation", "settlement", "impairment")):
-        if recurring:
-            return 0.5, "Recurs across years; only half is treated as one-off."
-        return 1.0, "A one-off matter that does not appear in other years."
-    return 0.0, "No rule matched this add-back; not applied until someone reviews it."
+        return 0.0, "Non-operating income outside EBITDA; not a cost to add back.", OWN
+    if re.search(FUTURE, n) and not re.search(SPENT, n):
+        return 0.0, "A saving the company hopes for, not one it has earned; it may never fully arrive.", MOODYS
+    if kind(n) in ("stock pay", "event equity"):
+        if others:
+            return 0.0, "Recurring non-cash compensation is a real cost of running the business.", FTI
+        return 1.0, "One-time equity awards tied to a specific event; revisit if it shows up again next year.", OWN
+    if re.search(r"inventor|receivable", n) and re.search(r"impairment|write-?\s?(down|off)|reserve", n):
+        return 0.0, "Unsold stock and unpaid bills are normal costs of doing business.", OWN
+    if re.search(r"impairment|write-?(down|off)", n) and "restructuring" not in n:
+        return 1.0, ("A write-down of an asset's book value: no cash leaves the company, so all of it is added "
+                     "back."), f"{MOODYS}; {FTI}"
+    if kind(n) in [k for k, _ in KINDS]:
+        if others:
+            return 0.5, f"A similar cost also hit {also}, so only half is treated as one-off.", HALF
+        return 1.0, "No similar cost within two years, so it is treated as a real one-off.", SEC
+    return 0.0, "No rule matched this add-back; not applied until someone reviews it.", OWN
+
+
+def suggest(item, fiscal_keys, items=None, period: str = "LTM") -> tuple:
+    """(suggested %, one-line reason) for one add-back line."""
+    return rule(item, items or [item], fiscal_keys, period)[:2]
+
+
+def addback_share(adjusted: Optional[float], reported: Optional[float]) -> Optional[float]:
+    """Net add-backs as a share of Adjusted EBITDA; None when there is no positive Adjusted EBITDA."""
+    if adjusted is None or reported is None or adjusted <= 0:
+        return None
+    return (adjusted - reported) / adjusted
 
 
 def build_comparison(model: TeamModel, period: str) -> EbitdaComparison:
@@ -129,13 +188,13 @@ def build_comparison(model: TeamModel, period: str) -> EbitdaComparison:
     items, suggested_total = [], reported or 0.0
     for it in tab.items:
         amount = it.amounts.get(period)
-        s_pct, reason = suggest(it, fiscal_keys)
+        s_pct, reason, source = rule(it, tab.items, fiscal_keys, period)
         team_pct = it.team_pct if tab.credit_period == period else 1.0
         team_value = (amount or 0.0) * (team_pct if team_pct is not None else 0.0)
         s_val = (amount or 0.0) * s_pct
         suggested_total += s_val
         items.append(AddbackSuggestion(it.name, amount, team_pct, team_value, s_pct, s_val,
-                                       s_val - team_value, reason))
+                                       s_val - team_value, reason, source))
 
     steps = [f"Start from reported EBITDA: {money(reported)}."]
     steps += [f"{i.name}: {money(i.amount)} x {pct(i.suggested_pct, 0)} = {money(i.suggested_value)} "
@@ -149,7 +208,7 @@ def build_comparison(model: TeamModel, period: str) -> EbitdaComparison:
         inputs={"Reported EBITDA": money(reported), "Issuer Adj. EBITDA": money(issuer),
                 "Your Adj. EBITDA": money(credit)},
         steps=steps,
-        assumptions=["An add-back is 'recurring' if it appears in two or more full fiscal years on the tab.",
+        assumptions=["A cost is 'repeated' if the same type of cost also shows up in another fiscal year within two years.",
                      "Suggested % are only applied if you choose 'Suggested Adj. EBITDA'."],
     )
     return EbitdaComparison(period, reported, issuer, credit, suggested_total, items, exp)

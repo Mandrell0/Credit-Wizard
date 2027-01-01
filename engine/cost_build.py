@@ -53,6 +53,11 @@ OVERHEAD = re.compile(r"selling|general|administrati|\bsg&?a\b|overhead|corporat
                       r"occupancy|insurance|professional", re.I)
 OVERHEAD_INFLATION, OVERHEAD_FOLLOWS = 0.03, 0.5       # half of overhead moves with volume, like the XPO model's labor flex
 VOLUME_ROW = "Volume index"
+COST_OF_SALES = re.compile(r"^(?:total )?(?:costs?|expenses?) (?:of|to|for) (?!.*(?:restructur|acqui|debt|capital|borrow|integrat|litigat))|\bcosts? of "
+                           r"(?:sales|revenues?|goods|products?|services?)\b|\bcogs\b", re.I)
+MISS = 0.10                    # a realistic miss on a cost line, when its own history doesn't swing by more
+RATING = ((0.05, "High"), (0.015, "Medium"))       # that miss as a share of the company's EBITDA
+RATING_REVENUE = ((0.01, "High"), (0.003, "Medium"))   # and of its revenue, when it has no EBITDA to compare with
 
 
 def volume_index(rev_seg, actual: list, projected: list) -> dict:
@@ -98,6 +103,20 @@ def _index(pairs: list, actual: list, projected: list) -> dict:
             g *= sum(r.values.get(y) or 0 for r, *_ in pairs) / sum(r.values.get(y) or 0 for r, *_ in pairs if r.values.get(y - 1))
         out[y - 1] = out[y] / g
     return dict(sorted(out.items()))
+
+
+def count_pairs(rev_seg) -> list:
+    """[(revenue row, count row, None)] of a segment whose volume and price are both printed in the 10-K (XPO's shipments a day): what a
+    cost line's own schedule grows with there."""
+    vol = _volume(rev_seg)
+    count = next((r for r in rev_seg.rows if r.input_key == vol[0]), None) if vol else None
+    rev = next((r for r in rev_seg.rows if r.name in (f"{rev_seg.name} revenue before deals", f"{rev_seg.name} revenue")), None)
+    return [(rev, count, None)] if count is not None and rev is not None else []
+
+
+def schedule_index(rev_seg, actual: list, projected: list) -> dict:
+    """The volume index a cost line's schedule grows with: the segment's own, else the count the 10-K prints."""
+    return volume_index(rev_seg, actual, projected) or (_index(count_pairs(rev_seg), actual, projected) if rev_seg is not None else {})
 
 
 def company_pairs(a) -> list:
@@ -381,7 +400,17 @@ def _fold(seg: str, name: str, lines: list) -> _Folded:
                    [x.item for x in lines])
 
 
-def _plan(h, seg: str, rev_seg, projected: list, company: dict = None) -> Optional[CostSegment]:
+def main_lines(lines: list) -> list:
+    """The names of a segment's cost of sales lines; its biggest running cost when the 10-K gives none (XPO)."""
+    named = [x.item for x in lines if COST_OF_SALES.search(x.item.split(": ")[-1])]
+    running = [x for x in lines if not SWINGS.search(x.item)] or lines
+    rest = [x for x in running if not OVERHEAD.search(x.item) or SALARIES.search(x.item)] or running
+    return named or [max(rest, key=lambda x: x.values[max(x.values)]).item]
+
+
+def _plan(h, seg: str, rev_seg, projected: list, company: dict = None, built=None) -> Optional[CostSegment]:
+    """built: the cost lines ("segment|line") with a schedule of their own besides the cost of sales; the others are held at their
+    share of revenue. None: a schedule for every line."""
     lines = [x for x in h.lines if x.segment == seg and x.kind == "cost" and any(abs(v) > 1e-9 for v in x.values.values())]
     if not lines:
         return None
@@ -394,17 +423,31 @@ def _plan(h, seg: str, rev_seg, projected: list, company: dict = None) -> Option
     vols = _volume_series(rev_seg, vol) if vol else {}
     actual = sorted(y for y in revenue if y < projected[0])
     units = volume_index(rev_seg, actual, projected) if has_rev and actual else {}
-    prices = price_growth(rev_seg, units, projected) if units else {}
+    own = {} if units or not has_rev or not actual else schedule_index(rev_seg, actual, projected)
+    prices = price_growth(rev_seg, units or own, projected) if units or own else {}
     if not has_rev and company:
         units = company
     now = projected[0] - 1
-    inputs, plan = [], []
+    company_units = units
+    inputs, plan, optional = [], [], {}
+    main = main_lines(lines) if has_rev and lines else []
     for ln in lines:
         ys = sorted(ln.values)
         last = ys[-1]
         key = f"cost|{seg}|{ln.item}"
         src = B._src(ln)
         lead = ""
+        units = company_units
+        if has_rev and ln.item not in main and not SWINGS.search(ln.item):
+            by_staff = bool(SALARIES.search(ln.item) and vol and all(vols.get(y) for y in ys))
+            optional[ln.item] = by_staff or bool((units or own) and last == now and ln.values[last] > 0)     # can it be built?
+            if f"{seg}|{ln.item}" in (built or ()):
+                units = units or ({} if by_staff else own)
+            elif built is not None and optional[ln.item]:
+                inputs.append(_share_input(key, seg, ln.item, ln.values, revenue, projected, src, "No schedule built for it. ",
+                                           getattr(h, "whole", False) or bool(rev_seg.plan.get("own"))))
+                plan.append((ln, "share"))
+                continue
         if not has_rev and not (units and last == now and ln.values[last] > 0 and not SWINGS.search(ln.item)):
             inputs.append(B.Input(key, seg, ln.item, "", B.LEVEL, dict(ln.values), {y: ln.values[last] for y in projected},
                                   f"Held at its {last} level ({-ln.values[last]:,.0f}): this part of the company has no "
@@ -479,7 +522,7 @@ def _plan(h, seg: str, rev_seg, projected: list, company: dict = None) -> Option
         how += (" The 10-K gives this segment's profit after depreciation and amortization, so its D&A is added back to get "
                 "EBITDA.")
     B._set_reasons(inputs, projected)
-    return CostSegment(seg, how, inputs, plan, plan={"profit": profit, "da": da, "vol": vol, "has_rev": has_rev, "units": bool(units) and any(m in ("unit", "overhead") for _, m in plan)})
+    return CostSegment(seg, how, inputs, plan, plan={"profit": profit, "da": da, "vol": vol, "has_rev": has_rev, "optional": optional, "units": any(m in ("unit", "overhead") for _, m in plan)})
 
 
 def _staffed(vols: dict, flex: Optional[dict], c: Costs) -> dict:
@@ -525,8 +568,8 @@ def compute(c: Costs, a, edits: dict = None) -> Costs:
             rev_row = s.rows[-1]
         index, index_row = {}, None
         if s.plan.get("units"):
-            index = volume_index(rseg, c.actual, c.projected) if s.plan["has_rev"] and rseg is not a.joined else company_volumes(a)
-            pairs = company_pairs(a) if not s.plan["has_rev"] or rseg is a.joined else [] if rseg.plan.get("volumes") else _pairs(rseg)
+            index = schedule_index(rseg, c.actual, c.projected) if s.plan["has_rev"] and rseg is not a.joined else company_volumes(a)
+            pairs = company_pairs(a) if not s.plan["has_rev"] or rseg is a.joined else [] if rseg.plan.get("volumes") else _pairs(rseg) or count_pairs(rseg)
             price = rseg.plan.get("price") if rseg is not None and rseg is not a.joined and s.plan["has_rev"] else None
             if price is not None:
                 s.rows.append(price)
@@ -919,8 +962,37 @@ def _aim(c: Costs, a, s: CostSegment, guides: list) -> None:
             w[len(s.name) + 1:] for w in aimed) + ").")
 
 
-def build(h, a, guides: list = None, simple: bool = False) -> Costs:
-    """The app's starting cost build. a: the revenue build (segment_build.Analysis)."""
+def recommended(c: Costs, a) -> list:
+    """[(segment, cost line, "High" / "Medium" / "Low", why, can it be built?)], the most important first: the cost lines besides the
+    cost of sales. Rated by what a realistic miss does to the company's EBITDA: 10% of the line, or its usual yearly move as a share of
+    revenue when that is more."""
+    last, out = c.actual[-1], []
+    ebitda, revenue = c.total("Adjusted EBITDA").get(last) or 0.0, a.total.get(last) or 0.0
+    for s in c.segments:
+        for ln in [x for x, m in s.lines if m != "ended" and x.item in s.plan.get("optional", {})]:
+            v, rev = ln.values, s.revenue.get(last) or 0.0
+            if not rev or not v.get(last):
+                continue
+            share = {y: v[y] / s.revenue[y] for y in sorted(v) if s.revenue.get(y)}
+            moves = [abs(share[y] - share[y - 1]) for y in share if y - 1 in share]
+            swing, flat = _avg(moves) * rev, MISS * abs(v[last])
+            miss = max(swing, flat)
+            size = miss / ebitda if ebitda > 0 else miss / revenue if revenue else 0.0
+            level = next((w for x, w in (RATING if ebitda > 0 else RATING_REVENUE) if size >= x), "Low")
+            was = v.get(last - 1)
+            grew = f", and it {'rose' if v[last] >= was else 'fell'} {abs(v[last] / was - 1) * 100:.0f}% in {last}" if was and was > 0 else ""
+            cash = f"${miss * S.dollars(c.units) / 1e6:,.0f}M" + (f", {size * 100:.0f}% of EBITDA" if ebitda > 0 and size >= 0.005 else "")
+            why = f"{share[last] * 100:.0f}% of {last} revenue{grew}. " + (
+                f"Its share of revenue usually moves {_avg(moves) * 100:.1f} points a year: {cash}." if swing > flat else
+                f"A {MISS * 100:.0f}% miss moves EBITDA by {cash}.")
+            if OVERHEAD.search(ln.item) and not SALARIES.search(ln.item):
+                why += " Much of it is fixed, so margins shrink if sales fall."
+            out.append((s.name, ln.item, level, why, s.plan["optional"][ln.item], size))
+    return [x[:5] for x in sorted(out, key=lambda x: -x[5])]
+
+
+def build(h, a, guides: list = None, simple: bool = False, built=None) -> Costs:
+    """The app's starting cost build. a: the revenue build (segment_build.Analysis). built: see _plan."""
     h = to_ebitda(one_name(h))
     revs = B.cost_segments(a)
     segs = [x for x in (h.segments or []) if S._key(x) != "total"]
@@ -929,7 +1001,7 @@ def build(h, a, guides: list = None, simple: bool = False) -> Costs:
     company = company_volumes(a)
     if a.joined is not None:                              # one segment's costs on its lines of revenue: all of their volumes
         a.joined.plan["volumes"] = company
-    planned = [_plan(h, seg, revs.get(seg), a.projected, company) for seg in segs]
+    planned = [_plan(h, seg, revs.get(seg), a.projected, company, built) for seg in segs]
     c = Costs(a.units, a.actual, a.projected, [p for p in planned if p])
     for x in h.lines:
         if S._key(x.segment) == "total" and x.kind in ("cost", "profit"):
@@ -994,7 +1066,7 @@ def downside(base: Costs, a) -> Costs:
     for s in c.segments:
         prices = {}
         if s.plan.get("units") and s.plan["has_rev"] and s.name in revs:
-            prices = price_growth(revs[s.name], volume_index(revs[s.name], c.actual, c.projected), c.projected)
+            prices = price_growth(revs[s.name], schedule_index(revs[s.name], c.actual, c.projected), c.projected)
         for i in s.inputs:
             i.reasons[first] = "Same as the base case. " + i.reasons.get(first, i.why)
             for y in rest:

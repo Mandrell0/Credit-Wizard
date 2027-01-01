@@ -19,6 +19,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from . import cell_math
+from .number_format import accounting
 from .segment_build import is_driver, shown
 
 BLUE = "FF0000FF"
@@ -443,6 +444,7 @@ def workbook(a, c=None, company: str = "", ltm=None) -> bytes:
     _write_summary(summary, b, a, c, company, units, revs, costs)
     if ltm is not None:
         _write_ltm(summary, b, ltm, "All", _summary_rows(summary, costs))
+    accounting(wb)
     out = io.BytesIO()
     wb.save(out)
     return out.getvalue()

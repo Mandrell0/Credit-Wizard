@@ -29,7 +29,7 @@ from typing import Callable, Optional
 import openpyxl
 from openpyxl.comments import Comment
 from openpyxl.formatting.formatting import ConditionalFormattingList
-from openpyxl.styles import Border, Font, Side
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import column_index_from_string, get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 from openpyxl.worksheet.formula import DataTableFormula
@@ -44,6 +44,7 @@ from . import statements as T
 from . import story
 
 IN = MB.IN
+from .number_format import accounting  # noqa: E402
 from .model_loader import ROW_NAME  # noqa: E402
 from .sec_statements import NET_INCOME, TOTAL_ASSETS  # noqa: E402
 PROJ = MB.PROJ
@@ -1138,6 +1139,29 @@ def _costs(f: Fitted) -> dict:
     return out
 
 
+def _with_accrued(i: Item) -> bool:
+    """Is this payables line also what is owed for payroll, overhead and the like? Open Text has one line for both: $969mm against $1.2bn of
+    cost of sales read as 294 days to pay suppliers."""
+    names = [i.name] + ([m.item for m, _ in i.group.members] if i.group else [])
+    return any(re.search(r"accrued|other (current )?liabilit|expenses", n, re.I) for n in names)
+
+
+def _pay_lines(f: Fitted, i: Item) -> list:
+    """The costs a payables or inventory line is measured against: cost of sales, or every running cost when the line has accrued costs."""
+    lines = _sales_costs(f)
+    if i.way == "days_payable" and _with_accrued(i):
+        lines = [x for x in f.is_items if x.kind in ("cogs", "cost")]
+    return [x for x in lines if x.role != "d_and_a"] or lines
+
+
+def _pay_costs(f: Fitted, i: Item) -> dict:
+    out = {}
+    for x in _pay_lines(f, i):
+        for c, v in x.hist.items():
+            out[c] = out.get(c, 0.0) - v
+    return out
+
+
 def _days(bal: dict, base: dict, cols: list) -> list:
     """The year-end balance in days of the year's revenue or costs, the last three years: the projected balance is
     days x revenue / 365. The template (December 2026) runs on average-balance days; those are worked out from these
@@ -1176,6 +1200,9 @@ def _bought_midyear(f: Fitted) -> float:
     known = MB._year_so_far(f.b)
     segs = f.b.segments or []
     return known if known is not None and known > 0.25 and len(segs) == 1 and abs(segs[0][2][0] - known) < 1e-9 else 0.0
+
+
+OP_LEASE = re.compile(r"^(?!.*financ).*(operating lease|right[- ]of[- ]use|lease (liabilit|obligation))", re.I)
 
 
 def _fit_bs(f: Fitted) -> None:
@@ -1266,9 +1293,11 @@ def _fit_bs(f: Fitted) -> None:
                 i.value = xs[-1] if xs else 0.0        # not an average: going back to one would move cash in year one
                 i.why = f"days of sales outstanding held at {f.b.last_year}'s level ({i.value:,.1f} days)"
             elif i.way in ("days_inventory", "days_payable"):
-                xs = _days(i.hist, costs, f.cols)
+                wide = i.way == "days_payable" and _with_accrued(i)
+                xs = _days(i.hist, _pay_costs(f, i) if wide else costs, f.cols)
                 i.value = xs[-1] if xs else 0.0
-                base = "cost of sales" if not _no_sales_cost(f) else "operating costs (the 10-K shows no cost of sales)"
+                base = "running costs (the line also has accrued costs)" if wide else "cost of sales" if not _no_sales_cost(f) else \
+                    "operating costs (the 10-K shows no cost of sales)"
                 i.why = f"days of {base} held at {f.b.last_year}'s level ({i.value:,.1f} days)"
             elif i.way == "grow_rate":
                 yr_ = _yr(f)
@@ -1282,6 +1311,8 @@ def _fit_bs(f: Fitted) -> None:
             elif i.way == "pct_revenue":
                 i.value = (i.hist.get(last, 0.0) / rev[last]) if rev.get(last) else 0.0
                 i.why = f"held at {f.b.last_year}'s share of revenue ({_pct(i.value, 2)})"
+            elif OP_LEASE.search(i.name):
+                i.way, i.why = "grow_revenue", "grows with revenue: leases follow the size of the business"
             else:
                 i.way, i.why = "flat", "held flat at last year's amount"
     for i in f.bs_items:
@@ -1813,9 +1844,69 @@ def _debt_plan(f: Fitted) -> None:
     band = RO.band_for(lev)
     o = f.b.outlook
     y = (o.yields.get(band) if o is not None else None)
+    ins = _fiscal_dues(f, ins, year.fiscal_end)
     plan.update(instruments=ins, band=band, leverage=lev, used=True, implied=implied,
                 **_refi_rate(st, ins, y, RO.YIELD_NAMES.get(band, ""), o.yields.get("BBB") if o is not None else None,
                              getattr(f.b, "refi_given", None)))
+
+
+def _fiscal_dues(f: Fitted, ins: list, year_end: str) -> list:
+    """Due years as fiscal years, for a year that ends between May and November: Open Text's 6.9% notes are due in December 2027, which is
+    its fiscal 2028. The day the filing gives decides; without one, notes due "next year" that the newest balance sheet doesn't have
+    in current debt can't be due before the next year end."""
+    m = int(str(year_end)[5:7] or 12)
+    if not 5 <= m <= 11:                             # (a year ending January to April: the schedule's own rule, `early`)
+        return ins
+    short = [i for i in f.bs_items if i.tag == "debt" and i.kind != "ncl"]
+    soon = sum((i.ltm if f.ltm_ok and i.ltm is not None else i.hist.get(f.cols[-1])) or 0.0 for i in short)
+    out = []
+    for i in ins:
+        late = i.due_month > m if i.due and i.due_month else bool(
+            i.due == f.b.last_year + 1 and short and soon < 0.5 * i.amount)
+        if late:
+            i = copy(i)
+            i.due += 1
+            i.source = (i.source + "; " if i.source else "") + f"due after the {i.due - 1} fiscal year ends, so in fiscal {i.due}"
+        out.append(i)
+    return out
+
+
+def uses_revolver(f: Fitted) -> bool:
+    """Is the revolver part of how the company runs (drawn at most year ends, or last year and still)? If not, the projections keep it at
+    zero: debt is repaid early, and shares bought back, only with cash the company has."""
+    rv = [i for i in f.bs_items if i.tag == "revolver"]
+    at = lambda c: sum((i.ltm if c == LTM else i.hist.get(c)) or 0.0 for i in rv)      # noqa: E731
+    drawn = [at(c) > 0 for c in f.cols]
+    from . import debt_stack as DS
+    year_end = getattr(f.stack, "annual", None) or f.stack              # (Clean Harbors' $120mm of 2026 is no habit: none at any year end)
+    inside = any(DS.REVOLVER.search(i.name) for i in getattr(year_end, "instruments", None) or []) and _revolver_inside(f) > 0
+    return sum(drawn) >= 3 or bool(drawn and drawn[-1] and f.ltm_ok and at(LTM) > 0) or inside
+
+
+def refinanced(f: Fitted) -> tuple:
+    """(share of what it repays that the company borrows again, why), from the years when it really refinanced: years with a purchase or
+    a sale of a business say how that was paid for, not what it does with a maturity."""
+    h, paid, back, again, yrs = f.b.hist, _bought(f), 0.0, 0.0, []
+    debt = lambda c: sum(i.hist.get(c) or 0.0 for i in f.bs_items if i.tag == "debt")      # noqa: E731
+    left = 0
+    for p, c in zip(f.cols, f.cols[1:]):
+        out, new = h.get("debt_repaid", {}).get(c), h.get("debt_issued", {}).get(c)
+        if not out or out < 0.05 * max(debt(p), 1.0):
+            continue
+        if max(paid.get(c, 0.0), h.get("sold_business", {}).get(c) or 0.0) > 0.25 * out:
+            left += 1
+            continue
+        if new is not None:
+            back, again = back + out, again + new
+            yrs.append(str(_yr(f)[c])[:4])
+    if not back or not again:
+        return 1.0, ("Every maturity is replaced with new notes. " + (
+            f"The {left} year{'s' if left != 1 else ''} with large repayments also had a business bought or sold, so they don't show "
+            "what it does with a maturity." if left else "The last five years show no refinancing to go by."))
+    share = round(min(max(again / back, 0.5), 1.1), 2)
+    return share, (f"In {', '.join(yrs)} the company repaid {back / 1000:,.0f}mm and borrowed {again / 1000:,.0f}mm again: {again / back:.0%}"
+                   + (f", held to {share:.0%}" if abs(share - again / back) > 0.006 else "") +
+                   ". Years with a business bought or sold are left out.")
 
 
 def _from_10k(ins: list, st) -> list:
@@ -2186,6 +2277,7 @@ def workbook(f: Fitted, to_year: Optional[int] = None, schedules: bool = False) 
     wb.calculation.iterateCount = 100
     wb.calculation.iterateDelta = 0.001
     wb.calculation.fullCalcOnLoad = True
+    accounting(wb)
     out = io.BytesIO()
     wb.save(out)
     return out.getvalue()
@@ -2631,8 +2723,9 @@ def _lay_out(sh: Sheet, f: Fitted, wb) -> dict:
     cost_keys = [x for x in cost_keys if next(i for i in f.is_items if i.key == x).role != "d_and_a"]
     M["cost_keys"] = cost_keys
 
-    def base(c):
-        return "(" + "+".join(f"-{X(x, c)}" for x in cost_keys) + ")" if cost_keys else "1"
+    def base(c, i=None):
+        keys = [x.key for x in _pay_lines(f, i)] if i is not None and i.way == "days_payable" and _with_accrued(i) else cost_keys
+        return "(" + "+".join(f"-{X(x, c)}" for x in keys) + ")" if keys else "1"
 
     for i, label, den in [(x, "Trade A/R Days Sales Outstanding", "rev") for x in ar] + \
                          [(x, "Days Inventory Outstanding", "cost") for x in inv] + \
@@ -2644,7 +2737,10 @@ def _lay_out(sh: Sheet, f: Fitted, wb) -> dict:
         if _no_sales_cost(f) and den == "cost":
             note = ("The year-end balance ÷ operating costs × 365: the 10-K shows no cost of sales, so the days use every running "
                     "cost. Type your own days in the blue cells.")
-        over = (lambda c, den=den: X('rev', c) if den == "rev" else base(c))
+        if i.way == "days_payable" and _with_accrued(i):
+            note = ("The year-end balance ÷ every running cost × 365: this line also has accrued payroll and overhead, so cost of sales alone "
+                    "would overstate the days. Type your own days in the blue cells.")
+        over = (lambda c, den=den, i=i: X('rev', c) if den == "rev" else base(c, i))
         # N(): a line with no balance (a special dividend, paid since) is 0 days, not an error
         sh.add("d_" + i.key, lab, italic=True, fmt=DAYS, blue_hist=False, note=note,
                hist=lambda c, p, i=i, over=over: f"=365*N({X(i.key, c)})/{over(c)}" if c in f.bs_cols | {LTM} else None,
@@ -2652,6 +2748,8 @@ def _lay_out(sh: Sheet, f: Fitted, wb) -> dict:
     if ar or ap or inv:
         parts = [("+", "d_" + x.key) for x in ar[:1] + inv[:1]] + [("-", "d_" + x.key) for x in ap[:1]]
         sh.add("ccc", "Cash Conversion Cycle", italic=True, fmt=DAYS, blue_hist=False,
+               note="Days customers take to pay + days of inventory - days the company takes to pay. Below zero: it is paid before it pays, "
+                    "common for companies with little inventory or paid in advance.",
                hist=lambda c, p: ("=" + "".join(f"{s}{X(k_, c)}" for s, k_ in parts).lstrip("+")) if c in f.bs_cols | {LTM} else None,
                proj=lambda c, p, n: "=" + "".join(f"{s}{X(k_, c)}" for s, k_ in parts).lstrip("+"))
     drivers = [i for i in BS if i.way in ("grow_rate", "pct_revenue", "fleet_debt") and i.tag != "dt"]
@@ -2747,7 +2845,7 @@ def _floor(f: Fitted, i: Item, c: str, p: str, X) -> str:
     other = i.hist.get(last, 0.0) - paid
     if paid <= 0 or abs(other) <= 0.5 and _other_to(f) is not i:
         return f"MIN({X(i.key, p)},0)"
-    since = "" if c == PROJ[0] else "".join(f"+SUM({X(k, '$' + PROJ[0] + '$')}:{X(k, p)})" for k in ("cf_oth", "cf_ofin"))
+    since = "" if c == PROJ[0] else "".join(f"+SUM({X(k, '$' + PROJ[0] + '$')}:{X(k, p)})" for k in ("cf_oth", "cf_ofin", "cf_oinv"))
     return f"({round(other, 0):.0f}{since})"
 
 
@@ -2761,6 +2859,10 @@ def _past_floor(f: Fitted, c: str, p: str, X) -> str:
     i = _floored(f)
     return "0" if i is None else f"MIN(0,{X(i.key, p)}+{X('sbc', c)}-{X('bb_total', c)}" + (
         f"-{X('sh_tax', c)}" if f.share_tax_x else "") + f"-{_floor(f, i, c, p, X)})"
+
+
+GOES_OUT = ("What the lines above it leave over. When it took cash in each of the last three years, the middle year's share of revenue goes on; "
+            "cash that came in is not counted on, so otherwise it is zero.")
 
 
 def _goes_out(f: Fitted, sh: Sheet, X, c: str) -> str:
@@ -2780,7 +2882,7 @@ def _bs_formula(f: Fitted, sh: Sheet, i: Item, c: str, p: str, n: int, X) -> obj
     if way == "days_sales":
         return f"={X('d_' + i.key, c)}*{X('rev', c)}/365"
     if way in ("days_inventory", "days_payable"):
-        keys = [x for x in _sales_costs(f) if x.role != "d_and_a"] or \
+        keys = _pay_lines(f, i) if way == "days_payable" and _with_accrued(i) else [x for x in _sales_costs(f) if x.role != "d_and_a"] or \
                [x for x in f.is_items if x.kind == "cogs" and x.role != "d_and_a"]
         if not keys:
             return 0.0
@@ -2828,7 +2930,7 @@ def _bs_formula(f: Fitted, sh: Sheet, i: Item, c: str, p: str, n: int, X) -> obj
         sep_treasury = any(x.way == "buybacks" for x in f.bs_items)
         moved = f"{p}{{r}}+{X('sbc', c)}" + ("" if sep_treasury or f.bb_in_re else f"-{X('bb_total', c)}") + (
             f"-{X('sh_tax', c)}" if f.share_tax_x else "")
-        other = f"+{X('cf_oth', c)}+{X('cf_ofin', c)}" if _other_to(f) is i else ""
+        other = f"+{X('cf_oth', c)}+{X('cf_ofin', c)}+{X('cf_oinv', c)}" if _other_to(f) is i else ""
         return (f"=MAX({moved},{_floor(f, i, c, p, X)})" if _floored(f) is i else f"={moved}") + other
     if way == "buybacks":
         return f"={p}{{r}}-{X('bb_total', c)}"
@@ -2983,9 +3085,10 @@ def _cash_flow(f: Fitted, sh: Sheet, X, M: dict) -> None:
                     "projected year. It is investing cash, so free cash flow leaves it out." if k == 0 else "")
         inv.append("cf_" + i.key)
     to_i = inv[-1]
+    oinv, oinv_why = _other_investing(f)
     sh.add("cf_oinv", "Other investing items" + ("" if gwi and _bought(f) else " (with acquisitions)"), blue_hist=False,
-           hist=rest("cfi", inv[0], to_i), ltm=lambda: rest("cfi", inv[0], to_i)(LTM), proj=lambda c, p, n: "=0",
-           note="New row: the 10-K's cash from investing activities less the lines above.")
+           hist=rest("cfi", inv[0], to_i), ltm=lambda: rest("cfi", inv[0], to_i)(LTM), proj=lambda c, p, n: f"={oinv}*{X('rev', c)}" if oinv else "=0",
+           note=("New row: the 10-K's cash from investing activities less the lines above. " + oinv_why).strip())
     inv.append("cf_oinv")
     sh.add("cfi", "Cash from investing activities", bold=True, blue_hist=False,
            hist=section("cfi", inv[0], inv[-1]), ltm=lambda: section("cfi", inv[0], inv[-1])(LTM),
@@ -3034,7 +3137,7 @@ def _cash_flow(f: Fitted, sh: Sheet, X, M: dict) -> None:
     def other_eq(c, p):
         moves = "+".join(f"{X(i.key, c)}-{X(i.key, p)}" for i in eqs) or "0"
         return f"=ROUND(({moves})-{X('ni', c)}-{X('sbc', c)}-{X('cf_bb', c)}-{X('cf_div', c)}" + (
-            f"-{X('cf_stax', c)}" if f.share_tax_x else "") + f"-{X('cf_oth', c)}-{X('cf_ofin', c)},3)"
+            f"-{X('cf_stax', c)}" if f.share_tax_x else "") + f"-{X('cf_oth', c)}-{X('cf_ofin', c)}-{X('cf_oinv', c)},3)"
     sh.add("cf_eq", "Other equity changes", blue_hist=False, hist=lambda c, p: NA, ltm=NA,
            proj=lambda c, p, n: other_eq(c, p),
            note="New row: equity changes that are not net income, stock-based compensation, buybacks or dividends "
@@ -3055,7 +3158,8 @@ def _cash_flow(f: Fitted, sh: Sheet, X, M: dict) -> None:
             f"={X('cfo', c)}+{X('cfi', c)}+{X('cff', c)}"
     sh.add("cf_net", "Net change in cash during period", bold=True, blue_hist=False, hist=net, ltm=lambda: net(LTM),
            proj=lambda c, p, n: f"={X('cfo', c)}+{X('cfi', c)}+{X('cff', c)}")
-    M["wc_rows"] = ["cf_" + i.key for i in BS if i.tag == "wc"]
+    M["wc_rows"] = ["cf_" + i.key for i in moves]      # the whole section, long-term lines too, so the Output tab's Other stays small
+    M["moves"] = [i.key for i in moves]
     M["ago"] = bool(ago)
     M["fin_ex_rev"] = [x for x in fin if x != "cf_rev"]
 
@@ -3104,7 +3208,7 @@ def _additions(f: Fitted, gw: dict, ia: dict, am: dict) -> tuple:
     shares = [paid[c] / rev[c] for c in f.cols if rev.get(c)]
     last, h = f.cols[-1], b.hist
     free = ((h.get("cfo", {}).get(last) or f.got.cf.get("cfo", {}).get(_yr(f)[last]) or 0.0) - (h.get("capex", {}).get(last) or 0.0)) / rev[last]
-    often = sum(s > 0.001 for s in shares) >= max(3, len(shares) - 1)
+    often = sum(s > 0.001 for s in shares) >= 3
     usual = round(max(min(_median(shares), BOLT_ON, 0.5 * free), 0.0), 4) if often else 0.0
     first = round(now, 0) if now else usual
     why = ""
@@ -3114,7 +3218,35 @@ def _additions(f: Fitted, gw: dict, ia: dict, am: dict) -> tuple:
         why += (f"{'After that, small' if now else 'Small'} acquisitions go on at {_pct(usual)} of revenue: it bought businesses in "
                 f"{sum(s > 0.001 for s in shares)} of the last {len(shares)} years (held to half of last year's free cash flow and "
                 f"{_pct(BOLT_ON, 0)} of revenue). The growth rates come from years with acquisitions too. Set it to zero for none.")
+    if not now and not usual:
+        why = (f"None projected: it bought businesses in only {sum(s > 0.001 for s in shares)} of the last {len(shares)} years" +
+               (", and last year's free cash flow leaves nothing for them." if often else ". Type an amount if management plans purchases."))
     return [first] + [usual] * 4, split, why.strip()
+
+
+def _other_investing(f: Fitted) -> tuple:
+    """(share of revenue a year, why) for the investing cash that isn't capex or businesses bought. Selling a whole business (Open Text:
+    $2.2bn in 2024, $312mm in 2026) is taken out first: it happens once."""
+    h, rev, paid = f.b.hist, _rev(f), _bought(f)
+    if f.disposal:
+        return 0.0, "Zero: what the company sells every year is on a line of its own."
+    if not any(i.way == "re_roll" for i in f.bs_items):
+        return 0.0, "Zero: the 10-K has no retained earnings line for it to run through."
+    sold, usual = h.get("sold_business", {}), {}
+    for c in f.cols:
+        if h.get("cfi", {}).get(c) is not None and rev.get(c):
+            usual[c] = h["cfi"][c] + (h.get("capex", {}).get(c) or 0.0) + paid.get(c, 0.0) - (sold.get(c) or 0.0)
+    if len(usual) < 3:
+        return 0.0, "Zero: fewer than three years to go by."
+    mid = _median([v / rev[c] for c, v in usual.items()])
+    same = sum(v * mid > 0 for v in usual.values())
+    share = round(min(max(mid, -0.01), 0.005), 5) if same >= (3 if mid < 0 else 4) else 0.0       # cash coming in needs more proof
+    if share < 0 and not paid:
+        return 0.0, "Zero: the 10-K doesn't say how much of it was for businesses bought, and a purchase should not be assumed."
+    big = [(str(_yr(f)[c])[:4], v) for c, v in sold.items() if c in f.cols and v and abs(v) > 0.01 * rev[c]]
+    return share, (("Businesses sold are left out, since each is sold once: " + ", ".join(f"{v / 1000:,.0f}mm in {y}" for y, v in big) + ". "
+                    if big else "") + (f"What is left runs at {_pct(share, 2)} of revenue in its middle year, and that goes on." if share else
+                                       "What is left has no steady direction, so none is projected."))
 
 
 def _addition(x: float, part: float, c: str, X):
@@ -3372,7 +3504,7 @@ def _schedules(f: Fitted, sh: Sheet, X, M: dict) -> None:
            hist=lambda c, p: (f"={X('re_end', c)}-{X('re_beg', c)}-{X('re_ni', c)}-{X('re_div', c)}"
                               if p and {c, p} <= f.bs_cols | {LTM, AGO} else None),
            proj=lambda c, p, n: "=" + (f"-{X('bb_total', c)}" if f.bb_in_re else _past_floor(f, c, p, X)) + (
-               "" if _other_to(f) else f"+{X('cf_oth', c)}+{X('cf_ofin', c)}"),
+               "" if _other_to(f) else f"+{X('cf_oth', c)}+{X('cf_ofin', c)}+{X('cf_oinv', c)}"),
            note="New row: what else moved retained earnings in the actual years, so the schedule adds up. " + (
                "This company takes its share repurchases out of retained earnings, so the projected ones come off here."
                if f.bb_in_re else "Projected repurchases come off paid-in capital until it is used up, then come off here."
@@ -3393,16 +3525,24 @@ def _schedules(f: Fitted, sh: Sheet, X, M: dict) -> None:
     plan = getattr(b, "buyback_plan", None) or {}     # {0-4: $000s of the authorization used}, answered in Projection Building
     if plan:
         A["buybacks"].answered = True
+    ni_h = {c: b.hist.get("pretax", {}).get(c, 0.0) + b.hist.get("tax", {}).get(c, 0.0) for c in f.cols}
+    most = max([-(bb.get(c) or 0.0) for c in f.cols] + [0.0])
+    top = max([-(bb.get(c) or 0.0) / ni_h[c] for c in f.cols if ni_h[c] > 0] + [0.0])
+
+    def _as_before(v) -> bool:                       # a share the company has paid before, not a bigger one you typed
+        return not A["buybacks"].answered or abs(v or 0.0) <= top + 0.001
     sh.title("SHARE REPURCHASES")
     sh.add("bb_total", "Total repurchases", hist={c: -(bb.get(c) or 0.0) for c in f.cols}, ltm=lambda: f"=-N({X('cf_bb', LTM)})",
-           proj=lambda c, p, n: (f"=MAX({X('bb_pct', c)}*MAX({X('ni', c)},0),{X('bb_plan', c)})" if plan else
-                                 f"={X('bb_pct', c)}*MAX({X('ni', c)},0)") if A["buybacks"].answered or not has_rv else
-           f"=MAX({round(spent, 0) if n == 0 else 0},MIN({X('bb_pct', c)}*MAX({X('ni', c)},0),{X('rn_bop', c)}+{X('rn_ops', c)}-{X('min_cash', c)}" + "".join(
-               f"+{X(k, c)}" for k in M["fin_ex_rev"] if k not in ("cf_bb", "cf_eq")) + "))",
-           note="Projected: the share of net income below, as far as the year's cash above the minimum goes. The model doesn't borrow on "
-                "the revolver to buy back shares." if not plan else
-                "Projected: the share of net income below, or the buyback plan you answered when that is more. The two are the same "
-                "program, so they are not added up.")
+           proj=lambda c, p, n: f"=MAX({round(spent, 0) if n == 0 else 0},MIN(" + (
+               f"MAX({X('bb_pct', c)}*MAX({X('ni', c)},0),{X('bb_plan', c)})" if plan else f"{X('bb_pct', c)}*MAX({X('ni', c)},0)") + (
+               f",{round(most, 0)}*{X('rev', c)}/${f.cols[-1]}{sh['rev']}" if most and _as_before(A["buybacks"].values[n]) else "") + (
+               f",MIN(0,{X('rn_bop', c)}-{X('min_cash', c)})+{X('rn_ops', c)}" + "".join(
+                   f"+{X(k, c)}" for k in M["fin_ex_rev"] if k not in ("cf_bb", "cf_eq")) if has_rv else "") + "))",
+           note="Projected: the share of net income below" + (", or the buyback plan you answered when that is more (they are the same program)"
+                                                              if plan else "") +
+                ". Two limits: the cash the year brings in after capex, acquisitions, debt and dividends, so the company never draws the "
+                "revolver or runs down its cash to buy shares" + (
+                    f"; and its biggest year, {most / 1000:,.0f}mm, growing with revenue." if most else "."))
     weak_bb = (getattr(b, "weak", None) or {}).get("buybacks")
     sh.add("bb_pct", "% of NI", fmt=PCT, blue_hist=False,
            hist=lambda c, p: f"=IFERROR({X('bb_total', c)}/{X('ni', c)},0)",
@@ -3526,6 +3666,7 @@ def _schedules(f: Fitted, sh: Sheet, X, M: dict) -> None:
                  "the year, so there is no circular reference. Set F7 to 1 for the template's average balance."))
     sh.skip()
     sh.add(None, "Long term debt", bold=True, label_only=True)
+    habit = uses_revolver(f) or A["issuance"].answered       # a debt path you chose is kept as you chose it
     lt_cells = (lambda c: "+".join(X(i.key, c) for i in lt) or "0")
     cur_cells = (lambda c: "+".join(X(i.key, c) for i in cur) or "0")
     sh.add("ltd_beg", "Beginning long term debt", blue_hist=False,
@@ -3537,7 +3678,11 @@ def _schedules(f: Fitted, sh: Sheet, X, M: dict) -> None:
     sh.add("ltd_iss", "Issuance (retirement)", blue_hist=False,
            hist=lambda c, p: (f"={X('ltd_end', c)}-{X('ltd_beg', c)}+{X('ltd_cur', c)}+{X('ltd_am', c)}"
                               if p else None),
-           proj=lambda c, p, n: f"={X('ltd_beg', c)}*{X('ltd_iss_pct', c)}")
+           proj=lambda c, p, n: f"={X('ltd_beg', c)}*{X('ltd_iss_pct', c)}" if habit or n in (getattr(b, "debt_deals", None) or {}) or (
+               n == 0 and getattr(b, "debt_start", 1.0) != 1.0) else
+           f"=MAX({X('ltd_beg', c)}*{X('ltd_iss_pct', c)},{X('ltd_am', c)}+{X('ltd_cur', p)}-MAX(0,({cash_cells(p)})-{X('min_cash', c)}))",
+           note="" if habit else "Projected: total debt falls by no more than the cash above the minimum at the start of the year. The rest of "
+                                 "what comes due is refinanced, not paid on the revolver, which this company doesn't normally use.")
     sh.add("ltd_end", "Ending long term debt", bold=True, blue_hist=False, hist=lambda c, p: f"={lt_cells(c)}",
            proj=lambda c, p, n: f"={X('ltd_beg', c)}-{X('ltd_am', c)}-{X('ltd_cur', c)}+{X('ltd_iss', c)}",
            note=("Several debt lines on the balance sheet: the schedule runs on their total and each line keeps its "
@@ -4018,7 +4163,7 @@ def _output_tab(wb, f: Fitted, M: dict) -> None:
         if hist_col:
             pc = _prev(ic)
             moves = [f"{'-' if i.kind in ('ca', 'nca') else ''}({q}{ic}{R[i.key]}-{q}{pc}{R[i.key]})"
-                     for i in f.bs_items if i.tag == "wc" and i.key in R]
+                     for i in f.bs_items if i.key in M["moves"] and i.key in R]
             ws[f"{oc}30"] = ("=" + "+".join(moves)) if moves else 0
         else:
             ws[f"{oc}30"] = ("=" + "+".join(f"{q}{ic}{R[x]}" for x in wc)) if wc and (ic != LTM or M["ago"]) else "n.a." if wc else 0
@@ -4097,6 +4242,10 @@ def _output_tab(wb, f: Fitted, M: dict) -> None:
         ws[f"{oc}74"] = f"=ROUND({oc}60-{oc}68-{oc}73,0)"
         ws[f"{oc}74"].number_format = MONEY
         ws[f"{oc}74"].font = Font(name=ws[f"{oc}73"].font.name, size=ws[f"{oc}73"].font.size, italic=True)
+    ws["B31"].comment = Comment("What is left of cash from operations after the lines above, so free cash flow is always cash from operations "
+                                "less capex: restructuring and other one-time costs added back to EBITDA but paid in cash, other "
+                                "income, and small items.", AUTHOR)
+    ws["B31"].comment.width, ws["B31"].comment.height = 360, 110
     ws["B74"] = "Balance check"
     ws["B74"].font = Font(name=ws["B73"].font.name, size=ws["B73"].font.size, italic=True)
     if h3 and _prev(h3[0]) in f.cols:
@@ -4142,8 +4291,12 @@ def _explanations_tab(wb, f: Fitted, M: dict) -> None:
     for rng in list(ws.merged_cells.ranges):
         ws.unmerge_cells(str(rng))
     for row in ws.iter_rows(min_row=3, max_row=max(ws.max_row, 3)):
-        for cell in row:
-            cell.value = None
+        ws.row_dimensions[row[0].row].height = None
+        for cell in row:                             # the template's shading and lines belong to its own rows, not to this company's
+            cell.value, cell.fill, cell.border, cell.alignment = None, PatternFill(), Border(), Alignment()
+            cell.font, cell.number_format = Font(name="Calibri", size=11), "General"
+    ws.column_dimensions["B"].width = 52
+    shade = PatternFill("solid", fgColor="FFDDEBF7")
     R = M["rows"]
     q = f"'{IN}'!"
     cols = ["C", "D", "E", "F", "G", "H"]
@@ -4156,6 +4309,7 @@ def _explanations_tab(wb, f: Fitted, M: dict) -> None:
     ws[f"C{top}"] = "For Reference"
     for c, ic in zip(cols, in_cols):
         ws[f"{c}{top + 1}"] = f"={q}{ic}{fy}"
+        ws[f"{c}{top + 1}"].font, ws[f"{c}{top + 1}"].border = Font(bold=True), Border(bottom=Side(style="thin"))
     rows = [("Revenue % change", "g_rev", PCT, b.segment_why if b.rev_build is not None else b.segment_why)]
     for i in f.is_items:
         if i.kind in ("cogs", "cost") and i.way == "pct_revenue":
@@ -4188,10 +4342,16 @@ def _explanations_tab(wb, f: Fitted, M: dict) -> None:
     if "amort_pct" in R:
         rows.append(("Amortization % of revenue", "amort_pct", PCT,
                      f"held at the middle of {_span(f)}'s share of revenue, {_pct(f.inputs.get('amort'), 2)}"))
+    for key, label, why in (("cf_oinv", "Other investing items", _other_investing(f)[1]),
+                            ("cf_oth", "Other operating items", GOES_OUT), ("cf_ofin", "Other financing items", GOES_OUT)):
+        if key in R and why:
+            rows.append((label, key, MONEY, why))
     if "gw_add" in R and f.inputs.get("adds", ("", ""))[1]:
         rows.append(("Goodwill additions (acquisitions)", "gw_add", MONEY, f.inputs["adds"][1]))
     rows += [("Dividends % of net income", "payout", PCT, A["payout"].why),
-             ("Repurchases % of net income", "bb_pct", PCT, A["buybacks"].why + story.note(b, "buybacks")),
+             ("Repurchases % of net income", "bb_pct", PCT, A["buybacks"].why + story.note(b, "buybacks") + (
+                 f". {b.last_year + 1} is at least the {-f.got.cf_ytd['buybacks'] / 1000:,.0f}mm already bought back"
+                 if f.ltm_ok and (f.got.cf_ytd.get("buybacks") or 0.0) < -1000 else "")),
              ("Minimum cash", "min_cash", MONEY, A["min_cash"].why),
              ("Debt amortization % of debt", "ltd_am_pct", PCT, A["amortization"].why),
              ("Debt issuance / (retirement) % of debt", "ltd_iss_pct", PCT, A["issuance"].why),
@@ -4213,7 +4373,12 @@ def _explanations_tab(wb, f: Fitted, M: dict) -> None:
             ws[f"{c}{r}"].number_format = fmt
         ws[f"B{r + 1}"] = "Explanation"
         text = (why or "")
-        ws[f"D{r + 1}"] = (text[0].upper() + text[1:] + ".") if text else ""
+        text = (text[0].upper() + text[1:] + ("" if text.endswith(".") else ".")) if text else ""
+        ws[f"B{r}"].alignment = Alignment(wrap_text=True, vertical="center")
+        ws[f"B{r + 1}"].alignment = Alignment(indent=1, vertical="center")
+        story.box(ws, "C", "H", r + 1, r + 1, text, 98)
+        for c in cols:
+            ws[f"{c}{r + 1}"].fill = shade
         r += 3
     answers = getattr(b, "answers_explained", None) or []
     if answers:                                       # Projection building: every answer and its reason
@@ -4221,10 +4386,10 @@ def _explanations_tab(wb, f: Fitted, M: dict) -> None:
         ws[f"B{r}"].font = Font(bold=True, underline="single")
         r += 2
         for section, question, answer, why in answers:
-            ws[f"B{r}"] = f"{section}: {question}"
+            story.box(ws, "B", "H", r, r, f"{section}: {question}", 145)
             ws[f"B{r}"].font = Font(bold=True)
             ws[f"B{r + 1}"] = "Answer"
-            ws[f"D{r + 1}"] = answer or ""
+            story.box(ws, "C", "H", r + 1, r + 1, answer or "", 98)
             ws[f"B{r + 2}"] = "Reason"
-            ws[f"D{r + 2}"] = why or ""
+            story.box(ws, "C", "H", r + 2, r + 2, why or "", 98)
             r += 4

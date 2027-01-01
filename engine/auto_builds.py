@@ -34,22 +34,22 @@ def _from_totals(b) -> Optional[S.History]:
 
 
 def _grow(a, b, got) -> None:
-    """The lines of revenue grow so that their total grows as the model's revenue does. In a year already under way each line starts
-    from its own last twelve months."""
+    """The lines of revenue grow so that their total grows as the model's revenue does. In a year already under way each line takes
+    its own reported quarters, and the rest is projected."""
     target = b.segments[0][2] if len(b.segments) == 1 else None
     if not target:
         return
     last, ltm = a.actual[-1], getattr(got, "ltm", None) or {}
     lines = [(s, i) for s in a.segments for i in s.inputs if i.mode == B.GROWTH]
     prev = {i.key: (i.history.get(last) or 0.0) for _, i in lines}
-    under_way = MB.quarters_out(b) >= 2
+    out = MB.quarters_out(b)
     for n, y in enumerate(a.projected[:5]):
         own = {}
         for _, i in lines:
             own[i.key] = i.values.get(y, 0.0)
             now = ltm.get((T.IS, i.name.split("Revenue: ", 1)[-1].split(":  ")[0]))
-            if n == 0 and under_way and now and prev[i.key] > 0 and abs(now / prev[i.key] - 1) <= 0.5:
-                own[i.key] = now / prev[i.key] - 1
+            if n == 0 and out and now and prev[i.key] > 0 and abs(now / prev[i.key] - 1) <= 0.5:
+                own[i.key] = MB.first_year(now / prev[i.key] - 1, own[i.key], out)
         total = sum(prev.values())
         if total <= 0:
             return
@@ -57,7 +57,7 @@ def _grow(a, b, got) -> None:
         for _, i in lines:
             g = own[i.key] + gap
             i.values[y] = round(g, 6)
-            i.reasons[y] = (f"{b.last_year + 1} follows the last twelve months." if n == 0 and under_way else
+            i.reasons[y] = (f"{b.last_year + 1}: the {out} quarter{'s' if out > 1 else ''} reported, and the rest projected." if n == 0 and out else
                             "The line's own trend, moved so the lines add up to the model's revenue growth.")
             prev[i.key] *= 1 + g
     for _, i in lines:
@@ -161,7 +161,7 @@ def follow_revenue(a, app, guides: list = None) -> bool:
     if not _same(a, app) or any(str(g.metric).startswith("revenue") for g in guides or []):
         return False
     theirs, ys = app[0], a.projected
-    why = "Follows the last twelve months and the export's own growth: the price is as it was, the volume takes the rest."
+    why = "Follows the export's own growth (the quarters reported, and the rest projected): the price is as it was, the volume takes the rest."
     inputs = [i for s in a.segments for i in s.inputs if i.mode == B.GROWTH]
     price = [i for i in inputs if (i.slot != "busy" if i.slot else B.PRICE_WORDS.search(i.name) or "price" in i.name.lower())]
     moving = [i for i in inputs if i not in price]

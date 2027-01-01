@@ -13,7 +13,7 @@ IN = "Financial model input"
 
 
 def test_the_first_year_follows_the_last_twelve_months_by_quarters_reported():
-    assert mb.toward(0.10, 0.04, 3) == pytest.approx([0.10, 0.08, 0.06, 0.04, 0.04])
+    assert mb.toward(0.10, 0.04, 3) == pytest.approx([0.085, 0.07, 0.055, 0.04, 0.04])      # the quarter still to come is at its usual level
     assert mb.toward(0.10, 0.04, 2)[0] == pytest.approx(0.07)
     assert mb.toward(0.10, 0.04, 1) == [0.04] * 5
     b = NS(years=["2025-12-31"], ltm_end="2026-09-30", hist={"revenue": {mb.LTM: 1.0}})
@@ -115,6 +115,7 @@ def test_without_last_years_10q_the_ltm_says_na_and_nothing_breaks(models):
     out = wb["Output"]
     label = next(r for r in range(18, 40) if out.cell(r, 2).value == "Change in Working Capital")
     assert out[f"F{label}"].value == "n.a."
+    assert out["J8"].value == "NA"                                       # a pension pays no coupon
     assert t["Beginning long term debt"]["O"] == "n.a."
     assert t["Accounts receivable"]["O"] > 0 and out["F37"].value > 0
     assert not [c.coordinate for ws in wb for row in ws.iter_rows() for c in row if isinstance(c.value, str) and c.value.startswith("#")]

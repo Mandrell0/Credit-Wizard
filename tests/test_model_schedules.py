@@ -112,7 +112,9 @@ def test_an_input_on_the_tab_moves_the_statements_and_they_still_balance(built):
     after = openpyxl.load_workbook(io.BytesIO(vals), data_only=True)[IN]
     due = sum(ws[f"{c}{T['Came due in the year']}"].value for c in "IJKLMNOP")
     r = T["Total debt"]
-    assert ws[f"P{r}"].value - after[f"P{r}"].value == pytest.approx(due / 2, abs=2)
+    fell = ws[f"P{r}"].value - after[f"P{r}"].value
+    assert 100 < fell <= due / 2 + 2                                          # repaid out of spare cash only, never on the revolver
+    assert all(abs(after[f"{c}{T['Commercial paper / revolver']}"].value or 0) < 1 for c in "IJKLMNOP")
 
 
 def test_an_answer_from_projection_building_is_kept():
@@ -133,5 +135,5 @@ def test_buybacks_come_off_paid_in_capital_before_retained_earnings(built):
     T = _tab(main)
     bought = [main[f"{c}{T['Total repurchases']}"].value for c in "IJKLMNOP"]
     taken = [main[f"{c}{T['Less: Share repurchases and other changes']}"].value for c in "IJKLMNOP"]
-    assert bought[0] > 0 and taken[0] == pytest.approx(0, abs=1)              # XPO still has paid-in capital to use
+    assert max(bought[:3]) > 0 and taken[0] == pytest.approx(0, abs=1)              # XPO still has paid-in capital to use
     assert all(x <= 0.5 for x in taken) and not main[f"I{T['Balance check']}"].value

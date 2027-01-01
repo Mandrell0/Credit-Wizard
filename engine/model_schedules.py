@@ -28,7 +28,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.utils import column_index_from_string, get_column_letter
 
-from . import empty_rows, model_build as MB
+from . import empty_rows, model_build as MB, story
 from .projection_ways import _own_tab
 
 IN, TAB, LTM = MB.IN, "Schedules", MB.LTM
@@ -140,7 +140,7 @@ def add(wb, f, M: dict, extra: int = 0) -> tuple:
     out = wb.create_sheet(OUT)
     t = Tab(out, hist, proj, (M["sheet"].looks or {}).get("input") or PatternFill("solid", fgColor="FFDDEBF7"))
     done, kept, whys, blocks = [], [], {}, []
-    for name, fn in (("PP&E and depreciation", _ppe), ("Intangible assets", _intangibles), ("Dividends and shares", _payouts),
+    for name, fn in (("PP&E and depreciation", _ppe), ("Intangible assets", _intangibles), ("Operating leases", _leases), ("Dividends and shares", _payouts),
                      ("Debt and interest", _debt)):
         top = t.r
         after, why = fn(t, f, ws, R, fy, whys)
@@ -223,7 +223,7 @@ def _explain(wb, whys: dict) -> None:
     ex = wb["Projection Explanations"]
     for r in range(5, ex.max_row + 1):
         if ex[f"B{r}"].value in whys:
-            ex[f"D{r + 1}"] = whys[ex[f"B{r}"].value]
+            story.box(ex, "C", "H", r + 1, r + 1, whys[ex[f"B{r}"].value], 98)
 
 
 # ------------------------------------------------------------------------------------------------ PP&E
@@ -310,11 +310,64 @@ def _intangibles(t: Tab, f, ws, R, fy, whys) -> tuple:
     return R["in_end"], None
 
 
+# ------------------------------------------------------------------------------------------------ operating leases
+def _leases(t: Tab, f, ws, R, fy, whys) -> tuple:
+    """New leases add to what is owed and the year's payments take it down; the right-of-use asset keeps its share of what is owed."""
+    from .model_fit import OP_LEASE
+    its = [i for i in f.bs_items if OP_LEASE.search(i.name) and i.key in R and i.way in ("grow_revenue", "flat", "pct_revenue", "grow_rate")]
+    asset = [i for i in its if i.kind in ("ca", "nca")]
+    owed = [i for i in its if i.kind not in ("ca", "nca", "eq")]
+    if not asset or not owed:
+        return 0, ""
+    if any(getattr(i, "answered", False) for i in its):
+        return 0, "you answered the lease lines in Projection Building."
+    new, rev = f.b.hist.get("new_leases", {}), f.b.hist["revenue"]
+    bal = {c: sum(i.hist.get(c) or 0.0 for i in owed) for c in f.cols}
+    had = {c: sum(i.hist.get(c) or 0.0 for i in asset) for c in f.cols}
+    shares = [new[c] / rev[c] for c in f.cols if new.get(c) and rev.get(c)][-3:]
+    rates = [(bal[p] + new[c] - bal[c]) / bal[p] for p, c in zip(f.cols, f.cols[1:]) if new.get(c) and bal[p]]
+    rates = [x for x in rates if 0.05 < x < 0.8][-3:]       # (leases that came with a business bought are no payments)
+    last = f.cols[-1]
+    if len(shares) < 2 or len(rates) < 2 or not bal[last] or not had[last]:
+        return 0, "the 10-K's data doesn't give the leases signed each year, so they grow with revenue."
+    mid = lambda xs: sorted(xs)[len(xs) // 2] if len(xs) % 2 else sum(xs) / 2      # noqa: E731
+    share, rate = round(mid(shares), 5), round(mid(rates), 4)
+    sums = lambda c, xs: "+".join(f"{Q}{c}{R[i.key]}" for i in xs)      # noqa: E731
+    t.r += 1
+    t.section("OPERATING LEASES", "Offices and equipment rented. New leases add to what is owed and the year's payments take it down, each at its "
+              "middle year of the last three.", fy)
+    t.row("ol_beg", "Operating lease liabilities: beginning of period", lambda c, p: f"={sums(p, owed)}" if p in t.hist else None,
+          lambda c, p: f"={sums(p, owed)}")
+    r = t.r
+    t.row("ol_new", "Plus: New leases and renewals", lambda c, p: new.get(c), lambda c, p: f"={c}{r + 4}*{Q}{c}{R['rev']}")
+    t.row("ol_paid", "Less: Paid down (and leases ended early)", lambda c, p: f"={c}{r + 2}-{c}{r - 1}-{c}{r}" if p in t.hist and new.get(c) else None,
+          lambda c, p: f"=-{c}{r + 5}*{c}{r - 1}")
+    t.row("ol_end", "Operating lease liabilities: end of period", lambda c, p: f"={sums(c, owed)}", lambda c, p: f"=SUM({c}{r - 1}:{c}{r + 1})",
+          bold=True, top=True)
+    t.r += 1
+    t.row("ol_share", "New leases % of revenue", lambda c, p: f"={c}{r}/{Q}{c}{R['rev']}" if new.get(c) else None, lambda c, p: share, fmt="0.00%",
+          typed=True, note="The middle of the last three years the 10-K gives.")
+    t.row("ol_rate", "Paid down % of the beginning balance", lambda c, p: f"=-{c}{r + 1}/{c}{r - 1}" if p in t.hist and new.get(c) else None,
+          lambda c, p: rate, fmt=PCT, typed=True, note="The middle of the last three years. Years when leases came with a business bought are left out.")
+    assert (t.at["ol_end"], t.at["ol_share"], t.at["ol_rate"]) == (r + 2, r + 4, r + 5)
+    for xs, whole in ((owed, bal[last]), (asset, bal[last])):
+        for i in xs:
+            _link(ws, R[i.key], t.proj, lambda c, p, w=round((i.hist.get(last) or 0.0) / whole, 6): f"={OUT}!{c}{r + 2}*{w}")
+            if "v_" + i.key in R:                    # the growth or share of revenue it had of its own is now a result
+                _link(ws, R["v_" + i.key], t.proj, lambda c, p, i=i: (f"=IFERROR({c}{R[i.key]}/{p}{R[i.key]}-1,0)" if i.way == "grow_rate" else
+                                                                      f"=IFERROR({c}{R[i.key]}/{c}{R['rev']},0)"))
+            whys[i.name] = (f"From the operating leases schedule in Financial model input: new leases of {share:.2%} of revenue a year, less {rate:.0%} of "
+                            f"what was owed paid down, both the middle of recent years. This line keeps its {f.b.last_year} proportion to what is owed.")
+    dts = [v for k, v in R.items() if k.startswith("dt_")]
+    return max(dts) if dts else R["payout"], None
+
+
 # ------------------------------------------------------------------------------------------------ debt
 def _debt(t: Tab, f, ws, R, fy, whys) -> tuple:
     """With no answer about debt, what comes due is refinanced and the model's debt and interest follow the list. When you answered how
     debt changes, your total stays and the list shows what is repaid: what replaced other debt first, then loans (they can be repaid
     at any time), then the bond due next. When you answered the rate, it stays and the list's own interest is there to compare."""
+    from .model_fit import refinanced, uses_revolver
     b, d = f.b, f.debt or {}
     if not d.get("used") or "dn_0" not in R:
         return 0, "the bonds and loans in the 10-K's data don't add up to the balance sheet's debt."
@@ -332,6 +385,9 @@ def _debt(t: Tab, f, ws, R, fy, whys) -> tuple:
                   " The total is what you answered in Projection Building; repayments go to debt that replaced other debt first, then to loans, "
                   "which can be repaid at any time, then to the bond due next." if path else ""), fy)
     Y = lambda c: f"{Q}{c}${fy}"
+    habit = uses_revolver(f)
+    cash = [i.key for i in f.bs_items if i.tag == "cash"]
+    spare = lambda c: "MAX(0," + ("+".join(f"{Q}{_next(c, -1)}{R[k]}" for k in cash) or "0") + f"-{Q}{c}{R['min_cash']})"     # cash above the minimum as the year starts
     t.head("Balance at year end")
     a = t.r
     amt = lambda k: f"{Q}$D${a0 + k}"
@@ -356,8 +412,10 @@ def _debt(t: Tab, f, ws, R, fy, whys) -> tuple:
     if path:
         start = f"{Q}${get_column_letter(15 + len(t.proj) - 5)}${R['debt_total']}" if getattr(b, "debt_start", 1.0) != 1.0 else f"{Q}{last}{R['debt_total']}"
         total = other + 2
-        goal = lambda c: f"({start if c == first else _next(c, -1) + str(total)}*(1+{c}{total + 3})+{c}{total + 4})"
-        t.row("new", "Debt that replaces what came due", None,
+        was_ = lambda c: start if c == first else _next(c, -1) + str(total)
+        goal = lambda c: f"({was_(c)}*(1+{c}{total + 3})+{c}{total + 4})" if habit or any(deals.values()) else (
+            f"(MAX({was_(c)}*(1+{c}{total + 3}),{was_(c)}-{spare(c)})+{c}{total + 4})")
+        t.row("new", "New notes that refinance what came due", None,
               lambda c, p: f"=MAX(0,{goal(c)}-{still(c, p, len(ins) - 1)}-{c}{t.at['other']})")
         t.row("total", "Total debt", lambda c, p: f"={Q}{c}{R['debt_total']}", lambda c, p: f"=SUM({c}{a}:{c}{t.at['new']})", bold=True, top=True, indent=0)
         t.row("cur", "of which due within a year", lambda c, p: f"={Q}{c}{R['ltd_cur']}",
@@ -372,8 +430,9 @@ def _debt(t: Tab, f, ws, R, fy, whys) -> tuple:
         t.row("repaid", "Repaid early", None, lambda c, p: f"=MAX(0,{still(c, p, len(ins) - 1)}+{c}{t.at['other']}-{goal(c)})",
               note="What has to be repaid before it is due for total debt to be what you answered.")
         assert (t.at["total"], t.at["repaid"]) == (total, repaid)
+        t.row("issued", "New notes issued in the year", None, lambda c, p: f"=MAX(0,{c}{t.at['new']}" + (f"-{p}{t.at['new']})" if c != first else ")"))
     else:
-        t.row("new", "Debt that replaces what came due", None, lambda c, p: "=0")
+        t.row("new", "New notes that refinance what came due", None, lambda c, p: "=0")
         t.row("total", "Total debt", lambda c, p: f"={Q}{c}{R['debt_total']}", lambda c, p: f"=SUM({c}{a}:{c}{t.at['new']})", bold=True,
               top=True, indent=0)
         t.row("cur", "of which due within a year", lambda c, p: f"={Q}{c}{R['ltd_cur']}",
@@ -381,9 +440,10 @@ def _debt(t: Tab, f, ws, R, fy, whys) -> tuple:
         t.r += 1
         t.row("due", "Came due in the year", None, lambda c, p: f"=SUM({p}{a}:{p}{z})-SUM({c}{a}:{c}{z})" if c != first else
               f"=SUM({Q}$D${a0}:$D${z0})-SUM({c}{a}:{c}{z})")
-        t.row("share", "Share refinanced (the rest is repaid in cash)", None, lambda c, p: 1.0, fmt=PCT, typed=True, indent=2,
-              note="100%: every maturity is replaced with new debt. Lower it to have the company repay out of cash, or out of the "
-                   "revolver when cash runs short.")
+        again, how = refinanced(f)
+        t.row("share", "Share refinanced (the rest is repaid in cash)", None, lambda c, p: again, fmt=PCT, typed=True, indent=2,
+              note=how + " Lower it to have the company repay more out of cash" + (
+                  ", or out of the revolver when cash runs short." if habit else "; what its cash can't cover is refinanced anyway."))
         was, start = sum(i.hist.get(last, 0.0) for i in f.bs_items if i.tag == "debt"), getattr(b, "debt_start", 1.0)
         since = round(start * was - whole, 0) if start != 1.0 else 0.0
         t.row("extra", "New borrowing on top (or repayment, as a minus)", None, lambda c, p: since if c == first else 0.0, typed=True,
@@ -391,7 +451,9 @@ def _debt(t: Tab, f, ws, R, fy, whys) -> tuple:
         for c in t.proj:
             p = _next(c, -1)
             t.put(f"{c}{t.at['new']}", "=" + (f"{p}{t.at['new']}+" if c != first else "") +
-                  f"{c}{t.at['due']}*{c}{t.at['share']}+{c}{t.at['extra']}", MONEY)
+                  (f"{c}{t.at['due']}*{c}{t.at['share']}" if habit else
+                                 f"MAX({c}{t.at['due']}*{c}{t.at['share']},{c}{t.at['due']}-{spare(c)})") + f"+{c}{t.at['extra']}", MONEY)
+        t.row("issued", "New notes issued in the year", None, lambda c, p: f"={c}{t.at['new']}" + (f"-{p}{t.at['new']}" if c != first else ""))
     t.r += 1
     t.head("Interest for the year")
     ia = t.r
@@ -399,7 +461,7 @@ def _debt(t: Tab, f, ws, R, fy, whys) -> tuple:
         t.row(None, i.name, None, lambda c, p, k=k: f"=({before(k, c, p)}+{c}{a + k})/2*IF({Q}$E${a0 + k}=\"Fixed\",{Q}$F${a0 + k},"
                                                     f"{Q}{c}${R['sofr']}+{Q}$F${a0 + k})")
     refi = f"{Q}$F${R['dn_refi']}"
-    t.row("i_new", "Debt that replaces what came due", None,
+    t.row("i_new", "New notes that refinance what came due", None,
           lambda c, p: f"=({p + str(t.at['new']) if c != first else '0'}+{c}{t.at['new']})/2*{refi}",
           note="At the refinancing yield in the table above.")
     iz = t.r - 1
@@ -427,7 +489,7 @@ def _debt(t: Tab, f, ws, R, fy, whys) -> tuple:
     if not path:
         whys["Debt issuance / (retirement) % of debt"] = (
             f"From the debt schedule in Financial model input: each bond and loan in the latest {src} is refinanced when it comes due, as "
-            "much of it as 'Share refinanced' says (100% to start). The % shown is the result, not an input.")
+            "much of it as 'Share refinanced' says ({refinanced(f)[0]:.0%} to start: {refinanced(f)[1]}) The % shown is the result, not an input.")
     if not rated:
         step = get_column_letter(column_index_from_string("P") + len(t.proj) - 5)
         base = lambda c, p: f"{c}{R['debt_total']}" if f.deal > 0 and c == first else f"AVERAGE({p}{R['debt_total']},{c}{R['debt_total']})"
@@ -488,9 +550,9 @@ def _payouts(t: Tab, f, ws, R, fy, whys) -> tuple:
                f"{paid / 1000:,.0f}mm, divided by {b.shares_mm:,.1f}mm shares. Dividends to minority owners of subsidiaries are in it."
                + (" The company has more or fewer shares since a deal, so this can differ from the dividend it declares; the "
                   "dollars are what it paid." if _changed(f) else ""))
-    _link(ws, R["re_div"], t.proj, lambda c, p: f"=-{OUT}!{c}{t.at['dps']}*AVERAGE({OUT}!{c}{t.at['sh_beg']},{OUT}!{c}{t.at['sh_end']})*1000")
+    _link(ws, R["re_div"], t.proj, lambda c, p: f"=-{OUT}!{c}{t.at['dps']}*{OUT}!{c}{t.at['sh_beg']}*1000")
     _link(ws, R["payout"], t.proj, lambda c, p: f"=IFERROR({c}{R['re_div']}/{c}{R['re_ni']},0)")
     whys["Dividends % of net income"] = (
-        f"From the dividends schedule in Financial model input: ${per:,.2f} a share on the shares left after buybacks. The % shown is "
+        f"From the dividends schedule in Financial model input: ${per:,.2f} a share on the shares there are as each year starts. The % shown is "
         "the result, not an input.")
     return where, None

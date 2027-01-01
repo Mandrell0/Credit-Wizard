@@ -53,34 +53,35 @@ def pb_share(company: str) -> str:
     return f"Saved with {c}: whoever loads it next starts from these answers."
 
 
-def pb_core(key: tuple, h, guides: list, lists: list = None) -> tuple:
+def pb_core(key: tuple, h, guides: list, lists: list = None, full: bool = False) -> tuple:
     """(questions, events) for the Revenue and Cost builds and the deals in the documents, made from the app's own
-    builds (so "Let Credit Wizard decide" shows the app's numbers)."""
+    builds (so "Let Credit Wizard decide" shows the app's numbers). full: as in cost_analysis."""
+    built = None if full else built_schedules(h.company)
     cache = ss.setdefault("pb_core", {})
-    got = cache.get(key)
+    got = cache.get((key, built))
     if got and (lists is None or got[2]):
         return got[0], got[1]
     a = _segment_raw(key, h, guides, False, "base")
     da = _segment_raw(key, h, guides, False, "downside")
-    c = _cost_raw(key, h, guides, False, "base")
-    dc = _cost_raw(key, h, guides, False, "downside")
+    c = _cost_raw(key, h, guides, False, "base", built)
+    dc = _cost_raw(key, h, guides, False, "downside", built)
     evs = []
     if lists:
         evs = events_engine.attach_questions(events_engine.find([d for d, _ in lists], [x.name for x in a.segments]), a)
     elif got:
         evs = got[1]
     qs = quest.questions(a, c, guides, da, dc, events=evs)
-    cache[key] = (qs, evs, lists is not None or bool(got and got[2]))
+    cache[key, built] = (qs, evs, lists is not None or bool(got and got[2]))
     return qs, evs
 
 
-def pb_context(key: tuple, h, guides: list):
+def pb_context(key: tuple, h, guides: list, full: bool = False):
     """(questions, answers, deal effects) when this company has answers that change something, else None (the
     app's own projections, exactly as before)."""
     ans = pb_answers(h.company)
     if not any((v or {}).get("pick") not in (None, quest.DECIDE) for v in ans.values()):
         return None
-    qs, evs = pb_core(key, h, guides)
+    qs, evs = pb_core(key, h, guides, None, full)
     eff = events_engine.effects(evs, ans, _segment_raw(key, h, guides, False, "base")) if evs else None
     return qs, ans, eff
 
@@ -302,7 +303,7 @@ def show_pb_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -> 
     st.caption(tab_links("Your answers set the numbers in the Revenue Build tab, the Cost Build tab and the Full Model Export tab."),
                unsafe_allow_html=True)
     qs, evs = pb_core(key, h, guides, lists)
-    a0, c0 = _segment_raw(key, h, guides, False, "base"), _cost_raw(key, h, guides, False, "base")
+    a0, c0 = _segment_raw(key, h, guides, False, "base"), _cost_raw(key, h, guides, False, "base", built_schedules(h.company))
     with st.container(border=True):
         with st.expander("The reading list"):
             st.markdown(md("\n".join(f"- {x}" for x in READ_LIST)))
@@ -417,7 +418,7 @@ def show_segment_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool
             why_numbers(s, e, case)
     sbuild.compute(a, edits)
     if case == "base":
-        show_history_check(past_slot, history_check.revenue(a, edits))
+        show_history_check(past_slot, history_check.revenue(a, edits, ltm))
     ss[f"rev_edits_{case}_{int(simple)}"] = edits      # the Cost build tab works from the revenue as changed here
     if case == "base":
         ss.pop("export_cost_build", None)              # set again by the Cost build tab, from this same revenue
@@ -517,7 +518,7 @@ def whole_costs(h, revenue, simple: bool, case: str) -> tuple:
     if volumes:
         w.segments[0].plan["volumes"] = volumes
     sbuild.compute(w)
-    c = cbuild.build(h, w, None, simple=simple)
+    c = cbuild.build(h, w, None, simple=simple, built=None if simple else built_schedules(h.company))
     if case == "downside":
         w.case = "downside"
         c = cbuild.downside(c, w)
@@ -536,7 +537,7 @@ def show_cost_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -
     a = segment_analysis(key, h, guides, rsimple, case)
     rev_edits = ss.get(f"rev_edits_{case}_{int(rsimple)}", {})
     sbuild.compute(a, rev_edits)
-    c = cost_analysis(key, h, guides, rsimple, False, case)
+    c = cost_analysis(key, h, guides, rsimple, False, case, full=csimple)
     if csimple:                                       # on the revenue as changed in its tab
         c = cbuild.simplify(cbuild.compute(c, a), a)
     ltm = ltm_columns(h, tenks, guide_ups, rsimple, csimple)
@@ -595,6 +596,8 @@ def show_cost_tab(tenks: list, sample: bool, guide_ups: list, gd_sample: bool) -
             with slot.container():
                 build_table(c, s, edits, ltm, a)
             why_numbers(s, e, case)
+            if not csimple:
+                schedule_list(h, c, a, s)
     cbuild.compute(c, a, edits)
     if case == "base":
         show_history_check(past_slot, history_check.costs(c, a, edits, ltm, rev_edits))
@@ -678,7 +681,7 @@ if (!doc.body.dataset.cwTabLinks) {
     if (box) box.scrollIntoView({block: 'start'});
   }, true);
 }
-</script>
+""" + TAB_DRAG + """</script>
 """
 
 
@@ -1154,7 +1157,7 @@ def saved_companies_box() -> None:
 
 SCHEDULES_ON = ("**PP&E:** today's property and each year's capex wear out over their own lives. **Debt:** every bond and loan "
                 "until it is due, and what replaces it. **Intangibles:** the 10-K's own amortization to come. **Dividends:** "
-                "per share, on the shares left after buybacks.")
+                "per share, on the shares there are as each year starts. **Operating leases:** new leases less what is paid down.")
 SCHEDULES_OFF = ("CREDIT's usual schedules: depreciation as a share of capex, debt as shares of the balance, dividends as a "
                  "share of net income.")
 
@@ -1585,6 +1588,11 @@ def show_export_tab(hint: str = "") -> None:
                     built[0].off = model_values.unbalanced(built[1])
                 except Exception:                        # noqa: BLE001  (only a check)
                     built[0].off = {}
+                try:
+                    built[0].odd = line_check.odd(built[1])
+                except Exception:                        # noqa: BLE001  (only a check)
+                    built[0].odd = []
+                built[0].checked = build_checklist.run(built[1], built[0], built[2], own_, built[0].odd)
         if isinstance(built, str):
             st.warning(built)
             return
@@ -1603,6 +1611,19 @@ def show_export_tab(hint: str = "") -> None:
         st.warning(md("**The balance sheet doesn't balance** in " + ", ".join(
             f"{y} (off by ${abs(x) / 1000:,.0f}mm)" for y, x in b.off.items()) + ". A line of that year's 10-K was probably "
             "missed: compare the model's balance sheet with the 10-K before you rely on it."))
+    ticks = getattr(b, "checked", None) or []
+    if ticks:
+        missed = [t for t in ticks if t.ok is False]
+        met = sum(t.ok is True for t in ticks)
+        if missed:
+            st.warning(md("**The model misses part of its checklist:** " + "; ".join(f"{t.rule} ({t.found})" if t.found else t.rule for t in missed) + "."))
+        with st.expander(f"Model checklist: {met} of {met + len(missed)} met"):
+            st.dataframe(pd.DataFrame(build_checklist.rows(ticks)), hide_index=True, width="stretch")
+    odd_ = getattr(b, "odd", None) or []
+    if odd_:
+        bare = sum(not o.why for o in odd_)
+        with st.expander(f"Lines outside their last five years ({len(odd_)}" + (f", {bare} with no reason)" if bare else ")")):
+            st.dataframe(pd.DataFrame(line_check.rows(odd_)), hide_index=True, width="stretch")
     if getattr(b, "auto_builds", ""):
         if b.left_out:
             st.warning(md(f"**Your Revenue Build is not in this model:** {b.left_out}. The model has one made from the income statement instead."))

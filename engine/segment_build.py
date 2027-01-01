@@ -25,6 +25,7 @@ from itertools import permutations
 from typing import Optional
 
 from . import segments as S
+from .number_format import parentheses
 
 WITHOUT_DEALS = "Growth without acquisitions"
 GROWTH, LEVEL = "growth", "level"           # an input is a yearly growth rate, or the value itself (days, a %)
@@ -165,12 +166,12 @@ def cell_text(v, unit: str, kind: str, money: str = "") -> str:
     if v is None:
         return ""
     if kind == "growth" or unit == "%":
-        return pct_text(v)
+        return parentheses(pct_text(v))
     if unit == money:
-        return "–" if abs(v) < 0.5 else f"{v:,.0f}"
+        return "–" if abs(v) < 0.5 else parentheses(f"{v:,.0f}")
     if abs(v) >= 100:
-        return f"{v:,.0f}"
-    return f"{v:,.2f}"
+        return parentheses(f"{v:,.0f}")
+    return parentheses(f"{v:,.2f}")
 
 
 def unit_label(r: Row, money: str) -> str:

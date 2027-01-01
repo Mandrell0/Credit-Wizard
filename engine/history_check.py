@@ -1,6 +1,6 @@
 """Whether the builds' projections stay near the company's own past, and when they don't, whether there is a reason.
 
-    revenue(a, edits) -> [Break]            each segment's growth against its usual years
+    revenue(a, edits, ltm) -> [Break]       each segment's growth against its usual years, and the first year against the last twelve months
     costs(c, a, edits, ltm) -> [Break]      each cost's share of revenue and each margin against theirs
 
 A Break with a reason (management's guidance, your own change, an answer in Projection building, a deal) is fine and only said;
@@ -16,6 +16,7 @@ from . import segment_build as B
 
 GROWTH_ROOM = 0.05        # growth may be this far outside its past range
 MARGIN_ROOM = 0.05        # and a margin
+REST_ROOM = 0.10          # the quarters still to come may grow this much faster or slower than the ones reported
 SHARE_ROOM = 0.25         # a cost's share of revenue: this part of the range's edge, and at least ...
 SHARE_LEAST = 0.015       # ... this many points of revenue
 REASONS = [(r"management's\s+guidance|to meet", "management's guidance"), (r"Projection building", "your answers or a deal"),
@@ -47,10 +48,27 @@ def _said(name: str, values: dict, ys: list, past: dict) -> str:
     return f"{name} is {values[worst] * 100:.1f}% in {worst}E, against {was} in {span}"
 
 
-def revenue(a, edits: dict = None) -> list:
+def first_year(a, edits: dict = None, ltm=None) -> list:
+    """The first projected year against the quarters of it already reported: what the quarters still to come would have to do."""
+    last, n = a.actual[-1], getattr(ltm, "quarters", 0) if ltm else 0
+    now = ltm.get("All", "Total revenue") if n else None
+    if not now or not a.total.get(last) or not a.total.get(last + 1):
+        return []
+    known, grows, left = now / a.total[last] - 1, a.total[last + 1] / a.total[last] - 1, 1 - n / 4
+    rest, pace = (grows - known) / left, known / (n / 4)
+    if abs(rest - pace) <= REST_ROOM:
+        return []
+    many = f"{4 - n} quarters" if n < 3 else "quarter"
+    return [Break(f"Total revenue {'grows' if grows >= 0 else 'falls'} {abs(grows) * 100:.1f}% in {last + 1}E, but the {n} quarter{'s' if n > 1 else ''} reported "
+                  f"{'are' if n > 1 else 'is'} {'up' if pace >= 0 else 'down'} {abs(pace) * 100:.1f}% on a year earlier. The last {many} would have to "
+                  f"{'grow' if rest >= 0 else 'fall'} {abs(rest) * 100:.1f}%", _why([i for s in a.segments for i in s.inputs], edits, [last + 1]))]
+
+
+def revenue(a, edits: dict = None, ltm=None) -> list:
     out = []
     if a.case != "base":
         return out
+    out += first_year(a, edits, ltm)
     for s in a.segments:
         used = B.usual_years({y: s.revenue.get(y) for y in a.actual})
         growth = {y: s.revenue[y] / s.revenue[y - 1] - 1 for y in a.years if s.revenue.get(y - 1) and s.revenue.get(y) is not None}

@@ -376,23 +376,50 @@ def reasons(b, fit) -> list:
     return out
 
 
+def box(ws, first: str, last: str, top: int, bottom: int, text: str, wide: int, center: bool = False) -> None:
+    """Text in one merged, wrapped box, tall enough to show all of it. wide: how many letters fit across it."""
+    from openpyxl.styles import Alignment, Border, Side
+    lines = sum(-(-len(t) // wide) or 1 for t in text.split("\n"))
+    ws[f"{first}{top}"] = text
+    if first != last or top != bottom:
+        ws.merge_cells(f"{first}{top}:{last}{bottom}")
+    ws[f"{first}{top}"].alignment = Alignment(wrap_text=True, horizontal="center" if center else "left", vertical="center")
+    tall = max(15.0, 15.5 * (lines + (1 if center else 0)) / (bottom - top + 1))
+    for r in range(top, bottom + 1):
+        ws.row_dimensions[r].height = tall
+    if center:
+        thin = Side(style="thin")
+        cells = ws[f"{first}{top}:{last}{bottom}"]
+        for a, row in enumerate(cells):
+            for z, c in enumerate(row):
+                c.border = Border(top=thin if a == 0 else None, bottom=thin if a == len(cells) - 1 else None,
+                                  left=thin if z == 0 else None, right=thin if z == len(row) - 1 else None)
+
+
 def write(ws, r: int, b, fit, sheet: str, cols: list, rows: tuple) -> int:
-    """The story from row r down. cols: the model's projected columns; rows: (year, growth, Adj. EBITDA, revenue) rows on `sheet`.
-    Returns the next free row."""
-    from openpyxl.styles import Font
+    """The story from row r down, in one large box, then the year table. cols: the model's projected columns; rows: (year, growth, Adj.
+    EBITDA, revenue) rows on `sheet`. Returns the next free row."""
+    from openpyxl.styles import Alignment, Font
     q, bold = f"'{sheet}'!", Font(bold=True)
     fy, g, e, v = rows
+    for c in "EFGH":                                 # room for the words, and for the numbers below
+        ws.column_dimensions[c].width = max(ws.column_dimensions[c].width or 0, 14.0)
+    for rng in list(ws.merged_cells.ranges):         # the template's own merged cells would cut into the box
+        if rng.min_row <= r + 19 and rng.max_row >= r:
+            ws.unmerge_cells(str(rng))
     ws[f"B{r}"], ws[f"B{r}"].font = "THE STORY BEHIND THE PROJECTIONS", Font(bold=True, underline="single")
-    for t in sentences(b):
-        r += 1
-        ws[f"B{r}"] = t
-    r += 2
+    box(ws, "B", "H", r + 1, r + 10, "\n".join(sentences(b)), 120, center=True)
+    ws.row_dimensions[r + 11].height = None
+    r += 12
     for c, t in zip("BCDE", ("Year", "Revenue growth", "Adj. EBITDA margin", "Why the margin is there")):
         ws[f"{c}{r}"], ws[f"{c}{r}"].font = t, bold
+        ws[f"{c}{r}"].alignment = Alignment(horizontal="right" if c in "CD" else "left", wrap_text=c in "CD", vertical="bottom")
+    ws.row_dimensions[r].height = 31                 # two lines: "Adj. EBITDA margin" over a narrow column
     for c, why in zip(cols, reasons(b, fit)):
         r += 1
         ws[f"B{r}"] = f"={q}{c}{fy}"
+        ws[f"B{r}"].alignment = Alignment(horizontal="left")
         ws[f"C{r}"], ws[f"C{r}"].number_format = f"={q}{c}{g}", "0.0%"
         ws[f"D{r}"], ws[f"D{r}"].number_format = f"=IFERROR({q}{c}{e}/{q}{c}{v},0)", "0.0%"
-        ws[f"E{r}"] = why
+        box(ws, "E", "H", r, r, why, 54)
     return r + 2

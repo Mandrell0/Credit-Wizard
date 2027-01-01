@@ -921,6 +921,12 @@ def build_alerts(result, terms, cap) -> tuple:
             if e and q.capex and q.capex > e:
                 add(app_issues, s.name, f"{k}: capex ({money(q.capex)}) exceeds your Adj. EBITDA ({money(e)}), "
                                         f"so your FCCR is {s.fccr[k]['credit_team'].display}.")
+        ltm = s.ebitda[[k for k in s.periods if s.ebitda[k].suggested is not None][-1]] if any(
+            s.ebitda[k].suggested is not None for k in s.periods) else None
+        share = addback_share(ltm.issuer, ltm.reported) if ltm else None
+        if share is not None and share > HIGH_SHARE:
+            add(app_issues, s.name, f"{pct(share, 0)} of the issuer's Adj. EBITDA is add-backs in {ltm.period} "
+                                    f"(above {pct(HIGH_SHARE, 0)}).")
         breaks = {}
         for k in s.periods:
             b = s.bases[k]
@@ -995,7 +1001,7 @@ def show_ebitda(result) -> None:
         table(["Amount", "Your %", "Your value", "Suggested %", "Suggested value", "Difference", "Why"],
               [R(i.name, [money(i.amount, 1), pct(i.team_pct, 0),
                           C(money(i.team_value, 1), "", f"{money(i.amount, 1)} × {pct(i.team_pct, 0)}"),
-                          pct(i.suggested_pct, 0),
+                          C(pct(i.suggested_pct, 0), "", f"Source: {i.source}"),
                           C(money(i.suggested_value, 1), "", f"{money(i.amount, 1)} × {pct(i.suggested_pct, 0)}"),
                           C(money(i.difference, 1), "", "Suggested value − your value"), i.reason]) for i in items],
               first="Add-back", col_cls=["", "pc", "st", "pc", "st", "df", "why"], slide_drop=["Why"])
@@ -1007,6 +1013,12 @@ def show_ebitda(result) -> None:
                 cells.append(C(money(v), "", "" if b == REPORTED or v is None or rep is None else
                                f"Reported {money(rep)} + add-backs {money(v - rep)}"))
             by_year.append(R(SHORT[b], cells, cls="dim" if b == REPORTED else ""))
+        for b in (ISSUER, CREDIT):
+            shares = [addback_share(getattr(first.ebitda[k], b), first.ebitda[k].reported) for k in hist]
+            by_year.append(R(f"Add-backs as % of {SHORT[b]}",
+                             [C(pct(x, 0), flags.YELLOW if x is not None and x > HIGH_SHARE else "",
+                                HIGH_SHARE_WHY if x is not None and x > HIGH_SHARE else "") for x in shares],
+                             cls="dim"))
         table(hist, by_year, first="By year", slide=False)
     st.radio("EBITDA to use for every ratio below", [CREDIT, SUGGESTED, ISSUER, REPORTED], format_func=SHORT.get,
              key="ebitda_choice", horizontal=True)

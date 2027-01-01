@@ -1243,8 +1243,14 @@ def _model_options(key, b, vals, ys, kind) -> list:
                            f"{k}% of last year's revenue.") for k in (1, 2, 5)]
         if hist:
             low = min(hist, key=hist.get)
-            out.append(Option("lowcash", f"The least it has held at a year end ({low}): {_money(hist[low])}",
-                              _flat(ys, _r(hist[low])), f"Its lowest year-end cash ({low}, {_money(hist[low])})."))
+            from engine.model_build import MIN_CASH          # a year-end balance of $956mm isn't what Open Text needs to run
+            if hist[low] > MIN_CASH:
+                out.append(Option("lowcash", f"The usual minimum: {_money(MIN_CASH)} (it has never held less than {_money(hist[low])})",
+                                  _flat(ys, _r(MIN_CASH)), f"The usual minimum, {_money(MIN_CASH)}: its lowest year-end cash "
+                                  f"({low}, {_money(hist[low])}) is far more than it needs to keep."))
+            else:
+                out.append(Option("lowcash", f"The least it has held at a year end ({low}): {_money(hist[low])}",
+                                  _flat(ys, _r(hist[low])), f"Its lowest year-end cash ({low}, {_money(hist[low])})."))
     return out
 
 
@@ -1451,7 +1457,8 @@ def fitted_questions(fit, ys) -> list:
         if i.kind == "below" and i.way == "flat" and last_c is not None:
             kind, qid = MONEY, qid + "|amount"          # gains, swaps, equity income: an amount, not a growth rate
         elif on_bs and i.way in ("grow_revenue", "flat") and last_c is not None:
-            kind = SHARE if i.way == "grow_revenue" else GROWTH     # the line's own pace: asked, then a driver row
+            # the line's own pace: asked, then a driver row (leases always by their growth, as answers saved before are)
+            kind = SHARE if i.way == "grow_revenue" and not F.OP_LEASE.search(i.name) else GROWTH
             if kind == GROWTH and not i.hist.get(fit.cols[-1]):
                 continue                                # gone from the latest balance sheet: nothing to grow
         elif kind is None or not isinstance(i.value, (int, float)):
@@ -1459,7 +1466,8 @@ def fitted_questions(fit, ys) -> list:
         if i.kind == "rev" or (i.kind in ("cogs", "cost") and i.key in fit.cost_map):
             continue                                    # driven by the Revenue / Cost builds: asked there
         where = "balance sheet" if on_bs else "income statement"
-        of_rev = i.way in ("pct_revenue", "grow_revenue")
+        its = F._pay_costs(fit, i) if i.way == "days_payable" and F._with_accrued(i) else costs
+        of_rev = i.way in ("pct_revenue", "grow_revenue") and kind != GROWTH
         hist = {}
         for p, c in zip([None] + fit.cols, fit.cols):
             v = i.hist.get(c)
@@ -1473,14 +1481,20 @@ def fitted_questions(fit, ys) -> list:
             elif kind == MONEY:
                 hist[yr[c]] = v / 1000.0
             elif kind == DAYS:
-                base = (rev if i.way == "days_sales" else costs).get(c)
+                base = (rev if i.way == "days_sales" else its).get(c)
                 if base:
                     hist[yr[c]] = 365 * v / abs(base)      # on the year-end balance, as model_fit._days
             elif kind == GROWTH and p in i.hist and i.hist[p] and v / i.hist[p] > 0:
                 hist[yr[c]] = v / i.hist[p] - 1
         if kind == SHARE and of_rev and on_bs and sum(hist.values()) < 0:
             hist = {y: -v for y, v in hist.items()}
-        if i.way == "grow_revenue":
+        if i.way == "grow_revenue" and kind == GROWTH:
+            try:
+                pace = F._base_growth(fit.b)
+            except Exception:                           # noqa: BLE001
+                pace = []
+            v0 = sum(pace) / len(pace) if pace else 0.03
+        elif i.way == "grow_revenue":
             v0 = hist.get(yr[last_c], 0.0)
         elif i.way == "flat":
             v0 = i.hist[last_c] / 1000.0 if kind == MONEY and last_c == fit.cols[-1] else 0.0
@@ -1962,7 +1976,7 @@ def apply_fitted(fit, qs: list, answers: dict) -> list:
             v, k = sum(got[0].values()) / len(got[0]), 1.0
             if i.way == "grow_revenue" and q.kind == SHARE:       # its own share of revenue: a driver row
                 i.way = "pct_revenue"
-            elif i.way == "flat" and q.kind == GROWTH:            # its own growth: a driver row
+            elif i.way in ("flat", "grow_revenue") and q.kind == GROWTH:            # its own growth: a driver row
                 i.way = "grow_rate"
             elif i.way == "flat" and q.kind == MONEY:             # its own amount, the same every year
                 i.way = "history_avg"

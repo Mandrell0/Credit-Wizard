@@ -75,6 +75,9 @@ def test_the_output_page_is_finished(long):
     ws = openpyxl.load_workbook(io.BytesIO(vals), data_only=True)["Output"]
     for r in range(5, 10):
         for c in "CGHIJ":
+            if (c, r) == ("J", 8):                       # a pension liability has no interest rate
+                assert ws["J8"].value == "NA"
+                continue
             assert isinstance(ws[f"{c}{r}"].value, (int, float)), f"{c}{r}"
     assert ws["H9"].value == pytest.approx(ws["C9"].value / ws["H4"].value)
     for r in (18, 22, 26, 28, 32, 37, 42, 54, 60, 68, 73):

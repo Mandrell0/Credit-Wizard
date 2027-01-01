@@ -101,6 +101,8 @@ from engine import model_fit
 from engine import rate_outlook
 from engine import debt_stack
 from engine import filing_items
+from engine import build_checklist
+from engine import line_check
 from engine import model_values
 from engine import model_stretch
 from engine import sec_history
@@ -148,7 +150,8 @@ from engine.analysis import plain_reason
 from streamlit.runtime.scriptrunner_utils.exceptions import ScriptControlException
 import traceback
 from engine.analysis import Options, analyze
-from engine.ebitda import BASIS_LABELS, CREDIT, ISSUER, REPORTED, SUGGESTED
+from engine.ebitda import (BASIS_LABELS, CREDIT, HIGH_SHARE, HIGH_SHARE_WHY, ISSUER, REPORTED, SUGGESTED,
+                           addback_share)
 from engine.explain import money, ordinal, pct, times
 from engine.model_loader import ModelFormatError, load_team_model
 from engine.recovery import RATING_LADDER, SP_SCALE, grade_range, sp_grade
@@ -357,6 +360,7 @@ a.more {font-size:.85rem; white-space:nowrap}
 .st-key-main_tabs, .st-key-model_tabs {scroll-margin-top:2.25rem}
 .st-key-main_tabs [role="tablist"], .st-key-model_tabs [role="tablist"] {position:sticky; top:2.25rem;
         z-index:990; background-color:white; padding-top:4px}
+[role="tablist"] {scrollbar-width:thin !important; scrollbar-color:#C9A3B0 transparent; -webkit-user-select:none; user-select:none}
 /* the model function's tabs in two groups: guidance for your own model on the left, the ones that build it on the right */
 .st-key-model_tabs [role="tablist"]:has(> [role="tab"]:nth-child(7)) {padding-top:1.6rem}
 .st-key-model_tabs [role="tab"]:nth-child(2):nth-last-child(n+6), .st-key-model_tabs [role="tab"]:nth-child(4):nth-last-child(n+4) {position:relative; overflow:visible}

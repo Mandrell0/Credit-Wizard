@@ -1364,6 +1364,58 @@ FIRST_TAB = "Read your documents first"
 MODEL_TABS = (FIRST_TAB, "Model Check and Consolidations", "Projections", PB_TAB, *BUILD_TABS, EXPORT_TAB)
 
 
+TAB_DRAG = """
+// A row of tabs wider than the screen: drag it with the mouse, or turn the wheel over it. A press that doesn't move opens the tab.
+// Streamlit opens a tab as soon as the mouse goes down, so that press is held back until we know it is not a drag.
+function dragTabs(doc) {
+  const win = doc.defaultView;
+  for (const [type, fn] of doc.cwDrag || []) doc.removeEventListener(type, fn, true);
+  let bar = null, tab = null, x0 = 0, from = 0, moved = false, swallow = false;
+  const wide = (e) => {
+    const b = e.target.closest && e.target.closest('[role="tablist"]');
+    return b && b.scrollWidth > b.clientWidth + 2 ? b : null;
+  };
+  const hold = (e) => { e.preventDefault(); e.stopImmediatePropagation(); };
+  const on = {
+    pointerdown(e) {
+      swallow = false;
+      const b = e.pointerType === 'mouse' && e.button === 0 ? wide(e) : null;
+      const box = b && b.getBoundingClientRect();
+      if (!b || e.clientY > box.top + b.clientTop + b.clientHeight) return;      // (its scrollbar works by itself)
+      bar = b; tab = e.target.closest('[role="tab"]'); x0 = e.clientX; from = b.scrollLeft; moved = false;
+      hold(e);
+    },
+    mousedown(e) { if (bar) hold(e); },
+    pointermove(e) {
+      if (!bar) return;
+      if (!(e.buttons & 1)) { bar = null; return; }
+      if (Math.abs(e.clientX - x0) > 5) moved = true;
+      if (moved) bar.scrollLeft = from - (e.clientX - x0);
+      hold(e);
+    },
+    pointerup(e) {
+      if (!bar) return;
+      const pick = moved ? null : tab;
+      bar = null; swallow = true;
+      hold(e);
+      win.setTimeout(() => { swallow = false; }, 50);
+      if (pick) { pick.click(); pick.scrollIntoView({block: 'nearest', inline: 'nearest'}); }
+    },
+    click(e) { if (swallow && e.isTrusted) { swallow = false; hold(e); } },
+    wheel(e) {
+      const b = wide(e);
+      if (!b || e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      const was = b.scrollLeft;
+      b.scrollLeft += e.deltaY;
+      if (b.scrollLeft !== was) e.preventDefault();                              // at the end, the page scrolls again
+    },
+  };
+  doc.cwDrag = Object.entries(on);
+  for (const [type, fn] of doc.cwDrag) doc.addEventListener(type, fn, {capture: true, passive: false});
+}
+dragTabs(window.parent.document);
+"""
+
 TAB_SCRIPT = """
 <script>
 // Keeps the main tab bar pinned with the page's own background colour, and jumps to the top of a tab when it
@@ -1401,7 +1453,7 @@ function readFirst() {
 setup();
 readFirst();
 setInterval(setup, 1000);
-</script>
+""" + TAB_DRAG + """</script>
 """
 
 
@@ -1949,18 +2001,25 @@ def long_history(company: str):
         return None
 
 
-def cost_analysis(key: tuple, _history, _guides, rsimple: bool = False, csimple: bool = False, case: str = "base"):
-    """The Cost build's starting projections, on the Revenue build of the same case (answers included)."""
+def built_schedules(company: str) -> tuple:
+    """The cost lines ("segment|line") this person built a schedule for, besides the cost of sales."""
+    return tuple(sorted(ss.get("cost_schedules", {}).get(pb_slug(company), ())))
+
+
+def cost_analysis(key: tuple, _history, _guides, rsimple: bool = False, csimple: bool = False, case: str = "base", full: bool = False):
+    """The Cost build's starting projections, on the Revenue build of the same case (answers included). full: a schedule for every cost
+    line (what the simple version adds up), not only the ones built."""
     if csimple:                                       # made from the detailed build, with its answers
-        return cbuild.simplify(cost_analysis(key, _history, _guides, rsimple, False, case),
+        return cbuild.simplify(cost_analysis(key, _history, _guides, rsimple, False, case, True),
                                segment_analysis(key, _history, _guides, rsimple, case))
-    pb = pb_context(key, _history, _guides)
+    pb = pb_context(key, _history, _guides, full)
+    built = None if full else built_schedules(_history.company)
     if pb is None:
-        return _cost_raw(key, _history, _guides, rsimple, case)
+        return _cost_raw(key, _history, _guides, rsimple, case, built)
     qs, ans, eff = pb
     a = segment_analysis(key, _history, _guides, rsimple, "base")
-    c = cbuild.build(_history, a, _guides)
-    auto_builds.move_costs(c, _cost_moves(key, _history, _guides, rsimple))
+    c = cbuild.build(_history, a, _guides, built=built)
+    auto_builds.move_costs(c, _cost_moves(key, _history, _guides, rsimple, built))
     quest.apply_costs(c, qs, ans)
     if eff is not None:
         events_engine.apply_builds(a, c, eff)
@@ -1976,30 +2035,31 @@ def cost_analysis(key: tuple, _history, _guides, rsimple: bool = False, csimple:
     return dc
 
 
-def _cost_moves(key: tuple, _history, _guides, rsimple: bool = False) -> dict:
+def _cost_moves(key: tuple, _history, _guides, rsimple: bool = False, built=None) -> dict:
     """What brings the starting costs to the export's own (engine/auto_builds.py)."""
     app = app_builds(_history)
-    return _cost_moves_kept(key, _history, _guides, app, _app_tag(app), rsimple) if app is not None else {}
+    return _cost_moves_kept(key, _history, _guides, app, _app_tag(app), rsimple, built) if app is not None else {}
 
 
 @st.cache_data(show_spinner=False)
-def _cost_moves_kept(key: tuple, _history, _guides, _app, tag: int, rsimple: bool) -> dict:
+def _cost_moves_kept(key: tuple, _history, _guides, _app, tag: int, rsimple: bool, built) -> dict:
     a = sbuild.build(_history, _guides, simple=rsimple)
     if not auto_builds.follow_revenue(a, _app, _guides):
         return {}
-    return auto_builds.cost_moves(a, cbuild.build(_history, a, _guides), _app)
+    return auto_builds.cost_moves(a, cbuild.build(_history, a, _guides, built=built), _app)
 
 
-def _cost_raw(key: tuple, _history, _guides, rsimple: bool = False, case: str = "base"):
-    """key: the readings used. The app's starting cost build, on the starting revenue build of the same case."""
+def _cost_raw(key: tuple, _history, _guides, rsimple: bool = False, case: str = "base", built=None):
+    """key: the readings used. built: see cost_build._plan. The app's starting cost build, on the starting revenue build of the same case."""
     a = _segment_raw(key, _history, _guides, rsimple, "base")
-    return _cost_raw_kept(key, _history, _guides, a, _cost_moves(key, _history, _guides, rsimple), _app_tag(app_builds(_history)), rsimple, case)
+    return _cost_raw_kept(key, _history, _guides, a, _cost_moves(key, _history, _guides, rsimple, built), _app_tag(app_builds(_history)), rsimple, case,
+                          built)
 
 
 @st.cache_data(show_spinner=False)
-def _cost_raw_kept(key: tuple, _history, _guides, _a, _moves, tag: int, rsimple: bool, case: str):
+def _cost_raw_kept(key: tuple, _history, _guides, _a, _moves, tag: int, rsimple: bool, case: str, built):
     a = _a
-    c = cbuild.build(_history, a, _guides)
+    c = cbuild.build(_history, a, _guides, built=built)
     auto_builds.move_costs(c, _moves)
     cbuild.compute(c, a)
     return cbuild.downside(c, sbuild.downside(a)) if case == "downside" else c
@@ -2126,13 +2186,56 @@ def _seg_tag(name: str) -> str:
 
 def reset_segment(tag: str) -> None:
     ss[f"sb_ver_{tag}"] = ss.get(f"sb_ver_{tag}", 0) + 1
+    ss.pop(f"sb_kept_{tag}", None)
+
+
+def set_schedule(company: str, seg: str, item: str, build: bool) -> None:
+    """Builds or removes one cost line's schedule. The segment's table gets other rows, so it starts over with what was typed in it."""
+    got = ss.setdefault("cost_schedules", {}).setdefault(pb_slug(company), set())
+    (got.add if build else got.discard)(f"{seg}|{item}")
+    for case in ("base", "downside"):
+        for r in (0, 1):
+            tag = f"cost{case[0]}{r}0{_seg_tag(seg)}"
+            kept = ss.get(f"sb_kept_{tag}", {})
+            if f"sb_ed_{tag}_{ss.get(f'sb_ver_{tag}', 0)}" in ss:
+                kept = {k: v for k, v in ss.get(f"cost_edits_{case}_{r}0", {}).items() if k.startswith(f"cost|{seg}|")}
+            reset_segment(tag)
+            if kept:
+                ss[f"sb_kept_{tag}"] = kept
+
+
+_PILL = "border-radius:9px;padding:0 .5rem;font-weight:700;font-size:.78rem;white-space:nowrap;"
+PILLS = {"High": _PILL + "background:#FBE3E0;color:#A12A1A", "Medium": _PILL + "background:#FFF1D6;color:#7A4B00",
+         "Low": _PILL + "background:#E7F3E8;color:#1E5B2A"}
+
+
+def schedule_list(h, c, a, s) -> None:
+    """Under a segment's costs: its other cost lines worth a schedule, rated, each with a button to build it."""
+    built = built_schedules(h.company)
+    rows = [x for x in cbuild.recommended(c, a) if x[0] == s.name]
+    if not rows:
+        return
+    with st.expander("View other recommended schedules"):
+        always = [ln.item for ln, m in s.lines if m not in ("ended", "average") and ln.item not in s.plan["optional"]]
+        st.caption(md(f"Always built: {esc(', '.join(always))}. Until you build one of these, it is held at its share of revenue."))
+        for seg, item, level, why, can in rows:
+            on = f"{seg}|{item}" in built
+            c1, c2 = st.columns([2, 1], vertical_alignment="center")
+            c1.markdown(f"**{esc(item)}** <span style='{PILLS[level]}'>{level} importance</span>"
+                        f"<ul style='margin:.1rem 0 0 1.1rem;padding:0'><li>{esc(why)}</li></ul>", unsafe_allow_html=True)
+            if not can:
+                c2.caption("No volume in the 10-K to build it on.")
+                continue
+            c2.button("Remove schedule" if on else "Build schedule", key=f"sched_{_seg_tag(f'{seg}|{item}')}", on_click=set_schedule,
+                      args=(h.company, seg, item, not on), width="stretch")
 
 
 def segment_editor(a, s, prefix: str = "") -> dict:
     """The inputs of one segment, projected years only, as an editable table. Returns {input key: {year: value}} for
     the cells the user changed."""
     tag = prefix + _seg_tag(s.name)
-    rows = {i.label(): {str(y): _show(i, i.values[y]) for y in a.projected} for i in s.inputs}
+    kept = ss.get(f"sb_kept_{tag}", {})                # typed before a schedule was built or removed
+    rows = {i.label(): {str(y): _show(i, kept.get(i.key, {}).get(y, i.values[y])) for y in a.projected} for i in s.inputs}
     df = pd.DataFrame.from_dict(rows, orient="index")
     cfg = {str(y): st.column_config.NumberColumn(f"{y}E", format="%.2f", step=0.01) for y in a.projected}
     got = st.data_editor(df, key=f"sb_ed_{tag}_{ss.get(f'sb_ver_{tag}', 0)}", column_config=cfg,

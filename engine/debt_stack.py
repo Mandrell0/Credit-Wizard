@@ -84,6 +84,7 @@ class Instrument:
     first_coupon: Optional[float] = None    # the coupon it was sold with, when rating cuts have raised it since
     secured: Optional[bool] = None    # what the filing says, when the name doesn't (None: it doesn't say)
     second_lien: bool = False
+    due_month: Optional[int] = None   # when the filing tags the day it is due
 
     @property
     def rate_known(self) -> bool:
@@ -958,6 +959,7 @@ def parse(x: str, fiscal_end: str, acc: str = "", labels: str = "") -> Stack:
     st.leases_in_debt = any(re.match(r"(FinanceLeaseLiability|CapitalLeaseObligations)\w*StatementOfFinancialPosition", tag) and
                             re.search(r"#\w*(Debt|Borrowings)", val) for tag, _, _, val in facts)
     amounts, coupons, spreads, dues, rev_spreads, loan_spreads = {}, {}, {}, {}, [], []
+    months = {}                                      # the month each is due, when the day is tagged
     plain, parents, schedule = {}, {}, {}
     # (date, instrument) with a base rate spelled out: "the Fed funds rate + 0.50% or one-month SOFR + 1.00%"
     base_parts = {(end, _instrument(mem)) for tag, end, mem, val in facts
@@ -1003,6 +1005,7 @@ def parse(x: str, fiscal_end: str, acc: str = "", labels: str = "") -> Stack:
         elif tag == "DebtInstrumentMaturityDate" and re.match(r"\d{4}", val):
             if (end or "") >= dues.get(ins, ("", 0))[0]:      # a replaced loan's old date is in the file too
                 dues[ins] = (end or "", int(val[:4]))
+                months[ins] = int(val[5:7]) if re.match(r"\d{4}-\d{2}", val) else None
         elif tag in AMOUNT_TAGS and end == fiscal_end:
             v = _num(val)
             if v is None:
@@ -1026,7 +1029,8 @@ def parse(x: str, fiscal_end: str, acc: str = "", labels: str = "") -> Stack:
     for ins, (_, amt) in amounts.items():
         if amt <= 0 or LETTERS.search(readable(ins)):
             continue
-        i = Instrument(ins, "", amt, due=dues[ins][1] if ins in dues else _due(ins))
+        i = Instrument(ins, "", amt, due=dues[ins][1] if ins in dues else _due(ins),
+                       due_month=months.get(ins) if ins in dues else None)
         if i.due is not None and _past(i.due, fiscal_end):
             if not FLOATING.search(readable(ins)):       # a bond already repaid: the file still gives its first size
                 gone.append(i)                           # (WESCO's 7.125% notes due 2025)

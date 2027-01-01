@@ -39,8 +39,9 @@ from openpyxl.comments import Comment
 from . import downturn
 from . import ebitda_adjust
 from . import story
+from .number_format import accounting
 from .sec_facts import fiscal_end
-from openpyxl.styles import Border, Font, Side
+from openpyxl.styles import Alignment, Border, Font, Side
 from openpyxl.utils import get_column_letter
 
 TEMPLATE = Path(__file__).resolve().parent.parent / "templates" / "credit_model_2026.xlsx"
@@ -53,7 +54,7 @@ PCT = "0.0%_);\\(0.0%\\);@_)"
 DAYS = "#,##0.0_);(#,##0.0)"
 BLUE = "FF0000FF"
 LONG_RUN_GROWTH = 0.03
-MIN_CASH_SHARE = 0.05                             # minimum cash: the lower of today's cash and 5% of revenue
+MIN_CASH = 200000.0                               # minimum cash ($000s), or the company's own low when it has held less
 SOFR_STEP = -0.0025                               # the template's own step for SOFR
 
 # ---------------------------------------------------------------------------------------------- which tags, which line
@@ -154,6 +155,8 @@ T = {
     "wc_deferred_rev": ["IncreaseDecreaseInContractWithCustomerLiability", "IncreaseDecreaseInDeferredRevenue"],
     "shares": ["EntityCommonStockSharesOutstanding", "CommonStockSharesOutstanding"],
     "lease_payments": ["OperatingLeasePayments"],
+    "new_leases": ["RightOfUseAssetObtainedInExchangeForOperatingLeaseLiability"],
+    "sold_business": ["ProceedsFromDivestitureOfBusinessesNetOfCashDivested", "ProceedsFromDivestitureOfBusinesses"],
 }
 MATURITIES = ["LongTermDebtMaturitiesRepaymentsOfPrincipalInNextTwelveMonths",
               "LongTermDebtMaturitiesRepaymentsOfPrincipalInYearTwo",
@@ -417,6 +420,8 @@ def _period(facts, fy_end: str, bs_day: str, fy_start: str = "", quarter=None, u
     v["debt_net"] = (get("debt_issued") or 0.0) - (get("debt_repaid") or 0.0)
     v["revolver_net"] = get("revolver_net") or 0.0
     v["lease_payments"] = get("lease_payments")
+    for k in ("new_leases", "sold_business", "debt_issued", "debt_repaid"):
+        v[k] = get(k)
     end = bs_day
 
     # balance sheet on the column's last day
@@ -752,12 +757,15 @@ def _segments(b: Build, a) -> None:
     g = [start + (LONG_RUN_GROWTH - start) * i / 4 for i in range(5)]
     known = _year_so_far(b)
     if known is not None:
-        g[0] = known                                     # only the starting level moves: later years keep their rates
+        g[0] = first_year(known, start, quarters_out(b))  # only the starting level moves: later years keep their rates
     b.segments = [("Total company", {c: rev.get(hc, 0.0) for c, hc in zip(seg_cols, cols)}, g)]
     span = f"{int(b.years[-1 - n][:4])}-{b.last_year}" if n > 0 else str(b.last_year)
     if known is not None:
-        b.segment_why = (f"{b.last_year + 1}: the months already reported (to {b.ltm_end}) plus last year's remaining "
-                         f"months, {_pct(known)} on {b.last_year}. That pace is not carried on: later years start from the {n}-year "
+        out_ = quarters_out(b)
+        how = (f"the last twelve months (to {b.ltm_end}), {_pct(known)} on {b.last_year}, with a business bought this year" if abs(known) > 0.25 else
+               f"{_pct(g[0])} on {b.last_year}: the {out_} quarter{'s' if out_ > 1 else ''} already reported (to {b.ltm_end}), and the "
+               f"other {4 - out_} projected between their pace and the company's own growth rate (the last twelve months: {_pct(known)})")
+        b.segment_why = (f"{b.last_year + 1}: {how}. Later years start from the {n}-year "
                          f"growth rate of {_pct(cagr)} a year ({span})"
                          + (f", capped at {_pct(start)}" if start != cagr else "")
                          + f", {'held at' if abs(start - LONG_RUN_GROWTH) < 0.0005 else 'easing to'} {_pct(LONG_RUN_GROWTH)} (about long-run nominal GDP growth) by "
@@ -770,9 +778,20 @@ def _segments(b: Build, a) -> None:
                        f"{b.last_year + 5}. Read the 10-Ks in the first tab for a segment build instead")
 
 
+def first_year(known: Optional[float], own: float, quarters: int) -> float:
+    """The first projected year's growth: the quarters already reported as they are, and only the ones still to come projected. Those
+    start from the line's own rate (own) and lean to the pace of the reported quarters, more with each one out. known: the last
+    twelve months over the last fiscal year. A business bought this year (more than 25%) stays at the last twelve months."""
+    if known is None or quarters <= 0 or abs(known) > 0.25:
+        return own if known is None or quarters <= 0 else known
+    done = quarters / 4
+    pace = _clamp(known / done, -0.25, 0.25)
+    return known + (1 - done) * (own + (pace - own) * done)
+
+
 def _year_so_far(b: Build) -> Optional[float]:
     """This year's growth from what is already reported: the last twelve months over the last fiscal year is the
-    months reported plus last year's remaining ones. Only from half a year on. After a jump of more than 25% only when total
+    months reported plus last year's remaining ones. After a jump of more than 25% only when total
     assets are the same company's (0.5 to 2 times, sec_statements' own limit for the twelve months): Sunoco's year with Parkland was
     projected at half of what it had already sold. With a bigger jump the balance sheet can't follow, so nor does revenue."""
     last, now = b.hist["revenue"].get(_cols(b.years)[-1]), b.hist["revenue"].get(LTM)
@@ -782,7 +801,7 @@ def _year_so_far(b: Build) -> Optional[float]:
     g = now / last - 1
     was, now = b.hist.get("assets", {}).get(_cols(b.years)[-1]), b.hist.get("assets", {}).get(LTM)
     same = bool(was and now and 0.5 <= now / was <= 2.0) and -0.5 <= g <= 1.5
-    return g if 150 <= days <= 300 and (abs(g) <= 0.25 or same) else None
+    return g if 60 <= days <= 300 and (abs(g) <= 0.25 or same) else None
 
 
 def _fy_average(s, start: str, end: str) -> Optional[float]:
@@ -970,7 +989,7 @@ def payout_assumptions(b: Build) -> None:
         A.values = [-x if x else 0.0 for x in path]
         A.why = (f"held at the last twelve months' share of net income, {_pct(near)}: the company has been buying back more than its "
                  f"usual {_pct(rep)}. Buybacks are discretionary, so a cautious case can set this to zero" if path[-1] == near else
-                 f"{b.last_year + 1} follows the last twelve months ({_pct(near)} of net income), then it eases to {A.why}")
+                 f"{b.last_year + 1} leans to the last twelve months ({_pct(near)} of net income), then it eases to {A.why}")
 
 
 def paid_more(bbs: list, ni: float, n: int, usual: float) -> bool:
@@ -987,9 +1006,9 @@ def quarters_out(b: Build) -> int:
 
 
 def toward(now: float, usual: float, quarters: int) -> list:
-    """A projected share by year. With three quarters out the first year is the last twelve months', with two it is halfway
-    there, with fewer the usual level; the next two years ease back to the usual level."""
-    first = now if quarters >= 3 else (now + usual) / 2 if quarters == 2 else usual
+    """A projected share by year. The first year takes the last twelve months' share for the quarters already out and the usual one for
+    those still to come (fewer than two out: the usual level); the next two years ease back to the usual level."""
+    first = usual + (now - usual) * (min(quarters, 3) / 4 if quarters >= 2 else 0)
     return [first, usual + (first - usual) * 2 / 3, usual + (first - usual) / 3, usual, usual]
 
 
@@ -1064,9 +1083,11 @@ def _assumptions(b: Build) -> None:
                              "measures it"
             if val else "N/A")
     cash = h["cash"].get(LTM, h["cash"].get(cols[-1], 0.0))
-    ltm_rev = rev.get(LTM, rev[cols[-1]])
-    add("min_cash", "Minimum cash", min(cash, MIN_CASH_SHARE * ltm_rev),
-        f"the lower of today's cash and {_pct(MIN_CASH_SHARE, 0)} of revenue: below it, the revolver is drawn")
+    low = min([cash] + [h["cash"][c] for c in cols if h["cash"].get(c)])
+    add("min_cash", "Minimum cash", min(low, MIN_CASH),
+        (f"{MIN_CASH / 1000:,.0f}mm, the usual minimum" if low >= MIN_CASH else
+         f"the least cash it has held, {low / 1000:,.0f}mm (under the usual {MIN_CASH / 1000:,.0f}mm)") +
+        ". It is a floor, not a forecast: cash above it builds up or is used, and only below it is the revolver drawn")
     debt = {c: sum(h.get(k, {}).get(c, 0.0) for k in ("st_debt", "lt_debt", "revolver")) for c in cols}
     last, prev = cols[-1], cols[-2] if len(cols) > 1 else cols[-1]
     avg_debt = (debt[last] + debt[prev]) / 2
@@ -1348,6 +1369,7 @@ def workbook(b: Build, to_year: Optional[int] = None) -> bytes:
     wb.calculation.iterateCount = 100
     wb.calculation.iterateDelta = 0.001
     wb.calculation.fullCalcOnLoad = True
+    accounting(wb)
     out = io.BytesIO()
     wb.save(out)
     return out.getvalue()
@@ -1513,13 +1535,14 @@ def cap_table(ws, revolver, debt, cash, leases) -> None:
         _put(ws, "J7", round(leases, 5), "0.00%", blue=True)
     else:
         _put(ws, "J7", "=J6", "0.00%")
-    _put(ws, "J8", 0, "0.00%", blue=True)
+    _put(ws, "J8", "NA", "0.00%")                     # no coupon, so no rate
+    ws["J8"].alignment = Alignment(horizontal="right")
     _put(ws, "J9", "=IFERROR(SUMPRODUCT(C5:C7,J5:J7)/SUM(C5:C7),0)", "0.00%")
     ws["G3"].comment = Comment("Rows 5 to 9: debt down to that line divided by EBITDA (the revolver first, then all other "
                                "debt, leases and pensions). Row 4 is the EBITDA itself.", "Credit Wizard")
     ws["J3"].comment = Comment("Cash, the revolver and debt: the first projected year's rates in the model. Capital leases: the "
                                "discount rate in the 10-K's lease note. Total: the average, weighted by balance. A pension "
-                               "liability carries no coupon.", "Credit Wizard")
+                               "liability carries no coupon, so it has no rate and is left out of the average.", "Credit Wizard")
     for a in ("G3", "J3"):
         ws[a].comment.width, ws[a].comment.height = 380, 100
 
@@ -1562,7 +1585,7 @@ def _output_tab(wb, b: Build) -> None:
         ws[f"{oc}26"] = f"={q}{ic}98"
         ws[f"{oc}28"] = f"={q}{ic}25"
         ws[f"{oc}29"] = f"={q}{ic}43" if oc != "F" else f"={q}O28+{q}O91"      # cash taxes
-        ws[f"{oc}30"] = f"={q}{ic}92+{q}{ic}93"
+        ws[f"{oc}30"] = f"={q}{ic}92+{q}{ic}93" + (f"+{q}{ic}95" if ic in PROJ else "")
         if ic == LTM and b.hist.get("wc_assets", {}).get(LTM) is None:
             ws["F30"] = "n.a."
             ws["F30"].alignment = openpyxl.styles.Alignment(horizontal="right")
@@ -1660,7 +1683,7 @@ def _story_on_top(ws, b: Build) -> None:
     """The story behind the projections above the tab's own rows (engine/story.py)."""
     if b.story is None:
         story.into(b, None)
-    down = len(story.sentences(b)) + 10
+    down = 20                                        # the story's box and year table
     boxes = [r.coord for r in list(ws.merged_cells.ranges)]
     for r in boxes:
         ws.unmerge_cells(r)
