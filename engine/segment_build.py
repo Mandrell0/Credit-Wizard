@@ -25,6 +25,7 @@ from itertools import permutations
 from typing import Optional
 
 from . import segments as S
+from . import fuel_price as FP
 from .number_format import parentheses
 
 WITHOUT_DEALS = "Growth without acquisitions"
@@ -1090,8 +1091,12 @@ def _volume_price(h, seg, name, rev, v, p, factors, target, sp, vols, years_out,
     if sp is not None:
         share = {y: sp.values[y] / target[y] for y in target if y in sp.values and target[y]}
         skey = f"{seg}|{sp.item}"
+        fuel = FP.ahead(getattr(h, "fuel_price", None), last, years_out) if "fuel" in sp.item.lower() else {}
         inputs.append(Input(skey, seg, f"{sp.item} as a share of revenue before it", "", LEVEL, share,
-                            {y: share[last] for y in years_out},
+                            {y: share[last] * (fuel[y] / fuel[last] if fuel else 1.0) for y in years_out},
+                            f"Its {last} share ({share[last] * 100:.1f}%) moves with the {h.fuel_price.name}: ${fuel[last]:,.2f} a gallon in {last}, "
+                            f"${h.fuel_price.latest:,.2f} on {h.fuel_price.day}, held after that. The fuel cost in the Cost Build starts from the same prices. "
+                            f"{h.fuel_price.source()}" if fuel else
                             f"Held at its {last} share ({share[last] * 100:.1f}%): it follows fuel prices, which are "
                             f"hard to forecast. It ranged {min(share.values()) * 100:.1f}% to "
                             f"{max(share.values()) * 100:.1f}% in {min(share)}-{max(share)}.", _src(sp), pct=True))

@@ -782,6 +782,8 @@ def _cost_kind(i) -> str:
         return "follow"
     if k.endswith("|deleverage"):
         return "deleverage"
+    if k.endswith("|fuel"):
+        return "fuel_price"
     return "cost_flat"
 
 
@@ -792,7 +794,7 @@ def cost_questions(c, down_c=None, wage_trend: Optional[float] = None) -> list:
         sec = f"Costs: {s.name}"
         for i in s.inputs:
             role = _cost_kind(i)
-            if role == "deleverage":
+            if role in ("deleverage", "fuel_price"):       # a market price: changed in the Cost Build, not asked
                 continue
             line = i.key.split("|")[2] if i.key.count("|") >= 2 else i.name
             if role == "cost_flat":

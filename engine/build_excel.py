@@ -122,6 +122,10 @@ def _formula(b: _Book, row, y, here: str, r: int) -> Optional[str]:
         _, rate, index, follow = f
         g = f"{b.ref(index, y, here)}/{b.ref(index, y - 1, here)}"
         return f"={prev}*(1+{b.ref(rate, y, here)})*" + (f"(1+{b.ref(follow, y, here)}*({g}-1))" if follow else f"{g}")
+    if kind == "split":                             # the fixed part grows with inflation, the rest with revenue
+        _, rate, follow, rev = f
+        w = b.ref(follow, y, here)
+        return f"={prev}*((1-{w})*(1+{b.ref(rate, y, here)})+{w}*{b.ref(rev, y, here)}/{b.ref(rev, y - 1, here)})"
     if kind == "nmul":
         return f"=-{b.ref(f[1], y, here)}*{b.ref(f[2], y, here)}"
     if kind == "mul":

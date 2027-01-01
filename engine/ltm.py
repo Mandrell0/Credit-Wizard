@@ -306,7 +306,7 @@ def columns(h, reading, quarter_end: str, months: int, rsimple: bool = False, cs
 
     def take(seg, rows):
         for r in rows:
-            if r.basis or r.name in (C.VOLUME_ROW, B.PRICE_ROW) or r.input_key.endswith(("|unit", "|infl", "|follow")):
+            if r.basis or r.name in (C.VOLUME_ROW, B.PRICE_ROW) or r.input_key.endswith(("|unit", "|infl", "|follow", "|fuel", "|rest|share")):
                 continue                         # a 10-Q's volumes and prices are not read, so these have no LTM
             if r.kind != "growth" and r.values.get(last) is not None:
                 v[(seg, r.name)] = r.values[last]

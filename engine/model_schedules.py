@@ -363,6 +363,17 @@ def _leases(t: Tab, f, ws, R, fy, whys) -> tuple:
 
 
 # ------------------------------------------------------------------------------------------------ debt
+TERM_LOAN = re.compile(r"term (loan|facility|a\b|b\b)|tl[ab]\b", re.I)
+
+
+def term_payment(b, d: dict) -> tuple:
+    """(places of the term loans in the list, what they must pay off together each year), or ([], 0.0) when the filings don't show it.
+    The yearly amount is the 10-K's own (model_build.installment); more than 10% of the loans a year is not their payment."""
+    loans = [k for k, i in enumerate(d["instruments"]) if i.floating and TERM_LOAN.search(i.name) and i.amount > 0]
+    pay, owed = getattr(b, "installment", 0.0) or 0.0, sum(d["instruments"][k].amount for k in loans)
+    return (loans, round(pay, 0)) if loans and 0 < pay <= 0.10 * owed else ([], 0.0)
+
+
 def _debt(t: Tab, f, ws, R, fy, whys) -> tuple:
     """With no answer about debt, what comes due is refinanced and the model's debt and interest follow the list. When you answered how
     debt changes, your total stays and the list shows what is repaid: what replaced other debt first, then loans (they can be repaid
@@ -403,8 +414,12 @@ def _debt(t: Tab, f, ws, R, fy, whys) -> tuple:
             t.row(None, i.name, None, lambda c, p, k=k, left=left:
                   f"=IF(AND(ISNUMBER({due(k)}),{due(k)}{'+1' if early else ''}<={Y(c)}),0,MAX(0,{before(k, c, p)}-{left(c, p)}))")
     else:
+        loans, pay = term_payment(b, d)              # the payments' row is below: the list, other, new, total, due within a year, blank, here
+        pay_row = other + 5
+        part = lambda c, k: f"{c}{pay_row}" + (f"*{amt(k)}/({'+'.join(amt(j) for j in loans)})" if len(loans) > 1 else "")
         for k, i in enumerate(ins):
-            t.row(None, i.name, None, lambda c, p, k=k: f"=IF(AND(ISNUMBER({due(k)}),{due(k)}{'+1' if early else ''}<={Y(c)}),0,{amt(k)})")
+            left = (lambda c, p, k=k: f"MAX(0,{before(k, c, p)}-{part(c, k)})") if k in loans else (lambda c, p, k=k: amt(k))
+            t.row(None, i.name, None, lambda c, p, k=k, left=left: f"=IF(AND(ISNUMBER({due(k)}),{due(k)}{'+1' if early else ''}<={Y(c)}),0,{left(c, p)})")
     listed, whole = d["total"], d["debt_bs"]
     t.row("other", "Other debt, less fees and discounts not yet written off", None,
           lambda c, p: round(whole - listed, 0) if c == first else f"={p}{t.r}", typed=True,
@@ -436,8 +451,19 @@ def _debt(t: Tab, f, ws, R, fy, whys) -> tuple:
         t.row("total", "Total debt", lambda c, p: f"={Q}{c}{R['debt_total']}", lambda c, p: f"=SUM({c}{a}:{c}{t.at['new']})", bold=True,
               top=True, indent=0)
         t.row("cur", "of which due within a year", lambda c, p: f"={Q}{c}{R['ltd_cur']}",
-              lambda c, p: f"=SUMIF({Q}$G${a0}:$G${z0},{Y(c)}{'' if early else '+1'},{Q}$D${a0}:$D${z0})", indent=2)
+              lambda c, p: f"=SUMIF({Q}$G${a0}:$G${z0},{Y(c)}{'' if early else '+1'}," + (
+                  f"{c}{a}:{c}{z})" if loans else f"{Q}$D${a0}:$D${z0})") + "".join(     # and next year's payment on the loans not due then
+                  f"+IF(AND(ISNUMBER({due(k)}),{due(k)}<={Y(c)}{'' if early else '+1'}),0,MIN({c}{a + k},{part(_next(c, 1) if c != t.proj[-1] else c, k)}))"
+                  for k in loans), indent=2)
         t.r += 1
+        if loans:
+            from .model_build import quarters_out
+            out = quarters_out(b) if d.get("form") == "10-Q" else 0
+            t.row("pay", "Required yearly payment on the term loan" + ("s" if len(loans) > 1 else ""), None,
+                  lambda c, p: round(pay * (4 - out) / 4, 0) if c == first else pay, typed=True,
+                  note="What the 10-K shows is paid off every year before the loan is due. It counts as debt that came due, so the share refinanced "
+                       "below covers it too." + (f" {b.last_year + 1}: only the quarters after the 10-Q." if out else "") + " Zero leaves the loan whole.")
+            assert t.at["pay"] == pay_row
         t.row("due", "Came due in the year", None, lambda c, p: f"=SUM({p}{a}:{p}{z})-SUM({c}{a}:{c}{z})" if c != first else
               f"=SUM({Q}$D${a0}:$D${z0})-SUM({c}{a}:{c}{z})")
         again, how = refinanced(f)

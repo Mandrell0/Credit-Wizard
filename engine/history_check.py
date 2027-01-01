@@ -19,7 +19,7 @@ MARGIN_ROOM = 0.05        # and a margin
 REST_ROOM = 0.10          # the quarters still to come may grow this much faster or slower than the ones reported
 SHARE_ROOM = 0.25         # a cost's share of revenue: this part of the range's edge, and at least ...
 SHARE_LEAST = 0.015       # ... this many points of revenue
-REASONS = [(r"management's\s+guidance|to meet", "management's guidance"), (r"Projection building", "your answers or a deal"),
+REASONS = [(r"a gallon", "the price of fuel"), (r"management's\s+guidance|to meet", "management's guidance"), (r"Projection building", "your answers or a deal"),
            (r"first full year", "the first full year of a business it bought")]
 
 

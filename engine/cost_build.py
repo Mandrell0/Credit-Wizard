@@ -21,6 +21,9 @@ How each line is projected:
   materials, labor and other running costs = last year x (1 + growth of the cost per unit) x volume growth; the cost per unit
   starts at the segment's price growth, so the margin holds until the user changes a price, a cost or a volume. Overhead
   (selling, administration, rent, insurance) = last year x (1 + inflation) x half of the volume growth.
+- fuel, when its price is known (engine/fuel_price.py) and there is a volume: last year x volume growth x fuel price growth, as the XPO
+  model does. In a line that holds other costs too (XPO), 40% is taken as fuel, that model's estimate, and the rest is a share of revenue.
+- overhead with no volume, once its schedule is asked for: half grows with inflation, half with revenue (fixed and variable).
 - every other cost: a share of the segment's revenue, the last year's share when the share has moved one way every
   year (e.g. purchased transportation falling as work is brought in-house), otherwise the average share.
 - a segment with no revenue (corporate): every line held at last year, like the XPO model's flat corporate cost; where the whole
@@ -34,6 +37,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Optional
 
+from . import fuel_price as FP
 from . import segment_build as B
 from . import segments as S
 
@@ -53,6 +57,10 @@ OVERHEAD = re.compile(r"selling|general|administrati|\bsg&?a\b|overhead|corporat
                       r"occupancy|insurance|professional", re.I)
 OVERHEAD_INFLATION, OVERHEAD_FOLLOWS = 0.03, 0.5       # half of overhead moves with volume, like the XPO model's labor flex
 VOLUME_ROW = "Volume index"
+# every way a cost line is projected, the best first (MODEL_CHECKLIST.md, part 3, says when each is used)
+METHODS = {"fuel": "volume × fuel price", "volume": "wage inflation × volume, less productivity", "unit": "cost per unit × volume",
+           "overhead": "inflation, and half of the volume growth", "split": "half fixed (inflation), half with revenue", "share": "share of revenue",
+           "average": "average of past years", "flat": "held at last year", "ended": "not projected"}
 COST_OF_SALES = re.compile(r"^(?:total )?(?:costs?|expenses?) (?:of|to|for) (?!.*(?:restructur|acqui|debt|capital|borrow|integrat|litigat))|\bcosts? of "
                            r"(?:sales|revenues?|goods|products?|services?)\b|\bcogs\b", re.I)
 MISS = 0.10                    # a realistic miss on a cost line, when its own history doesn't swing by more
@@ -408,6 +416,30 @@ def main_lines(lines: list) -> list:
     return named or [max(rest, key=lambda x: x.values[max(x.values)]).item]
 
 
+def _fuel(h, seg: str, ln, rev_seg, index: dict, revenue: dict, projected: list, src: str) -> Optional[tuple]:
+    """(inputs, {"part": the share of the line that is fuel}) for a fuel line, or None when it has no price or no volume."""
+    now = projected[0] - 1
+    price = FP.ahead(getattr(h, "fuel_price", None), now, projected)
+    if not price or not index or getattr(h, "whole", False) or not FP.FUEL.search(ln.item) or max(ln.values) != now or ln.values[now] <= 0:
+        return None
+    alone = FP.fuel_only(ln.item)
+    if not alone and not any(pc.get("sp") is not None for pc in rev_seg.plan.get("pieces", [])):
+        return None                                  # how much of it is fuel isn't known; the XPO model's 40% is for trucking
+    p, key = h.fuel_price, f"cost|{seg}|{ln.item}"
+    inputs = [B.Input(key + "|fuel", seg, p.name, "$ a gallon", B.LEVEL, {y: p.past[y] for y in sorted(ln.values) if y in p.past},
+                      {y: price[y] for y in projected},
+                      f"The average of each year; later years hold the latest price (${p.latest:,.2f} on {p.day}). Fuel cost moves with it and with "
+                      "volume, as in CREDIT's XPO model. The fuel surcharge in the Revenue Build starts from the same prices: change both together.",
+                      p.source())]
+    if not alone:
+        rest = (1 - FP.MIXED) * ln.values[now] / revenue[now]
+        inputs.append(B.Input(key + "|rest|share", seg, f"{ln.item}: other than fuel, % of revenue", "", B.LEVEL, {now: rest},
+                              {y: rest for y in projected},
+                              f"Held at {now}. The 10-K doesn't split the line: {FP.MIXED:.0%} is taken as fuel, the estimate in CREDIT's XPO model.",
+                              src, pct=True))
+    return inputs, {"part": 1.0 if alone else FP.MIXED}
+
+
 def _plan(h, seg: str, rev_seg, projected: list, company: dict = None, built=None) -> Optional[CostSegment]:
     """built: the cost lines ("segment|line") with a schedule of their own besides the cost of sales; the others are held at their
     share of revenue. None: a schedule for every line."""
@@ -429,7 +461,7 @@ def _plan(h, seg: str, rev_seg, projected: list, company: dict = None, built=Non
         units = company
     now = projected[0] - 1
     company_units = units
-    inputs, plan, optional = [], [], {}
+    inputs, plan, optional, fuels = [], [], {}, {}
     main = main_lines(lines) if has_rev and lines else []
     for ln in lines:
         ys = sorted(ln.values)
@@ -438,9 +470,27 @@ def _plan(h, seg: str, rev_seg, projected: list, company: dict = None, built=Non
         src = B._src(ln)
         lead = ""
         units = company_units
+        fuel = _fuel(h, seg, ln, rev_seg, units or own, revenue, projected, src) if has_rev else None
+        if fuel:
+            inputs += fuel[0]
+            fuels[ln.item] = fuel[1]["part"]
+            plan.append((ln, "fuel"))
+            continue
         if has_rev and ln.item not in main and not SWINGS.search(ln.item):
             by_staff = bool(SALARIES.search(ln.item) and vol and all(vols.get(y) for y in ys))
             optional[ln.item] = by_staff or bool((units or own) and last == now and ln.values[last] > 0)     # can it be built?
+            split = not optional[ln.item] and bool(OVERHEAD.search(ln.item)) and not SALARIES.search(ln.item) and last == now and \
+                ln.values[last] > 0 and bool(revenue.get(now))
+            optional[ln.item] = optional[ln.item] or split
+            if split and f"{seg}|{ln.item}" in (built or ()):
+                inputs += [B.Input(key + "|infl", seg, f"{ln.item}: inflation", "", B.LEVEL, {}, {y: OVERHEAD_INFLATION for y in projected},
+                                   f"The fixed part grows with inflation ({OVERHEAD_INFLATION:.0%} a year).", src, pct=True),
+                           B.Input(key + "|follow", seg, f"{ln.item}: share that follows revenue", "", B.LEVEL, {},
+                                   {y: OVERHEAD_FOLLOWS for y in projected},
+                                   f"The 10-K gives no volume, so {OVERHEAD_FOLLOWS:.0%} of it moves with revenue and the rest is fixed. Credit Wizard's "
+                                   "assumption.", "", pct=True)]
+                plan.append((ln, "split"))
+                continue
             if f"{seg}|{ln.item}" in (built or ()):
                 units = units or ({} if by_staff else own)
             elif built is not None and optional[ln.item]:
@@ -516,13 +566,16 @@ def _plan(h, seg: str, rev_seg, projected: list, company: dict = None, built=Non
                   "for LTL), " if vol and any(m == "volume" for _, m in plan) else ": ")
                + "the other costs as a share of the segment's revenue"
                + ", and the lines that swing (gains, pension) at their average.")
+    special = [f"{ln.item}: {METHODS[m]}" for ln, m in plan if m in ("fuel", "split")]
+    how += " " + "; ".join(special) + "." if special else ""
     profit = _profit([x for x in h.lines if x.segment == seg])
     da = _da([x for x in h.lines if x.segment == seg and x.kind == "other"])[0]
     if any(DA_INSIDE in (x.item, *getattr(x, "parts", [])) for x in lines):
         how += (" The 10-K gives this segment's profit after depreciation and amortization, so its D&A is added back to get "
                 "EBITDA.")
     B._set_reasons(inputs, projected)
-    return CostSegment(seg, how, inputs, plan, plan={"profit": profit, "da": da, "vol": vol, "has_rev": has_rev, "optional": optional, "units": any(m in ("unit", "overhead") for _, m in plan)})
+    return CostSegment(seg, how, inputs, plan, plan={"profit": profit, "da": da, "vol": vol, "has_rev": has_rev, "optional": optional, "fuels": fuels,
+                                                        "units": any(m in ("unit", "overhead", "fuel") for _, m in plan)})
 
 
 def _staffed(vols: dict, flex: Optional[dict], c: Costs) -> dict:
@@ -560,7 +613,9 @@ def compute(c: Costs, a, edits: dict = None) -> Costs:
         s.revenue = dict(rseg.revenue) if rseg else {}
         vols = _volume_series(rseg, s.plan["vol"]) if s.plan["vol"] and rseg else {}
         s.rows, s.costs, shares = [], {}, []
-        rev_row, cost_rows = None, []
+        rev_row, cost_rows, inside = None, [], []
+        bought = getattr(rseg, "deal_share", None) or {} if rseg else {}       # _deal_costs scales the lines below by it: not twice
+        own_rev = {y: v / (bought.get(y) or 1.0) for y, v in s.revenue.items() if v is not None}
         if s.plan["has_rev"]:
             src = next((r for r in (rseg.rows if rseg else []) if r.name == f"{s.name} revenue"), None)
             s.rows.append(B.Row(f"{s.name} revenue", c.units, s.revenue, "calc", note="from the Revenue build tab",
@@ -586,6 +641,38 @@ def compute(c: Costs, a, edits: dict = None) -> Costs:
                 for y in c.projected:
                     vals[y] = val[key][y]
                 s.rows.append(B.Row(ln.item, c.units, vals, "input", key, B._src(ln), f=("input",)))
+            elif method == "fuel":
+                kp, kr, part, now = key + "|fuel", key + "|rest|share", s.plan["fuels"][ln.item], c.actual[-1]
+                cost = {**by[kp].history, **{y: val[kp][y] for y in c.projected}}
+                s.rows.append(B.Row(by[kp].name, by[kp].unit, cost, "input", kp, by[kp].source, f=("input",)))
+                moves = ("chain", [index_row, s.rows[-1]])
+                fuel = {now: part * ln.values[now]}
+                for y in c.projected:
+                    fuel[y] = fuel[y - 1] * (index[y] / index[y - 1]) * (cost[y] / cost[y - 1])
+                if part == 1.0:
+                    vals |= fuel
+                    how = moves
+                else:
+                    share = {**by[kr].history, **{y: val[kr][y] for y in c.projected}}
+                    s.rows.append(B.Row(f"{ln.item}: fuel (estimate)", c.units, fuel, "calc", note="last year × volume growth × fuel price growth", f=moves))
+                    rows = [s.rows[-1]]
+                    s.rows.append(B.Row(by[kr].name, "%", share, "input", kr, f=("input",)))
+                    rest = {y: share[y] * own_rev[y] for y in [now, *c.projected]}
+                    s.rows.append(B.Row(f"{ln.item}: other than fuel", c.units, rest, "calc", note="revenue × the share above",
+                                        f=("input",) if bought else ("mul", rev_row, s.rows[-1])))
+                    rows.append(s.rows[-1])
+                    inside += rows
+                    vals |= {y: fuel[y] + rest[y] for y in c.projected}
+                    how = ("sum", rows)
+                s.rows.append(B.Row(ln.item, c.units, vals, "calc", source=B._src(ln), note="fuel follows volume and the fuel price", f=how))
+            elif method == "split":
+                ki, kf, prev = key + "|infl", key + "|follow", ln.values[max(ln.values)]
+                for y in c.projected:
+                    prev = prev * ((1 - val[kf][y]) * (1 + val[ki][y]) + val[kf][y] * own_rev[y] / own_rev[y - 1])
+                    vals[y] = prev
+                s.rows += [B.Row(by[k].name, "%", {y: val[k][y] for y in c.projected}, "input", k, f=("input",)) for k in (ki, kf)]
+                s.rows.append(B.Row(ln.item, c.units, vals, "calc", source=B._src(ln), note="the fixed part with inflation, the rest with revenue",
+                                    f=("split", s.rows[-2], s.rows[-1], rev_row)))
             elif method in ("unit", "overhead"):
                 k = key + ("|unit" if method == "unit" else "|infl")
                 kf, prev = key + "|follow", ln.values[max(ln.values)]
@@ -711,7 +798,7 @@ def compute(c: Costs, a, edits: dict = None) -> Costs:
                                 f=("times", rev_row, share)))
             s.rows.append(B.Row("Adjusted operating ratio", "%", s.operating_ratio, "calc",
                                 note="1 − (EBITDA − D&A) ÷ revenue", f=("or", ebitda_row, s.rows[-1], rev_row)))
-        _signs(s, cost_rows + [total_row] + ([other_row] if other_row else []), {id(r) for r, _ in shares} | {
+        _signs(s, inside + cost_rows + [total_row] + ([other_row] if other_row else []), {id(r) for r, _ in shares} | {
             id(r) for r in s.rows if r.input_key.endswith("|share")})
     return c
 

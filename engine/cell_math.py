@@ -288,6 +288,12 @@ class Table:
             g, k = index.values[y] / index.values[y - 1], follow.values[y]
             return Explained(steps + [Step("×", 1 + k * (g - 1), [("(1 + ", False), (f"{k * 100:.0f}%", True), (" × (", False), self.n(index, y), (" ÷ ", False),
                                                                 self.n(index, y - 1), (" − 1))", False)], f"{follow.name}, × volume growth")])
+        if kind == "split":
+            _, rate, follow, rev = f
+            k, i, g = follow.values[y], rate.values[y], rev.values[y] / rev.values[y - 1]
+            return Explained([self.before(row, y), Step("×", (1 - k) * (1 + i) + k * g, [
+                ("(", False), (f"{(1 - k) * 100:.0f}%", True), (" × (1 + ", False), (f"{i * 100:.2f}%", True), (") + ", False), (f"{k * 100:.0f}%", True), (" × ", False),
+                self.n(rev, y), (" ÷ ", False), self.n(rev, y - 1), (")", False)], "the fixed part with inflation + the rest with revenue")])
         if kind in ("mul", "nmul"):
             return Explained([self.of("−" if kind == "nmul" else "", f[1], y), self.of("×", f[2], y)])
         if kind == "sum":

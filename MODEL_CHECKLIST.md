@@ -54,3 +54,27 @@ An answer in Projection Building wins over a rule: the checklist then shows a da
 | Look | Cell notes only on lines or schedules the CREDIT template doesn't have |
 | Look | Actual years of the cash flow statement follow the latest template; line names carry no "(increase)/decrease" |
 | Same every time | The same company and answers give the same model |
+
+## 3. Which method to use when the filings don't give everything
+
+Go down the list and stop at the first method the filings support. Never invent an input to reach a better one. The Cost Build says which
+method each line uses.
+
+| Cost line | Use | When | Learned from |
+|---|---|---|---|
+| Fuel | `fuel`: volume × fuel price. The fuel surcharge moves with the same price | The 10-K gives a fuel line and a volume, and the fuel is diesel or jet fuel | XPO model (pounds shipped × diesel); airline model (hours flown × gallons an hour × price) |
+| Fuel inside a bigger line | `fuel` on 40% of it, the rest a share of revenue | Only with a fuel surcharge (trucking) | XPO model |
+| Pay | `volume`: wage inflation × volume, less productivity | The 10-K gives the volume and its price | XPO model; airline model (crews × cost of a crew) |
+| Cost of sales, materials | `unit`: cost per unit × volume | There is a volume, given or worked out | Cement and chemical models (cost per ton × tons) |
+| Overhead | `overhead`: inflation, and half of the volume growth | There is a volume | Steel model (fixed and variable parts) |
+| Overhead, no volume | `split`: half grows with inflation, half with revenue | When its schedule is built | Steel model |
+| Anything else | `share`: share of revenue | No volume, or no schedule built | XPO model |
+| Gains, pension | `average`: average of past years | They swing with no trend | XPO model |
+| Corporate, no revenue | `flat`: held at last year | No company-wide volume | XPO model |
+
+- The fixed half of overhead is not fitted to each company: on past results a fitted share did no better than one half.
+- Debt: every bond and loan on its own, with its rate and due date. A term loan also goes down by the yearly payment the 10-K shows; the share
+  refinanced covers it like any debt that comes due. The airline, steel, cement and chemical models hold one loan or one average
+  rate, so they are no guide here.
+- A company whose numbers look wrong: first check that the line was read right (page and quote), then that it is on the first method it
+  qualifies for, then its inputs.

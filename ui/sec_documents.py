@@ -2312,9 +2312,11 @@ def build_inputs(tenks: list, sample: bool, guide_ups: list, gd_sample: bool, wh
         industry = "Software"
     late = price_index.missing(h, industry)
     price_index.attach(h, industry, fred_series(late, dt.date.today().isoformat()) if late else None)
+    fuel = fuel_price.which(h)
+    fuel_price.attach(h, fred_series((fuel,), dt.date.today().isoformat()) if fuel else None)
     whole += (zlib.crc32(repr((sorted((k, x.sid, sorted(x.values.items())) for k, x in h.price_index.items()),
                                [(x.segment, x.item, x.of, x.values) for x in h.lines if x.basis or x.kind == "driver"],
-                               sorted((getattr(h, "playbooks", None) or {}).items()))).encode()),)
+                               sorted((getattr(h, "playbooks", None) or {}).items()), h.fuel_price)).encode()),)
     key = whole + tuple(sorted((rd.document, len(rd.items), zlib.crc32(repr([(i.segment, i.item, i.values) for i in rd.items]).encode()))
                                for rd in readings)) + tuple(
         sorted((d.name, len(items)) for d, items in lists))

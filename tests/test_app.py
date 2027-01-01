@@ -1277,8 +1277,10 @@ def test_the_downside_and_simple_switches_change_both_builds():
     assert " ".join(str(m.value) for m in at.tabs[5].markdown).count("✓ meets it") == 3
 
 
-def test_other_cost_schedules_are_built_from_a_dropdown():
+def test_other_cost_schedules_are_built_from_a_dropdown(monkeypatch):
     import zlib
+    from engine import fuel_price
+    monkeypatch.setattr(fuel_price, "attach", lambda h, live=None: setattr(h, "fuel_price", None) or h)   # with a price, fuel is always built
     at = run_app()
     at.radio(key="function").set_value("Build and Improve the Model").run()
     at.checkbox(key="seg_sample").check().run()
@@ -1600,7 +1602,9 @@ def test_full_presentation_can_be_premade(monkeypatch):
     assert "Paste the model's balance sheet" not in todo
 
 
-def test_projection_building_asks_about_every_line_and_its_answers_reach_the_builds():
+def test_projection_building_asks_about_every_line_and_its_answers_reach_the_builds(monkeypatch):
+    from engine import fuel_price
+    monkeypatch.setattr(fuel_price, "attach", lambda h, live=None: setattr(h, "fuel_price", None) or h)   # diesel moves every week
     at = run_app()
     at.radio(key="function").set_value("Build and Improve the Model").run()
     at.checkbox(key="seg_sample").check().run()
