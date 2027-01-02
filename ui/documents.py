@@ -267,6 +267,28 @@ def filings_debt(company: str):
         return None
 
 
+@st.cache_data(show_spinner=False, ttl=3600, max_entries=20)
+def _filings_leases(cik: int):
+    return filing_terms.read_leases(cik)
+
+
+def filings_leases(company: str, cap: dict):
+    """What the company owes on leases, from SEC (free): the debt table doesn't always list them. None when not known."""
+    if cap.get("leases"):
+        return cap["leases"]
+    if os.environ.get("CREDIT_OFFLINE_RESEARCH") or not company:
+        return None
+    try:
+        who = company_analyzed()
+        cik = who[2] if who and who[2] and ai.same_company(who[0], company) else None
+        if cik is None:
+            hit = sec_facts.match("", company, sec_company_list())
+            cik = hit[2] if hit else None
+        return _filings_leases(int(cik)) if cik else None
+    except Exception:                                    # noqa: BLE001  (SEC can't be reached)
+        return None
+
+
 NO_DEBT = ("{}'s debt could not be read from SEC, so results that need it (liquidity, recovery, refinancing, debt capacity) "
            "are skipped. Upload its latest 10-Q.")
 

@@ -82,6 +82,14 @@ GROUPS = {
     "Business services": "Business and consumer services",
 }
 
+# companies the SEC files under a business they are mostly not in: (name, business, why)
+FIXES = [
+    (re.compile(r"\bcleveland.?cliffs\b", re.I), "Metals and mining, downstream",
+     "The SEC files it under mining, but it mainly makes steel."),
+    (re.compile(r"\blamar\b.*\b(advertising|media)\b|^\s*lamar\s*$", re.I), "Media and entertainment",
+     "The SEC files it under real estate, but it sells billboard advertising."),
+]
+
 
 @dataclass
 class Multiple:
@@ -92,6 +100,9 @@ class Multiple:
 
 
 def business(sic=None, company: str = "", industry: Optional[str] = None) -> str:
+    fixed = next((b for name, b, _ in FIXES if name.search(company or "")), None)
+    if fixed:
+        return fixed
     if CRUISE.search(company or ""):
         return "Leisure and sports"
     try:
@@ -102,10 +113,15 @@ def business(sic=None, company: str = "", industry: Optional[str] = None) -> str
     return hit or GROUPS.get(industry or "", "")
 
 
-def find(sic=None, company: str = "", industry: Optional[str] = None) -> Multiple:
-    b = business(sic, company, industry)
+def find(sic=None, company: str = "", industry: Optional[str] = None, chosen: Optional[str] = None) -> Multiple:
+    """chosen: the business picked by hand, which wins over the match."""
+    picked = chosen in SP or chosen in OWN
+    b = chosen if picked else business(sic, company, industry)
+    also = " You picked this business." if picked else next(
+        (" " + why for name, _, why in FIXES if name.search(company or "")), "")
     if b in SP:
-        return Multiple(SP[b], b, True, f"{SP[b]:.1f}x: S&P's multiple for {b.lower()} ({TABLE}).")
+        return Multiple(SP[b], b, True, f"{SP[b]:.1f}x: S&P's multiple for {b.lower()} ({TABLE}).{also}")
     if b in OWN:
-        return Multiple(OWN[b], b, False, f"{OWN[b]:.1f}x: this app's own figure. S&P gives no multiple for {b.lower()}.")
+        return Multiple(OWN[b], b, False,
+                        f"{OWN[b]:.1f}x: this app's own figure. S&P gives no multiple for {b.lower()}.{also}")
     return Multiple(UNKNOWN, "", False, f"{UNKNOWN:.1f}x: the middle of S&P's usual 5.0x-6.5x (business not known).")

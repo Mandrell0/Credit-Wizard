@@ -80,7 +80,7 @@ def test_the_standard_tick_makes_the_teams_slides_in_order(monkeypatch, tmp_path
     assert mat["Liquidity ÷ maturities: Downside"][0] == "1.06x"
     assert "Market yield for a BB+ rating" in at_("Debt Maturities and Liquidity")[0] and any("Interest change a year" in t for t in at_("Debt Maturities and Liquidity")[0])
     cap = at_("Debt Capacity and Recovery")
-    assert cap[1][1][0] == "Total new debt capacity: Base" and "24.3%" in cap[0] and "S&P published" in cap[0]
+    assert cap[1][1][0] == "Total new debt capacity: Base" and "23.9%" in cap[0] and "S&P published" in cap[0]
     assert any("bottoms at $7,353mm (2028P)" in t for t in cap[0])
     alt = at_("Altman Z-Score and Loan to Value")
     assert "13%" in alt[0] and "$179.92" in alt[0] and alt[1][1][0] == "Base case"

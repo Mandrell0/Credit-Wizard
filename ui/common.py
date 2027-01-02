@@ -118,6 +118,7 @@ from engine import interpret
 from engine import analysts
 from engine import wrds_files as wf
 from engine import recovery_estimate as rec_est
+from engine import recovery_multiples as rec_mult
 from engine import sec_facts
 from engine import model_build as mbuild
 from engine import deck_premake
@@ -816,9 +817,18 @@ def load_bond_choices() -> dict:
         return {}
 
 
-def save_bond_choice(company: str, key: str) -> None:
+def saved_business(company: str) -> str:
+    """The business picked by hand for the recovery multiple ("" = the app's own match), kept with the bond choices."""
+    return load_bond_choices().get("business:" + (ai.company_key(company) or company)) or ""
+
+
+def save_business(company: str, business: str) -> None:
+    save_bond_choice(company, business, "business:")
+
+
+def save_bond_choice(company: str, key: str, kind: str = "") -> None:
     choices = load_bond_choices()
-    choices[ai.company_key(company) or company] = key
+    choices[kind + (ai.company_key(company) or company)] = key
     try:
         cache_files.write(BOND_CHOICES_FILE, json.dumps(choices, indent=2))
     except OSError:

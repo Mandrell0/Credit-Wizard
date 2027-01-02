@@ -1433,6 +1433,20 @@ def test_without_an_sp_report_the_app_estimates_the_recovery_assumptions():
     assert 380 < ebitda.value < 480
     caps = " ".join(str(c.value) for c in at.caption)
     assert "has used since March 31, 2026" not in caps
+    # the business sets the multiple, and is remembered; the rebound raises the recovery
+    box = lambda label: next(w for w in at.selectbox if w.label == label)
+    multiple = lambda: next(w for w in at.number_input if w.label == "EBITDA multiple (x)").value
+    matched = box("Business").value
+    assert matched == "Transportation, cyclical" and multiple() == 5.0
+    box("Business").set_value("Telecom and cable").run()
+    assert not at.exception and multiple() == 6.0 and box("Business").value == "Telecom and cable"
+    box("Business").set_value(matched).run()
+    assert not at.exception and multiple() == 5.0
+    before = html_blocks(at)
+    assert "No rebound after a recession is counted" in " ".join(str(m.value) for m in at.markdown)
+    box("Rebound after a recession").set_value(0.15).run()
+    assert not at.exception and html_blocks(at) != before
+    assert "No rebound after a recession is counted" not in " ".join(str(m.value) for m in at.markdown)
 
 
 def _offline_xpo(tmp_path, monkeypatch) -> dict:

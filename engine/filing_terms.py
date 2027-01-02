@@ -84,6 +84,40 @@ def capital_structure(company: str, stack, cash: Optional[float] = None, sofr: O
             "buybacks": {}, "source": dict(tagged, quote="Debt")}
 
 
+FINANCE_LEASES = ["FinanceLeaseLiability", "CapitalLeaseObligations"]
+FINANCE_LEASE_PARTS = (["FinanceLeaseLiabilityCurrent", "CapitalLeaseObligationsCurrent"],
+                       ["FinanceLeaseLiabilityNoncurrent", "CapitalLeaseObligationsNoncurrent"])
+OPERATING_LEASES = ["OperatingLeaseLiability"]
+OPERATING_LEASE_PARTS = (["OperatingLeaseLiabilityCurrent"], ["OperatingLeaseLiabilityNoncurrent"])
+
+
+def lease_totals(facts) -> dict:
+    """{"finance", "operating", "form"}: what the company owes on leases ($000s), from its newest filing that says. A kind
+    it doesn't give is None."""
+    ends = facts.year_ends(1)
+    quarter = facts.latest_quarter(ends[-1]) if ends else None
+    days = ([quarter[0]] if quarter else []) + ends
+    out = {"finance": None, "operating": None, "form": ""}
+    for kind, whole, parts in (("finance", FINANCE_LEASES, FINANCE_LEASE_PARTS),
+                               ("operating", OPERATING_LEASES, OPERATING_LEASE_PARTS)):
+        for day in days:
+            total = facts.instant(whole, day)
+            got = [total] if total is not None else [x for x in (facts.instant(p, day) for p in parts) if x is not None]
+            if got:
+                out[kind] = sum(x.value for x in got) / 1000.0
+                if kind == "finance":
+                    out["form"] = f"{got[0].form} for {got[0].end}"
+                break
+    out["form"] = out["form"] or "latest SEC filings"
+    return out
+
+
+def read_leases(cik) -> Optional[dict]:
+    """The company's lease totals from SEC, or None when SEC can't be reached."""
+    facts, _ = sec_facts.load(cik)
+    return lease_totals(facts) if facts is not None else None
+
+
 def read(company: str, cik, sofr: Optional[float] = None) -> Optional[dict]:
     """The company's debt table from SEC, or None when it tags none or SEC can't be reached."""
     stack = debt_stack.read(cik)
@@ -91,7 +125,11 @@ def read(company: str, cik, sofr: Optional[float] = None) -> Optional[dict]:
         return None
     facts, _ = sec_facts.load(cik)
     got = facts.instant(CASH, stack.fiscal_end) if facts is not None else None
-    return capital_structure(company, stack, got.value / 1000.0 if got is not None else None, sofr)
+    out = capital_structure(company, stack, got.value / 1000.0 if got is not None else None, sofr)
+    if facts is not None:
+        out["leases"] = dict(lease_totals(facts),
+                             inside_debt=bool(stack.leases_in_debt or getattr(stack.annual, "leases_in_debt", False)))
+    return out
 
 
 def terms(company: str) -> dict:

@@ -41,3 +41,15 @@ def test_recovery_half_a_turn_either_side(cap, sp):
     assert r.at_lower == run_recovery(cap, sp, "today", multiple=4.5).recovery_pct
     assert r.at_higher == run_recovery(cap, sp, "today", multiple=5.5).recovery_pct
     assert r.multiple == 5.0 and r.at_lower <= r.recovery_pct <= r.at_higher
+
+
+@pytest.mark.parametrize("sic, company, multiple", [("1000", "Cleveland-Cliffs Inc.", 5.5), ("6798", "Lamar Advertising Co", 6.5)])
+def test_companies_the_sec_files_under_the_wrong_business(sic, company, multiple):
+    m = rm.find(sic, company, industry_of_sic(sic))
+    assert m.value == multiple and "The SEC files it under" in m.why
+
+
+def test_a_business_picked_by_hand_wins():
+    m = rm.find("1000", "Cleveland-Cliffs Inc.", chosen="Auto suppliers")
+    assert (m.business, m.value) == ("Auto suppliers", 5.0) and "You picked" in m.why and "files it" not in m.why
+    assert rm.find("4955", "Clean Harbors", chosen="not a business").value == 6.0

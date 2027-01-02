@@ -51,12 +51,16 @@ class _Quiet:
     def number_input(self, label, value=None, key=None, **k):
         return ss.get(key, value)
 
+    def selectbox(self, label, options, index=0, key=None, **k):
+        return ss.get(key, list(options)[index])
+
 
 # ---------------------------------------------------------------- S&P rating look-up (top of Results)
 
 SP_NOT_RATED = "Not entered"
 SP_NO_GRADE = "None published"
 SP_RATINGS = [SP_NOT_RATED] + RATING_LADDER[::-1]
+NO_BUSINESS = "Not known"
 SP_GRADES = [SP_NO_GRADE] + [g for g, _, _ in SP_SCALE]
 
 
@@ -105,6 +109,10 @@ def recovery_grade_box(r: dict) -> None:
                                       format_func=lambda g: g if g == SP_NO_GRADE else f"'{g}' ({grade_range(g)} back)")
 
 
+def picked_business(company: str, box: str, matched: str) -> None:
+    save_business(company, "" if ss.get(box) == matched else ss.get(box) or "")
+
+
 def debt_inputs(base: dict, draw: bool = False) -> tuple:
     """(capital structure, recovery inputs) with what was typed applied. draw: show the S&P recovery assumptions' boxes."""
     c = copy.deepcopy(base["capital_structure"])
@@ -112,12 +120,14 @@ def debt_inputs(base: dict, draw: bool = False) -> tuple:
     company = (base.get("terms") or {}).get("company") or r.get("company") or ""
     apply_sp_lookup(r, company)
     ui, est = (st if draw else _Quiet()), None
+    leases, chosen, matched = filings_leases(company, c), "", ""
     if not rec_est.has_sp_assumptions(r):          # no S&P report: start from the app's own estimate (S&P method)
         try:
             found = dh.lookup_sic(company, online=False) or dh.lookup_sic(company)
-            est = rec_est.estimate(capital_structure_from_dict(c), models[0] if models else None,
-                                   dh.industry_of_sic(found["sic"]) if found else None,
-                                   sic=found["sic"] if found else None, company=company)
+            sic, industry = (found["sic"], dh.industry_of_sic(found["sic"])) if found else (None, None)
+            chosen, matched = saved_business(company), rec_mult.business(sic, company, industry)
+            est = rec_est.estimate(capital_structure_from_dict(c), models[0] if models else None, industry,
+                                   sic=sic, company=company, business=chosen or None, leases_found=leases)
             r["assumptions"].update(est.assumptions)
             r["source"] = {"document": "Estimated by Credit Wizard from your model and the 10-Q (S&P's method)",
                            "url": "", "criteria": "Recovery Rating Criteria For Corporate Issuers, "
@@ -126,19 +136,48 @@ def debt_inputs(base: dict, draw: bool = False) -> tuple:
             est = None
     if est is None:                                # an S&P report more than a year older than the debt table
         try:
-            rec_est.refresh_old_report(r, capital_structure_from_dict(c), models[0] if models else None)
+            rec_est.refresh_old_report(r, capital_structure_from_dict(c), models[0] if models else None, leases)
         except Exception:                          # noqa: BLE001  (no debt could be read)
             pass
+        try:                                       # S&P adds unpaid interest to the claims, which are today's debt here
+            r["assumptions"].update(rec_est.unpaid_interest(capital_structure_from_dict(c), models[0] if models else None))
+        except Exception:                          # noqa: BLE001
+            pass
     a = r["assumptions"]
+    own = est is not None or bool(r["source"].get("refreshed"))        # the app's EBITDA at default, not S&P's
+    try:
+        cap_now = capital_structure_from_dict(c)
+        a["notes"] = [n for n in (rec_est.rate_note(a), rec_est.lease_note(cap_now, leases)) if n]
+    except Exception:                              # noqa: BLE001
+        a["notes"] = []
+    given = {k: a.get(k) for k in ("ebitda_at_emergence", "ebitda_multiple", "priority_claims")}
     v = ss.bundle_version
     c1, c2, c3 = ui.columns(3)
+    priority = a.get("priority_why") or "paid before the lenders, such as finance leases."
     a["ebitda_at_emergence"] = from_mm(c1.number_input("EBITDA at default ($mm)", value=float(to_mm(a.get("ebitda_at_emergence")) or 0), key=f"r1_{v}"))
-    a["ebitda_multiple"] = c2.number_input("EBITDA multiple (x)", value=float(a.get("ebitda_multiple") or 5.0), step=0.25, key=f"r2_{v}",
+    a["ebitda_multiple"] = c2.number_input("EBITDA multiple (x)", value=float(a.get("ebitda_multiple") or 5.0), step=0.25,
+                                          key=f"r2_{v}" + (f"_{slug(chosen)}" if chosen else ""),
                                           help=md(a.get("multiple_why") or "S&P's own multiple for this company, from its report."))
-    a["discrete_asset_value"] = from_mm(c3.number_input("Discrete asset value ($mm)", value=float(to_mm(a.get("discrete_asset_value")) or 0), key=f"r3_{v}"))
+    a["discrete_asset_value"] = from_mm(c3.number_input("Discrete asset value ($mm)", value=float(to_mm(a.get("discrete_asset_value")) or 0),
+                                                        key=f"r3_{v}" + (f"_{slug(chosen)}" if chosen else "")))
     a["admin_cost_pct"] = from_pct(c1.number_input("Admin costs (%)", value=float(to_pct(a.get("admin_cost_pct")) or 5), key=f"r4_{v}"))
-    a["priority_claims"] = from_mm(c2.number_input("Priority claims ($mm)", value=float(to_mm(a.get("priority_claims")) or 0), key=f"r5_{v}"))
+    a["priority_claims"] = from_mm(c2.number_input("Priority claims ($mm)", value=float(to_mm(a.get("priority_claims")) or 0), key=f"r5_{v}",
+                                                   help=md(priority[0].upper() + priority[1:])))
     a["revolver_draw_at_default"] = from_pct(c3.number_input("Revolver drawn at default (%)", value=float(to_pct(a.get("revolver_draw_at_default")) or 85), key=f"r6_{v}"))
+    if own:
+        a["rebound"] = c1.selectbox("Rebound after a recession", rec_est.REBOUNDS, key=f"r7_{v}", format_func=lambda x: f"{x:.0%}",
+                                    help="S&P adds 0%, 5%, 10% or 15% to EBITDA at default, by how cyclical the industry is, and 0% for one "
+                                         "in long-term decline (p.7). It stays at 0% until you pick one: S&P's industry scores are in "
+                                         "another document.")
+    if est is not None:
+        names = sorted([*rec_mult.SP, *rec_mult.OWN]) + ([] if matched else [NO_BUSINESS])
+        box, now = f"r8_{v}_{slug(company)}", chosen or matched or NO_BUSINESS
+        c2.selectbox("Business", names, index=names.index(now), key=box, on_change=picked_business,
+                     args=(company, box, matched or NO_BUSINESS),
+                     help="It sets the EBITDA multiple. Change it if the match is wrong: your choice is remembered for this company.")
+    for k, why in (("ebitda_at_emergence", "ebitda_parts"), ("ebitda_multiple", "multiple_why"), ("priority_claims", "priority_why")):
+        if abs((a.get(k) or 0) - (given[k] or 0)) > 0.01:          # typed over: the app's reason no longer explains it
+            a.pop(why, None)
     return c, r
 
 
@@ -1235,6 +1274,11 @@ def show_recovery(result, sp, terms) -> None:
                           f"{now.at_lower:.0f}% or {now.at_higher:.0f}%", f"Today uses {now.multiple:g}x", "plain",
                           f"{why or ''} S&P typically moves a company's multiple by 0.5x or 1.0x for its prospects.".strip()))
     cards(*items)
+    a = sp.get("assumptions") or {}
+    low = ["No rebound after a recession is counted, so this is likely too low for a cyclical company."] \
+        if a.get("unpaid_months") and a.get("rebound") == 0 else []
+    for text in [*(a.get("notes") or []), *low]:
+        note(text, small=True)
 
 
 PRICE_INPUTS = [

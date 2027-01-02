@@ -1,11 +1,11 @@
 """Recovery estimate following S&P's method (labelled as an ESTIMATE).
 
 Steps (BUILD_PLAN section 9):
- 1. EBITDA at default x multiple (default 5.0x; editable)
+ 1. EBITDA at default, plus a rebound in cyclical industries, x multiple (default 5.0x; editable)
  2. + discrete asset value
  3. - admin costs (5%)
  4. - priority claims
- 5. - secured claims (revolver assumed 85% drawn at default)
+ 5. - secured claims (revolver assumed 85% drawn at default), each with six months of unpaid interest
  6. what is left is shared pro rata by unsecured claims
  7. recovery % mapped to S&P's recovery grade
 """
@@ -181,39 +181,53 @@ def run_recovery(cap: CapitalStructure, sp: dict, case: str = "today", extra_sec
     ebitda = a["ebitda_at_emergence"] if ebitda_at_default is None else ebitda_at_default
     mult = a["ebitda_multiple"] if multiple is None else multiple
 
-    gross = ebitda * mult
+    rebound = a.get("rebound") or 0.0                # S&P adds 0-15% for a cyclical industry (p.7)
+    valued = ebitda * (1 + rebound)
+    gross = valued * mult
     with_assets = gross + a.get("discrete_asset_value", 0)
     admin = with_assets * a["admin_cost_pct"]
     net_ev = with_assets - admin
     after_priority = max(0.0, net_ev - a["priority_claims"])
 
     draw = a.get("revolver_draw_at_default", 0.85)
+    months, average = a.get("unpaid_months") or 0, a.get("average_rate") or 0.0
+    rates, unpaid = a.get("claim_rates") or {}, 0.0
+
+    def with_interest(i, amount: float) -> float:
+        """The claim with its unpaid interest: S&P adds six months (p.9)."""
+        nonlocal unpaid
+        extra = amount * rates.get(i.id, average) * months / 12
+        unpaid += extra
+        return amount + extra
+
     secured_parts, second = [], 0.0
     for i in cap.instruments:
-        if not i.secured:
+        if not i.secured or (_is_lease(i) and a["priority_claims"]):      # (leases: paid once, in the priority claims)
             continue
         line = i.is_revolver and i.commitment          # (a credit line whose size is not given: what is drawn on it)
         amount = max(i.commitment * draw, i.principal or 0.0) if line else (i.principal or 0.0)
         secured_parts.append((i.name + (f" ({pct(draw, 0)} of {money(i.commitment)} commitment)"
-                                        if line and amount == i.commitment * draw else ""), amount))
+                                        if line and amount == i.commitment * draw else ""), with_interest(i, amount)))
+        amount = secured_parts[-1][1]
         second += amount if _JUNIOR.search(i.name) else 0.0
     if extra_secured:
+        extra_secured *= 1 + average * months / 12
         secured_parts.append(("Extra secured debt the liens test allows (max-secured case)", extra_secured))
     secured = sum(v for _, v in secured_parts)
     left = max(0.0, after_priority - secured)
 
     unsecured_parts, unknown = [], []
     for i in cap.instruments:
-        if i.secured or (i.secured is None and _is_lease(i)):
+        if i.secured or (_is_lease(i) and (i.secured is None or a["priority_claims"])):
             continue                      # secured: paid above; leases: inside the priority claims
         if i.secured is None:
             unknown.append(i.name)
         if i.is_revolver and i.commitment:
             unsecured_parts.append((f"{i.name} ({pct(draw, 0)} of {money(i.commitment)} commitment)",
-                                    max(i.commitment * draw, i.principal or 0.0)))
+                                    with_interest(i, max(i.commitment * draw, i.principal or 0.0))))
         else:
             unsecured_parts.append((i.name + (" (security not stated: treated as unsecured)"
-                                              if i.secured is None else ""), i.principal or 0.0))
+                                              if i.secured is None else ""), with_interest(i, i.principal or 0.0)))
     unsecured = sum(v for _, v in unsecured_parts)
     recovery = min(100.0, 100.0 * left / unsecured) if unsecured else 0.0
     ours_left, ours_claims, ours_what = left, unsecured, "unsecured"
@@ -235,11 +249,13 @@ def run_recovery(cap: CapitalStructure, sp: dict, case: str = "today", extra_sec
     issue_rating = notch_rating(pub.get("issuer_rating", ""), notches)
 
     steps = [
-        f"EBITDA at default {money(ebitda)} x {mult:.1f}x = {money(gross)}.",
+        f"EBITDA at default {money(ebitda)}" + (f" + {pct(rebound, 0)} rebound = {money(valued)} (S&P, p.7)"
+                                                if rebound else "") + f" x {mult:.1f}x = {money(gross)}.",
         f"+ discrete asset value {money(a.get('discrete_asset_value', 0))} = {money(with_assets)}. "
         f"{a.get('discrete_asset_note', '')}",
         f"- admin costs {pct(a['admin_cost_pct'], 0)} ({money(admin)}) = net enterprise value {money(net_ev)}.",
-        f"- priority claims {money(a['priority_claims'])} = {money(after_priority)}.",
+        f"- priority claims {money(a['priority_claims'])} = {money(after_priority)}."
+        + (f" {a['priority_why'][:1].upper()}{a['priority_why'][1:]}" if a.get("priority_why") else ""),
         "- secured claims: " + ("; ".join(f"{n} {money(v)}" for n, v in secured_parts) or "none") +
         f" = {money(secured)} -> {money(left)} left for unsecured.",
         "Unsecured claims sharing pro rata: " + "; ".join(f"{n} {money(v)}" for n, v in unsecured_parts) +
@@ -254,8 +270,19 @@ def run_recovery(cap: CapitalStructure, sp: dict, case: str = "today", extra_sec
     if _range:
         steps.append(f"With the multiple at {mult - rm.STEP:.1f}x the recovery is {low:.1f}%, at {mult + rm.STEP:.1f}x it is "
                      f"{high:.1f}%. S&P typically moves a company's multiple by 0.5x or 1.0x (para. 85).")
+    if unpaid:
+        steps.insert(6, f"The claims include {months} months of unpaid interest ({money(unpaid)}), as S&P adds (p.9)."
+                     + (f" No rate was given for {', '.join(a['rates_filled'])}, so the other debt's average ({average:.1%}) "
+                        "was used." if a.get("rates_filled") and average else ""))
+    if a.get("ebitda_parts") and ebitda == a["ebitda_at_emergence"]:
+        steps.insert(0, "EBITDA at default: " + ("the latest twelve months' EBITDA, as the fixed charges are already above it. "
+                                                  if a.get("ebitda_capped") else "") + "Fixed charges: " +
+                     "; ".join(f"{n} {money(v)}" for n, v in a["ebitda_parts"]) + " (S&P, p.5-6, p.15).")
+        at = 2
+    else:
+        at = 1
     if a.get("multiple_why") and mult == a["ebitda_multiple"]:
-        steps.insert(1, f"Multiple: {a['multiple_why']}")
+        steps.insert(at, f"Multiple: {a['multiple_why']}")
     if pub.get("net_enterprise_value"):
         steps.append(
             f"S&P's published view ({sp['source']['date']}): {'our bond' if ours_secured else 'unsecured'} "
@@ -275,7 +302,8 @@ def run_recovery(cap: CapitalStructure, sp: dict, case: str = "today", extra_sec
                       "all are editable." if str(sp["source"].get("document", "")).startswith("Estimated") else
                       "S&P's own assumptions are used as defaults; EBITDA and multiple are editable."),
                      "Finance leases are treated as part of S&P's priority claims, not as unsecured claims.",
-                     "No pre-petition interest is added to claims; secured deficiency claims are ignored.",
+                     (f"{months} months of unpaid interest is added to every debt claim (S&P, p.9)" if months else
+                      "No pre-petition interest is added to claims") + "; secured deficiency claims are ignored.",
                      f"S&P splits value {pct(a.get('obligor_share', 1), 0)} obligor / "
                      f"{pct(a.get('non_obligor_share', 0), 0)} non-obligor; this simple version does not.",
                      "Unsecured claims without a guarantee are pooled with the other unsecured claims.",

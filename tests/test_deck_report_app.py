@@ -95,7 +95,7 @@ def test_the_pitch_report_tab_builds_from_a_deck_with_the_apps_results():
     text, pages = report_text(out)
     assert pages == 2
     assert "Acme Freight" in text and "Strong free cash flow" in text      # the deck's
-    assert "24.3%" in text                                                 # the app's own recovery comes first
+    assert "23.9%" in text                                                 # the app's own recovery comes first
     assert "the team's estimate, from its deck" not in text
 
 
